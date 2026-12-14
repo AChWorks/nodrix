@@ -3803,6 +3803,20 @@ the inventory read. This page-scoped projection reuses existing retained
 observations and catalog readers; no collector, persisted model or native
 operation is introduced.
 
+Node detail includes a bounded preview of non-retired Connection associations,
+their authorized peer labels and Engines, Services whose retained dependency
+scope includes that Node, and retained network-test progress. Use the
+contextual catalog links and paging for additional records. Select a Connection
+or path run to read exact member or receiver evidence in the same read-only
+supplement snapshot; the selected record must actually involve the Node.
+Current and historical lifecycle evidence is not live payload health, and
+finished test jobs do not imply a successful receiver measurement. Node,
+Connection list/detail, Service list/detail, aggregate path-run listing,
+exact path-run read and workflow history retain their independent native
+grants. A Service node filter matches recorded dependencies without dropping
+the other participants' grants. Open the existing dedicated workspace for
+native management; no new execution or automatic test is admitted here.
+
 Open **Connectivity → Services** to create a ServiceID and stable endpoint IDs with logical address, protocol and port. To associate an existing resource, choose its exact central or returned record on Connectivity, then choose an existing or new service. Keep or remove associations independently of native resources. Enter selected retained path run IDs as evidence. Review the saved revision, recorded binding state, and historical revisions. Retiring a service is a logical catalog change, not native removal. A reference matching the retained record is not a live health check. After a writer change or resource replacement, explicitly select a new binding when needed. The human workspace uses the same forms through the typed scoped service operations; service list visibility, exact record/history read and save are independent grants, with existing participant checks. A save-only grant does not require list or detail access: a successful save is reported with its recorded identity and revision even if subsequent detail readback is unavailable. The UI preserves selected retained path references without linking a human account to Owner-only native operation pages.
 
 The structured owner-local equivalents are `nodrix ops -socket <controller-socket> -group <id> nodes`, `node-metadata-save`, `services`, `service`, and `service-save`. Read the existing node or service first to obtain the exact revision and writer generation; save actions accept the typed change document on stdin. Select an exact historical service revision with `-service-revision`. Interactive Controller menus expose these same operations, including prepared-document saves. The delegated catalog exposes `node_metadata_save`, `services`, `service`, and `service_save` with explicit operation/node/resource scope. Service reads and writes use exact binding and path dependencies; group membership does not imply authorization. Neither service catalog edits nor metadata edits submit a native operation. Native lifecycle remains separately explicit.

@@ -102,6 +102,17 @@ func testHumanConnectionCatalog(t *testing.T, owner, a, b *panelTestClient) stri
 		requirePanelText(t, raw, `href="/human/connections/group/fixture-conn-a-one?revision=1"`)
 		excludeConnectionText(t, raw, "fixture-node-b", "/connectivity/connections/group/save", "/connectivity/inspect")
 	}
+	// Node detail reuses the exact connection reader, independently of
+	// the preview. An unrelated or unauthorized selection exposes no member.
+	node := "/human/nodes/fixture-node-a?lang=en&connection_kind=group&connection_id="
+	selected := a.get(node+"fixture-conn-a-one", 200)
+	requirePanelText(t, selected, "node-connection-evidence")
+	requirePanelText(t, selected, `data-connection-member`)
+	requirePanelText(t, selected, "address:visible-one")
+	excludeConnectionText(t, selected, "fixture-conn-b-one", "fixture-conn-cross", `action="/connectivity/inspect"`)
+	denied := a.get(node+"fixture-conn-b-one", 200)
+	requirePanelText(t, denied, panelText("en", "node_selected_evidence_unavailable"))
+	excludeConnectionText(t, denied, `data-connection-member`, "fixture-conn-b-one")
 	t.Log("HUMAN_SCOPED_CONNECTION_CATALOG_PASS")
 	return cursor
 }
