@@ -3952,8 +3952,16 @@ managed intent. RFC1918 private pools and the dynamic port range
 reserved allocations. Suggestions do not establish end-to-end topology,
 external address reachability or simultaneous allocation safety; existing
 typed Review and native validation remain authoritative. Refresh fills
-only empty fields and preserves explicit settings, including zero. Automatic
-transfer endpoint derivation and shared token creation use the existing
+only empty fields and preserves explicit settings, including zero. The
+configured Web draft submits selection and settings together. Applying a
+changed node, path, or engine selection refreshes only affected generated
+suggestions and filters out inapplicable reuse choices; manual values and
+unaffected settings remain available for Review. Clear an individual value
+and refresh to request a new suggestion. A changed selection returns to
+configuration, even when submitted to the preview endpoint. The planned
+composition shows the two nodes, selected layers, transfer roles, derived
+or overridden endpoints and credential source; it is not a live connectivity
+assessment. Automatic transfer endpoint derivation and shared token creation use the existing
 form compiler and material workflow; advanced references and independent
 bind/dial overrides remain available. Refresh does not create a Job or
 a prepared native review. The ordinary connection planner does not replace

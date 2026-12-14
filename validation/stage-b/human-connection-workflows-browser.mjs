@@ -25,7 +25,7 @@ export async function validateHumanConnectionWorkflowsBrowser(page, base) {
         matrixCount++;
     }
     await page.goto(base+path+"/new"+query+"&lang=en");
-    await page.locator('form[action="/human/connections/preview"] button[type=submit],form[action="/human/connections/preview"] button.primary').first().click();
+    await page.locator('form[action="/human/connections/preview"] button.primary').first().click();
     const group=page.locator('form[action="/human/connections/group/save"]');
     check(await group.count()===1,"logical review missing");
     await page.locator('form.language-form button[lang=fa]').click();

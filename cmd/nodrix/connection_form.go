@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"net"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -84,29 +83,13 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 	if transfer == "" || transfer == "none" {
 		return d, nil
 	}
-	serverSide, clientSide := "a", "b"
-	serverNode, clientNode := d.Pair.NodeA, d.Pair.NodeB
-	if v.Get("server_side") == "b" {
-		serverSide, clientSide, serverNode, clientNode = "b", "a", clientNode, serverNode
-	} else if v.Get("server_side") != "" && v.Get("server_side") != "a" {
+	endpoints := connectionTransferEndpoints(v)
+	if !endpoints.ValidSide {
 		return d, connectionFormError("Select the server endpoint.")
 	}
-	host := v.Get("server_host")
-	if host == "" && v.Get("connectivity") == "new" {
-		host = pairPrefixAddress(v.Get("prefix_" + serverSide))
-	}
-	if host == "" && v.Get("connectivity") == "direct" {
-		host = v.Get("underlay_" + serverSide)
-	}
-	bind, dial := v.Get("control_bind"), v.Get("control_dial")
-	if host != "" && v.Get("control_port") != "" {
-		if bind == "" {
-			bind = net.JoinHostPort(host, v.Get("control_port"))
-		}
-		if dial == "" {
-			dial = net.JoinHostPort(host, v.Get("control_port"))
-		}
-	}
+	serverSide, clientSide := endpoints.ServerSide, endpoints.ClientSide
+	serverNode, clientNode := endpoints.ServerNode, endpoints.ClientNode
+	bind, dial := endpoints.Bind, endpoints.Dial
 	serverCredential, clientCredential := v.Get("credential_"+serverSide), v.Get("credential_"+clientSide)
 	if serverCredential == "" {
 		serverCredential = clientCredential

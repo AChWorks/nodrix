@@ -273,7 +273,13 @@ function bindPanelView() {
       message.className = "working-msg"; message.setAttribute("role", "status");
       message.textContent = form.dataset.working || "";
       form.appendChild(message);
-      for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) button.disabled = true;
+      for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) {
+        // Preserve the native submitter's formaction and form data on
+        // the unified Connection draft. dataset.submitted still blocks
+        // duplicate submissions.
+        if (form.hasAttribute("data-connection-selection") && button===event.submitter) continue;
+        button.disabled = true;
+      }
     });
   }
   listen(window,"pageshow", event => {
@@ -406,26 +412,75 @@ function bindPanelView() {
   }
 
   // A configured draft belongs to the submitted endpoint/path selection.
+  // Both selection and settings now live in the same native POST form:
+  // reconfigure carries user values without browser storage or GET URLs.
   for (const form of document.querySelectorAll("[data-connection-selection]")) {
-    const configuration = document.querySelector("[data-connection-configuration]");
-    const notice = document.querySelector("[data-selection-changed]");
+    const configuration = form.querySelector("[data-connection-configuration]");
+    const notice = form.querySelector("[data-selection-changed]");
     if (!configuration || !notice) continue;
-    const key = values => {
-      return JSON.stringify(["node_a", "node_b", "connectivity", "transfer",
-        ...(values.get("connectivity") === "new" ? ["mode"] : [])].map(name => values.get(name)));
+    const fields = ["node_a", "node_b", "connectivity", "transfer", "mode"];
+    const key = values => JSON.stringify(fields.filter(name =>
+      name !== "mode" || values.get("connectivity") === "new").map(name=>values.get(name)));
+    const starting = new FormData(form);
+    const initial = key(new URLSearchParams(fields.map(name=>[name,starting.get("configured_"+name)||""])));
+    const composition = form.querySelector("[data-connection-composition]");
+    // A display-only projection of the draft; exact typed address parsing
+    // and native validation remain on the server. Invalid/nonempty inputs
+    // are never represented as an observed or validated connection.
+    const prefixHost = raw => {
+      const match = /^([^/]+)\/(\d+)$/.exec(raw);
+      if (!match) return "";
+      const [,host,bits] = match;
+      if (host.includes(":")) {
+        if (Number(bits)>128 || host.includes("%")) return "";
+        try { new URL("http://["+host+"]/"); } catch (_) { return ""; }
+      } else {
+        const parts=host.split(".");
+        if (Number(bits)>32 || parts.length!==4 ||
+            parts.some(p=>!/^(0|[1-9]\d{0,2})$/.test(p)||Number(p)>255)) return "";
+      }
+      return host;
     };
-    const draftForm = configuration.querySelector("form");
-    if (!draftForm) continue;
-    const initial = key(new FormData(draftForm));
     const update = () => {
-      const changed = initial !== key(new FormData(form));
+      const values = new FormData(form), get = name => String(values.get(name)||"");
+      const changed = initial !== key(values);
       configuration.hidden = changed;
       notice.hidden = !changed;
+      for (const origin of configuration.querySelectorAll("[data-connection-origin]")) {
+        const field=origin.dataset.connectionOrigin, value=get(field);
+        origin.textContent=!value ? origin.dataset.empty :
+          value===get("suggested_"+field) ? origin.dataset.automatic : origin.dataset.custom;
+      }
+      if (!composition || changed) return;
+      for (const value of composition.querySelectorAll("[data-connection-value]"))
+        value.textContent=get(value.dataset.connectionValue)||"—";
+      const server = get("server_side")==="b" ? "b" : "a";
+      for (const role of composition.querySelectorAll("[data-connection-role]"))
+        role.textContent=role.dataset.connectionRole===server ? composition.dataset.roleServer : composition.dataset.roleClient;
+      let host=get("server_host");
+      if (!host) {
+        if (get("connectivity")==="new") host=prefixHost(get("prefix_"+server));
+        else if (get("connectivity")==="direct") host=get("underlay_"+server);
+      }
+      const port=get("control_port");
+      const automatic=host&&port ? (host.includes(":")?"["+host+"]":host)+":"+port : "";
+      for (const endpoint of composition.querySelectorAll("[data-connection-effective]")) {
+        const kind=endpoint.dataset.connectionEffective, manual=get("control_"+kind);
+        endpoint.textContent=manual||automatic||composition.dataset.empty;
+        const source=composition.querySelector('[data-connection-endpoint-source="'+kind+'"]');
+        if (source) source.textContent=manual?composition.dataset.sourceCustom:composition.dataset.sourceDerived;
+      }
+      const credential=composition.querySelector("[data-connection-credentials]");
+      if (credential) credential.textContent=get("credential_a")||get("credential_b") ?
+        composition.dataset.credentialsExisting:composition.dataset.credentialsAuto;
     };
     listen(form,"input", update);
     listen(form,"change", update);
     listen(window,"pageshow", update);
-    update();
+    // Preserve the exact server-rendered initial effective values,
+    // including native IP canonicalization. Live changes are advisory.
+    configuration.hidden=initial!==key(starting);
+    notice.hidden=!configuration.hidden;
   }
 }
 function focusPanelView() {

@@ -1203,7 +1203,10 @@ session, set `NODRIX_OPS_BROWSER=1`; the test prints the loopback URL and its
 private completion-marker path, and exits after the marker. Use the fixture
 credentials defined in the test, exercise the accepted UI flows, then close the
 browser and signal that exact marker. The fixture is not an installed lab or
-production service. The native operational workspace also exercises the
+production service. Use `connection-draft-browser.mjs` against that fixture
+for the planned composition, live endpoint roles, reconfiguration without
+losing overrides, no prepared operation on refresh, and responsive EN/FA
+light/dark checks. The native operational workspace also exercises the
 entire instance lifecycle via signed owner HTTP preview/submit/replay,
 with durable PostgreSQL projections for stop, detach, adopt, start,
 restart and subsequent stop. Agent-side native receipts in this

@@ -256,7 +256,7 @@ func (c *operatorConsole) guidedConnection() error {
 	}
 	v.Set("transfer", transfer)
 	if transfer != "none" {
-		side, e := c.choice("Server endpoint", "سمت Server", []string{"a", "b"}, "a")
+		side, e := c.choiceLabels("Server endpoint", "سمت Server", []string{"a", "b"}, "a", func(side string) string { return v.Get("node_" + side) })
 		if e != nil {
 			return e
 		}
@@ -339,6 +339,13 @@ func (c *operatorConsole) guidedConnection() error {
 		return err
 	}
 	v.Set("name", name)
+	if connectionHasTransfer(v) {
+		e := connectionTransferEndpoints(v)
+		if e.ValidSide {
+			fmt.Fprintf(c.out, "  %s: %s\n  %s: %s\n", panelText(c.lang, "connection_role_server"), strconv.Quote(e.ServerNode), panelText(c.lang, "connection_role_client"), strconv.Quote(e.ClientNode))
+			fmt.Fprintf(c.out, "  %s: %s\n  %s: %s\n", panelText(c.lang, "connection_effective_bind"), strconv.Quote(e.Bind), panelText(c.lang, "connection_effective_dial"), strconv.Quote(e.Dial))
+		}
+	}
 	d, err := connectionFormDraft(v)
 	if err != nil {
 		return err

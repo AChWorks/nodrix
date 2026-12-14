@@ -24,7 +24,7 @@ func connectionSuggestionSelection(v url.Values) controller.ConnectionSuggestion
 }
 
 func applyConnectionSuggestions(v url.Values, s controller.ConnectionSuggestions) {
-	for _, key := range []string{"underlay_a", "underlay_b", "prefix_a", "prefix_b", "udp_port_a", "udp_port_b", "carrier_port", "carrier_forward_udp_port", "control_port"} {
+	for _, key := range connectionSuggestionFields {
 		if value := s.Values[key]; value != "" && v.Get(key) == "" {
 			v.Set(key, value)
 		}
@@ -52,7 +52,7 @@ func (p *panel) fillConnectionSuggestions(ctx context.Context, session panelSess
 	}
 	d.Suggestions = &x
 	if apply {
-		applyConnectionSuggestions(d.Values, x)
+		applyPanelConnectionSuggestions(d.Values, x.Values)
 	}
 }
 

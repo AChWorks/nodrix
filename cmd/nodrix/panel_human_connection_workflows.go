@@ -236,7 +236,7 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 	revision := v.HumanView.Selected.Revision
 	d := newPanelConnectionDraft(r.PostForm)
 	d.Values.Del("csrf")
-	if strings.HasSuffix(r.URL.Path, "/suggest") {
+	if strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
 		if !v.HumanView.CanConnectionNew {
 			p.renderHumanConnection(w, r, s, v, nil, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"}, revision)
 			return

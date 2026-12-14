@@ -81,7 +81,7 @@ func testPanelConnectionPlanning(t *testing.T, ctx context.Context, p *panelTest
 			t.Fatal(err)
 		}
 	}
-	nodes := []string{"fixture-planning-a", "fixture-planning-b"}
+	nodes := []string{"fixture-planning-a", "fixture-planning-b", "fixture-planning-c"}
 	for i, node := range nodes {
 		secret := strings.Repeat("planning-fixture-", 4)
 		cert := protocol.Digest([]byte(node))
@@ -90,7 +90,7 @@ func testPanelConnectionPlanning(t *testing.T, ctx context.Context, p *panelTest
 		must(err)
 		_, err = s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, Secret: secret})
 		must(err)
-		publishConnectionPlanningFixture(t, ctx, s, epoch, node, []string{"192.0.2.61/24", "192.0.2.62/24"}[i])
+		publishConnectionPlanningFixture(t, ctx, s, epoch, node, []string{"192.0.2.61/24", "192.0.2.62/24", "192.0.2.63/24"}[i])
 	}
 	form := url.Values{"workflow_id": {"fixture-planning"}, "node_a": {nodes[0]}, "node_b": {nodes[1]}, "connectivity": {"new"}, "mode": {"gre"}, "transfer": {"backhaul:tcp"}, "lang": {"en"}}
 	selection := connectionSuggestionSelection(form)
@@ -150,4 +150,41 @@ func testPanelConnectionPlanning(t *testing.T, ctx context.Context, p *panelTest
 		t.Fatal("refresh created extra jobs", len(j.Items))
 	}
 	t.Log("OWNER_CONNECTION_SUGGESTIONS_PG_PASS observed candidates, pending prefixes/binds, manual preservation, read-only refresh")
+	// Exercise the actual native POST path when the operator changes a
+	// configured node. This also covers the no-JS path to /preview: it
+	// must render the new configuration, not review stale settings.
+	changed := url.Values{}
+	for k, val := range form {
+		changed[k] = append([]string(nil), val...)
+	}
+	for _, k := range connectionSelectionFields {
+		changed.Set("configured_"+k, opsValue(t, raw, "configured_"+k))
+	}
+	for _, k := range []string{"underlay_a", "underlay_b", "prefix_a", "prefix_b", "control_port"} {
+		changed.Set(k, opsValue(t, raw, k))
+		changed.Set("suggested_"+k, opsValue(t, raw, "suggested_"+k))
+	}
+	changed.Set("node_b", nodes[2])
+	changed.Set("server_side", "b")
+	changed.Set("credential_a", "retained-fixture-reference")
+	changed["entry"] = []string{"0.0.0.0:12345", "0.0.0.0:12346"}
+	changed["end_port"] = []string{"", ""}
+	changed["backend"] = []string{"127.0.0.1:12001", "127.0.0.1:12002"}
+	raw, _ = p.post("/connectivity/connections/preview?lang=en", changed, 200)
+	for _, text := range []string{"Selection updated.", "Manual planning name", "retained-fixture-reference", "0.0.0.0:12346", "192.0.2.63"} {
+		requirePanelText(t, raw, text)
+	}
+	if opsValue(t, raw, "underlay_a") != "198.51.100.9" || opsValue(t, raw, "underlay_b") != "192.0.2.63" || opsValue(t, raw, "mtu_bytes") != "1420" || opsValue(t, raw, "control_port") != "19941" || opsValue(t, raw, "prefix_a") == "" || bytes.Contains(raw, []byte("name=\"prepared\"")) {
+		t.Fatal("reconfigured draft lost values or prepared effects")
+	}
+	if opsValue(t, raw, "suggested_underlay_a") != "" || opsValue(t, raw, "suggested_underlay_b") != "192.0.2.63" {
+		t.Fatal("incorrect suggestion provenance")
+	}
+	j, err = s.ListJobs(ctx, controller.BrowseQuery{Node: nodes[2]})
+	must(err)
+	if len(j.Items) != 0 {
+		t.Fatal("reconfiguration submitted effects")
+	}
+	t.Log("OWNER_CONNECTION_RECONFIGURE_PG_PASS")
+
 }

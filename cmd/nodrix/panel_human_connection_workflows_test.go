@@ -103,6 +103,29 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 		t.Fatal("authorized two-node proposal unavailable")
 	}
 	t.Log("HUMAN_CONNECTION_SUGGESTION_SCOPE_PASS")
+	change := url.Values{}
+	for k, val := range query {
+		change[k] = append([]string(nil), val...)
+	}
+	for _, k := range connectionSelectionFields {
+		change.Set("configured_"+k, opsValue(t, both, "configured_"+k))
+	}
+	for _, k := range []string{"underlay_a", "underlay_b", "prefix_a", "prefix_b", "control_port"} {
+		change.Set(k, opsValue(t, both, k))
+		change.Set("suggested_"+k, opsValue(t, both, "suggested_"+k))
+	}
+	change.Set("name", "Human preserved draft")
+	change.Set("connectivity", "direct")
+	change.Set("control_port", "19942")
+	updated, _ := other.post(base+"/suggest?lang=en", change, 200)
+	for _, text := range []string{"Selection updated.", "Human preserved draft", "192.0.2.71", "192.0.2.72"} {
+		requirePanelText(t, updated, text)
+	}
+	if opsValue(t, updated, "control_port") != "19942" || bytes.Contains(updated, []byte("name=\"prepared\"")) || bytes.Contains(updated, []byte("name=\"prefix_a\"")) {
+		t.Fatal("human reconfiguration lost manual setting or retained stale controls")
+	}
+	t.Log("HUMAN_CONNECTION_RECONFIGURE_PG_PASS")
+
 	requirePanelText(t, raw, "Some inventory or capabilities could not be read.")
 	excludeConnectionText(t, raw, "fixture-node-a", "fixture-node-b")
 	raw, _ = p.post(base+"/preview?lang=en", values, 200)

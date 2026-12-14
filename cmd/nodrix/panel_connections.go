@@ -31,6 +31,7 @@ type panelConnectionDraft struct {
 	Choices                       []panelConnectionChoice
 	Capabilities                  []panelConnectionCapability
 	Suggestions                   *controller.ConnectionSuggestions
+	SelectionChanged              bool
 	Review                        *controller.CreationOwnerReview
 	Raw, Signature, Outcome       string
 	ReviewRevision                string
@@ -138,6 +139,7 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	if d.Values.Get("server_side") == "" {
 		d.Values.Set("server_side", "a")
 	}
+	d.SelectionChanged = transitionConnectionDraft(d.Values)
 	d.Mappings, _ = nativeFormRows(values, []string{"entry", "end_port", "backend"})
 	d.Proxies, _ = nativeFormRows(values, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
 	d.PortRanges, _ = nativeFormRows(values, frpPortFields)
@@ -279,8 +281,10 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	v.Ops.ConnectionDraft = d
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	if strings.HasSuffix(r.URL.Path, "/suggest") {
-		_ = p.fillConnectionDraft(ctx, d)
+	if strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+		if err := p.fillConnectionDraft(ctx, d); err != nil {
+			d.AdvisoryIncomplete = true
+		}
 		p.fillConnectionSuggestions(ctx, s, d, true)
 		p.render(w, r, v, http.StatusOK)
 		return

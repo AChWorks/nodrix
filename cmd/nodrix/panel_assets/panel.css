@@ -363,6 +363,28 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 .preview-card { border-inline-start: 3px solid var(--accent); }
 .working-msg { color: var(--muted); font-size: .9rem; }
 
+/* A single ordinary Connection draft, with a compact planned topology.
+   Technical identifiers may be long; cards remain usable in both directions. */
+.connection-draft { display:flex; flex-direction:column; gap:var(--s4); min-inline-size:0; inline-size:100%; }
+main.focused-page > .connection-draft { max-inline-size:76rem; }
+.connection-config-layout { display:grid; gap:var(--s4); min-inline-size:0; }
+.connection-config-context { display:flex; flex-direction:column; gap:var(--s3); min-inline-size:0; }
+.connection-config-settings { min-inline-size:0; }
+@media(min-width:1250px) {
+  .connection-config-layout { grid-template-areas:"settings context"; grid-template-columns:minmax(0,2fr) minmax(240px,1fr); align-items:start; }
+  .connection-config-settings { grid-area:settings; }
+  .connection-config-context { grid-area:context; }
+  .connection-config-context .connection-composition-path { grid-template-columns:1fr; }
+}
+.connection-composition { display:grid; gap:var(--s3); padding:var(--s3); background:var(--sub); border:1px solid var(--line); border-radius:var(--radius-card); min-inline-size:0; }
+.connection-composition-path { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1fr); align-items:stretch; gap:var(--s3); }
+.connection-composition-node,.connection-composition-layer { display:flex; flex-direction:column; gap:var(--s1); min-inline-size:0; overflow-wrap:anywhere; }
+.connection-composition-node { padding:var(--s3); border:1px solid var(--line); border-radius:var(--radius-small); background:var(--surface); }
+.connection-composition-layer { position:relative; text-align:center; align-items:center; justify-content:center; border-block:1px dashed var(--line); padding:var(--s2); }
+.connection-effective { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:var(--s3); }
+.connection-effective > div { display:flex; flex-direction:column; gap:var(--s1); min-inline-size:0; overflow-wrap:anywhere; }
+.connection-field-origin { font-weight:400; }
+@media(max-width:800px) { .connection-composition-path { grid-template-columns:1fr; } .connection-composition-layer { text-align:start; align-items:flex-start; } }
 /* Content flow: related prose stays together, controls/tables get breathing
    room, and a new subsection gets a stronger break. The same rule covers
    a direct CTA and a wrapped action group. Hidden elements are not spacers.
