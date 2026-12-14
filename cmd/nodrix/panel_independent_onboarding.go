@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/privatefs"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -27,6 +28,8 @@ type independentOnboardingRecord struct {
 	EnrollmentDialAddress string                 `json:"enrollment_dial_address,omitempty"`
 	Profile               independentNodeProfile `json:"profile"`
 	Issuer                sshOnboardingIssuer    `json:"issuer"`
+	Target                *deployment.SSHPeer    `json:"target,omitempty"`
+	Jump                  *deployment.SSHPeer    `json:"jump,omitempty"`
 	TokenSHA256           string                 `json:"token_sha256,omitempty"`
 }
 
@@ -38,7 +41,13 @@ type panelIndependentView struct {
 	ProfileJSON, ResponseJSON, Command, LocalCommand, State, Version string
 	PrepareCommand, FinishCommand                                    string
 	MirrorURL, EnrollmentDialAddress, ManagementDialAddress          string
+	Target, Jump                                                     deployment.SSHPeer
+	JumpEnabled                                                      string
+	SSHResult                                                        *independentSSHReceipt
+	Invitation                                                       string
 }
+
+func onlineIndependentMode(mode string) bool { return mode == "command" || mode == "ssh" }
 
 func independentURL(mode, id string) string {
 	base := "/node-onboarding/" + mode
@@ -67,11 +76,18 @@ func (p *panel) loadIndependentRecord(id string) (r independentOnboardingRecord,
 	if err = decodeConfig(bytes.NewReader(raw), &r); err != nil {
 		return
 	}
-	if r.Profile.ID != id || (r.Mode != "command" && r.Mode != "offline") ||
+	if r.Profile.ID != id || (!onlineIndependentMode(r.Mode) && r.Mode != "offline") ||
 		(r.LauncherArch != "" && !protocol.ValidID(r.LauncherArch)) ||
-		(r.Mode == "command" && !protocol.ValidDigest(r.TokenSHA256)) ||
+		(onlineIndependentMode(r.Mode) && !protocol.ValidDigest(r.TokenSHA256)) ||
 		(r.Mode == "offline" && r.TokenSHA256 != "") {
 		return r, onboardingError("record", "retained independent enrollment differs from selection")
+	}
+	if r.Mode == "ssh" {
+		if r.Target == nil || r.Target.Validate() != nil || (r.Jump != nil && r.Jump.Validate() != nil) {
+			return r, onboardingError("record", "retained SSH peer selection is invalid")
+		}
+	} else if r.Target != nil || r.Jump != nil {
+		return r, onboardingError("record", "unexpected SSH peer selection")
 	}
 	_, _, err = r.Profile.validate(r.Profile.Directory)
 	return
@@ -166,6 +182,10 @@ func (p *panel) independentView(w http.ResponseWriter, r *http.Request, s panelS
 	}
 	page.Onboarding.Independent = &panelIndependentView{Mode: mode, ID: diagnostic.NewRequestID(),
 		RegistrationExpiry: time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04"), MirrorURL: p.cfg.AgentMirrorURL}
+	if mode == "ssh" {
+		page.Onboarding.Independent.Target.User = "root"
+		page.Onboarding.Independent.JumpEnabled = "no"
+	}
 	p.fillOnboardingProfiles(page.Onboarding)
 	// Recover selections from their existing durable records, not a
 	// second catalog or any readable copy of the invitation secret.
@@ -212,7 +232,11 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		view.ID, view.Node, view.Profile = get("operation"), strings.TrimSpace(get("node")), get("profile")
 		view.RegistrationExpiry, view.CertificateExpiry = get("registration_expiry"), get("certificate_expiry")
 		view.ManagementDialAddress = strings.TrimSpace(get("management_dial_address"))
-		if mode == "command" {
+		if mode == "ssh" {
+			sshForm := onboardingCreateForm(r)
+			view.Target, view.Jump, view.JumpEnabled = sshForm.Target, sshForm.Jump, sshForm.JumpEnabled
+		}
+		if onlineIndependentMode(mode) {
 			if r.PostForm.Has("mirror_url") {
 				view.MirrorURL = strings.TrimSpace(get("mirror_url"))
 			}
@@ -296,7 +320,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(err)
 			return
 		}
-		if mode == "command" && arch == "" {
+		if onlineIndependentMode(mode) && arch == "" {
 			fail(onboardingError("profile", "Agent release launcher target is unverified; select the exact release target metadata or use the independently selected local launcher with offline enrollment"))
 			return
 		}
@@ -304,7 +328,18 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			Certificate: resolved.Profile.IssuerCertificate, Key: resolved.Profile.IssuerKey,
 			SHA256: resolved.IssuerSHA256, NotAfter: certEnd.Format(time.RFC3339)}}
 		var command, localCommand, code string
-		if mode == "command" {
+		var sshAuth panelOnboardingAuth
+		if mode == "ssh" {
+			if get("confirm") != "yes" {
+				fail(onboardingError("ssh", "confirm the selected SSH installation"))
+				return
+			}
+			record.Target = &view.Target
+			if view.JumpEnabled == "yes" {
+				record.Jump = &view.Jump
+			}
+		}
+		if onlineIndependentMode(mode) {
 			origin, e := p.cfg.origin()
 			if e != nil || origin == nil || origin.Scheme != "https" || !p.secure {
 				fail(onboardingError("join", "configure the selected HTTPS panel endpoint or use offline installation"))
@@ -334,6 +369,22 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(err)
 			return
 		}
+		if mode == "ssh" {
+			// An existing immutable selection is never replaced by
+			// another create request.
+			if _, e := os.Lstat(p.independentDir(record.Profile.ID)); e == nil {
+				p.redirect(w, r, independentURL(mode, view.ID))
+				return
+			} else if !errors.Is(e, os.ErrNotExist) {
+				fail(e)
+				return
+			}
+			sshAuth, err = p.connectOnboardingPeers(ctx, r, *record.Target, record.Jump)
+			if err != nil {
+				fail(err)
+				return
+			}
+		}
 		if err = p.publishIndependentRecord(ctx, record); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				p.redirect(w, r, independentURL(mode, view.ID))
@@ -342,11 +393,26 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(err)
 			return
 		}
-		if err = p.fillIndependentDetail(r, view, record); err != nil {
+		if mode == "ssh" {
+			// SSH acquisition/installation is governed by this request's
+			// lifetime, not the short Controller database query timeout.
+			err = p.executeIndependentSSH(r.Context(), record, sshAuth, code)
+		}
+		readErr := p.fillIndependentDetail(r, view, record)
+		view.Command, view.LocalCommand = command, localCommand
+		if mode == "ssh" {
+			if err == nil {
+				// The installer returned success. Do not expose the
+				// invitation unnecessarily, and observe Join separately.
+				view.Command, view.LocalCommand = "", ""
+			} else {
+				view.Invitation = code
+			}
+		}
+		if err = errors.Join(err, readErr); err != nil {
 			fail(err)
 			return
 		}
-		view.Command, view.LocalCommand = command, localCommand
 		p.render(w, r, page, http.StatusOK)
 	}
 }
@@ -355,19 +421,12 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 // and profile artifact as the release builder. No unverified curl | sh.
 // Offline and selected mirror acquisition retain the existing launcher path.
 func independentCommands(profile independentNodeProfile, arch, code, mirror string) (string, string, error) {
-	launcher, source, artifactURL, err := releasepackaging.AgentReleaseSources(profile.Version, "linux", arch, profile.Artifact, mirror)
+	plan, err := releasepackaging.NewAgentInstallPlan(profile.Version, "linux", arch, profile.Artifact, mirror)
 	if err != nil {
 		return "", "", onboardingError("source", err.Error())
 	}
-	q := releasepackaging.ShellQuote
-	artifactOption := ""
-	if artifactURL != "" {
-		artifactOption = " --artifact " + q(artifactURL)
-	}
-	script := "umask 077; d=$(mktemp -d) || exit; trap 'rm -f -- \"$d/install\"; rmdir -- \"$d\"' 0; " +
-		"curl --disable --globoff --proto '=https' --proto-redir '=https' -fsSL -o \"$d/install\" -- " + q(source) +
-		" && printf '%s  %s\\n' " + q(protocol.Digest(launcher)) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\"" + artifactOption + " -- -join \"$1\""
-	return "sh -c " + q(script) + " sh " + q(code), "sh " + independentLocalLauncher(arch) + " -- -join " + q(code), nil
+	command, local := plan.Commands(code)
+	return command, local, nil
 }
 
 // The native installation profile selects Linux systemd. The unknown
@@ -388,6 +447,17 @@ func (p *panel) fillIndependentDetail(r *http.Request, view *panelIndependentVie
 	}
 	view.Node, view.State = cfg.Node, "onboarding_new"
 	view.MirrorURL, view.EnrollmentDialAddress, view.ManagementDialAddress = record.MirrorURL, record.EnrollmentDialAddress, cfg.ControllerDialAddress
+	if record.Mode == "ssh" {
+		view.Target = *record.Target
+		view.JumpEnabled = "no"
+		if record.Jump != nil {
+			view.Jump, view.JumpEnabled = *record.Jump, "yes"
+		}
+		view.SSHResult, err = p.readIndependentSSHReceipt(record.Profile.ID)
+		if err != nil {
+			return err
+		}
+	}
 	view.RegistrationExpiry = record.Profile.RegistrationExpiresAt
 	view.CertificateExpiry = record.Issuer.NotAfter
 	cancelled, err := independentCancelled(p.independentDir(view.ID))
@@ -457,6 +527,25 @@ func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 			ctx, cancel := p.operationContext(r)
 			defer cancel()
 			switch r.PostForm.Get("action") {
+			case "ssh-install":
+				if mode != "ssh" || r.PostForm.Get("confirm") != "yes" {
+					fail(onboardingError("ssh", "confirm the selected SSH installation"))
+					return
+				}
+				code := strings.TrimSpace(r.PostForm.Get("invitation"))
+				if err = p.checkIndependentSSHInvitation(record, code); err != nil {
+					fail(err)
+					return
+				}
+				auth, e := p.connectOnboardingPeers(ctx, r, *record.Target, record.Jump)
+				if e == nil {
+					e = p.executeIndependentSSH(r.Context(), record, auth, code)
+				}
+				if e != nil {
+					view.Invitation = code
+					fail(e)
+					return
+				}
 			case "issue":
 				if mode != "offline" {
 					fail(onboardingError("identity", "select the offline enrollment request"))
@@ -515,7 +604,7 @@ func (p *panel) independentExchange(w http.ResponseWriter, r *http.Request) {
 	}
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	record, err := p.loadIndependentRecord(r.PathValue("id"))
-	if !ok || err != nil || record.Mode != "command" ||
+	if !ok || err != nil || !onlineIndependentMode(record.Mode) ||
 		subtle.ConstantTimeCompare([]byte(protocol.Digest([]byte(token))), []byte(record.TokenSHA256)) != 1 {
 		http.Error(w, "Enrollment unavailable", http.StatusForbidden)
 		return

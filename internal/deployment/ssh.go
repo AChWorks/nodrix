@@ -14,6 +14,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	releasepackaging "github.com/AChWorks/nodrix/packaging"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -311,6 +312,10 @@ func runSSHBootstrapCommand(ctx context.Context, access SSHAccess, command strin
 }
 
 func runSSHBootstrapSession(ctx context.Context, client *ssh.Client, command string, out io.Writer) error {
+	return runSSHBootstrapSessionInput(ctx, client, command, nil, out)
+}
+
+func runSSHBootstrapSessionInput(ctx context.Context, client *ssh.Client, command string, input io.Reader, out io.Writer) error {
 	session, err := client.NewSession()
 	if err != nil {
 		return diagnostic.Wrap("deployment.ssh.session", err)
@@ -319,7 +324,7 @@ func runSSHBootstrapSession(ctx context.Context, client *ssh.Client, command str
 	if err := ctx.Err(); err != nil {
 		return diagnostic.Wrap("deployment.ssh.before_start", err)
 	}
-	session.Stdout, session.Stderr = out, io.Discard
+	session.Stdin, session.Stdout, session.Stderr = input, out, io.Discard
 	if err = session.Start(command); err != nil {
 		return diagnostic.WithDetail("deployment.ssh.start", "outcome_unknown", "remote lifecycle admission unconfirmed; inspect exact native state before retrying", err)
 	}
@@ -331,4 +336,21 @@ func runSSHBootstrapSession(ctx context.Context, client *ssh.Client, command str
 		return diagnostic.WithDetail("deployment.ssh.wait", "outcome_unknown", "remote lifecycle result unconfirmed; inspect exact native state before retrying", err)
 	}
 	return nil
+}
+
+// RunSSHAgentInstall uses the native release launcher, with target-side
+// downloads and the exact independently selected invitation. The target's
+// raw output is not authoritative or logged. A lost SSH result remains
+// outcome_unknown and must be reconciled through native/Controller state.
+func RunSSHAgentInstall(ctx context.Context, access SSHAccess, plan releasepackaging.AgentInstallPlan, invitation string) error {
+	command, err := plan.SSHCommand()
+	if err != nil {
+		return diagnostic.Wrap("deployment.ssh.install_plan", err)
+	}
+	if invitation == "" || strings.ContainsAny(invitation, "\r\n\x00") {
+		return sshFailure("install_invitation", "validation", "select the exact independent enrollment invitation")
+	}
+	return withSSH(ctx, access, func(client *ssh.Client) error {
+		return runSSHBootstrapSessionInput(ctx, client, command, strings.NewReader(invitation+"\n"), io.Discard)
+	})
 }

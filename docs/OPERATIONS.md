@@ -1163,7 +1163,7 @@ on any trusted HTTPS web server is sufficient; no mirror executable,
 separate signing authority, GitHub API access from the destination, or
 generated replacement launcher is required. The optional local panel
 setting `agent_mirror_url` (native `nodrix panel configure -config PATH
--agent-mirror-url HTTPS_BASE`) preselects the base in the command form.
+-agent-mirror-url HTTPS_BASE`) preselects the base in the command and SSH forms.
 The Owner may override or clear it for an individual selection. The
 generated command fetches the exact selected launcher and verifies its
 digest, then supplies the matching mirror binary URL to the existing
@@ -1175,7 +1175,7 @@ publication, host reachability or successful installation. Existing
 installations do not depend on the mirror.
 
 **Existing authorized transparent Relay:** the enrollment HTTPS panel
-origin and Agent management origin are distinct. The command form can
+origin and Agent management origin are distinct. The command and SSH forms can
 select an existing enrollment relay TCP address (`host:port`) and
 independently a management relay TCP address. The invitation retains the
 canonical HTTPS origin, token and original TLS trust; only the TCP
@@ -1191,8 +1191,30 @@ authenticated denial is not an alternate-route discovery signal.
 An offline selection can select the runtime address without any
 enrollment endpoint. This is support for a reachable independently
 configured compatible transparent TCP endpoint; automatic Agent-managed
-Relay provisioning and unified SSH command execution remain separate
-work. Use only a release implementing the selected configuration field.
+Relay provisioning remains separate work. Use only a release implementing the selected configuration field.
+
+For ordinary **SSH-assisted installation → Install & Connect**, select the
+same verified release/profile, optional mirror, enrollment and management
+routes, and the authorized target SSH administrator with independently
+verified host-key pin. An optional separately pinned SSH jump is a transport
+for installation, not an Agent relay. The ordinary path downloads the
+matching launcher and executable directly on the target, using the same
+release-bound script as Install with command; it does not stage a bundle
+or transfer the executable through the Controller. The invitation is sent
+through authenticated SSH stdin, not in the SSH exec request. Native setup
+requires root privileges on the selected host. Operation-only SSH
+credentials are not retained; explicitly selected encrypted credential
+storage uses the existing credential contract. The per-selection invocation
+receipt retains attempt, timing and safe outcome class separately from the
+registration and live authenticated Agent state. A disconnected or lost
+terminal result remains unconfirmed. Inspect native state and the retained
+selection before an explicit retry with the original invitation and same
+pinned peers. A missing invitation after an interruption does not imply
+permission to replace an admitted identity; use the existing prepared
+configuration/identity recovery path. The initial failed invocation can
+also return the corresponding manual command to the authorized Owner.
+This flow does not implement a managed relay listener or live streaming
+of remote command output.
 
 For **Manual / Offline installation**, save the selected profile as `profile.json`
 beside the matching verified local launcher and executable on the Node. If no
@@ -1206,8 +1228,8 @@ contracts as Install with command. Existing Agent registration and manual
 external-issuer/custom native preparation remain available. Check authenticated
 Agent contact separately from registration and local service activation.
 
-SSH-assisted
-installation consumes a trusted reusable installation profile or an
+**Prepared-bundle / recovery installation** under the SSH page
+consumes a trusted reusable installation profile or an
 independently prepared exact bundle, not browser-supplied commands or
 filesystem paths. Node-local private keys and join material must not be
 included in either bootstrap stage.
@@ -1303,7 +1325,7 @@ selection and native account/unit conventions as below:
   custody remain outside the ordinary backup ZIP. Without a configured
   issuer choose manual/external CA; no compulsory CA service.
 
-In **Add node → SSH-assisted installation**, select the profile, Node ID,
+In **Add node → SSH-assisted installation → Prepared-bundle / recovery installation**, select the profile, Node ID,
 target SSH account and independently verified host-key pin, optional
 independently pinned jump, ordinary registration expiry (UTC), and
 manual/external or configured dedicated issuance (explicit certificate

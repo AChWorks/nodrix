@@ -1,7 +1,9 @@
 package packaging
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"strconv"
@@ -79,4 +81,48 @@ func AgentReleaseSources(version, osName, arch string, selected artifact.Identit
 	launcherURL = base + releaseSegment("install-agent-"+osName+"-"+arch+".sh")
 	artifactURL = base + releaseSegment("nodrix-"+osName+"-"+arch)
 	return
+}
+
+// AgentInstallPlan builds the same release-bound launcher invocation for
+// the owner-copyable command and authenticated SSH installation. It has
+// no invitation secret and does not accept an arbitrary command or URL
+// pointing at a different executable.
+type AgentInstallPlan struct {
+	script        string
+	localLauncher string
+}
+
+func NewAgentInstallPlan(version, osName, arch string, selected artifact.Identity, mirror string) (AgentInstallPlan, error) {
+	launcher, source, artifactURL, err := AgentReleaseSources(version, osName, arch, selected, mirror)
+	if err != nil {
+		return AgentInstallPlan{}, err
+	}
+	decoded, err := hex.DecodeString(selected.SHA256)
+	if version == "" || osName == "" || arch == "" || selected.Bytes <= 0 || err != nil || len(decoded) != sha256.Size || strings.ToLower(selected.SHA256) != selected.SHA256 {
+		return AgentInstallPlan{}, errors.New("select the exact published Agent release and artifact identity")
+	}
+	artifactOption := ""
+	if artifactURL != "" {
+		artifactOption = " --artifact " + ShellQuote(artifactURL)
+	}
+	digest := sha256.Sum256(launcher)
+	script := "umask 077; d=$(mktemp -d) || exit; trap 'rm -f -- \"$d/install\"; rmdir -- \"$d\"' 0; " +
+		"curl --disable --globoff --proto '=https' --proto-redir '=https' -fsSL -o \"$d/install\" -- " + ShellQuote(source) +
+		" && printf '%s  %s\\n' " + hex.EncodeToString(digest[:]) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\"" + artifactOption + " -- -join \"$1\""
+	return AgentInstallPlan{script: script, localLauncher: "install-agent-" + osName + "-" + arch + ".sh"}, nil
+}
+
+// Commands returns the existing manual and locally verified alternatives.
+// The invitation is quoted data, never shell syntax.
+func (p AgentInstallPlan) Commands(invitation string) (string, string) {
+	return "sh -c " + ShellQuote(p.script) + " sh " + ShellQuote(invitation), "sh " + ShellQuote(p.localLauncher) + " -- -join " + ShellQuote(invitation)
+}
+
+// SSHCommand runs precisely the same script. Read the invitation over
+// authenticated SSH stdin, so it never appears in the remote exec request.
+func (p AgentInstallPlan) SSHCommand() (string, error) {
+	if p.script == "" {
+		return "", errors.New("select a verified Agent installation plan")
+	}
+	return "sh -c " + ShellQuote("IFS= read -r invitation || exit 1; set -- \"$invitation\"; "+p.script), nil
 }

@@ -113,6 +113,10 @@ func (p *panel) lockOnboardingRecord(id string) (*os.File, error) {
 // result leaves an honest pending phase and the exact selection.
 func saveOnboardingRecord(dir *os.File, record *panelOnboardingRecord) error {
 	record.Revision = diagnostic.NewRequestID()
+	return writeOnboardingJSON(dir, "receipt.json", record)
+}
+
+func writeOnboardingJSON(dir *os.File, name string, record any) error {
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -130,7 +134,7 @@ func saveOnboardingRecord(dir *os.File, record *panelOnboardingRecord) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), filepath.Join(path, "receipt.json")); err != nil {
+	if err = os.Rename(f.Name(), filepath.Join(path, name)); err != nil {
 		return err
 	}
 	return diagnostic.Wrap("panel.onboarding.receipt_sync", dir.Sync())

@@ -25,10 +25,13 @@ func TestOnboardingPanelNavigation(t *testing.T) {
 	requirePanelText(t, raw, "Install with command")
 	requirePanelText(t, raw, "Manual / Offline installation")
 	requirePanelText(t, client.get("/node-onboarding/command", 200), "Install with command")
+	requirePanelText(t, client.get("/node-onboarding/ssh", 200), "SSH-assisted installation")
+	requirePanelText(t, raw, "/node-onboarding/ssh")
 	requirePanelText(t, client.get("/node-onboarding/offline", 200), "Manual / Offline installation")
 	requirePanelText(t, raw, "/nodes/register")
 	requirePanelText(t, client.get("/node-onboarding/bundles", 200), "SSH-assisted installation is not configured on this Controller")
 	requirePanelText(t, client.get("/node-onboarding?lang=fa", 200), "dir=\"rtl\"")
+	client.request("POST", "/node-onboarding/ssh", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 	client.request("POST", "/node-onboarding/bundles", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 	client.request("POST", "/node-onboarding/bundles/example", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 }

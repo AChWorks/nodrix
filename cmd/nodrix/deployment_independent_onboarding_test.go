@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"debug/elf"
 	"encoding/binary"
@@ -33,6 +35,7 @@ import (
 	releasepackaging "github.com/AChWorks/nodrix/packaging"
 	native "github.com/AChWorks/nodrix/packaging/systemd"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/ssh"
 )
 
 func independentFixtureProfile(t *testing.T, f *identityFixture, g backupGeneration, catalog, name, endpoint string) resolvedOnboardingProfile {
@@ -419,6 +422,108 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 	joinMachine(filepath.Join(response.Directory, nodeIdentityConfig), "offline-node")
 	detail = owner.get("/node-onboarding/offline/"+offlineID, 200)
 	requirePanelText(t, detail, "offline-node")
+	if useRelay {
+		sshProfile := independentFixtureProfile(t, f, g, catalog, "ssh", machineOrigin)
+		// The fixture executable records the exact native setup arguments.
+		// The fixture SSH server then performs the real enrollment exchange;
+		// it never changes a host's systemd services or privileged paths.
+		payload := []byte("#!/bin/sh\n exit 0\n")
+		profileSource := sshProfile.Profile
+		profileSource.BinaryArch = "amd64"
+		profileSource.BinaryIdentity = bundleIdentity(payload)
+		f.write(profileSource.BinarySource, payload)
+		f.writeJSON(filepath.Join(catalog, "ssh.json"), profileSource)
+		sshProfile, err = resolveOnboardingProfile(catalog, "ssh", g)
+		must(err)
+		launcher, _ := releasepackaging.AgentReleaseLauncher(profileSource.Version, "linux", "amd64", profileSource.BinaryIdentity)
+		var downloads atomic.Int64
+		var tampered atomic.Bool
+		tampered.Store(true)
+		mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			downloads.Add(1)
+			switch filepath.Base(r.URL.Path) {
+			case "install-agent-linux-amd64.sh":
+				if tampered.Load() {
+					w.Write([]byte("bad launcher"))
+					return
+				}
+				w.Write(launcher)
+			case "nodrix-linux-amd64":
+				w.Write(payload)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer mirror.Close()
+		ca := filepath.Join(t.TempDir(), "ca.pem")
+		must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: mirror.Certificate().Raw}), 0600))
+		plan, err := releasepackaging.NewAgentInstallPlan(profileSource.Version, "linux", "amd64", profileSource.BinaryIdentity, mirror.URL)
+		must(err)
+		exactCommand, err := plan.SSHCommand()
+		must(err)
+		var executed atomic.Int64
+		peer := independentSSHFixture(t, ctx, exactCommand, ca, func(invitation string) error {
+			executed.Add(1)
+			_, err := prepareIndependentJoin(ctx, invitation, profileSource.Version, profileSource.BinaryIdentity, "")
+			return err
+		})
+		sshID := diagnostic.NewRequestID()
+		v := values("ssh", sshID, "ssh-node", sshProfile)
+		v.Set("mirror_url", mirror.URL)
+		v.Set("enrollment_dial_address", enrollmentDial)
+		v.Set("target_address", peer.Address)
+		v.Set("target_user", peer.User)
+		v.Set("target_host_key", peer.HostKeySHA256)
+		v.Set("target_mode", "password")
+		v.Set("target_password", "fixture-password")
+		v.Set("confirm", "yes")
+		// A wrong host key must not authorize the installation.
+		v.Set("target_host_key", "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+		owner.post("/node-onboarding/ssh", v, 422)
+		if downloads.Load() != 0 {
+			t.Fatal("wrong SSH pin reached installer")
+		}
+		v.Set("target_host_key", peer.HostKeySHA256)
+		raw, _ := owner.post("/node-onboarding/ssh", v, 422)
+		requirePanelText(t, raw, "Installer did not return success")
+		match := regexp.MustCompile("name=\"invitation\" value=\"([A-Za-z0-9_-]+)\"").FindStringSubmatch(string(raw))
+		if len(match) != 2 {
+			t.Fatal("retry invitation missing")
+		}
+		sshCode := match[1]
+		if downloads.Load() != 1 || executed.Load() != 0 {
+			t.Fatal("tampered launcher executed")
+		}
+		sshRecordPath := filepath.Join(cfg.State, "onboarding-independent-"+sshID, "selection.json")
+		saved, err := os.ReadFile(sshRecordPath)
+		must(err)
+		if bytes.Contains(saved, []byte(sshCode)) || bytes.Contains(saved, []byte("fixture-password")) {
+			t.Fatal("readable credentials persisted")
+		}
+		detail := owner.get("/node-onboarding/ssh/"+sshID, 200)
+		if bytes.Contains(detail, []byte(sshCode)) {
+			t.Fatal("GET exposed invitation")
+		}
+		tampered.Store(false)
+		retry := url.Values{"action": {"ssh-install"}, "confirm": {"yes"}, "invitation": {sshCode}, "target_mode": {"password"}, "target_password": {"fixture-password"}}
+		owner.post("/node-onboarding/ssh/"+sshID, retry, 303)
+		if executed.Load() != 1 || downloads.Load() != 3 {
+			t.Fatal("shared SSH did not download and invoke the exact installer")
+		}
+		joinMachine(filepath.Join(profileSource.IdentityDirectory, nodeIdentityConfig), "ssh-node")
+		detail = owner.get("/node-onboarding/ssh/"+sshID, 200)
+		requirePanelText(t, detail, "Installer returned success")
+		requirePanelText(t, detail, "ssh-node")
+		if bytes.Contains(detail, []byte(sshCode)) {
+			t.Fatal("successful receipt exposed invitation")
+		}
+		// Replaying the original create form observes the same selection.
+		owner.post("/node-onboarding/ssh", v, 303)
+		if executed.Load() != 1 {
+			t.Fatal("duplicate create executed installer again")
+		}
+		t.Log("shared SSH installer, pinned authentication, target-side mirror, tamper failure, exact retry, real relay enrollment and duplicate reconciliation passed")
+	}
 	t.Log("owner command/offline selection, pinned HTTPS, denial, replay, durable registration, and real mTLS Join/session passed")
 }
 
@@ -642,4 +747,82 @@ func TestIndependentMirrorCommand(t *testing.T) {
 	if err != nil || len(entries) != 1 || entries[0].Name() != "ca.pem" {
 		t.Fatal("temporary installer files not cleaned")
 	}
+}
+
+// Only the exact generated shared Installer is accepted, and the secret
+// is read from authenticated SSH stdin rather than the exec request.
+func independentSSHFixture(t *testing.T, ctx context.Context, exactCommand, ca string, afterInstall func(string) error) deployment.SSHPeer {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
+		if c.User() == "fixture" && string(p) == "fixture-password" {
+			return nil, nil
+		}
+		return nil, errors.New("fixture rejected authentication")
+	}}
+	server.AddHostKey(signer)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			raw, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer raw.Close()
+				sc, chans, requests, err := ssh.NewServerConn(raw, server)
+				if err != nil {
+					return
+				}
+				defer sc.Close()
+				go ssh.DiscardRequests(requests)
+				for c := range chans {
+					if c.ChannelType() != "session" {
+						c.Reject(ssh.Prohibited, "fixture only")
+						continue
+					}
+					ch, reqs, err := c.Accept()
+					if err != nil {
+						continue
+					}
+					func() {
+						defer ch.Close()
+						for req := range reqs {
+							var x struct{ Command string }
+							if req.Type != "exec" || ssh.Unmarshal(req.Payload, &x) != nil || x.Command != exactCommand {
+								req.Reply(false, nil)
+								continue
+							}
+							req.Reply(true, nil)
+							input, e := io.ReadAll(ch)
+							status := uint32(1)
+							if e == nil {
+								cmd := exec.CommandContext(ctx, "sh", "-c", x.Command)
+								cmd.Env = append(os.Environ(), "CURL_CA_BUNDLE="+ca)
+								cmd.Stdin = bytes.NewReader(input)
+								cmd.Stdout, cmd.Stderr = ch, ch.Stderr()
+								if cmd.Run() == nil && afterInstall(strings.TrimSuffix(string(input), "\n")) == nil {
+									status = 0
+								}
+							}
+							ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+							return
+						}
+					}()
+				}
+			}()
+		}
+	}()
+	return deployment.SSHPeer{Address: l.Addr().String(), User: "fixture", HostKeySHA256: ssh.FingerprintSHA256(signer.PublicKey())}
 }
