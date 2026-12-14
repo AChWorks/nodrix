@@ -26,11 +26,29 @@ func ensureManagedDirectory(path string, mode os.FileMode) error {
 		return errors.New("select an absolute managed directory")
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		if err = ensureManagedDirectory(filepath.Dir(path), 0755); err != nil {
+		if err = ensureManagedDirectory(filepath.Dir(path), mode); err != nil {
 			return err
 		}
-		if err = os.Mkdir(path, mode); err != nil && !errors.Is(err, os.ErrExist) {
+		if err = os.Mkdir(path, mode); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			return deployment.TrustedInstallDirectory(path)
+		}
+		// The Agent intentionally runs with umask 0077. Publish the
+		// selected mode explicitly only for a directory we just created.
+		if err = deployment.TrustedInstallDirectory(path); err != nil {
 			return err
+		}
+		if err = os.Chmod(path, mode); err != nil {
+			return err
+		}
+		dir, e := os.Open(path)
+		if e != nil {
+			return e
+		}
+		if e = errors.Join(dir.Sync(), dir.Close()); e != nil {
+			return e
 		}
 		parent, e := os.Open(filepath.Dir(path))
 		if e != nil {
@@ -267,14 +285,18 @@ func managedServiceAccount(ctx context.Context, name, root, component string) (u
 			return 0, 0, err
 		}
 	}
-	if account.Name != marker || account.HomeDir != root {
+	return verifyManagedServiceAccount(account, root, component)
+}
+
+func verifyManagedServiceAccount(account *user.User, root, component string) (uint32, uint32, error) {
+	if account.Name != "NODRIX managed engine "+component || account.HomeDir != root {
 		return 0, 0, errors.New("existing engine service account is not owned by this managed profile; select an explicit local profile")
 	}
 	return setupIDs(account)
 }
 
 func (m *managedEngineRuntime) prepareNativeService(ctx context.Context, component string, c agentConfig) (managedEngineProfile, error) {
-	name := map[string]string{"backhaul": "nodrix-backhaul", "frps": "nodrix-frp-server", "frpc": "nodrix-frp-client"}[component]
+	name := managedNativeAccount(component)
 	if name == "" {
 		return managedEngineProfile{}, errors.New("unknown native service role")
 	}
@@ -329,13 +351,13 @@ func (m *managedEngineRuntime) prepareNativeService(ctx context.Context, compone
 	if err = engine.VerifyExecutable(ctx, path, id.SHA256); err != nil {
 		return managedEngineProfile{}, err
 	}
-	root := filepath.Join("/var/lib/nodrix-engines", component)
+	root := filepath.Join(managedNativeStateRoot, component)
 	credentials := filepath.Join(filepath.Dir(c.Journal), "credentials")
 	uid, gid, err := managedServiceAccount(ctx, name, root, component)
 	if err != nil {
 		return managedEngineProfile{}, err
 	}
-	if err = ensureManagedDirectory(root, 0755); err != nil {
+	if err = ensureManagedNativeAccess(managedNativeStateRoot, component, gid, true); err != nil {
 		return managedEngineProfile{}, err
 	}
 	if err = ensureManagedDirectory(credentials, 0700); err != nil {

@@ -1813,7 +1813,15 @@ requires the existing protected executable identity check; actual provider
 operation admission and native readback remain necessary. Missing Backhaul
 and FRP executables are acquired from an exact selected release archive or
 raw artifact, with dedicated unprivileged accounts and NODRIX-owned template
-and instance paths. The native STL installer owns its core installation and
+and instance paths. The shared managed engine directory is root-owned and
+traversable without listing; each managed role directory grants traversal
+to its selected service group only. Instance and credential file ownership
+remain independent. On Agent or boot recovery startup, retained locally
+managed canonical profiles reconcile legacy directory permissions without
+reinstalling engines, recreating removed instances or rewriting credentials.
+A reconciliation warning identifies a role/path requiring local ownership
+inspection; explicitly selected layouts are not changed.
+The native STL installer owns its core installation and
 mode prerequisites. Where advertised, its typed `link prerequisites` and
 `link prepare-prerequisites` contract supplies the exact selected mode and
 confirmed plan. The exact selected provider's

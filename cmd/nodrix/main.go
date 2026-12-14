@@ -472,7 +472,7 @@ func runNetworkRestore(ctx context.Context, path string) error {
 	if c.EffectTimeout <= 0 {
 		return errors.New("positive effect budget required")
 	}
-	_, registry, e := newManagedEngineRuntime(ctx, path, c)
+	managed, registry, e := newManagedEngineRuntime(ctx, path, c)
 	if e != nil {
 		return e
 	}
@@ -481,6 +481,9 @@ func runNetworkRestore(ctx context.Context, path string) error {
 		return e
 	}
 	defer j.Close()
+	if err := managed.repairRetainedNativeAccess(); err != nil {
+		slog.Warn("retained native engine access not reconciled; inspect selected local engine ownership", "error", err.Error())
+	}
 	return j.RestoreNetwork(ctx, time.Duration(c.EffectTimeout), func(r protocol.Receipt) {
 		slog.Info("boot network recovery result", "operation", r.ID, "resource", r.Resource, "state", r.State, "detail", r.Detail)
 	})
@@ -504,6 +507,9 @@ func runAgent(ctx context.Context, path string) error {
 	}
 	defer j.Close()
 	if managed != nil {
+		if err := managed.repairRetainedNativeAccess(); err != nil {
+			slog.Warn("retained native engine access not reconciled; inspect selected local engine ownership", "error", err.Error())
+		}
 		j.ConfigureEngineProvisioning(managed.provision)
 		j.ConfigureHandoffPreview(managed.previewHandoff)
 		defer managed.closeSTLInput()

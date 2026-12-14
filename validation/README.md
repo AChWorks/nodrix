@@ -51,6 +51,25 @@ and a second non-race test pass. Verify module contents for changed
 dependency inputs or release qualification. Reuse exact unaffected
 evidence; do not treat skips as passes.
 
+## Managed native directory access
+
+On the isolated AI Test Server (Linux with running systemd and existing
+non-root daemon, www-data and nobody accounts), build the candidate test
+binary as the development user, then execute this specific opt-in test
+with authorized root access:
+
+```sh
+go test -c ./cmd/nodrix -o /absolute/isolated/nodrix-access.test
+NODRIX_TEST_MANAGED_ENGINE_ACCESS=1 /absolute/isolated/nodrix-access.test \
+  -test.run '^TestManagedNativeAccessSystemd$' -test.v -test.count=1
+```
+
+The test uses unique temporary directories under /opt and transient units
+with non-root identities. It exercises fresh, legacy and reused directory
+access, separate service groups, preserved configuration and private
+credentials. It does not qualify actual engine traffic or an installed
+Agent upgrade. Do not run it on production nodes.
+
 ## Further qualification
 
 - [Stage B](stage-b/README.md): opt-in component, PostgreSQL, browser,
