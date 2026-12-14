@@ -44,10 +44,18 @@ are retained inventory and job states, not a live network-health score.
 
 ## Local interactive console
 
-Run `nodrix` from an interactive terminal, or explicitly select
-`nodrix tui` or `nodrix install`. For example:
+Run `nodrix` from an interactive terminal, or select
+`nodrix controller`, `nodrix agent`, `nodrix tui` or `nodrix install`.
+The ordinary installed service/unit and socket paths select the local role
+automatically; on a co-located installation the Controller is selected
+first and **Local Agent** opens the separate Agent operation scope, then
+returns to the Controller. This is discovery, not service readiness.
+Explicit role/socket selections remain available for stopped services and
+custom deployments. The native service forms with `-config` are unchanged.
 
 ```sh
+nodrix controller
+nodrix agent
 nodrix tui -role controller -socket /run/nodrix-controller/api.sock
 nodrix tui -role agent -socket /run/nodrix-agent/api.sock -lang fa
 nodrix install -lang en

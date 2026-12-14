@@ -31,6 +31,7 @@ type operatorConsole struct {
 	lang, role, socket string
 	full, color        bool
 	lastLocalResponse  string
+	localRoles         operatorLocalRoles
 }
 
 var errConsoleBack = errors.New("return to menu")
@@ -499,6 +500,10 @@ func (c *operatorConsole) menu(installOnly bool) error {
 		c.line("4. Native service logs", "4. لاگ سرویس‌های بومی")
 		c.line("5. Backup and recovery", "5. پشتیبان‌گیری و بازیابی")
 		c.line("6. Language (EN / FA)", "6. زبان (EN / FA)")
+		localAgent := c.role == "controller" && c.localRoles.agent.found
+		if localAgent {
+			c.line("7. Local Agent", "7. Agent محلی")
+		}
 		c.line("0. Exit", "0. خروج")
 		choice, err := c.ask("Select (/back to return)", "انتخاب (/back برای بازگشت)", "")
 		if n, e := consoleNumber(choice); e == nil {
@@ -539,6 +544,12 @@ func (c *operatorConsole) menu(installOnly bool) error {
 					}
 				}
 			}
+		case "7":
+			if localAgent {
+				err = c.localAgentMenu()
+				break
+			}
+			fallthrough
 		default:
 			c.line("Unknown selection; choose a displayed action.", "انتخاب نامعتبر است؛ یکی از گزینه‌ها را انتخاب کنید.")
 			if c.full {
@@ -714,6 +725,10 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 }
 
 func runOperatorConsole(ctx context.Context, args []string, in io.Reader, out io.Writer, interactive, installOnly bool) error {
+	return runOperatorConsoleWithRoles(ctx, args, in, out, interactive, installOnly, discoverOperatorLocalRoles("/run", "/etc/systemd/system", "/usr/lib/systemd/system"))
+}
+
+func runOperatorConsoleWithRoles(ctx context.Context, args []string, in io.Reader, out io.Writer, interactive, installOnly bool, localRoles operatorLocalRoles) error {
 	f := flag.NewFlagSet("tui", flag.ContinueOnError)
 	f.SetOutput(out)
 	lang := f.String("lang", "en", "en or fa")
@@ -731,7 +746,8 @@ func runOperatorConsole(ctx context.Context, args []string, in io.Reader, out io
 		return diagnostic.Known("console.arguments", "validation", errors.New("select valid language, role and absolute socket"))
 	}
 	full := interactive && !*plain && os.Getenv("TERM") != "dumb"
-	c := operatorConsole{ctx: ctx, in: bufio.NewReader(in), out: out, lang: *lang, role: *role, socket: *socket, full: full, color: full && !*noColor && os.Getenv("NO_COLOR") == ""}
+	selectedRole, selectedSocket := localRoles.selectRole(*role, *socket)
+	c := operatorConsole{ctx: ctx, in: bufio.NewReader(in), out: out, lang: *lang, role: selectedRole, socket: selectedSocket, full: full, color: full && !*noColor && os.Getenv("NO_COLOR") == "", localRoles: localRoles}
 	err := c.menu(installOnly)
 	if errors.Is(err, io.EOF) || errors.Is(err, errConsoleBack) {
 		return nil
