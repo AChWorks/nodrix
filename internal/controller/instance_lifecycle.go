@@ -11,7 +11,7 @@ import (
 // only in the transaction that first retains a lifecycle command or
 // local evidence; a predecessor must not open and misproject its intent.
 func controllerSchemaBound(version int) bool {
-	return version == 2 || version == 4 || version == 6 || version == 8 || version == 10 || version == 12 || version == 14 || version == 16 || version == 18 || version == 20 || version == 22
+	return SupportsControllerSchema(version) && version%2 == 0
 }
 func (s *Store) requireInstanceLifecycleSchema(ctx context.Context, tx pgx.Tx) error {
 	if s.instanceLifecycleSchema.Load() {

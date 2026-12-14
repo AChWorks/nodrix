@@ -280,7 +280,7 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 		}
 		members := creationPairMembers(plans, history)
 		out.CurrentRevision = v.Plan.Revision
-		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, v.Progress.Failure != nil, members, v.Plan.Pair, &v.Progress)
+		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, sel.ID, v.Plan.Revision, history.Retirement != nil || v.Progress.Failure != nil, members, v.Plan.Pair, &v.Progress)
 		out.Evidence.WorkflowID, out.Evidence.Pair, out.Evidence.Progress = sel.ID, v.Plan.Pair, &v.Progress
 		return out, members, nil
 	}
@@ -396,6 +396,9 @@ AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(p.selecti
 				if err != nil {
 					return out, err
 				}
+			}
+			if q.State == "active" && d.Retired || q.State == "retired" && !d.Retired {
+				continue
 			}
 			if int64(len(out.Items)) == limit {
 				last := out.Items[len(out.Items)-1]

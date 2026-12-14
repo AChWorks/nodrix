@@ -56,6 +56,7 @@ type CreationStageView struct {
 
 type CreationWorkflowView struct {
 	terminalFailure *CreationFailureFinding
+	Retirement      *ConnectionRetirementRecord `json:"retirement,omitempty"`
 	ID              string
 	Revision        int64
 	Stages          []CreationStageView

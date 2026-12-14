@@ -88,7 +88,9 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	case "nodes":
 		names = append(names, "group")
 	case "services":
-	case "probe_definitions", "path_runs", "creation_pairs", "connections":
+	case "connections":
+		names = append(names, "node", "state")
+	case "probe_definitions", "path_runs", "creation_pairs":
 		names = append(names, "node")
 	case "resources":
 		names = append(names, "node", "engine")
@@ -127,7 +129,7 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 	// Reuse the same caller-selected pagination semantics as history.
 	parsed, err := ParseBrowseQuery(kind, q.Values().Encode())
 	if err != nil || q.Limit < 0 || (parsed.Node != "" && !protocol.ValidID(parsed.Node)) || (parsed.Group != "" && !protocol.ValidID(parsed.Group)) || (parsed.Engine != "" && !protocol.ValidID(parsed.Engine)) ||
-		(parsed.State != "" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State)) {
+		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
 	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding}

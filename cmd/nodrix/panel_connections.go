@@ -57,6 +57,9 @@ func (p *panel) operationalConnections(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	q, err := opQuery(r, "connections")
+	if q.State == "" {
+		q.State = "active"
+	}
 	v.Ops.Query = q
 	if err != nil {
 		p.fail(w, r, v, "connections.query", err)

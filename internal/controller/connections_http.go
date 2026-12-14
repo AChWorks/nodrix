@@ -60,6 +60,20 @@ func (s *Store) registerConnectionOperations(m *http.ServeMux, timeout time.Dura
 		}
 		return s.ReadConnectionDetail(ctx, v)
 	})
+	handle("POST /v1/connections/retirement-preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v ConnectionRetirementSelection
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("connection.retirement")
+		}
+		return s.previewConnectionRetirement(ctx, v, actor)
+	})
+	handle("POST /v1/connections/retirement-confirm", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v ConnectionRetirementRecord
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("connection.retirement")
+		}
+		return s.confirmConnectionRetirement(ctx, v.Review, v.Mode, actor)
+	})
 	handle("POST /v1/configuration/preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
 		var v NativeConfigurationPreview
 		if err := localapi.Decode(r, &v); err != nil {

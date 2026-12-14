@@ -97,7 +97,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 22
+	return version >= 1 && version <= 24
 }
 
 func (s *Store) Close() {

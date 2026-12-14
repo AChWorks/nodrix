@@ -385,6 +385,9 @@ CREATE TABLE IF NOT EXISTS creation_workflow_plans (
  selection_sha256 text NOT NULL,
  PRIMARY KEY(workflow_id,revision)
 );
+-- Explicit logical closure retains the original reviewed plan and all Jobs.
+ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS retirement jsonb;
+ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS retirement_sha256 text;
 CREATE INDEX IF NOT EXISTS creation_workflow_plan_operation_refs ON creation_workflow_plans
  USING gin ((selection->'stages') jsonb_path_ops);
 -- Runtime scheduling index only; the immutable plan and Job receipts

@@ -4159,7 +4159,7 @@ printf '%s' '{"kind":"group","id":"existing-connection"}' |
 The list merges the retained pair-creation workflows and explicit logical
 groups using the distinct `kind,id` identities; no workflow row is copied
 into another table. Use `-node`, `-q`, `-limit` and `-cursor` as with
-ordinary list operations. It returns selected Nodes, constituent engines,
+ordinary list operations. Use `-state active`, `-state retired` or `-state all` for association filtering (unfiltered CLI/API lists retain both kinds; Web defaults to active). It returns selected Nodes, constituent engines,
 group revision/retirement or receipt-derived workflow progress; runtime
 evidence is qualified on detail, not inferred from a list badge. A group
 may contain a single standalone member, existing/adopted members or shared
@@ -4177,6 +4177,29 @@ native instance or change its other groups or Service bindings.
 For a historical explicit group revision, include `revision` in
 connection-detail. Workflow detail projects the latest reviewed plan;
 complete historical workflow evidence remains in creation-status.
+
+For a reviewed workflow, use **Review retirement** on its detail page or
+the equivalent guided console task. The review is read-only. Retire
+after verified cleanup requires exact, current-authority removal receipts
+for all admitted native mutations; a rejected ensure, missing history,
+unknown effect or changed fence does not by itself establish absence.
+Reconcile and remove eligible resources through the existing native
+operations first. Alternatively select **Detach association only**,
+which records the reviewed logical retirement without requesting native
+removal. Neither choice cancels already admitted Jobs, removes a reused
+dependency or rewrites the original review and receipts. Both stop
+admission of new stages and new automatic compensation for that
+workflow. Original resources remain independently manageable.
+
+The same Unix-owner CLI accepts the exact selection and review:
+`connection-retirement-preview` reads a JSON object with
+`workflow_id`, `plan_revision`, `stage_revision` and
+`writer_generation`; `connection-retirement-confirm` accepts
+`{"review": REVIEW, "mode": "verified_cleanup"}` or mode `detach`.
+Refresh the review after a changed selection; repeat the exact confirmed
+document to recover a lost acknowledgment. Logical closure is not an
+orchestrated native delete of unresolved or shared resources.
+
 The detail reports both selected historical and current retained records,
 with the same management and qualified Native evidence as creation-evidence.
 Peer/payload must be established independently. Use the exact current

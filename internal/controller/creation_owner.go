@@ -122,6 +122,9 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	if scopedCreationOrigin(origin) && !ownsScopedCreation(plans, history, actor, origin) {
 		return out, accessDenied()
 	}
+	if history.Retirement != nil {
+		return out, creationConflict("retired")
+	}
 	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
 		return out, creationConflict("plan_revision")
 	}

@@ -228,7 +228,7 @@ func (s *Store) cleanupWorkflowHints(ctx context.Context, node string) ([]string
 JOIN creation_workflow_stages st ON st.selection->'operations' @> jsonb_build_array(jsonb_build_object('id',j.id))
 JOIN creation_workflow_plans p ON p.workflow_id=st.workflow_id
 JOIN creation_workflow_stages last ON last.workflow_id=p.workflow_id AND last.revision=p.admitted_through
-WHERE d.node=$1 AND d.present AND j.receipt ? 'creation_native_identity' AND p.selection ? 'pair'
+WHERE d.node=$1 AND p.retirement IS NULL AND d.present AND j.receipt ? 'creation_native_identity' AND p.selection ? 'pair'
 AND p.selection->>'epoch'=$2 AND p.selection->>'writer_generation'=$3
 AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
 AND EXISTS(SELECT 1 FROM jsonb_array_elements(last.selection->'operations') ref JOIN jobs bad ON bad.id=ref->>'id' WHERE bad.state='rejected')
@@ -282,7 +282,7 @@ func (s *Store) admitCleanupWorkflow(ctx context.Context, node, id string, featu
 	if err != nil {
 		return err
 	}
-	if v.Plan.WriterGeneration != s.writerGeneration || v.Plan.Epoch != s.epoch {
+	if v.History.Retirement != nil || v.Plan.WriterGeneration != s.writerGeneration || v.Plan.Epoch != s.epoch {
 		return nil
 	}
 	var candidates []protocol.Command
@@ -415,6 +415,10 @@ func observeCleanupFindings(ctx context.Context, tx pgx.Tx, plan CreationPlanRec
 						f.MessageKey = "connection_cleanup_guidance"
 					}
 				} else if errors.Is(err, pgx.ErrNoRows) {
+					if history.Retirement != nil {
+						failure.Cleanup = append(failure.Cleanup, f)
+						continue
+					}
 					may, err := cleanupMayDispatch(ctx, tx, c)
 					if err != nil {
 						return err

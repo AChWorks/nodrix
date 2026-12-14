@@ -29,6 +29,7 @@ type panelOperations struct {
 	ConnectionStatus                                   *controller.CreationOwnerStatus
 	ConnectionOwner                                    string
 	ConnectionDraft                                    *panelConnectionDraft
+	ConnectionRetirement                               *panelConnectionRetirement
 	CorrectionChoices                                  []panelConnectionChoice
 	CorrectionIncomplete                               bool
 	CorrectionValues                                   url.Values
@@ -126,6 +127,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /connectivity/connections/preview", p.operationalConnectionPreview},
 		{"POST /connectivity/connections/confirm", p.operationalConnectionConfirm},
 		{"POST /connectivity/connections/correction", p.operationalConnectionCorrection},
+		{"POST /connectivity/connections/workflow/{id}/retirement", p.operationalConnectionRetirement},
 		{"GET /connectivity/connections/{kind}/{id}", p.operationalConnectionDetail},
 		{"POST /connectivity/connections/group/save", p.operationalConnectionGroupSave},
 		{"GET /connectivity/services", p.operationalServices},

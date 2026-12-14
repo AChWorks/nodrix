@@ -144,7 +144,16 @@ current-record and causal Native evidence contracts. Changes to a member
 or retirement of an association do not implicitly rebind or remove other
 associations, Services or native resources. Full/Compact recovery preserves
 group revisions and operational references through the existing native
-database backup contract.
+database backup contract. A workflow retirement records the exact
+reviewed disposition alongside the current immutable plan revision.
+The workflow and existing node locks serialize confirmation with
+stage admission and native receipt publication. Verified-cleanup
+closure requires current-authority absent records and exact verified
+removal Jobs; association-only detach is explicit and never admits a
+native effect. New stages and automatic compensation stop; already
+admitted Jobs and independent resources remain governed by their
+existing authority and receipt contracts. Active/history filtering
+does not discard historical records or change authorization.
 
 **Ordinary terminal creation compensation (R1).** An exact verified later
 removal of a required member invalidates preservation of the partial pair;

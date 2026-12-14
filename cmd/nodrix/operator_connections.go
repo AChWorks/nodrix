@@ -480,6 +480,9 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 	if err = c.show(detail); err != nil {
 		return err
 	}
+	if kind == "workflow" && detail.Progress != nil && detail.Progress.State != "retired" {
+		return c.guidedWorkflowRetirement(detail)
+	}
 	if detail.Group == nil || detail.Group.Revision != detail.CurrentRevision {
 		return nil
 	}
@@ -659,4 +662,35 @@ func (c *operatorConsole) guidedBackhaulOptions(v url.Values, mode, role string)
 		v.Set(field.Key, value)
 	}
 	return nil
+}
+
+func (c *operatorConsole) guidedWorkflowRetirement(detail controller.ConnectionDetail) error {
+	choose, err := c.choice("Review logical retirement?", "بررسی بازنشستگی ارتباط منطقی؟", []string{"yes", "no"}, "no")
+	if err != nil || choose == "no" {
+		return err
+	}
+	sel := controller.ConnectionRetirementSelection{WorkflowID: detail.ID, PlanRevision: detail.Progress.PlanRevision, StageRevision: detail.Progress.StageRevision, WriterGeneration: detail.CurrentWriterGeneration}
+	var review controller.ConnectionRetirementReview
+	if err = c.connectionRequest("connection-retirement-preview", nil, sel, &review); err != nil {
+		return err
+	}
+	if err = c.show(review); err != nil {
+		return err
+	}
+	c.line(panelText("en", "connection_retirement_notice"), panelText("fa", "connection_retirement_notice"))
+	options := []string{controller.ConnectionRetirementDetach, "cancel"}
+	if review.CleanupVerified {
+		c.line(panelText("en", "connection_retirement_clean"), panelText("fa", "connection_retirement_clean"))
+		options = append([]string{controller.ConnectionRetirementCleanup}, options...)
+	} else {
+		c.line(panelText("en", "connection_retirement_incomplete"), panelText("fa", "connection_retirement_incomplete"))
+	}
+	mode, err := c.choice("Retirement mode", "شیوهٔ بازنشستگی", options, "cancel")
+	if err != nil || mode == "cancel" {
+		return err
+	}
+	if err = c.confirm(panelText("en", "connection_retirement_confirm"), panelText("fa", "connection_retirement_confirm")); err != nil {
+		return err
+	}
+	return c.connectionRequest("connection-retirement-confirm", nil, controller.ConnectionRetirementRecord{Review: review, Mode: mode}, nil)
 }

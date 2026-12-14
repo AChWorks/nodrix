@@ -250,7 +250,7 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, history, err
 	}
-	rows, err := tx.Query(ctx, "SELECT revision,admitted_through,selection,selection_sha256 FROM creation_workflow_plans WHERE workflow_id=$1 ORDER BY revision", id)
+	rows, err := tx.Query(ctx, "SELECT revision,admitted_through,selection,selection_sha256,retirement,retirement_sha256 FROM creation_workflow_plans WHERE workflow_id=$1 ORDER BY revision", id)
 	if err != nil {
 		return nil, history, err
 	}
@@ -260,10 +260,19 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 		var revision, through int64
 		var raw []byte
 		var fp string
-		if err = rows.Scan(&revision, &through, &raw, &fp); err != nil {
+		var retirement []byte
+		var retirementFP *string
+		if err = rows.Scan(&revision, &through, &raw, &fp, &retirement, &retirementFP); err != nil {
 			return nil, history, err
 		}
 		r, err := decodeCreationPlan(raw, fp, id, revision)
+		if err != nil {
+			return nil, history, err
+		}
+		if history.Retirement != nil {
+			return nil, history, creationPlanIntegrity()
+		}
+		history.Retirement, err = decodeConnectionRetirement(retirement, retirementFP, id, revision, through)
 		if err != nil {
 			return nil, history, err
 		}
@@ -296,6 +305,9 @@ func creationHistoryMissing(history CreationWorkflowView) bool {
 // applies to correction of a partially applied logical stage, not to
 // ordinary explicitly chosen new stages or independent workflows.
 func validateCreationCorrection(plan CreationPlanRecord, history CreationWorkflowView) error {
+	if history.Retirement != nil {
+		return creationConflict("retired")
+	}
 	if history.terminalFailure != nil {
 		return diagnostic.Known("creation.correction.terminal_failure", "conflict", ErrConflict)
 	}
@@ -558,6 +570,8 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 func (s *Store) creationPlanProgress(plan CreationPlanRecord, history CreationWorkflowView) CreationPlanProgress {
 	out := CreationPlanProgress{WorkflowID: plan.WorkflowID, PlanRevision: plan.Revision, StageRevision: history.Revision}
 	switch {
+	case history.Retirement != nil:
+		out.State, out.Failure = "retired", history.terminalFailure
 	case creationHistoryMissing(history):
 		out.State = "history_missing"
 	case history.terminalFailure != nil:

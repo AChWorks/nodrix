@@ -262,7 +262,7 @@ func consoleActions(role string) []consoleAction {
 		{action: "nodes", en: "Nodes", fa: "نودها", fields: []consoleField{fieldSearch, {"group", "Group ID (optional)", "شناسه گروه (اختیاری)", false}, fieldCursor, fieldLimit}},
 		{action: "node", en: "Node inventory / management contact", fa: "موجودی نود و ارتباط مدیریتی", fields: []consoleField{fieldNode}},
 		{action: "node-metadata-save", en: "Edit selected node labels and groups (prepared document)", fa: "ویرایش برچسب‌ها و گروه‌های نود (سند آماده)", body: true, confirm: true},
-		{action: "connections", en: "Connections", fa: "اتصالات", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
+		{action: "connections", en: "Connections", fa: "اتصالات", fields: []consoleField{fieldNodeOptional, fieldSearch, {"state", "Association state (active/retired/all; optional)", "وضعیت ارتباط (active/retired/all؛ اختیاری)", false}, fieldCursor, fieldLimit}},
 		{action: "creation-status", en: "Exact reviewed workflow status", fa: "وضعیت دقیق گردش کار", fields: []consoleField{fieldID}},
 		{action: "creation-confirm", en: "Resume exact retained review", fa: "ارسال مجدد بررسی ذخیره‌شده", body: true, confirm: true},
 		{action: "connection-save", en: "Save exact association document", fa: "ذخیره سند دقیق ارتباط منطقی", body: true, confirm: true},
