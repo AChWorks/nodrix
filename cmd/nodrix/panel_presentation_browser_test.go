@@ -38,7 +38,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		sel := protocol.AgentUpdateSelection{ID: "fixture-route-change", Node: n.Node, OS: identity.OS, Arch: identity.Arch, Artifact: identity.Artifact, ManagementChange: &protocol.ManagementPathChange{Previous: paths, Desired: desired}}
 		var op *controller.AgentUpdateStatus
 		if page == "node_management_pending" {
-			op = &controller.AgentUpdateStatus{Request: protocol.AgentUpdateRequest{AgentUpdateSelection: sel, Epoch: paths.Epoch, Version: protocol.Version, Actor: "fixture"}, State: "queued", CreatedAt: time.Now().UTC()}
+			op = &controller.AgentUpdateStatus{Request: protocol.AgentUpdateRequest{AgentUpdateSelection: sel, Epoch: paths.Epoch, Version: protocol.Version, WriterGeneration: n.WriterGeneration, Actor: "fixture"}, State: "queued", CreatedAt: time.Now().UTC()}
 		}
 		view := managementPathsView(*n, op)
 		if page == "node_management_review" {
