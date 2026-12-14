@@ -360,6 +360,66 @@ func selectedNativeBackhaulPredecessor(t *testing.T) string {
 	return path
 }
 
+func TestSelectedInstanceRemovalRejection(t *testing.T) {
+	identity, revision := protocol.Digest([]byte("identity")), protocol.Digest([]byte("revision"))
+	guard := protocol.InstanceLifecycleSelection{NativeIdentity: identity, NativeRevision: revision}
+	absentGuard := protocol.InstanceLifecycleSelection{NativeState: protocol.InstanceAbsent}
+	active := engine.InstanceObservation{State: protocol.InstanceActive, Owned: true, Identity: identity, Revision: revision}
+	stopped, drifted, replaced, revised := active, active, active, active
+	stopped.State = protocol.InstanceStopped
+	drifted.State = protocol.InstanceDrifted
+	replaced.Identity = protocol.Digest([]byte("replacement"))
+	revised.Revision = protocol.Digest([]byte("changed"))
+	absent := engine.InstanceObservation{State: protocol.InstanceAbsent}
+	present := engine.Observation{Present: true, Owned: true, Exact: true}
+	incomplete := engine.Observation{Present: true, Owned: true}
+	missing := engine.Observation{Exact: true}
+	for _, tc := range []struct {
+		name, want string
+		guard      protocol.InstanceLifecycleSelection
+		native     engine.InstanceObservation
+		observed   engine.Observation
+		err        error
+	}{
+		{"active", "", guard, active, present, nil},
+		{"owned stopped", "", guard, stopped, incomplete, nil},
+		{"owned drifted", "", guard, drifted, incomplete, nil},
+		{"provider observation failure", "native instance observation unavailable", guard, active, present, errors.New("DO_NOT_RETAIN")},
+		{"unqualified", "native instance identity or activation not qualified", guard, engine.InstanceObservation{}, present, nil},
+		{"unexpected absence", "selected native instance is no longer present", guard, absent, missing, nil},
+		{"identity changed", "native instance identity changed", guard, replaced, present, nil},
+		{"revision changed", "native instance revision changed (current activation: active)", guard, revised, present, nil},
+		{"ordinary absence", "native ownership not independently verified by resource readback", guard, active, missing, nil},
+		{"ordinary foreign", "native ownership not independently verified by resource readback", guard, active, engine.Observation{Present: true}, nil},
+		{"verified absence", "", absentGuard, absent, missing, nil},
+		{"absent replaced", "native instance is no longer absent", absentGuard, active, present, nil},
+		{"contradictory absence", "native absence not independently verified", absentGuard, absent, present, nil},
+		{"uncertain absence", "native absence not independently verified", absentGuard, absent, engine.Observation{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := selectedRemovalRejection(tc.guard, tc.native, tc.observed, tc.err)
+			if tc.want == "" {
+				if got != "" {
+					t.Fatal(got)
+				}
+			} else if !strings.HasPrefix(got, tc.want) || !strings.HasSuffix(got, "; inspect before removal") || strings.Contains(got, "DO_NOT_RETAIN") {
+				t.Fatalf("want safe reason %q, got %q", tc.want, got)
+			}
+			// Equivalent to the existing guard: diagnostic changes never
+			// widen selected removal or substitute one readback for another.
+			matches := tc.err == nil && exactLifecycleObservation(tc.native)
+			if tc.guard.NativeState == protocol.InstanceAbsent {
+				matches = matches && tc.native.State == protocol.InstanceAbsent && tc.observed.Exact && !tc.observed.Present
+			} else {
+				matches = matches && tc.native.Owned && tc.native.Identity == tc.guard.NativeIdentity && tc.native.Revision == tc.guard.NativeRevision && tc.observed.Present && tc.observed.Owned
+			}
+			if matches != (got == "") {
+				t.Fatal("selected removal admission changed")
+			}
+		})
+	}
+}
+
 func TestSelectedInstanceRemovalJournal(t *testing.T) {
 	ctx := context.Background()
 	a := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
@@ -412,7 +472,9 @@ func TestSelectedInstanceRemovalJournal(t *testing.T) {
 	native.Revision = protocol.Digest([]byte("changed-outside-journal"))
 	a.states[v.Key()] = native
 	a.mu.Unlock()
-	run(staleNative, "rejected")
+	if r := run(staleNative, "rejected"); !strings.Contains(r.Detail, "native instance revision changed") {
+		t.Fatal("stale native revision diagnostic", r.Detail)
+	}
 	if a.calls["remove:"+v.Key()] != 0 {
 		t.Fatal("stale command removed an instance")
 	}
@@ -457,7 +519,9 @@ func TestSelectedInstanceRemovalJournal(t *testing.T) {
 	a.mu.Lock()
 	a.states[v.Key()] = native
 	a.mu.Unlock()
-	run(absent, "rejected")
+	if r := run(absent, "rejected"); !strings.Contains(r.Detail, "native instance is no longer absent") {
+		t.Fatal("changed absence diagnostic", r.Detail)
+	}
 	countClaims(v, 1)
 	if a.calls["remove:"+v.Key()] != 1 {
 		t.Fatal("absent selection removed replacement")

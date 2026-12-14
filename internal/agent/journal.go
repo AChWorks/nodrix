@@ -864,14 +864,8 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 		return reject("automatic cleanup skipped: exact native creation identity or activation changed; inspect and choose ordinary removal if still appropriate")
 	}
 	if guard := c.InstanceLifecycle; c.Action == "remove" && guard != nil {
-		matches := selectionErr == nil && exactLifecycleObservation(selectedNative)
-		if guard.NativeState == protocol.InstanceAbsent {
-			matches = matches && selectedNative.State == protocol.InstanceAbsent && o.Exact && !o.Present
-		} else {
-			matches = matches && selectedNative.Owned && selectedNative.Identity == guard.NativeIdentity && selectedNative.Revision == guard.NativeRevision && o.Present && o.Owned
-		}
-		if !matches {
-			return reject("native instance identity or revision changed; inspect before removal")
+		if reason := selectedRemovalRejection(*guard, selectedNative, o, selectionErr); reason != "" {
+			return reject(reason)
 		}
 	}
 	if c.Action == "inspect" {
