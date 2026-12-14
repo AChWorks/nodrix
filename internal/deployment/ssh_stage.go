@@ -71,7 +71,7 @@ func remotePrivate(info os.FileInfo, directory bool, uid uint32) bool {
 		(directory && info.IsDir() || !directory && info.Mode().IsRegular())
 }
 
-func inspectSSHStage(ctx context.Context, c *sftp.Client, selected SSHStageSelection) error {
+func inspectSSHStage(ctx context.Context, client *ssh.Client, c *sftp.Client, selected SSHStageSelection) error {
 	parent, err := c.Lstat(path.Dir(selected.Directory))
 	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0022 != 0 {
 		return sshStageError("parent", "configuration", "select an existing protected remote parent directory", err)
@@ -107,21 +107,19 @@ func inspectSSHStage(ctx context.Context, c *sftp.Client, selected SSHStageSelec
 		if !remotePrivate(info, false, attrs.UID) || info.Mode().Perm() != mode || info.Size() != m.Bytes {
 			return sshFailure("stage_member", "integrity", "remote member identity or private mode differs")
 		}
-		f, err := c.Open(name)
+		// The pinned endpoint can hash its own bytes without downloading
+		// the staged artifact again. Keep the same SFTP ownership, size,
+		// inventory and stability checks on both verification paths.
+		digest, available, err := remoteStageDigest(ctx, client, name)
 		if err != nil {
-			return sshStageError("readback", "observation", "cannot read selected remote member", err)
+			return err
 		}
-		actual, err := artifact.Hash(ctx, io.LimitReader(f, m.Bytes))
-		if err == nil {
-			var extra [1]byte
-			n, e := io.ReadFull(f, extra[:])
-			if n != 0 || !errors.Is(e, io.EOF) {
-				err = errors.New("remote member contains trailing or unreadable bytes")
+		if available {
+			if digest != m.SHA256 {
+				return sshStageError("readback", "integrity", "remote member bytes could not be verified against selection", nil)
 			}
-		}
-		err = errors.Join(err, f.Close())
-		if err != nil || actual != m.Identity {
-			return sshStageError("readback", "integrity", "remote member bytes could not be verified against selection", err)
+		} else if err := inspectSSHMemberBytes(ctx, c, name, m); err != nil {
+			return err
 		}
 		after, err := c.Lstat(name)
 		if err != nil || !remotePrivate(after, false, attrs.UID) || after.Size() != info.Size() ||
@@ -136,6 +134,72 @@ func inspectSSHStage(ctx context.Context, c *sftp.Client, selected SSHStageSelec
 	return ctx.Err()
 }
 
+// A remote command is a fixed read-only digest observation, not an
+// executable selected from the stage. SFTP-only accounts and hosts without
+// a compatible checksum command retain the existing full-byte verification.
+// A successfully observed mismatching digest is an integrity failure.
+func remoteStageDigest(ctx context.Context, client *ssh.Client, name string) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	if !remotePath(name) {
+		return "", false, sshFailure("stage_member", "validation", "select an absolute remote stage member")
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return "", false, ctx.Err()
+	}
+	defer session.Close()
+	// Do not allocate memory in proportion to untrusted remote stdout.
+	out := &stageDigestOutput{}
+	session.Stdout, session.Stderr = out, io.Discard
+	err = session.Run("LC_ALL=C sha256sum < " + shellLiteral(name))
+	if canceled := ctx.Err(); canceled != nil {
+		return "", false, canceled
+	}
+	if err != nil || out.overflow {
+		return "", false, nil
+	}
+	digest, ok := strings.CutSuffix(string(out.data[:out.n]), "  -\n")
+	if !ok || !protocol.ValidDigest(digest) {
+		return "", false, nil
+	}
+	return digest, true, nil
+}
+
+type stageDigestOutput struct {
+	data     [68]byte // 64 hex digits, two spaces, "-", newline
+	n        int
+	overflow bool
+}
+
+func (b *stageDigestOutput) Write(p []byte) (int, error) {
+	n := copy(b.data[b.n:], p)
+	b.n += n
+	b.overflow = b.overflow || n != len(p)
+	return len(p), nil
+}
+
+func inspectSSHMemberBytes(ctx context.Context, c *sftp.Client, name string, m Member) error {
+	f, err := c.Open(name)
+	if err != nil {
+		return sshStageError("readback", "observation", "cannot read selected remote member", err)
+	}
+	actual, err := artifact.Hash(ctx, io.LimitReader(f, m.Bytes))
+	if err == nil {
+		var extra [1]byte
+		n, e := io.ReadFull(f, extra[:])
+		if n != 0 || !errors.Is(e, io.EOF) {
+			err = errors.New("remote member contains trailing or unreadable bytes")
+		}
+	}
+	err = errors.Join(err, f.Close())
+	if err != nil || actual != m.Identity {
+		return sshStageError("readback", "integrity", "remote member bytes could not be verified against selection", err)
+	}
+	return nil
+}
+
 // InspectSSHStage supports explicit reconciliation after disconnect. It
 // never changes a remote file or grants activation authority.
 func InspectSSHStage(ctx context.Context, access SSHAccess, selected SSHStageSelection) error {
@@ -144,7 +208,7 @@ func InspectSSHStage(ctx context.Context, access SSHAccess, selected SSHStageSel
 	}
 	return withSSH(ctx, access, func(client *ssh.Client) error {
 		return withSFTP(ctx, client, func(c *sftp.Client) error {
-			return inspectSSHStage(ctx, c, selected)
+			return inspectSSHStage(ctx, client, c, selected)
 		})
 	})
 }
@@ -178,7 +242,7 @@ func StageSSH(ctx context.Context, access SSHAccess, local string, selected SSHS
 				return sshStageError("parent", "configuration", "select an existing protected remote parent directory", e)
 			}
 			if _, e = c.Lstat(selected.Directory); e == nil {
-				if e = inspectSSHStage(ctx, c, selected); e != nil {
+				if e = inspectSSHStage(ctx, client, c, selected); e != nil {
 					return e
 				}
 				result.Verified, result.Reused = true, true
@@ -202,7 +266,7 @@ func StageSSH(ctx context.Context, access SSHAccess, local string, selected SSHS
 					return e
 				}
 			}
-			if e = inspectSSHStage(ctx, c, selected); e != nil {
+			if e = inspectSSHStage(ctx, client, c, selected); e != nil {
 				return e
 			}
 			result.Verified, result.FilesSynced = true, syncSupported
@@ -324,10 +388,10 @@ func FinalizeStagedSSHIdentity(ctx context.Context, access SSHAccess, stage SSHS
 	}
 	return withSSH(ctx, access, func(client *ssh.Client) error {
 		if err := withSFTP(ctx, client, func(c *sftp.Client) error {
-			if err := inspectSSHStage(ctx, c, stage); err != nil {
+			if err := inspectSSHStage(ctx, client, c, stage); err != nil {
 				return err
 			}
-			return inspectSSHStage(ctx, c, response)
+			return inspectSSHStage(ctx, client, c, response)
 		}); err != nil {
 			return err
 		}
@@ -337,7 +401,7 @@ func FinalizeStagedSSHIdentity(ctx context.Context, access SSHAccess, stage SSHS
 
 func withVerifiedSSHStage(ctx context.Context, access SSHAccess, stage SSHStageSelection, use func(*ssh.Client) error) error {
 	return withSSH(ctx, access, func(client *ssh.Client) error {
-		if err := withSFTP(ctx, client, func(c *sftp.Client) error { return inspectSSHStage(ctx, c, stage) }); err != nil {
+		if err := withSFTP(ctx, client, func(c *sftp.Client) error { return inspectSSHStage(ctx, client, c, stage) }); err != nil {
 			return err
 		}
 		return use(client)

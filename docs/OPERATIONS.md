@@ -1348,7 +1348,12 @@ these two input forms:
   or move a private key or join credential.
 
 Both forms use the same immutable catalog, verified SFTP, and native
-lifecycle. A different existing catalog entry is rejected before creating
+lifecycle. Stage verification retains exact inventory, ownership, mode,
+size and stability checks and uses the target-side SHA-256 command on the
+same pinned SSH connection when available. A matching digest avoids
+downloading the artifact again; a mismatching digest fails verification.
+Targets without a compatible checksum command or SSH exec support retain
+full SFTP byte verification. A different existing catalog entry is rejected before creating
 another local stage. A matching replay reuses the exact stage.
 
 Publication verifies exact bytes without replacing different existing

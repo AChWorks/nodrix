@@ -42,6 +42,10 @@ type sshFixture struct {
 }
 
 func startSSHFixture(t *testing.T, password string, pub ssh.PublicKey, jumpTarget string) *sshFixture {
+	return startSSHFixtureWithSession(t, password, pub, jumpTarget, nil)
+}
+
+func startSSHFixtureWithSession(t *testing.T, password string, pub ssh.PublicKey, jumpTarget string, handleSession func(ssh.Channel, <-chan *ssh.Request)) *sshFixture {
 	t.Helper()
 	signer := sshFixtureSigner(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -94,6 +98,10 @@ func startSSHFixture(t *testing.T, password string, pub ssh.PublicKey, jumpTarge
 						}
 						go func() {
 							defer channel.Close()
+							if handleSession != nil {
+								handleSession(channel, requests)
+								return
+							}
 							for req := range requests {
 								var data struct{ Command string }
 								if req.Type != "exec" || ssh.Unmarshal(req.Payload, &data) != nil {
