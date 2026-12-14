@@ -153,7 +153,9 @@ removal Jobs; association-only detach is explicit and never admits a
 native effect. New stages and automatic compensation stop; already
 admitted Jobs and independent resources remain governed by their
 existing authority and receipt contracts. Active/history filtering
-does not discard historical records or change authorization.
+does not discard historical records or change authorization. The first
+retirement activates controller schema 23/24 (unbound/bound); writer
+recovery preserves the activated capability level.
 
 **Ordinary terminal creation compensation (R1).** An exact verified later
 removal of a required member invalidates preservation of the partial pair;

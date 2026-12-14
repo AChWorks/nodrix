@@ -6,10 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +17,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func connectionFixtureForm() url.Values {
@@ -287,6 +288,27 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	p.post("/connectivity/connections/confirm", url.Values{"prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}}, 303)
 	t.Log("OWNER_WEB_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
 	testConnectionOperatorParity(t, ctx, p, s, epoch)
+	current, err := s.ReadCreationPlan(ctx, "web-pair")
+	must(err)
+	inv, err := s.Inventory(ctx, current.Plan.Pair.NodeA)
+	must(err)
+	retireURL := location + "/retirement"
+	page, _ = p.post(retireURL, url.Values{"action": {"review"}, "plan_revision": {strconv.FormatInt(current.Plan.Revision, 10)}, "stage_revision": {strconv.FormatInt(current.History.Revision, 10)}, "writer_generation": {inv.WriterGeneration}}, 200)
+	requirePanelText(t, page, "Detach association only")
+	excludeConnectionText(t, page, `name="mode" value="verified_cleanup"`)
+	form := url.Values{"action": {"confirm"}, "prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}, "mode": {"verified_cleanup"}}
+	p.post(retireURL, form, 422)
+	form.Set("mode", "detach")
+	validSig := form.Get("signature")
+	form.Set("signature", "invalid")
+	p.post(retireURL, form, 422)
+	form.Set("signature", validSig)
+	p.post(retireURL, form, 303)
+	p.post(retireURL, form, 303)
+	requirePanelText(t, p.get(location+"?lang=en", 200), "Association detached; native removal was not requested.")
+	excludeConnectionText(t, p.get("/connectivity/connections?state=active&lang=en", 200), location)
+	requirePanelText(t, p.get("/connectivity/connections?state=retired&lang=en", 200), location)
+	t.Log("OWNER_WEB_CONNECTION_RETIREMENT_PASS")
 	t.Log("CONNECTION_WEB_RUNTIME_PG_PASS authenticated review, exact confirmation/replay, logout, replacement principal blocked, same configured owner automatically advances; synthetic receipts")
 }
 
@@ -440,6 +462,14 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 		t.Fatal("correction replaced verified sibling, changed resource identity or lost field edit")
 	}
 	t.Log("TUI_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
+	must(console(strings.Join([]string{"workflow", id, "yes", "detach", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
+	closed, err := s.ReadCreationPlan(ctx, id)
+	must(err)
+	if closed.Progress.State != "retired" || closed.History.Retirement == nil || closed.History.Retirement.Mode != controller.ConnectionRetirementDetach {
+		t.Fatal("console did not retain retirement", closed)
+	}
+	t.Log("TUI_CONNECTION_RETIREMENT_PASS")
+
 	// The console must validate the reviewed future import reference,
 	// not require a dispatchable command before native material exists.
 	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE} {
