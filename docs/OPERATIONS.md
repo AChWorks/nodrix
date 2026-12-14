@@ -1132,7 +1132,15 @@ converted to a missing field. Older reports and compatible engines without
 this optional contract remain usable. This is a typed read-only projection
 of `stl link capabilities --json`, not an additional native prerequisite
 check, an effect admission rule, or proof of traffic and lifecycle support.
-No link state or credential contents are requested by this discovery.
+No credential contents or peer runtime state are requested by this discovery.
+The optional network observation describes local interface addresses,
+non-default IPv4 routes and listening/bound endpoint claims, with separate
+observed, partial or unknown states. It is collected in the same capability
+report and does not imply peer reachability. Newly generated ordinary
+installation profiles enable capability discovery at a configurable 10-minute
+interval, with a 30-second acquisition timeout, 2-second collector cadence
+and 4 MiB spool budget. Existing installations and custom/retained profiles
+are not rewritten or automatically enabled.
 
 
 Enable the optional Agent telemetry source by adding
@@ -3930,6 +3938,26 @@ all implemented Backhaul role/transport options and mappings, and FRP
 port ranges, registration and independent TLS material/identity references
 are available without requiring advanced settings. Blank native settings
 remain omitted; explicit supported zero/false values are preserved.
+
+New Connection configuration can suggest unambiguous observed endpoint
+addresses, complementary private link prefixes and control/link ports.
+The read-only local operation is `connection-suggest` (POST
+`/v1/connections/suggest` on the owner Unix API); scoped human Web reads
+use the existing per-node capability grant. Missing, stale, ambiguous,
+partial or unauthorized observations do not become positive evidence
+and never prevent manual entry. Prefix and port proposals consult local
+network observations and applicable retained and queued/dispatched/uncertain
+managed intent. RFC1918 private pools and the dynamic port range
+49152–65535 are proposal preferences, not admission restrictions or
+reserved allocations. Suggestions do not establish end-to-end topology,
+external address reachability or simultaneous allocation safety; existing
+typed Review and native validation remain authoritative. Refresh fills
+only empty fields and preserves explicit settings, including zero. Automatic
+transfer endpoint derivation and shared token creation use the existing
+form compiler and material workflow; advanced references and independent
+bind/dial overrides remain available. Refresh does not create a Job or
+a prepared native review. The ordinary connection planner does not replace
+native claims, correction, or lifecycle operations.
 
 Every connection has an operator-editable display name, suggested from the
 selected pair when omitted in Web/TUI. The name in a native creation review

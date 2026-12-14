@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -117,6 +118,7 @@ func (p *panel) humanConnectionNew(w http.ResponseWriter, r *http.Request, s pan
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	p.fillHumanConnectionDraft(ctx, s, d)
+	p.fillConnectionSuggestions(ctx, s, d, true)
 	v.Ops.ConnectionDraft = d
 	catalogLanguageLinks(&v, connectionBase(true)+"/new?"+r.URL.Query().Encode())
 	p.render(w, r, v, http.StatusOK)
@@ -173,6 +175,9 @@ func (p *panel) renderHumanConnection(w http.ResponseWriter, r *http.Request, s 
 		if d.Review == nil && d.Group == nil && d.Values != nil {
 			ctx, cancel := p.operationContext(r)
 			p.fillHumanConnectionDraft(ctx, s, d)
+			if d.Suggestions == nil {
+				p.fillConnectionSuggestions(ctx, s, d, false)
+			}
 			cancel()
 		}
 		v.Ops.ConnectionDraft = d
@@ -231,6 +236,17 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 	revision := v.HumanView.Selected.Revision
 	d := newPanelConnectionDraft(r.PostForm)
 	d.Values.Del("csrf")
+	if strings.HasSuffix(r.URL.Path, "/suggest") {
+		if !v.HumanView.CanConnectionNew {
+			p.renderHumanConnection(w, r, s, v, nil, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"}, revision)
+			return
+		}
+		ctx, cancel := p.operationContext(r)
+		p.fillConnectionSuggestions(ctx, s, d, true)
+		cancel()
+		p.renderHumanConnection(w, r, s, v, d, nil, revision)
+		return
+	}
 	draft, err := connectionFormDraft(d.Values)
 	var failure *humanCatalogFailure
 	if err != nil {

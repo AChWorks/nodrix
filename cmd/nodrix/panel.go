@@ -141,6 +141,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"serviceAttachNewLink":         serviceAttachNewLink,
 		"selectionJSON":                selectionJSON,
 		"connectionBackhaulFields":     connectionBackhaulFields,
+		"connectionAddressOptions":     connectionAddressOptions,
+		"connectionAddressList":        connectionAddressList,
 		"connectionOptions":            func(v ...string) []string { return v },
 		"connectionURL":                connectionURL,
 		"connectionBase":               connectionBase,

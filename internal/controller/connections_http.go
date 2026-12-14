@@ -53,6 +53,13 @@ func (s *Store) registerConnectionOperations(m *http.ServeMux, timeout time.Dura
 		}
 		return s.SaveConnection(ctx, v, actor)
 	})
+	handle("POST /v1/connections/suggest", func(ctx context.Context, r *http.Request, _ string) (any, error) {
+		var v ConnectionSuggestionSelection
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, diagnostic.Known("connection.suggest.decode", "validation", errors.New("invalid connection suggestion selection"))
+		}
+		return s.SuggestConnection(ctx, v)
+	})
 	handle("POST /v1/connections/detail", func(ctx context.Context, r *http.Request, _ string) (any, error) {
 		var v ConnectionSelection
 		if err := localapi.Decode(r, &v); err != nil {

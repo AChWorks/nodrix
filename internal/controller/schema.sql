@@ -52,6 +52,9 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS recovery_selection jsonb;
 CREATE INDEX IF NOT EXISTS jobs_recovery_scope ON jobs ((recovery_attempt->>'ScopeID'),seq DESC) WHERE recovery_attempt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS jobs_recovery_plan ON jobs ((recovery_attempt->>'PlanID')) WHERE recovery_attempt IS NOT NULL;
 CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(node,resource,seq) WHERE state IN ('queued','dispatched');
+-- Uncertain reservations are independently unresolved; reuse the pending
+-- index for queued/dispatched and avoid scanning settled history.
+CREATE INDEX IF NOT EXISTS jobs_uncertain ON jobs(node,resource,seq) WHERE state='uncertain';
 CREATE INDEX IF NOT EXISTS jobs_probe_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'probe:%';
 CREATE TABLE IF NOT EXISTS desired (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,

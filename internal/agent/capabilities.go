@@ -21,6 +21,8 @@ func captureCapabilities(ctx context.Context, node, epoch string, registry engin
 		TelemetryIdentity: evidence.TelemetryIdentity{Node: node, Epoch: epoch, Resource: protocol.TelemetryCapabilityResource, StartedAt: time.Now().UTC()},
 		Configured:        registry.Configured(), State: "complete",
 	}
+	network := registry.ObserveConnectionNetwork(ctx)
+	out.Network = &network
 	reports, err := registry.ObserveCapabilities(ctx)
 	out.Adapters = reports
 	for i := range out.Adapters {

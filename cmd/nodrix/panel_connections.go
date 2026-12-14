@@ -30,6 +30,7 @@ type panelConnectionDraft struct {
 	Nodes                         []protocol.NodeInventory
 	Choices                       []panelConnectionChoice
 	Capabilities                  []panelConnectionCapability
+	Suggestions                   *controller.ConnectionSuggestions
 	Review                        *controller.CreationOwnerReview
 	Raw, Signature, Outcome       string
 	ReviewRevision                string
@@ -251,6 +252,7 @@ func (p *panel) operationalConnectionNew(w http.ResponseWriter, r *http.Request,
 		p.fail(w, r, v, "connections.selection", err)
 		return
 	}
+	p.fillConnectionSuggestions(ctx, s, d, true)
 	p.render(w, r, v, 200)
 }
 func preparePanelConnection(d *panelConnectionDraft, review controller.CreationOwnerReview, s panelSession) error {
@@ -277,6 +279,12 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	v.Ops.ConnectionDraft = d
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
+	if strings.HasSuffix(r.URL.Path, "/suggest") {
+		_ = p.fillConnectionDraft(ctx, d)
+		p.fillConnectionSuggestions(ctx, s, d, true)
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
 	selection, err := connectionFormDraft(d.Values)
 	if err == nil && !connectionHasEffects(selection) {
 		// An existing-only association is metadata, not an invented native job.
@@ -296,6 +304,7 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		// Preserve entered fields even if contextual inventory is unavailable.
 		_ = p.fillConnectionDraft(ctx, d)
+		p.fillConnectionSuggestions(ctx, s, d, false)
 		p.fail(w, r, v, "connections.preview", err)
 		return
 	}

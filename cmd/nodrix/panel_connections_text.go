@@ -1,6 +1,21 @@
 package main
 
 var panelConnectionMessages = map[string][2]string{
+	"connection_suggestion_help":         {"Suggested settings use recent observations and recorded reservations, not guaranteed availability. Edit any field; refresh fills only empty fields.", "پیشنهادها بر اساس مشاهدهٔ تازه و رزروهای ثبت‌شده‌اند، نه تضمین آزاد بودن. همهٔ فیلدها قابل ویرایش‌اند؛ بازخوانی فقط فیلدهای خالی را پر می‌کند."},
+	"connection_suggestion_unavailable":  {"No recent authorized observation; enter settings manually.", "مشاهدهٔ تازه و مجاز در دسترس نیست؛ تنظیمات را دستی وارد کنید."},
+	"connection_suggestion_stale":        {"Observation is old; refresh or enter manually.", "مشاهده قدیمی است؛ بازخوانی کنید یا دستی وارد کنید."},
+	"connection_suggestion_observed":     {"Recent observation", "مشاهدهٔ تازه"},
+	"connection_suggestion_partial":      {"Recent, incomplete observation", "مشاهدهٔ تازه ولی ناقص"},
+	"connection_suggestion_suggested":    {"Suggested; review before applying", "پیشنهاد شده؛ پیش از اعمال بررسی کنید"},
+	"connection_suggestion_no_candidate": {"No candidate in suggestion pool; enter manually", "در محدودهٔ پیشنهاد گزینه‌ای یافت نشد؛ دستی وارد کنید"},
+	"connection_suggestion_manual":       {"Selected values preserved", "مقادیر انتخاب‌شده حفظ شدند"},
+	"connection_private_prefixes":        {"Private link prefixes", "Prefixهای لینک خصوصی"},
+	"connection_planned_ports":           {"Control / link ports", "پورت‌های کنترل و لینک"},
+	"connection_private_link":            {"Private link", "لینک خصوصی"},
+	"connection_refresh_suggestions":     {"Refresh empty suggestions", "بازخوانی پیشنهاد برای فیلدهای خالی"},
+	"connection_auto_endpoint":           {"Leave server host empty to derive it from the selected new link or the direct address of the selected server. For existing connectivity choose the reachable host. Advanced bind/dial overrides are preserved.", "برای استخراج خودکار مقصد از لینک جدید یا آدرس مستقیم سمت Server، فیلد Host را خالی بگذارید. در اتصال موجود، Host قابل‌دسترسی را انتخاب کنید. تنظیمات اختصاصی Bind/Dial حفظ می‌شوند."},
+	"connection_auto_credentials":        {"Empty credential references use ordinary automatic shared credentials. Existing references can be selected in advanced settings.", "مرجع Credential خالی از سازوکار خودکار مشترک موجود استفاده می‌کند. مراجع قبلی در تنظیمات پیشرفته قابل انتخاب‌اند."},
+
 	"connection_delete_title":                            {"Delete connection", "حذف اتصال"},
 	"connection_delete_review":                           {"Review deletion", "بررسی حذف"},
 	"connection_delete_notice":                           {"Review both endpoints. Remove eligible owned members, preserve independent and reused resources, and retain history. Already admitted jobs are not canceled.", "هر دو سمت اتصال بررسی می‌شوند؛ منابع تحت مالکیت واجد شرایط حذف، منابع مستقل و مشترک حفظ و تاریخچه نگهداری می‌شود. عملیات قبلاً ثبت‌شده لغو نمی‌شود."},

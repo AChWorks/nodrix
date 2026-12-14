@@ -14,6 +14,7 @@ import (
 // Existing source/receipt ordering and retention apply to the exact report.
 type CapabilityEvidence struct {
 	TelemetryIdentity
+	Network      *engine.ConnectionNetwork  `json:"network,omitempty"`
 	Configured   []string                   `json:"configured_adapters"`
 	Adapters     []engine.AdapterCapability `json:"adapters"`
 	State        string                     `json:"state"`
@@ -24,6 +25,9 @@ func (v CapabilityEvidence) ValidateReport() error {
 	if v.Configured == nil || v.Adapters == nil || (v.State != "complete" && v.State != "partial") ||
 		(v.State == "complete" && v.FailureClass != "") || (v.State == "partial" && v.FailureClass == "") {
 		return errors.New("missing capability traversal state")
+	}
+	if v.Network != nil && !v.Network.Valid() {
+		return errors.New("invalid connection network observation")
 	}
 	configured := make(map[string]bool, len(v.Configured))
 	for _, name := range v.Configured {
@@ -81,6 +85,9 @@ func (v CapabilityEvidence) ValidateReport() error {
 }
 
 func cloneCapabilitySample(v CapabilityEvidence) CapabilityEvidence {
+	if v.Network != nil {
+		v.Network = v.Network.Clone()
+	}
 	v.Configured = slices.Clone(v.Configured)
 	v.Adapters = slices.Clone(v.Adapters)
 	for i := range v.Adapters {

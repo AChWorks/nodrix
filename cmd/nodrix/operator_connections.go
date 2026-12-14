@@ -202,6 +202,7 @@ func (c *operatorConsole) guidedConnection() error {
 			return e
 		}
 		v.Set("mode", mode)
+		c.suggestConnection(v, true)
 		if err = c.connectionFields(v, "underlay_a", "underlay_b", "prefix_a", "prefix_b"); err != nil {
 			return err
 		}
@@ -260,6 +261,7 @@ func (c *operatorConsole) guidedConnection() error {
 			return e
 		}
 		v.Set("server_side", side)
+		c.suggestConnection(v, false)
 		if err = c.connectionFields(v, "server_host", "control_port", "credential_a", "credential_b"); err != nil {
 			return err
 		}
