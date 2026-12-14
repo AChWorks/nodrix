@@ -197,7 +197,7 @@ func (c *operatorConsole) guidedConnection() error {
 			return err
 		}
 	} else if method == "new" {
-		mode, e := c.choice("STL mode", "حالت STL", connectionSTLModes(), "gre")
+		mode, e := c.choiceLabels("STL mode", "حالت STL", connectionSTLModes(), "gre", func(v string) string { return nativeEngineModeLabel("stl", v) })
 		if e != nil {
 			return e
 		}
@@ -249,7 +249,7 @@ func (c *operatorConsole) guidedConnection() error {
 	for _, mode := range protocol.NativeBackhaulTransports() {
 		transfers = append(transfers, "backhaul:"+mode)
 	}
-	transfer, err := c.choice("Optional transfer engine", "انجین انتقال اختیاری", transfers, "none")
+	transfer, err := c.choiceLabels("Optional transfer engine", "انجین انتقال اختیاری", transfers, "none", nativeTransferLabel)
 	if err != nil {
 		return err
 	}
@@ -277,7 +277,7 @@ func (c *operatorConsole) guidedConnection() error {
 				return err
 			}
 			if connectionAcceptUDP(transfer) {
-				udp, e := c.choice("Accept UDP", "پذیرش UDP", []string{"yes", "no"}, "no")
+				udp, e := c.choice(panelText("en", "connection_enable_udp_forwarding"), panelText("fa", "connection_enable_udp_forwarding"), []string{"yes", "no"}, "no")
 				if e != nil {
 					return e
 				}
@@ -434,6 +434,17 @@ func (c *operatorConsole) reviewConnection(action string, draft any, id string) 
 	}
 	for _, finding := range review.BindFindings {
 		fmt.Fprintln(c.out, panelText(c.lang, "connection_bind_recorded"), finding.Node, finding.Stage, finding.Resource, finding.Claim)
+	}
+	fmt.Fprintln(c.out, panelText(c.lang, "connection_review_planned_notice"))
+	for _, stage := range review.Plan.Stages {
+		fmt.Fprintln(c.out, panelText(c.lang, "stage"), strconv.Quote(stage.ID))
+		for _, command := range stage.Commands {
+			member := connectionReviewMember(c.lang, command)
+			fmt.Fprintf(c.out, "  %s · %s · %s\n", strconv.Quote(member.Node), strconv.Quote(member.Title), member.Action)
+			for _, field := range member.Fields {
+				fmt.Fprintf(c.out, "    %s: %s\n", field.Label, strconv.Quote(field.Value))
+			}
+		}
 	}
 	if err := c.show(review); err != nil {
 		return err

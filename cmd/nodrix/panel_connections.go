@@ -552,7 +552,7 @@ func connectionCapability(node string, r *controller.NodeDiscovery) panelConnect
 	if r.Report != nil {
 		for _, a := range r.Report.Adapters {
 			for _, m := range a.Profiles {
-				c.Profiles = append(c.Profiles, a.Adapter+" / "+m.Mode+" / "+m.Role)
+				c.Profiles = append(c.Profiles, nativeEngineModeLabel(a.Adapter, m.Mode)+" · "+m.Role)
 			}
 		}
 		slices.Sort(c.Profiles)

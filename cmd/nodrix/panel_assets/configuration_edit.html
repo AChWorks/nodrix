@@ -5,9 +5,9 @@
 <input type="hidden" name="csrf" value="{{$.page.CSRF}}"><input type="hidden" name="id" value="{{opID}}">
 {{if .Resource.FRP}}{{template "frp_fields" $.page}}
 {{else}}{{with .Resource.Backhaul}}
-<p><bdi>{{.Role}} · {{.Transport}} · {{.Credential}}</bdi></p>
+<p><bdi>{{nativeEngineModeLabel "backhaul" .Transport}} · {{.Role}} · {{.Credential}}</bdi></p>
 {{template "connection_field" (dict "lang" $.page.Lang "key" "tunnel" "values" $.page.Ops.NativeEdit.Values "required" true)}}
-{{if eq .Role "server"}}{{if connectionAcceptUDP (printf "backhaul:%s" .Transport)}}<label class="check"><input type="checkbox" name="accept_udp" value="yes" {{if .UDP}}checked{{end}}>UDP</label>{{end}}
+{{if eq .Role "server"}}{{if connectionAcceptUDP (printf "backhaul:%s" .Transport)}}<label class="check"><input type="checkbox" name="accept_udp" value="yes" {{if .UDP}}checked{{end}}>{{t $.page.Lang "connection_enable_udp_forwarding"}}</label>{{end}}
 {{if .Native}}{{template "backhaul_mappings" (dict "lang" $.page.Lang "rows" $.page.Ops.NativeEdit.Mappings)}}
 {{else}}{{template "connection_field" (dict "lang" $.page.Lang "key" "entry" "values" $.page.Ops.NativeEdit.Values "required" true)}}{{template "connection_field" (dict "lang" $.page.Lang "key" "backend_endpoint" "values" $.page.Ops.NativeEdit.Values "required" true)}}{{end}}{{end}}
 {{if .Native}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.page.Lang "advanced"}}</summary>{{template "backhaul_native_options" (dict "lang" $.page.Lang "values" $.page.Ops.NativeEdit.Values "fields" (connectionBackhaulFields (printf "backhaul:%s" .Transport) .Role))}}</details>{{end}}

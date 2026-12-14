@@ -166,6 +166,10 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionCarrierMode":        connectionCarrierMode,
 		"connectionCarrierFields":      connectionCarrierFields,
 		"connectionCommandJSON":        connectionCommandJSON,
+		"connectionReviewMember":       connectionReviewMember,
+		"nativeEngineLabel":            nativeEngineLabel,
+		"nativeEngineModeLabel":        nativeEngineModeLabel,
+		"nativeTransferLabel":          nativeTransferLabel,
 		"stlModeUDPPorts":              stlModeUDPPorts,
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}

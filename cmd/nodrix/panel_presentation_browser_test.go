@@ -19,7 +19,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
@@ -94,6 +94,17 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.Human = true
 			v.HumanView = &panelHumanView{CanConnectionNew: true}
 		}
+	case "connection_review":
+		review, err := connectionReviewFixture()
+		if err != nil {
+			panic(err)
+		}
+		raw, err := json.Marshal(review)
+		if err != nil {
+			panic(err)
+		}
+		v.Page = "connection_new"
+		v.Ops.ConnectionDraft = &panelConnectionDraft{Review: &review, Raw: string(raw), Signature: "fixture-exact-review"}
 	case "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done":
 		v.Page = "connection_detail"
 		selection := controller.ConnectionRetirementSelection{WorkflowID: "fixture", PlanRevision: 1, StageRevision: 1, WriterGeneration: "fixture-writer"}
@@ -373,10 +384,10 @@ func TestPanelCreationTaskLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lang := range []string{"en", "fa"} {
-		paired, single, resources, all := "New connection", "Node operation", "Native resources", "All"
+		paired, single, resources, all := "New connection", "Node operation", "Tunnels &amp; Engines", "All"
 		pairedHelp, singleHelp := "Select two nodes", "Create or manage a resource on one selected node."
 		if lang == "fa" {
-			paired, single, resources, all = "اتصال جدید", "عملیات نود", "منابع بومی", "همه"
+			paired, single, resources, all = "اتصال جدید", "عملیات نود", "تونل‌ها و موتورها", "همه"
 			pairedHelp, singleHelp = "دو نود را انتخاب کنید", "روی یک نود انتخاب‌شده منبعی ایجاد یا مدیریت کنید."
 		}
 		for _, c := range []struct {

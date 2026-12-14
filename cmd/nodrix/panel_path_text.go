@@ -1,7 +1,7 @@
 package main
 
 var panelPathMessages = map[string][2]string{
-	"path_qualification":             {"Path qualification", "ارزیابی مسیر"},
+	"path_qualification":             {"Network Tests", "آزمون‌های شبکه"},
 	"path_history":                   {"Path measurements", "تاریخچه اندازه‌گیری مسیر"},
 	"path_new":                       {"New workload", "آزمایش جدید مسیر"},
 	"path_detail":                    {"Workload results", "نتایج آزمایش مسیر"},
