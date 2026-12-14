@@ -58,10 +58,10 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 		if state == "independent-offline" || state == "independent-offline-issued" {
 			view = onboardingIdentityTemplateFixture(lang, "create")
 			view.Page = "onboarding_offline"
-			view.Onboarding.Independent = &panelIndependentView{Mode: "offline", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", OfflineBundleAvailable: true, ProfileJSON: "{\"id\":\"fixture-install\"}", PrepareCommand: "sh install-agent-linux-amd64.sh -- -prepare-profile \"$PWD/profile.json\" > request.json"}
+			view.Onboarding.Independent = &panelIndependentView{Mode: "offline", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", OfflineBundleAvailable: true, ProfileJSON: "{\"id\":\"fixture-install\"}"}
+			fillIndependentOfflineCommands(view.Onboarding.Independent, "fixture-install", "amd64")
 			if state == "independent-offline-issued" {
 				view.Onboarding.Independent.ResponseJSON = "{\"id\":\"fixture-install\"}"
-				view.Onboarding.Independent.FinishCommand = "sh install-agent-linux-amd64.sh -- -finish-profile \"$PWD/response.json\""
 				view.Onboarding.Independent.State = "pending"
 			}
 		}

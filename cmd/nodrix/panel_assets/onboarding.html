@@ -243,13 +243,22 @@
 {{else if ne $i.State "onboarding_cancelled"}}
 <section class="card fields"><h2>{{t .Lang "onboarding_offline_prepare_title"}}</h2><p>{{t .Lang "onboarding_offline_prepare"}}</p>
 <div class="context-actions">{{if $i.OfflineBundleAvailable}}<a class="button primary" href="/node-onboarding/offline/{{$i.ID}}/bundle.zip/download" download>{{t .Lang "onboarding_offline_bundle"}}</a>{{end}}<a class="button" href="/node-onboarding/offline/{{$i.ID}}/profile.json/download" download>{{t .Lang "onboarding_offline_profile_download"}}</a></div>
-{{if $i.OfflineBundleAvailable}}<p class="sub">{{t .Lang "onboarding_offline_bundle_help"}}</p>{{end}}
-{{template "onboarding_copy_command" (dict "lang" .Lang "id" "offline-prepare-command" "label" "onboarding_offline_prepare_command" "command" $i.PrepareCommand)}}
+{{if $i.OfflineBundleAvailable}}
+<p>{{t .Lang "onboarding_offline_bundle_help"}}</p>
+<p class="sub"><bdi dir="ltr">{{$i.OfflineBundleName}}</bdi></p>
+{{template "onboarding_copy_command" (dict "lang" .Lang "id" "offline-prepare-command" "label" "onboarding_offline_extract_command" "command" $i.PrepareCommand "rows" 12)}}
+<details><summary>{{t .Lang "onboarding_offline_manual_files"}}</summary>
+{{template "offline_manual_files" (dict "lang" .Lang "view" $i)}}
+</details>
+{{else}}
+{{template "offline_manual_files" (dict "lang" .Lang "view" $i)}}
+{{end}}
+<p class="sub">{{t .Lang "onboarding_offline_directory"}}: <bdi dir="ltr">{{$i.OfflineWorkDirectory}}/</bdi></p>
 <details><summary>{{t .Lang "onboarding_profile_json"}}</summary><label>{{t .Lang "onboarding_profile_json"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ProfileJSON}}</textarea></label></details>
-{{if not $i.ResponseJSON}}{{if eq $i.State "onboarding_new"}}<h3>{{t .Lang "onboarding_offline_request"}}</h3>
+{{if not $i.ResponseJSON}}{{if eq $i.State "onboarding_new"}}<h3>{{t .Lang "onboarding_offline_request"}}</h3><p>{{t .Lang "onboarding_offline_upload_path"}} <bdi dir="ltr">{{$i.OfflineWorkDirectory}}/request.json</bdi></p>
 <form method="post" enctype="multipart/form-data" action="/node-onboarding/offline/{{$i.ID}}" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "onboarding_offline_request_file"}}<input type="file" name="request_file" accept=".json,application/json" required></label><button class="primary" type="submit">{{t .Lang "onboarding_offline_issue"}}</button></form>
 <details><summary>{{t .Lang "onboarding_offline_paste"}}</summary><form method="post" action="/node-onboarding/offline/{{$i.ID}}" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="issue"><label>{{t .Lang "onboarding_offline_request"}}<textarea name="request" rows="6" dir="ltr" spellcheck="false" required></textarea></label><button class="primary" type="submit">{{t .Lang "onboarding_offline_issue"}}</button></form></details>{{end}}
-{{else}}<h3>{{t .Lang "onboarding_offline_finish_title"}}</h3><p>{{t .Lang "onboarding_offline_finish"}}</p><div class="context-actions"><a class="button primary" href="/node-onboarding/offline/{{$i.ID}}/response.json/download" download>{{t .Lang "onboarding_offline_response_download"}}</a></div>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "offline-finish-command" "label" "onboarding_offline_finish_command" "command" $i.FinishCommand)}}<details><summary>{{t .Lang "onboarding_offline_response"}}</summary><label>{{t .Lang "onboarding_offline_response"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ResponseJSON}}</textarea></label></details>{{end}}</section>
+{{else}}<h3>{{t .Lang "onboarding_offline_finish_title"}}</h3><p>{{t .Lang "onboarding_offline_finish"}}</p><p>{{t .Lang "onboarding_offline_response_path"}} <bdi dir="ltr">{{$i.OfflineWorkDirectory}}/response.json</bdi></p><div class="context-actions"><a class="button primary" href="/node-onboarding/offline/{{$i.ID}}/response.json/download" download>{{t .Lang "onboarding_offline_response_download"}}</a></div>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "offline-finish-command" "label" "onboarding_offline_finish_command" "command" $i.FinishCommand "rows" 6)}}<details><summary>{{t .Lang "onboarding_offline_response"}}</summary><label>{{t .Lang "onboarding_offline_response"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ResponseJSON}}</textarea></label></details>{{end}}</section>
 {{end}}
 {{if ne $i.State "onboarding_cancelled"}}<section class="card"><p class="sub">{{t .Lang "onboarding_cancel_help"}}</p><form method="post" action="/node-onboarding/{{$i.Mode}}/{{$i.ID}}" class="compact-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="cancel">{{t .Lang "onboarding_cancel_invitation"}}</button></form></section>{{end}}
 {{end}}
@@ -257,9 +266,17 @@
 {{end}}
 
 
+{{define "offline_manual_files"}}
+<div class="fields"><p>{{t .lang "onboarding_offline_manual_help"}}</p>
+<p><bdi dir="ltr">{{.view.OfflineWorkDirectory}}/</bdi></p>
+<p><bdi dir="ltr">profile.json</bdi> · <bdi dir="ltr">{{.view.OfflineLauncherName}}</bdi> · <bdi dir="ltr">{{.view.OfflineArtifactName}}</bdi></p>
+{{template "onboarding_copy_command" (dict "lang" .lang "id" "offline-manual-prepare-command" "label" "onboarding_offline_prepare_command" "command" .view.ManualPrepareCommand "rows" 9)}}
+</div>
+{{end}}
+
 {{define "onboarding_copy_command"}}
 <div class="fields" data-copy-field>
-<label>{{t .lang .label}}<textarea id="{{.id}}" readonly rows="4" dir="ltr" spellcheck="false">{{.command}}</textarea></label>
+<label>{{t .lang .label}}<textarea id="{{.id}}" readonly rows="{{if .rows}}{{.rows}}{{else}}4{{end}}" dir="ltr" spellcheck="false">{{.command}}</textarea></label>
 <div class="context-actions"><button type="button" hidden data-copy-target="{{.id}}" data-copy-success="{{t .lang "onboarding_copied"}}" data-copy-manual="{{t .lang "onboarding_copy_manual"}}">{{template "panel_icon" "copy"}}{{t .lang "onboarding_copy"}}</button><span class="sub" role="status" aria-live="polite" data-copy-status></span></div>
 </div>
 {{end}}

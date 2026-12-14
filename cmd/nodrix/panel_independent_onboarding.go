@@ -37,17 +37,18 @@ type independentOnboardingRecord struct {
 type independentSelectionLink struct{ ID, Node, Version, Expiry string }
 
 type panelIndependentView struct {
-	Selections                                                       []independentSelectionLink
-	Mode, ID, Node, Profile, RegistrationExpiry, CertificateExpiry   string
-	RegistrationExpiryMode                                           string
-	ProfileJSON, ResponseJSON, Command, LocalCommand, State, Version string
-	PrepareCommand, FinishCommand                                    string
-	OfflineBundleAvailable                                           bool
-	MirrorURL, EnrollmentDialAddress, ManagementDialAddress          string
-	Target, Jump                                                     deployment.SSHPeer
-	JumpEnabled                                                      string
-	SSHResult                                                        *independentSSHReceipt
-	Invitation                                                       string
+	Selections                                                                                              []independentSelectionLink
+	Mode, ID, Node, Profile, RegistrationExpiry, CertificateExpiry                                          string
+	RegistrationExpiryMode                                                                                  string
+	ProfileJSON, ResponseJSON, Command, LocalCommand, State, Version                                        string
+	PrepareCommand, FinishCommand                                                                           string
+	ManualPrepareCommand, OfflineWorkDirectory, OfflineBundleName, OfflineArtifactName, OfflineLauncherName string
+	OfflineBundleAvailable                                                                                  bool
+	MirrorURL, EnrollmentDialAddress, ManagementDialAddress                                                 string
+	Target, Jump                                                                                            deployment.SSHPeer
+	JumpEnabled                                                                                             string
+	SSHResult                                                                                               *independentSSHReceipt
+	Invitation                                                                                              string
 }
 
 func onlineIndependentMode(mode string) bool { return mode == "command" || mode == "ssh" }
@@ -501,9 +502,7 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 		// A missing/unrecognized platform does not block the separate
 		// profile or manual local launcher workflow.
 		view.OfflineBundleAvailable = record.LauncherArch != "" && record.LocalArtifactSource != ""
-		launcher := "sh " + independentLocalLauncher(record.LauncherArch) + " -- "
-		view.PrepareCommand = launcher + `-prepare-profile "$PWD/profile.json" > request.json`
-		view.FinishCommand = launcher + `-finish-profile "$PWD/response.json"`
+		fillIndependentOfflineCommands(view, record.Profile.ID, record.LauncherArch)
 		raw, err := json.Marshal(record.Profile)
 		if err != nil {
 			return err

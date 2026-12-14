@@ -1314,15 +1314,23 @@ download the verified bundle when its exact local Agent artifact and target
 are available. The Controller verifies the selected bytes while assembling
 a private temporary ZIP containing the profile, matching launcher,
 executable and SHA256SUMS; it does not download an alternative executable
-or include the issuer private key. Extract it in a private directory on
-the intended Node and verify the checksums. The separate profile download
-and independently verified local launcher and executable remain usable
-when the bundle source is unavailable. If no launcher target is known,
-name that matching local launcher `install-agent.sh`. Use the displayed
-`-prepare-profile` invocation to generate `request.json`, upload that
-public request file (or use manual paste) on the retained selection,
-download `response.json`, transfer it back to the same Node and use the
-displayed `-finish-profile` invocation. Both input paths use the same
+or include the issuer private key. Transfer the ZIP without renaming it
+to the default operator transfer directory `/root/nodrix/` on the intended
+Node. The copy-ready first command extracts it with `unzip -n` into the
+selection-specific directory, checks SHA256SUMS, invokes the matching
+launcher with an explicit local artifact, and publishes `request.json`
+only after successful preparation. It requires an available ZIP extractor
+(`unzip`); the separate verified-file workflow is available if extraction
+or local bundle acquisition is unavailable. The panel shows the exact
+request and response paths. Upload the request, download the issued
+`response.json` into the same selection directory and run the second
+copy-ready command. Both commands select the local executable explicitly
+and do not attempt Internet acquisition if it is missing. The transfer
+directory is a suggested operator path, not the native install/identity
+path or a restriction on other local workflows. The manual alternative
+uses the displayed matching filenames; for an unknown target name the
+independently verified launcher `install-agent.sh` and executable
+`nodrix`. Both input paths use the same
 identity, dedicated issuer, registration and native setup contracts as
 Install with command. Existing Agent registration and manual
 external-issuer/custom native preparation remain available. Check authenticated

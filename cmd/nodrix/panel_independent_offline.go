@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -15,6 +16,51 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 	releasepackaging "github.com/AChWorks/nodrix/packaging"
 )
+
+// The default transfer directory is guidance, not an Agent install
+// path restriction. Separate selection directories avoid mixing files
+// from different Nodes; the actual native identity path stays in the
+// retained profile. Use the same archive name for download and command.
+const offlineTransferDirectory = "/root/nodrix"
+
+func offlineBundleName(id string) string {
+	return "nodrix-agent-" + id + ".zip"
+}
+
+func offlineArtifactName(arch string) string {
+	if arch == "" {
+		return "nodrix"
+	}
+	return "nodrix-linux-" + arch
+}
+
+func fillIndependentOfflineCommands(view *panelIndependentView, id, arch string) {
+	q := releasepackaging.ShellQuote
+	archive := offlineBundleName(id)
+	work := filepath.Join(offlineTransferDirectory, "nodrix-agent-"+id)
+	view.OfflineBundleName, view.OfflineWorkDirectory = archive, work
+	view.OfflineArtifactName = offlineArtifactName(arch)
+	view.OfflineLauncherName = independentLocalLauncher(arch)
+
+	// Use a subshell so an error or umask change never exits or changes
+	// the operator's interactive shell. An explicit local source never
+	// falls back to the official URL on a missing file.
+	launcher := "sh " + q("./"+view.OfflineLauncherName) + " --artifact " + q("./"+view.OfflineArtifactName) + " -- "
+	prepare := "tmp=$(mktemp .request.XXXXXXXXXX)\n" +
+		"trap 'rm -f -- \"$tmp\"' 0\n" +
+		launcher + "-prepare-profile \"$PWD/profile.json\" > \"$tmp\"\n" +
+		"mv -f -- \"$tmp\" request.json"
+	header := "(\nset -e\numask 077\n"
+	view.ManualPrepareCommand = header + "cd " + q(work) + "\n" + prepare + "\n)"
+	view.PrepareCommand = view.ManualPrepareCommand
+	if view.OfflineBundleAvailable {
+		view.PrepareCommand = header + "cd " + q(offlineTransferDirectory) + "\n" +
+			"unzip -n " + q(archive) + " -d " + q(work) + "\n" +
+			"cd " + q(work) + "\nsha256sum -c SHA256SUMS\n" + prepare + "\n)"
+	}
+	view.FinishCommand = header + "cd " + q(work) + "\n" +
+		launcher + "-finish-profile \"$PWD/response.json\"\n)"
+}
 
 // Stream the same public identity request as the existing paste/native
 // path. Authenticate before decoding file bytes. Browser filenames are
@@ -72,7 +118,7 @@ func writeIndependentOfflineBundle(ctx context.Context, out io.Writer, record in
 	arch := record.LauncherArch
 	launcher, _ := releasepackaging.AgentReleaseLauncher(record.Profile.Version, "linux", arch, record.Profile.Artifact)
 	launcherName := independentLocalLauncher(arch)
-	binaryName := "nodrix-linux-" + arch
+	binaryName := offlineArtifactName(arch)
 	z := zip.NewWriter(out)
 	// Known fixed member names; no archive-controlled or browser path.
 	create := func(name string, mode os.FileMode) (io.Writer, error) {
@@ -169,7 +215,7 @@ func (p *panel) independentOfflineDownload(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", "attachment; filename=\"nodrix-agent-"+record.Profile.ID+".zip\"")
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+offlineBundleName(record.Profile.ID)+"\"")
 		http.ServeContent(w, r, "bundle.zip", time.Time{}, f)
 	default:
 		http.NotFound(w, r)
