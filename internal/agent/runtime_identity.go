@@ -31,5 +31,10 @@ func (s *Syncer) runtimeReport(ctx context.Context) *protocol.AgentRuntimeReport
 		s.runtimeIdentity = &v
 		s.runtimeFailure = ""
 	}
-	return &protocol.AgentRuntimeReport{Identity: *s.runtimeIdentity, ManagementPath: int(s.activeRoute.Load())}
+	r := &protocol.AgentRuntimeReport{Identity: *s.runtimeIdentity, ManagementPath: int(s.activeRoute.Load())}
+	if s.peerManagementPaths && s.managementPaths.Validate() == nil {
+		paths := s.managementPaths
+		r.ManagementPaths = &paths
+	}
+	return r
 }

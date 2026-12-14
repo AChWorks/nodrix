@@ -750,3 +750,83 @@ func TestActivationPreviewNoEffectsAndRetainedRecord(t *testing.T) {
 		t.Fatal("conflicting operation replay accepted")
 	}
 }
+
+// An explicit restart must not be confused with an already-running
+// exact-version start or a lost manager request that had no effect.
+func TestActivationExplicitSameVersionRestart(t *testing.T) {
+	for _, mode := range []string{"ordinary_start", "restart", "no_effect", "lost_reply", "prepared_replay"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newActivationFixture(t)
+			p := f.request("same-version-" + mode)
+			p.Target = f.old
+			p.Restart = mode != "ordinary_start"
+			before, err := inspectActivationProcess(f.ctx, f.runtime.Executable, f.runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			controllerPID := f.controller.cmd.Process.Pid
+			restart := f.runtime.Restart
+			switch mode {
+			case "no_effect":
+				f.runtime.Restart = func(context.Context, *ProcessEvidence) error {
+					f.restarts++
+					return errors.New("fixture lost effect before restart")
+				}
+			case "lost_reply":
+				f.runtime.Restart = func(ctx context.Context, expected *ProcessEvidence) error {
+					if err := restart(ctx, expected); err != nil {
+						return err
+					}
+					return errors.New("fixture manager reply lost after restart")
+				}
+			case "prepared_replay":
+				root, err := f.store.open(f.ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = writeActivation(f.ctx, root, activationName(p), ActivationRecord{Request: p, Phase: "prepared", PreparedAt: time.Now().UTC(), PreviousProcess: before.Running}, true)
+				root.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := f.store.Activate(f.ctx, p, f.runtime)
+			if mode == "no_effect" {
+				if err == nil || got.Phase != "restart_requested" || f.restarts != 1 {
+					t.Fatal("no-effect restart falsely qualified", got, err)
+				}
+				again, e := f.store.Activate(f.ctx, p, f.runtime)
+				if e == nil || again.Phase != "restart_requested" || f.restarts != 1 {
+					t.Fatal("uncertain restart repeated or qualified", again, e)
+				}
+				if err := restart(f.ctx, before.Running); err != nil {
+					t.Fatal(err)
+				}
+				got, err = f.store.Activate(f.ctx, p, f.runtime)
+				if err != nil || got.Phase != "verified" || f.restarts != 2 {
+					t.Fatal("manual reconciliation failed", got, err)
+				}
+			} else {
+				want := 1
+				if mode == "ordinary_start" {
+					want = 0
+				}
+				if err != nil || got.Phase != "verified" || f.restarts != want || got.RestartRequested != p.Restart {
+					t.Fatal(got, err, f.restarts)
+				}
+			}
+			if sameActivationProcess(before.Running, got.VerifiedProcess) == p.Restart {
+				t.Fatal("wrong process incarnation", got)
+			}
+			if f.controller.cmd.Process.Pid != controllerPID {
+				t.Fatal("independent Controller changed")
+			}
+			f.selected(t, AgentRole, f.old)
+			restarts := f.restarts
+			again, err := f.store.Activate(f.ctx, p, f.runtime)
+			if err != nil || !reflect.DeepEqual(got, again) || f.restarts != restarts {
+				t.Fatal("verified replay repeated effect", again, err)
+			}
+		})
+	}
+}

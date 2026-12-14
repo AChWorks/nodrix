@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -281,7 +280,7 @@ func (p independentNodeProfile) withManagementDial(address string) (independentN
 	if address == "" {
 		return p, nil
 	}
-	if err := agent.ValidateManagementAlternateAddresses([]string{address}); err != nil {
+	if err := protocol.ValidateManagementAddresses([]string{address}); err != nil {
 		return p, onboardingError("profile", err.Error())
 	}
 	var fields map[string]json.RawMessage

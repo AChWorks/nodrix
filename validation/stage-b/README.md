@@ -1298,9 +1298,24 @@ prepares the public identity while it is operating, verifies explicit
 Owner admission, stops and starts the same runtime configuration and
 journal, and reads back prior local authority/receipt and authenticated
 contact, including reconnection without the Join secret and an
-independent blocked-direct TCP forwarding fixture. This is private
+independent blocked-direct TCP forwarding fixture. It also distinguishes
+saved routes from the running Agent's authenticated loaded selection,
+then checks the exact changed selection, selected alternate index and
+forwarded traffic after restart. This is private
 runtime qualification, not an installed systemd/host or managed Relay
 mechanism acceptance.
+
+For selected-service activation, build the exact candidate executable
+and supply its absolute path and SHA256 as
+`NODRIX_TEST_MANAGEMENT_BIN` and `NODRIX_TEST_MANAGEMENT_SHA256`.
+Run `go test -race -count=1 -v ./cmd/nodrix -run '^TestLocalManagementPathsNativeActivation$'`
+in a private administrator fixture (an isolated mapped-root user
+namespace is sufficient). The actual candidate CLI and Agent process
+use real retained ownership, kernel process identity, local authorized
+socket readiness and journal, with a private native-manager fixture
+limited to its own child process. It checks same-version restart, exact
+replay, changed-selection conflict and failed-restart reconciliation.
+No host service is changed; actual systemd acceptance is separate.
 
 The separate `TestIndependentOnboardingPostgres` and
 `TestIndependentOnboardingRelayPostgres` use explicitly selected private

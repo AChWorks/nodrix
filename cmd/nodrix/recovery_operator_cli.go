@@ -28,6 +28,7 @@ const recoveryUsage = `NODRIX local recovery
   recovery node management-paths show [-config AGENT]
   recovery node management-paths set [-config AGENT] -primary HOST:PORT [-alternate HOST:PORT ...]
   recovery node management-paths inherit [-config AGENT]
+  recovery node management-paths activate [-config AGENT -unit-path UNIT -store STORE -operation ID]
   recovery node prepare -config AGENT [-replacement AGENT] -controller-cert PEM -artifact DIR [-previous KEY] [-writer-generation KEY] [-controller-client-ca PEM] -confirm
   recovery node admit   -plan FILE -config CONTROLLER -artifact DIR -manifest-sha256 DIGEST -client-cert PEM [-registration FILE] -confirm
   recovery merge   -archive NEW_ZIP -part ZIP [-part ZIP ...] [-archive-sha256 DIGEST]
@@ -35,7 +36,7 @@ const recoveryUsage = `NODRIX local recovery
 Options: -record PATH (default PLAN.restore), -scratch DIR (system default if omitted);
 plan: -daemon-uid UID, -psql PATH, -pg-restore PATH, -service NAME, -service-file PATH;
 backup: -pg-dump PATH, -service NAME, -service-file PATH.
-Select actual local config files and stable protected storage. No automatic service stop/start,
+Select actual local config files and stable protected storage. No automatic service stop/start except an explicitly selected management-paths activation,
 credential distribution or destructive replacement. Verify actual endpoint and service state before activation.
 `
 

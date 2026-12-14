@@ -1006,6 +1006,7 @@ configuration, certificate, identity, journal or service unit:
 nodrix recovery node management-paths show
 nodrix recovery node management-paths set -primary relay.example.invalid:7443 -alternate '[2001:db8::20]:17443'
 nodrix recovery node management-paths inherit
+nodrix recovery node management-paths activate
 ```
 
 Use `-config /absolute/agent.json` for a non-default existing Agent
@@ -1013,10 +1014,20 @@ configuration. For direct primary, explicitly pass `-primary ''`; repeat
 `-alternate` to select ordered alternatives, or omit it to select none.
 `inherit` returns to the original configuration. The local installation
 menu also exposes **Recover existing Agent identity / management routes**.
-A save reports `saved_for_next_start`, not live connectivity. Restart only
-the selected Agent through its normal service manager when ready, then
-inspect authenticated contact. No network probe, reinstall or automatic
-service restart is required to save. The optional protected
+A save reports `saved_for_next_start`, not live connectivity. Use the
+explicit `activate` action to start or restart the selected owned Agent
+with the retained settings, or restart it through its normal service
+manager. The command observes the currently selected executable, native
+unit, effective invocation and account, and uses the existing durable
+activation operation; no artifact acquisition or reinstall is involved.
+For a custom installation select its actual `-config`, `-store` and
+`-unit-path`. Retain the operation ID printed before effects; repeat with
+`-operation ID` and the same selection to reconcile an interrupted
+activation. A retained uncertain restart is observed, not automatically
+repeated. An explicitly requested restart of the same executable
+requires a new process incarnation; `local_ready` establishes only
+local authorized readiness, not Controller contact. No network probe,
+reinstall or automatic service restart is required to save. The optional protected
 `<agent.json>.management-paths.json` belongs with the local deployment
 configuration: retain it alongside that configuration for disaster
 recovery. It is not a journal, a new trust store, or a change to the
@@ -1046,8 +1057,15 @@ The Controller stores that report with the authenticated contact and
 exposes `last_runtime` in existing node inventory/list reads only when
 the reported writer and contact match. A legacy Agent, missing evidence,
 revoked node or later legacy contact cannot be treated as a fresh report.
-No file paths, argv, environment, credentials or private relay address
-are reported. This is advisory evidence of an observed incarnation, not
+With separately negotiated `management_paths` support the same report
+includes the actual loaded ordered dial selection and its unchanged
+canonical authority; this permits comparison with the saved settings
+without assuming that a save changed a running process. The path index
+must refer to that selection. Only compare an authenticated report for
+the selected Node, epoch, and process incarnation with the expected
+effective routes (not merely a later timestamp). Private relay locators
+in this management selection are operational inventory; no file paths,
+argv, environment or credentials are reported. This is advisory evidence of an observed incarnation, not
 attestation, an update receipt, a health assertion, or authorization to
 restart anything. Readiness for a requested upgrade still needs its exact
 durable operation, native activation and post-activation reconnect.

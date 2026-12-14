@@ -7,26 +7,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
-
-// ValidateManagementAlternateAddresses applies the existing runtime address
-// grammar without opening a connection. Enrollment uses the same validation
-// before retaining identity files; no new endpoint or trust rules are added.
-func ValidateManagementAlternateAddresses(addresses []string) error {
-	for i, address := range addresses {
-		host, port, err := net.SplitHostPort(address)
-		n, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || host == "" || portErr != nil || n == 0 {
-			return fmt.Errorf("alternate management path %d requires a TCP host:port address", i+1)
-		}
-	}
-	return nil
-}
 
 // ManagementRouteTransport is shared by enrollment and authenticated
 // runtime management. An explicit transparent endpoint changes only TCP
@@ -38,7 +23,7 @@ func ManagementRouteTransport(base *http.Transport, address string) (*http.Trans
 	if address == "" {
 		return transport, nil
 	}
-	if err := ValidateManagementAlternateAddresses([]string{address}); err != nil {
+	if err := protocol.ValidateManagementAddresses([]string{address}); err != nil {
 		return nil, err
 	}
 	// Explicit TCP routing must not be interpreted as a CONNECT proxy.
@@ -54,7 +39,7 @@ func ManagementRouteTransport(base *http.Transport, address string) (*http.Trans
 }
 
 func alternateManagementClients(base *http.Transport, addresses []string, timeout time.Duration) ([]*http.Client, error) {
-	if err := ValidateManagementAlternateAddresses(addresses); err != nil {
+	if err := protocol.ValidateManagementAddresses(addresses); err != nil {
 		return nil, err
 	}
 	out := make([]*http.Client, 0, len(addresses))

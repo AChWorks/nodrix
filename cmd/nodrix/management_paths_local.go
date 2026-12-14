@@ -7,14 +7,12 @@ import (
 	"errors"
 	"flag"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"syscall"
 
-	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/privatefs"
@@ -27,17 +25,8 @@ import (
 // deployment setting; do not rewrite that configuration, the identity,
 // registration, journal, service unit or trust material. The original
 // configuration supplies the default when no override is selected.
-type localManagementPaths struct {
-	Node          string   `json:"node"`
-	Epoch         string   `json:"epoch"`
-	ControllerURL string   `json:"controller_url"`
-	ServerName    string   `json:"server_name,omitempty"`
-	Primary       string   `json:"primary"`
-	Alternates    []string `json:"alternates"`
-}
-
 type localManagementPathsResult struct {
-	localManagementPaths
+	protocol.ManagementPathSelection
 	Source string `json:"source"`
 	State  string `json:"state"`
 }
@@ -46,28 +35,9 @@ func managementPathsFilename(configPath string) string {
 	return configPath + ".management-paths.json"
 }
 
-func configuredManagementPaths(c agentConfig) localManagementPaths {
-	return localManagementPaths{Node: c.Node, Epoch: c.Epoch, ControllerURL: c.ControllerURL, ServerName: c.TLS.ServerName,
+func configuredManagementPaths(c agentConfig) protocol.ManagementPathSelection {
+	return protocol.ManagementPathSelection{Node: c.Node, Epoch: c.Epoch, ControllerURL: c.ControllerURL, ServerName: c.TLS.ServerName,
 		Primary: c.ControllerDialAddress, Alternates: slices.Clone(c.ControllerAlternateAddresses)}
-}
-
-func validateLocalManagementPaths(p localManagementPaths) error {
-	u, err := url.Parse(p.ControllerURL)
-	if err != nil || u == nil || u.Scheme != "https" || u.Hostname() == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") ||
-		!protocol.ValidID(p.Node) || !protocol.ValidID(p.Epoch) {
-		return operatorError("management_paths", "select an existing managed Agent and canonical HTTPS Controller")
-	}
-	if p.Primary != "" {
-		if err := agent.ValidateManagementAlternateAddresses([]string{p.Primary}); err != nil {
-			return err
-		}
-	}
-	return agent.ValidateManagementAlternateAddresses(p.Alternates)
-}
-
-func sameManagementAuthority(a, b localManagementPaths) bool {
-	return a.Node == b.Node && a.Epoch == b.Epoch && a.ControllerURL == b.ControllerURL && a.ServerName == b.ServerName
 }
 
 // The override changes only dial targets; the canonical TLS, writer and
@@ -75,21 +45,21 @@ func sameManagementAuthority(a, b localManagementPaths) bool {
 // means inherit, not a second mandatory configuration or a direct probe.
 func readLocalManagementPaths(path string, c agentConfig) (localManagementPathsResult, error) {
 	base := configuredManagementPaths(c)
-	result := localManagementPathsResult{localManagementPaths: base, Source: "configuration", State: "selected_for_startup"}
+	result := localManagementPathsResult{ManagementPathSelection: base, Source: "configuration", State: "selected_for_startup"}
 	path = managementPathsFilename(path)
-	var p localManagementPaths
+	var p protocol.ManagementPathSelection
 	if err := config(path, &p); errors.Is(err, os.ErrNotExist) {
-		return result, validateLocalManagementPaths(base)
+		return result, diagnostic.Wrap("management.paths.validate", base.Validate())
 	} else if err != nil {
 		return result, diagnostic.Wrap("management.paths.read", err)
 	}
-	if !sameManagementAuthority(p, base) {
+	if !p.SameAuthority(base) {
 		return result, operatorError("management_paths", "retained route selection belongs to a different Node or Controller authority; select routes again or inherit the current configuration")
 	}
-	if err := validateLocalManagementPaths(p); err != nil {
+	if err := p.Validate(); err != nil {
 		return result, diagnostic.Wrap("management.paths.validate", err)
 	}
-	result.localManagementPaths, result.Source = p, "local_override"
+	result.ManagementPathSelection, result.Source = p, "local_override"
 	return result, nil
 }
 
@@ -97,7 +67,7 @@ func readLocalManagementPaths(path string, c agentConfig) (localManagementPathsR
 // network availability. An atomic replacement is readable during Agent
 // operation; selection takes effect on the next ordinary Agent start.
 // No service action or network call is performed by this command.
-func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p *localManagementPaths) (localManagementPathsResult, error) {
+func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p *protocol.ManagementPathSelection) (localManagementPathsResult, error) {
 	var result localManagementPathsResult
 	if !identityDirectory(path) {
 		return result, operatorError("management_paths", "select an absolute resolved Agent configuration path")
@@ -106,13 +76,13 @@ func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p
 		return result, err
 	}
 	if p != nil {
-		if !sameManagementAuthority(*p, configuredManagementPaths(c)) {
+		if !p.SameAuthority(configuredManagementPaths(c)) {
 			return result, operatorError("management_paths", "route selection differs from the selected Agent authority")
 		}
-		if err := validateLocalManagementPaths(*p); err != nil {
+		if err := p.Validate(); err != nil {
 			return result, err
 		}
-	} else if err := validateLocalManagementPaths(configuredManagementPaths(c)); err != nil {
+	} else if err := configuredManagementPaths(c).Validate(); err != nil {
 		return result, err
 	}
 	root, err := os.OpenRoot(filepath.Dir(path))
@@ -185,10 +155,13 @@ func saveLocalManagementPaths(ctx context.Context, path string, c agentConfig, p
 
 func runLocalManagementPaths(ctx context.Context, args []string, out, help io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-help" || args[0] == "--help" {
-		_, err := io.WriteString(help, "management-paths show | set -primary HOST:PORT [-alternate HOST:PORT ...] | inherit; optional -config PATH (set -primary '' for direct)\\n")
+		_, err := io.WriteString(help, "management-paths show | set -primary HOST:PORT [-alternate HOST:PORT ...] | inherit | activate; optional -config PATH (set -primary '' for direct)\\n")
 		return err
 	}
 	action := args[0]
+	if action == "activate" {
+		return runManagementPathsActivation(ctx, args[1:], out, help)
+	}
 	f := flag.NewFlagSet("management-paths "+action, flag.ContinueOnError)
 	f.SetOutput(help)
 	path := f.String("config", filepath.Join(native.DefaultAgentIdentityDirectory, nodeIdentityConfig), "selected existing Agent configuration")

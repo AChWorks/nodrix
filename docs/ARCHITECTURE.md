@@ -319,7 +319,15 @@ configuration, bound to the same Node, epoch, HTTPS authority and TLS
 server name. No new executor or trust store is introduced. The normal
 Agent startup selects those locators for the existing Syncer; the base
 configuration supplies defaults when no override exists. Saving a route
-does not claim live activation or initiate service restart. Preserve the
+does not claim live activation or initiate service restart. An explicit
+local activation binds the retained effective route fingerprint to the
+existing owned native unit, selected executable and durable activation
+operation. A requested same-version restart cannot be verified by the
+unchanged process; replay observes the retained operation rather than
+repeating uncertain effects. The optional negotiated runtime report
+carries the loaded ordered route selection with the existing
+authenticated process/contact observation. Saved settings, local
+readiness and matching authenticated contact remain distinct. Preserve the
 setting with the Agent deployment configuration, independently of journal
 backup. See [operator recovery](OPERATIONS.md#recover-an-existing-prepared-identity)
 and [management paths](OPERATIONS.md#alternate-authenticated-management-paths).

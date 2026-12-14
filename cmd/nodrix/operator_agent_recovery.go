@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/AChWorks/nodrix/internal/deployment"
+
 	native "github.com/AChWorks/nodrix/packaging/systemd"
 )
 
@@ -65,9 +67,31 @@ func (c *operatorConsole) managementPathsSelection() error {
 	} else if err = c.show(result); err != nil {
 		return err
 	}
-	mode, err := c.choice("Management routes", "مسیرهای مدیریت", []string{"keep", "edit", "inherit"}, "keep")
+	mode, err := c.choice("Management routes", "مسیرهای مدیریت", []string{"keep", "edit", "inherit", "activate"}, "keep")
 	if err != nil || mode == "keep" {
 		return err
+	}
+	if mode == "activate" {
+		unit, err := c.absPath("Existing Agent service fragment", "فایل سرویس Agent موجود", "/etc/systemd/system/nodrix-agent.service")
+		if err != nil {
+			return err
+		}
+		store, err := c.absPath("Existing application store", "مسیر نصب موجود", deployment.OrdinaryStore)
+		if err != nil {
+			return err
+		}
+		operation, err := c.ask("Operation ID for reconciliation (Enter for new)", "شناسه عملیات برای ادامه (Enter برای عملیات جدید)", "")
+		if err != nil {
+			return err
+		}
+		if err = c.confirm("Start or restart only this selected Agent to load the saved routes?", "فقط همین سرویس Agent برای بارگذاری مسیرهای ذخیره‌شده اجرا یا راه‌اندازی مجدد شود؟"); err != nil {
+			return err
+		}
+		args := []string{"activate", "-config", path, "-unit-path", unit, "-store", store}
+		if operation != "" {
+			args = append(args, "-operation", operation)
+		}
+		return runLocalManagementPaths(c.ctx, args, c.out, c.out)
 	}
 	args := []string{mode, "-config", path}
 	if mode == "edit" {
@@ -103,7 +127,7 @@ func (c *operatorConsole) managementPathsSelection() error {
 	if err := runLocalManagementPaths(c.ctx, args, c.out, c.out); err != nil {
 		return err
 	}
-	c.line("Saved, not yet active. Restart only the selected Agent normally; inspect actual authenticated contact. No reinstall is needed.", "ذخیره شد، هنوز فعال نیست. فقط Agent انتخاب‌شده را به روش عادی راه‌اندازی مجدد کنید و تماس احراز هویت‌شده را بررسی کنید. نصب مجدد لازم نیست.")
+	c.line("Saved, not yet active. Select activate or restart only the selected Agent normally. Verify authenticated Controller contact; no reinstall is needed.", "ذخیره شد، هنوز فعال نیست. گزینه activate را انتخاب کنید یا فقط Agent انتخاب‌شده را به روش عادی راه‌اندازی مجدد کنید. تماس احراز هویت‌شده را در کنترلر بررسی کنید؛ نصب مجدد لازم نیست.")
 	return nil
 }
 
@@ -144,7 +168,7 @@ func (c *operatorConsole) localAgentManagementSelection() error {
 		if err := runEnrollmentCommand(c.ctx, []string{"manage-apply", "-config", path, "-directory", dir}, c.out, c.out); err != nil {
 			return err
 		}
-		c.line("Saved for next start, not connected. Start only the selected Agent service and verify authenticated contact on the Controller.", "برای اجرای بعدی ذخیره شد؛ اتصال هنوز تأیید نشده است. فقط سرویس Agent انتخاب‌شده را اجرا و تماس احراز هویت‌شده را در کنترلر بررسی کنید.")
+		c.line("Saved for next start, not connected. Use management routes / activate or start only the selected Agent normally. Verify authenticated contact on the Controller.", "برای اجرای بعدی ذخیره شد؛ اتصال هنوز تأیید نشده است. از گزینه مدیریت مسیرها / activate استفاده کنید یا فقط Agent انتخاب‌شده را اجرا کنید. تماس احراز هویت‌شده را در کنترلر بررسی کنید.")
 		return nil
 	case "prepare":
 		var local agentConfig

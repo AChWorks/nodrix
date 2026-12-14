@@ -277,7 +277,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, ManagementPaths: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -626,7 +626,16 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	// Bind advisory evidence to this authenticated contact in the same
 	// statement. A compatible old Agent can omit it; a malformed optional
 	// report is not a reason to block independent ordinary management.
-	runtimeRaw := encodeAgentRuntime(report.Runtime)
+	runtimeReport := report.Runtime
+	if runtimeReport != nil && runtimeReport.ManagementPaths != nil &&
+		(runtimeReport.ManagementPaths.Node != node || runtimeReport.ManagementPaths.Epoch != s.epoch) {
+		// A foreign optional selection is not this authenticated contact's
+		// route evidence. Ordinary management remains independent.
+		sanitized := *runtimeReport
+		sanitized.ManagementPaths = nil
+		runtimeReport = &sanitized
+	}
+	runtimeRaw := encodeAgentRuntime(runtimeReport)
 	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.update_contact", e)

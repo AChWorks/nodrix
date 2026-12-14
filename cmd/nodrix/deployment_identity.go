@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -299,11 +298,11 @@ func renderNodeIdentityConfig(original []byte, directory string) (raw []byte, c 
 		return nil, c, identityFailure("template", "validation", "select valid Agent identity, trusted HTTPS Controller and existing positive runtime settings", nil)
 	}
 	if c.ControllerDialAddress != "" {
-		if e = agent.ValidateManagementAlternateAddresses([]string{c.ControllerDialAddress}); e != nil {
+		if e = protocol.ValidateManagementAddresses([]string{c.ControllerDialAddress}); e != nil {
 			return nil, c, identityFailure("template_management_path", "validation", e.Error(), e)
 		}
 	}
-	if e = agent.ValidateManagementAlternateAddresses(c.ControllerAlternateAddresses); e != nil {
+	if e = protocol.ValidateManagementAddresses(c.ControllerAlternateAddresses); e != nil {
 		return nil, c, identityFailure("template_management_path", "validation", e.Error(), e)
 	}
 	var fields map[string]json.RawMessage

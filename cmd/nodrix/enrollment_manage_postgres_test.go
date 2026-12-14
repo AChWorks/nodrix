@@ -138,12 +138,14 @@ func TestLocalAgentManagementPostgres(t *testing.T) {
 			must(err)
 			cert, err := os.ReadFile(managed.TLS.Cert)
 			must(err)
-			wait := func(later time.Time) time.Time {
+			currentPaths := configuredManagementPaths(managed)
+			wait := func(later time.Time, paths protocol.ManagementPathSelection, index int) time.Time {
 				t.Helper()
 				deadline := time.Now().Add(8 * time.Second)
 				for time.Now().Before(deadline) && ctx.Err() == nil {
 					inv, e := store.Inventory(ctx, original.Node)
-					if e == nil && inv.Enrolled && inv.LastRuntime != nil && inv.LastSeen != nil && inv.LastSeen.After(later) && relayUsed() {
+					if e == nil && inv.Enrolled && inv.LastRuntime != nil && inv.LastSeen != nil && inv.LastSeen.After(later) && relayUsed() &&
+						inv.LastRuntime.ManagementPaths != nil && inv.LastRuntime.ManagementPaths.Fingerprint() == paths.Fingerprint() && inv.LastRuntime.ManagementPath == index {
 						authority, e := store.Authority(ctx, original.Node, localOperation.Resource.Key())
 						if e == nil && authority["local_authority"] == true && authority["fence"] == localReceipt.CurrentFence {
 							return *inv.LastSeen
@@ -155,11 +157,31 @@ func TestLocalAgentManagementPostgres(t *testing.T) {
 				return time.Time{}
 			}
 			stop = startConfigAgent(t, s.Config, original.Socket)
-			first := wait(time.Time{})
+			first := wait(time.Time{}, currentPaths, 0)
+			// A saved selection must not masquerade as the effective
+			// authenticated path of the still-running Agent.
+			nextPaths := currentPaths
+			forward, nextAttempts := independentTCPPath(t, machine.Listener.Addr().String())
+			nextIndex := 0
+			nextPaths.Primary = forward
+			if tc.relay {
+				blocked, _ := independentTCPPath(t, "")
+				nextPaths.Primary, nextPaths.Alternates, nextIndex = blocked, []string{forward}, 1
+			}
+			_, err = saveLocalManagementPaths(ctx, s.Config, managed, &nextPaths)
+			must(err)
+			last, err := store.Inventory(ctx, original.Node)
+			must(err)
+			if last.LastRuntime == nil || last.LastRuntime.ManagementPaths == nil || last.LastRuntime.ManagementPaths.Fingerprint() != currentPaths.Fingerprint() {
+				t.Fatal("saved settings incorrectly reported as loaded")
+			}
 			stop()
 			must(os.Remove(managed.JoinFile))
 			stop = startConfigAgent(t, s.Config, original.Socket)
-			wait(first)
+			wait(first, nextPaths, nextIndex)
+			if nextAttempts.Load() == 0 {
+				t.Fatal("selected new forwarding route was not used")
+			}
 			stop()
 			// Read back the exact acknowledged prior-local operation and receipt
 			// from the independent Controller storage, not merely contact.
@@ -189,7 +211,7 @@ func TestLocalAgentManagementPostgres(t *testing.T) {
 			if !bytes.Equal(key, keyAfter) || !bytes.Equal(cert, certAfter) {
 				t.Fatal("management identity replaced")
 			}
-			t.Log("LOCAL_AGENT_MANAGEMENT_PASS: same local runtime configuration and journal, prior local fence/receipt accepted by Controller, explicit owner admission, authenticated contact and reconnect without join secret; relay-only when selected")
+			t.Log("LOCAL_AGENT_MANAGEMENT_PASS: same local runtime configuration and journal, prior local fence/receipt accepted by Controller, explicit owner admission, authenticated contact and exact loaded route/failover after saved selection and reconnect without join secret; relay-only when selected")
 		})
 	}
 }

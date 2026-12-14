@@ -22,18 +22,21 @@ import (
 // execution boundary, not a public installer, a remote effect endpoint,
 // a new grant model or the final operator UX.
 type localDeploymentPlan struct {
-	Store               string                            `json:"store"`
-	Operation           string                            `json:"operation"`
-	Binding             deployment.SystemdBinding         `json:"binding"`
-	Previous            artifact.Identity                 `json:"previous"`
-	Target              artifact.Identity                 `json:"target"`
-	ExpectedRunning     artifact.Identity                 `json:"expected_running,omitzero"`
-	Preparation         deployment.ApplicationPreparation `json:"preparation"`
-	Quiesce             bool                              `json:"quiesce,omitempty"`
-	EnableOnBoot        bool                              `json:"enable_on_boot,omitempty"`
-	ExpectedRequest     *deployment.ActivationRequest     `json:"expected_request,omitempty"`
-	OwnedUnit           *deployment.NativeUnitPlan        `json:"owned_unit,omitempty"`
-	RemoteRequestSHA256 string                            `json:"remote_request_sha256,omitempty"`
+	Store           string                            `json:"store"`
+	Operation       string                            `json:"operation"`
+	Binding         deployment.SystemdBinding         `json:"binding"`
+	Previous        artifact.Identity                 `json:"previous"`
+	Target          artifact.Identity                 `json:"target"`
+	ExpectedRunning artifact.Identity                 `json:"expected_running,omitzero"`
+	Preparation     deployment.ApplicationPreparation `json:"preparation"`
+	// Optional exact effective Agent route selection for an ordinary restart.
+	ManagementPathsSHA256 string                        `json:"management_paths_sha256,omitempty"`
+	Restart               bool                          `json:"restart,omitempty"`
+	Quiesce               bool                          `json:"quiesce,omitempty"`
+	EnableOnBoot          bool                          `json:"enable_on_boot,omitempty"`
+	ExpectedRequest       *deployment.ActivationRequest `json:"expected_request,omitempty"`
+	OwnedUnit             *deployment.NativeUnitPlan    `json:"owned_unit,omitempty"`
+	RemoteRequestSHA256   string                        `json:"remote_request_sha256,omitempty"`
 }
 
 func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.VersionStore, deployment.ActivationRuntime, deployment.ActivationRequest, error) {
@@ -95,6 +98,12 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 	if err != nil {
 		return store, runtime, deployment.ActivationRequest{}, err
 	}
+	if p.ManagementPathsSHA256 != "" {
+		runtime, err = bindManagementPathsActivation(ctx, p, runtime)
+		if err != nil {
+			return store, runtime, deployment.ActivationRequest{}, err
+		}
+	}
 	if p.EnableOnBoot {
 		if p.OwnedUnit == nil {
 			return store, runtime, deployment.ActivationRequest{}, lifecycleArgument("boot enablement requires the selected owned application unit")
@@ -107,7 +116,7 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 	request := deployment.ActivationRequest{
 		ID: p.Operation, Role: p.Binding.Role, Service: runtime.Service,
 		Previous: p.Previous, Target: p.Target, ExpectedRunning: p.ExpectedRunning,
-		Preparation: runtime.Preparation, Quiesce: p.Quiesce, EnableOnBoot: p.EnableOnBoot,
+		Preparation: runtime.Preparation, Quiesce: p.Quiesce, Restart: p.Restart, EnableOnBoot: p.EnableOnBoot,
 	}
 	if p.ExpectedRequest != nil && *p.ExpectedRequest != request {
 		return store, runtime, request, diagnostic.Known("deployment.worker.binding", "conflict", errors.New("scheduled activation binding changed; inspect the selected service and configuration"))

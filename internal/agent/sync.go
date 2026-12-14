@@ -53,6 +53,8 @@ type Syncer struct {
 	// advertisement is not a new admission rule or a version lock.
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
 	peerAgentRuntime               bool
+	peerManagementPaths            bool
+	managementPaths                protocol.ManagementPathSelection
 	peerAgentUpdate                bool
 	peerAgentUpdateResolution      bool
 	updateReady                    chan agentUpdateTicket
@@ -96,6 +98,8 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if c.RequestTimeout <= 0 || c.PollInterval <= 0 || c.EffectTimeout <= 0 || c.Parallelism <= 0 {
 		return nil, errors.New("positive sync configuration required")
 	}
+	paths := protocol.ManagementPathSelection{Node: j.node, Epoch: j.epoch, ControllerURL: c.URL,
+		ServerName: c.TLS.ServerName, Primary: c.PrimaryAddress, Alternates: slices.Clone(c.AlternateAddresses)}
 	c.URL = strings.TrimRight(c.URL, "/")
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
@@ -124,7 +128,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
+	return &Syncer{j: j, c: c, managementPaths: paths, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -274,6 +278,7 @@ func (s *Syncer) session(ctx context.Context) error {
 
 	s.peerProtectedHandoff = v.ProtectedHandoff
 	s.peerAgentRuntime = v.AgentRuntime
+	s.peerManagementPaths = v.AgentRuntime && v.ManagementPaths
 	s.peerAgentUpdate = v.AgentUpdate
 	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
 	s.peerProbeControl = v.ProbeControl

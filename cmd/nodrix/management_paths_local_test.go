@@ -46,11 +46,11 @@ func TestLocalManagementPathsPreservePreparedIdentity(t *testing.T) {
 	selected, err := run("set", "-primary", "relay.example.invalid:8443", "-alternate", "[::1]:9443", "-alternate", "127.0.0.1:8443")
 	if err != nil || selected.State != "saved_for_next_start" || selected.Source != "local_override" ||
 		selected.Primary != "relay.example.invalid:8443" || !reflect.DeepEqual(selected.Alternates, []string{"[::1]:9443", "127.0.0.1:8443"}) ||
-		!sameManagementAuthority(selected.localManagementPaths, old.localManagementPaths) {
+		!selected.ManagementPathSelection.SameAuthority(old.ManagementPathSelection) {
 		t.Fatal("selected routes differ", selected, err)
 	}
 	got, err := run("show")
-	if err != nil || !reflect.DeepEqual(got.localManagementPaths, selected.localManagementPaths) || got.State != "selected_for_startup" {
+	if err != nil || !reflect.DeepEqual(got.ManagementPathSelection, selected.ManagementPathSelection) || got.State != "selected_for_startup" {
 		t.Fatal("readback differs", got, err)
 	}
 	for _, args := range [][]string{{"-primary", "no-port"}, {"-primary", "good:443", "-alternate", "host:0"}, {"-alternate", "host:443"}} {
@@ -71,14 +71,14 @@ func TestLocalManagementPathsPreservePreparedIdentity(t *testing.T) {
 	// A retained route from another canonical authority cannot silently
 	// become a route for this Agent. An authorized local operator can
 	// correct a bad/stale file without recreating identity or config.
-	stale := direct.localManagementPaths
+	stale := direct.ManagementPathSelection
 	stale.ControllerURL = "https://different.example.invalid"
 	f.writeJSON(managementPathsFilename(path), stale)
 	if _, err = run("show"); err == nil {
 		t.Fatal("foreign authority accepted")
 	}
 	recovered, err := run("inherit")
-	if err != nil || !reflect.DeepEqual(recovered.localManagementPaths, old.localManagementPaths) {
+	if err != nil || !reflect.DeepEqual(recovered.ManagementPathSelection, old.ManagementPathSelection) {
 		t.Fatal("inherit could not repair selection", err)
 	}
 	f.absent(managementPathsFilename(path))
