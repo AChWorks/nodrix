@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -110,6 +112,7 @@ func TestNodeInventorySharedScopedPresentation(t *testing.T) {
 	// inventory-only user sees already-authorized data without a dead link.
 	v := panelPresentationFixture("en", "human_nodes")
 	v.HumanView.Selected = &controller.HumanAccount{ID: "fixture", Enabled: true}
+	v.NodeFleet = nil
 	var b bytes.Buffer
 	if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
 		t.Fatal(err)
@@ -145,5 +148,73 @@ func TestNodeInventoryEmptyStates(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func nodeFleetPresentationFixture(human, detail bool) *controller.NodeFleetSnapshot {
+	at, _ := inventoryPresentationFixture()
+	obs := controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "unique_retained"}, Source: &evidence.SourceFreshness{State: "stale"}, Receipt: &evidence.ReceiptFreshness{State: "recent", ReceivedAt: at}}
+	discovery := &controller.NodeFleetDiscovery{NodeFleetObservation: obs, Report: &evidence.CapabilityEvidence{
+		TelemetryIdentity: evidence.TelemetryIdentity{ObservedAt: at.Add(-time.Hour)},
+		Network:           &engine.ConnectionNetwork{AddressState: "observed", Addresses: []engine.ConnectionAddress{{Interface: "eth-fixture", Prefix: "192.0.2.11/24", Candidate: true}, {Interface: "eth-fixture", Prefix: "2001:db8::11/64", Candidate: true}, {Interface: "lo", Prefix: "127.0.0.1/8"}}},
+		Adapters:          []engine.AdapterCapability{{Adapter: "stl", Qualification: "unknown", Artifact: &engine.ArtifactEvidence{Version: "fixture-v1"}}, {Adapter: "frp", Qualification: "unknown", RoleArtifacts: []engine.RoleArtifactEvidence{{Role: "server", Artifact: engine.ArtifactEvidence{Version: "fixture-frps-v2"}}}}},
+	}}
+	used := evidence.CapacityUsage{State: "observed", TotalBytes: opsPtr(uint64(100000000)), RemainingBytes: opsPtr(uint64(70000000)), UsedBytes: opsPtr(uint64(30000000)), UsedFraction: opsPtr(.3)}
+	entry := &controller.NodeFleetEntry{Discovery: discovery, Connections: &controller.NodeConnectionCounts{Connections: 3, Peers: 2}, Instances: &controller.NodeInstanceCounts{Present: 1, Unqualified: 2}}
+	if detail {
+		entry.Resources = &controller.NodeFleetResources{NodeFleetObservation: obs, CapacityAllowed: true, ObservedAt: at, Capacity: &controller.CapacityObservation{Filesystems: []string{"/fixture-data"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: used, SwapUsed: evidence.CapacityUsage{State: "unknown"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: used}}}}, HistoryAllowed: !human}
+		if !human {
+			entry.Resources.LogicalCPUs = opsPtr(uint64(4))
+			entry.Resources.Interfaces = []evidence.NodeInterfaceReading{{Name: "eth-fixture-counters", State: "observed", Ingress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(123456))}}, Egress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(0))}}}}
+		}
+	}
+	out := &controller.NodeFleetSnapshot{AsOf: at, Nodes: map[string]*controller.NodeFleetEntry{"fixture-node": entry, "fixture-stale": {}, "fixture-unknown": {}, "fixture-historical": {}}}
+	if !human {
+		out.Nodes["fixture-stale"] = &controller.NodeFleetEntry{Connections: &controller.NodeConnectionCounts{}, Instances: &controller.NodeInstanceCounts{}, Discovery: &controller.NodeFleetDiscovery{NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "partial_retained"}}}}
+	}
+	return out
+}
+
+func TestNodeFleetSupplementPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, kind := range []string{"nodes", "node", "human_nodes", "human_node"} {
+			v := panelPresentationFixture(lang, kind)
+			var b bytes.Buffer
+			if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			raw := b.String()
+			for _, want := range []string{"192.0.2.11/24", "2001:db8::11/64", "eth-fixture", `data-node-count="connections"><bdi>3</bdi>`, `data-node-count="peers"><bdi>2</bdi>`, panelText(lang, "node_address_notice"), panelText(lang, "node_fleet_notice")} {
+				if !strings.Contains(raw, want) {
+					t.Fatalf("%s/%s missing %s", lang, kind, want)
+				}
+			}
+			if kind == "node" || kind == "human_node" {
+				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data"} {
+					if !strings.Contains(raw, want) {
+						t.Fatalf("%s/%s missing %s", lang, kind, want)
+					}
+				}
+				if strings.Contains(raw, "eth-fixture-counters") != (kind == "node") {
+					t.Fatal("history projection mismatch")
+				}
+			} else if !strings.Contains(raw, `data-node-count="connections">—`) {
+				t.Fatal("unavailable count became zero")
+			}
+		}
+	}
+	v := panelPresentationFixture("en", "nodes")
+	v.NodeFleet = nil
+	v.NodeFleetFailed = true
+	var b bytes.Buffer
+	if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Example Tehran") || !strings.Contains(b.String(), panelText("en", "node_fleet_unavailable")) || strings.Contains(b.String(), "192.0.2.11/24") {
+		t.Fatal("supplement failure replaced inventory or retained stale data")
 	}
 }

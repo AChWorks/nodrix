@@ -4,13 +4,14 @@
 {{define "node_labels"}}{{with .node.Metadata}}{{range .Groups}}{{if not $.page.Human}}<a class="chip" href="/nodes?group={{.}}"><bdi>{{.}}</bdi></a>{{else}}<span class="chip"><bdi>{{.}}</bdi></span>{{end}} {{end}}{{range $k,$v:=.Labels}}{{if and (ne $k "name") (ne $k "location")}}<span class="chip"><bdi>{{$k}}: {{$v}}</bdi></span> {{end}}{{end}}{{end}}{{end}}
 {{define "node_inventory_table"}}
 {{$p := .page}}
-{{if .nodes}}<p class="sub">{{t $p.Lang "node_contact_notice"}} <bdi>{{nodeContactWindow}}</bdi>.</p><div class="table-wrap"><table data-node-inventory><thead><tr><th>{{t $p.Lang "node"}}</th><th>{{t $p.Lang "state"}}</th><th>{{t $p.Lang "last_contact"}}</th><th>{{t $p.Lang "reported_adapters"}}</th><th>{{t $p.Lang "management_reported"}}</th></tr></thead><tbody>
+{{if .nodes}}{{template "node_fleet_notice" $p}}<p class="sub">{{t $p.Lang "node_contact_notice"}} <bdi>{{nodeContactWindow}}</bdi>.</p><div class="table-wrap"><table data-node-inventory><thead><tr><th>{{t $p.Lang "node"}}</th><th>{{t $p.Lang "state"}}</th><th>{{t $p.Lang "last_contact"}}</th><th>{{t $p.Lang "reported_adapters"}}</th><th>{{t $p.Lang "management_reported"}}</th>{{if $p.NodeFleet}}<th>{{t $p.Lang "node_observed_addresses"}}</th><th>{{t $p.Lang "node_catalog_counts"}}</th>{{end}}</tr></thead><tbody>
 {{range .nodes}}{{$detail := or (not $p.Human) (and $p.HumanView.Selected ($p.HumanView.Selected.Allows "node" .Node "*" ""))}}<tr>
 <td data-label="{{t $p.Lang "node"}}"><div>{{if $detail}}<a href="{{nodeURL $p.Human .Node}}">{{template "node_name" .}}</a>{{else}}{{template "node_name" .}}{{end}}</div>{{if ne (nodeName .) .Node}}<small class="sub"><bdi dir="ltr">{{.Node}}</bdi></small>{{end}}{{with nodeLocation .}}<small class="sub"><bdi dir="auto">{{.}}</bdi></small>{{end}}<div>{{template "node_labels" (dict "page" $p "node" .)}}</div>{{if and $detail (or (not $p.Human) ($p.HumanView.Selected.Allows "node_metadata_save" .Node "*" ""))}}<a href="{{nodeURL $p.Human .Node}}#node-metadata">{{t $p.Lang "edit"}}</a>{{end}}</td>
 <td data-label="{{t $p.Lang "state"}}"><span class="status s-{{nodeState .}}">{{t $p.Lang (nodeState .)}}</span>{{with nodeContact . $.epoch $.at}}<div class="sub"><span data-contact-state="{{.}}" class="status s-{{.}}">{{t $p.Lang (printf "node_contact_%s" .)}}</span></div>{{end}}</td>
 <td data-label="{{t $p.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</td>
 <td data-label="{{t $p.Lang "reported_adapters"}}">{{template "node_adapters" (dict "page" $p "node" .)}}</td>
 <td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{with .LastRuntime}}<small class="sub"><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></small>{{end}}</td>
+{{if $p.NodeFleet}}{{$entry := nodeFleetEntry $p.NodeFleet .Node}}<td data-label="{{t $p.Lang "node_observed_addresses"}}">{{with $entry}}{{template "node_fleet_addresses" (dict "page" $p "discovery" .Discovery "compact" true)}}{{else}}—{{end}}</td><td data-label="{{t $p.Lang "node_catalog_counts"}}">{{template "node_fleet_counts" (dict "page" $p "entry" $entry)}}</td>{{end}}
 </tr>{{end}}</tbody></table></div>{{else if and .complete (not $p.Human)}}<div class="empty"><p>{{t $p.Lang "ui_nodes_empty"}}</p><a class="button" href="/node-onboarding">{{t $p.Lang "node_add"}}</a></div>{{else}}<p class="empty">{{if .complete}}{{t $p.Lang "no_operational_records"}}{{else}}{{t $p.Lang "read_unavailable"}}{{end}}</p>{{end}}
 {{end}}
 {{define "node_inventory_summary"}}
@@ -21,8 +22,46 @@
 <dt>{{t $p.Lang "last_contact"}}</dt><dd>{{with $n.LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</dd>
 <dt>{{t $p.Lang "reported_adapters"}}</dt><dd>{{template "node_adapters" (dict "page" $p "node" $n)}}</dd>
 <dt>{{t $p.Lang "management_reported"}}</dt><dd>{{template "node_reported_route" (dict "page" $p "node" $n)}}</dd>
-{{with $n.LastRuntime}}<dt>{{t $p.Lang "node_reported_platform"}}</dt><dd><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></dd><dt>{{t $p.Lang "received_at"}}</dt><dd><bdi>{{date .ReceivedAt}}</bdi></dd>{{end}}
+{{with $n.LastRuntime}}<dt>{{t $p.Lang "node_reported_platform"}}</dt><dd><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></dd><dt>{{t $p.Lang "received_at"}}</dt><dd><bdi>{{date .ReceivedAt}}</bdi></dd>{{if .Identity.Artifact.SHA256}}<dt>{{t $p.Lang "node_agent_artifact"}}</dt><dd><bdi class="mono" dir="ltr">{{.Identity.Artifact.SHA256}}</bdi></dd>{{end}}{{end}}
 <dt>{{t $p.Lang "writer"}}</dt><dd class="mono"><bdi>{{$n.WriterGeneration}}</bdi></dd>
 {{with $n.Metadata}}<dt>{{t $p.Lang "groups"}}</dt><dd>{{range .Groups}}{{if not $p.Human}}<a class="chip" href="/nodes?group={{.}}"><bdi>{{.}}</bdi></a>{{else}}<span class="chip"><bdi>{{.}}</bdi></span>{{end}} {{else}}{{t $p.Lang "unknown"}}{{end}}</dd><dt>{{t $p.Lang "labels"}}</dt><dd>{{range $k,$v:=.Labels}}<span class="chip"><bdi>{{$k}}: {{$v}}</bdi></span> {{else}}{{t $p.Lang "unknown"}}{{end}}</dd>{{end}}
 </dl><p class="sub">{{t $p.Lang "inventory_notice"}} {{t $p.Lang "management_reported_help"}}</p>
+{{end}}
+
+{{define "node_fleet_notice"}}
+{{if .NodeFleetFailed}}<p class="sub">{{t .Lang "node_fleet_unavailable"}} <bdi>{{.RequestID}}</bdi></p>{{else if .NodeFleet}}<p class="sub">{{t .Lang "node_fleet_notice"}} {{t .Lang "as_of"}}: <bdi>{{date .NodeFleet.AsOf}}</bdi></p><p class="sub">{{t .Lang "node_address_notice"}}</p>{{end}}
+{{end}}
+{{define "node_fleet_counts"}}
+<dl class="node-counts">
+<dt>{{t .page.Lang "node_logical_connections"}}</dt><dd data-node-count="connections">{{with .entry}}{{with .Connections}}<bdi>{{.Connections}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</dd>
+<dt>{{t .page.Lang "node_associated_peers"}}</dt><dd data-node-count="peers">{{with .entry}}{{with .Connections}}<bdi>{{.Peers}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</dd>
+<dt>{{t .page.Lang "node_retained_instances"}}</dt><dd data-node-count="instances">{{with .entry}}{{with .Instances}}<bdi>{{.Present}}</bdi>{{if .Unqualified}}<small class="sub">{{t $.page.Lang "node_unqualified_instances"}}: <bdi>{{.Unqualified}}</bdi></small>{{end}}{{else}}—{{end}}{{else}}—{{end}}</dd>
+</dl>
+{{end}}
+{{define "node_fleet_observation"}}
+<p class="sub"><span>{{t .page.Lang (printf "cap_state_%s" .ob.Selection.State)}}</span>{{with .ob.Source}} · {{t $.page.Lang "capability_source"}}: <strong>{{t $.page.Lang (printf "cap_state_%s" .State)}}</strong>{{end}}{{with .ob.Receipt}} · {{t $.page.Lang "capability_receipt"}}: <strong>{{t $.page.Lang (printf "cap_state_%s" .State)}}</strong> · <bdi>{{date .ReceivedAt}}</bdi>{{end}}</p>
+{{end}}
+{{define "node_fleet_addresses"}}
+{{with .discovery}}
+{{template "node_fleet_observation" (dict "page" $.page "ob" .)}}
+{{with .Network}}
+{{if eq .AddressState "unknown"}}<p class="sub">{{t $.page.Lang "unknown"}}</p>{{else}}
+{{if $.compact}}{{range .Addresses}}{{if .Candidate}}<div><bdi dir="ltr">{{.Prefix}}</bdi></div>{{end}}{{end}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.page.Lang "node_observed_addresses"}} · <bdi>{{len .Addresses}}</bdi> · {{t $.page.Lang (printf "cap_state_%s" .AddressState)}}</summary>{{else}}<p>{{t $.page.Lang (printf "cap_state_%s" .AddressState)}} · {{t $.page.Lang "observed_at"}}: {{with $.discovery.Report}}<bdi>{{date .ObservedAt}}</bdi>{{end}}</p>{{end}}
+{{range .Addresses}}<div class="record"><bdi dir="ltr">{{.Prefix}}</bdi><small class="sub"><bdi dir="ltr">{{.Interface}}</bdi>{{if .Candidate}} · {{t $.page.Lang "node_address_candidate"}}{{end}}</small></div>{{else}}<p class="sub">{{t $.page.Lang "node_no_addresses"}}</p>{{end}}
+{{if $.compact}}</details>{{end}}
+{{end}}
+{{else}}<p class="sub">{{t $.page.Lang "unknown"}}</p>{{end}}
+{{else}}—{{end}}
+{{end}}
+{{define "node_fleet_detail"}}
+{{$p:=.page}}{{template "node_fleet_notice" $p}}
+{{with nodeFleetEntry $p.NodeFleet .node.Node}}
+{{if or .Connections .Instances}}<section class="card"><h2>{{t $p.Lang "node_catalog_counts"}}</h2>{{template "node_fleet_counts" (dict "page" $p "entry" .)}}</section>{{end}}
+{{with .Discovery}}<section class="card"><div class="section-head"><h2>{{t $p.Lang "node_observed_addresses"}}</h2>{{if not $p.Human}}<a href="/nodes/{{$.node.Node}}/capabilities">{{t $p.Lang "capabilities"}}</a>{{end}}</div>{{template "node_fleet_addresses" (dict "page" $p "discovery" . "compact" false)}}
+{{with .Report}}<h3>{{t $p.Lang "node_observed_engines"}}</h3>{{range .Adapters}}<div class="record"><strong><bdi>{{nativeEngineLabel .Adapter}}</bdi></strong><small class="sub">{{t $p.Lang (printf "cap_state_%s" .Qualification)}}</small>{{with .Artifact}}<p>{{t $p.Lang "capability_version"}}: {{if .Version}}<bdi>{{.Version}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</p>{{end}}{{range .RoleArtifacts}}<p><bdi>{{.Role}}</bdi> · {{t $p.Lang "capability_version"}}: {{if .Artifact.Version}}<bdi>{{.Artifact.Version}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</p>{{end}}</div>{{else}}<p class="sub">{{t $p.Lang "capability_no_adapters_read"}}</p>{{end}}{{end}}</section>{{end}}
+{{with .Resources}}<section class="card"><h2>{{t $p.Lang "node_observed_resources"}}</h2><p>{{t $p.Lang "capacity_notice"}}</p>{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if not .ObservedAt.IsZero}}<p class="sub">{{t $p.Lang "observed_at"}}: <bdi>{{date .ObservedAt}}</bdi></p>{{end}}
+{{if .CapacityAllowed}}{{with .Capacity}}{{$c:=.}}<div class="workspace-grid">{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}{{template "ops_capacity" (dict "lang" $p.Lang "title" "swap_used" "value" .Capacity.SwapUsed)}}{{range $i,$fs:=.Capacity.Filesystems}}<div><span class="sub"><bdi>{{index $c.Filesystems $i}}</bdi></span>{{template "ops_capacity" (dict "lang" $p.Lang "title" "filesystem_used" "value" $fs.Used)}}</div>{{end}}</div>{{else}}<p class="sub">{{t $p.Lang "unknown"}}</p>{{end}}{{end}}
+{{if .HistoryAllowed}}<dl><dt>{{t $p.Lang "node_logical_cpus"}}</dt><dd>{{if ne .LogicalCPUs nil}}<bdi>{{.LogicalCPUs}}</bdi>{{else}}—{{end}}</dd></dl><h3>{{t $p.Lang "node_interface_counters"}}</h3><p class="sub">{{t $p.Lang "node_interface_notice"}}</p>{{if .Interfaces}}<div class="table-wrap"><table><thead><tr><th>{{t $p.Lang "node_interface"}}</th><th>{{t $p.Lang "node_ingress_bytes"}}</th><th>{{t $p.Lang "node_egress_bytes"}}</th></tr></thead><tbody>{{range .Interfaces}}<tr><td data-label="{{t $p.Lang "node_interface"}}"><bdi>{{if .Name}}{{.Name}}{{else}}{{t $p.Lang "unknown"}}{{end}}</bdi><small class="sub">{{t $p.Lang (printf "cap_state_%s" .State)}}</small></td><td data-label="{{t $p.Lang "node_ingress_bytes"}}"><bdi>{{optionalBytes .Ingress.Bytes}}</bdi></td><td data-label="{{t $p.Lang "node_egress_bytes"}}"><bdi>{{optionalBytes .Egress.Bytes}}</bdi></td></tr>{{end}}</tbody></table></div>{{else}}<p class="sub">{{t $p.Lang "unknown"}}</p>{{end}}{{end}}
+</section>{{end}}
+{{end}}
 {{end}}

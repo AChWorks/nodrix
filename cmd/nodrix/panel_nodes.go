@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -83,4 +87,43 @@ func panelNodeURL(human bool, node string) string {
 		base = "/human/nodes/"
 	}
 	return base + url.PathEscape(node)
+}
+
+// Supplemental reads never turn a successful basic inventory read into
+// an empty list. Permission absence is represented by nil components;
+// actual failures retain the request reference in normal diagnostics.
+func (p *panel) loadNodeFleet(ctx context.Context, w http.ResponseWriter, v *panelPage, s panelSession, nodes []protocol.NodeInventory, detail bool) {
+	if len(nodes) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(nodes))
+	for _, n := range nodes {
+		ids = append(ids, n.Node)
+	}
+	var data controller.NodeFleetSnapshot
+	var err error
+	if s.Human != nil {
+		data, err = p.humanAccess.ReadNodeFleet(ctx, *s.Human, ids, detail)
+	} else {
+		data, err = p.backup.store.ReadNodeFleet(ctx, ids, detail)
+	}
+	if err != nil {
+		v.NodeFleetFailed = true
+		slog.Warn("node fleet supplemental read failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader)}, diagnostic.Describe(err).Attrs()...)...)
+		return
+	}
+	v.NodeFleet = &data
+}
+
+func panelNodeFleetEntry(v *controller.NodeFleetSnapshot, id string) *controller.NodeFleetEntry {
+	if v == nil {
+		return nil
+	}
+	return v.Nodes[id]
+}
+func panelOptionalBytes(v *uint64) string {
+	if v == nil {
+		return "—"
+	}
+	return panelBytes(*v)
 }

@@ -3781,6 +3781,28 @@ the optional name/location and contact qualification while retaining exact
 Node ID input and paging. Detail links retain their existing authorization
 and no extra heartbeat, per-row lookup, native effect or grant is added. A metadata edit carries the current revision and Controller writer generation; the same retry is idempotent, while a competing edit requires reloading and explicit reconciliation. Failed catalog saves retain the submitted non-secret draft with an authorized current readback when available. Changing the language retains only a signed session-bound submitted draft, not an old server observation; the human view re-reads current authority and records. A grant change invalidates the stale presentation, not the native exact-retry contract.
 
+Nodes also shows retained interface addresses and scoped catalog counts for
+the displayed page. Interface candidates are reported prefixes, not chosen
+management routes, confirmed public/NAT addresses or DNS/reachability proof.
+A unique retained report may be stale; source and receipt freshness stay
+separate. Non-retired logical groups and workflows count independently by
+catalog identity. Associated peers are distinct other catalog participants,
+not necessarily directly connected peers. Present engine records count
+distinct STL/Backhaul/FRP authority keys using current-writer, current-fence
+central/returned precedence; unqualified records have a separate count.
+Neither count measures live processes. Node detail additionally shows
+reported engine versions, observed local CPU count, memory/swap/filesystem
+gauges and cumulative interface bytes when the existing evidence qualifies.
+No throughput or peer-loss estimate is inferred. Human supplements use
+the existing independent capabilities, connections, resources, capacity
+and history grants, with full catalog-participant checks and fresh session
+authorization in the supplement snapshot. A dash denotes unavailable or
+out-of-scope evidence, not zero. Basic inventory remains available if the
+supplement fails. Its separately labeled snapshot time may differ from
+the inventory read. This page-scoped projection reuses existing retained
+observations and catalog readers; no collector, persisted model or native
+operation is introduced.
+
 Open **Connectivity → Services** to create a ServiceID and stable endpoint IDs with logical address, protocol and port. To associate an existing resource, choose its exact central or returned record on Connectivity, then choose an existing or new service. Keep or remove associations independently of native resources. Enter selected retained path run IDs as evidence. Review the saved revision, recorded binding state, and historical revisions. Retiring a service is a logical catalog change, not native removal. A reference matching the retained record is not a live health check. After a writer change or resource replacement, explicitly select a new binding when needed. The human workspace uses the same forms through the typed scoped service operations; service list visibility, exact record/history read and save are independent grants, with existing participant checks. A save-only grant does not require list or detail access: a successful save is reported with its recorded identity and revision even if subsequent detail readback is unavailable. The UI preserves selected retained path references without linking a human account to Owner-only native operation pages.
 
 The structured owner-local equivalents are `nodrix ops -socket <controller-socket> -group <id> nodes`, `node-metadata-save`, `services`, `service`, and `service-save`. Read the existing node or service first to obtain the exact revision and writer generation; save actions accept the typed change document on stdin. Select an exact historical service revision with `-service-revision`. Interactive Controller menus expose these same operations, including prepared-document saves. The delegated catalog exposes `node_metadata_save`, `services`, `service`, and `service_save` with explicit operation/node/resource scope. Service reads and writes use exact binding and path dependencies; group membership does not imply authorization. Neither service catalog edits nor metadata edits submit a native operation. Native lifecycle remains separately explicit.

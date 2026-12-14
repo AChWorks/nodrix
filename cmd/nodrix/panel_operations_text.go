@@ -1,6 +1,27 @@
 package main
 
 var panelOperationMessages = map[string][2]string{
+	"node_fleet_unavailable":     {"Additional inventory evidence could not be read; basic inventory is shown.", "خواندن شواهد تکمیلی ممکن نشد؛ اطلاعات پایه نمایش داده شده است."},
+	"node_fleet_notice":          {"Counts reflect visible retained records, not running workloads. Associated peers are distinct catalog participants; a dash means unavailable or outside scope.", "شمارش‌ها مربوط به سوابق قابل مشاهده‌اند، نه سرویس‌های در حال اجرا. همتاها اعضای متمایز کاتالوگ‌اند؛ خط تیره یعنی داده ناموجود یا خارج از محدوده دسترسی."},
+	"node_observed_addresses":    {"Observed interface addresses", "آدرس‌های مشاهده‌شده رابط‌ها"},
+	"node_catalog_counts":        {"Retained connectivity", "اتصالات ثبت‌شده"},
+	"node_logical_connections":   {"Non-retired connections", "اتصالات بازنشسته‌نشده"},
+	"node_associated_peers":      {"Unique associated peers", "همتاهای مرتبط یکتا"},
+	"node_retained_instances":    {"Present engine records", "رکوردهای موجود موتور"},
+	"node_unqualified_instances": {"Unqualified records", "رکوردهای تأییدنشده"},
+	"node_address_candidate":     {"Endpoint candidate", "گزینه آدرس اتصال"},
+	"node_no_addresses":          {"No addresses in this report.", "آدرسی در این گزارش نیست."},
+	"node_address_notice":        {"These are retained interface prefixes, not public/NAT addresses, SSH destinations, DNS verification or proof of reachability.", "این پیشوندهای ثبت‌شده رابط‌ها هستند؛ نه آدرس عمومی یا NAT، مقصد SSH، تأیید DNS یا اثبات دسترسی."},
+	"node_observed_engines":      {"Reported engine artifacts", "فایل‌های اجرایی گزارش‌شده موتورها"},
+	"node_observed_resources":    {"Observed node resources", "منابع مشاهده‌شده نود"},
+	"node_logical_cpus":          {"Observed logical CPUs", "CPU منطقی مشاهده‌شده"},
+	"node_interface_counters":    {"Local interface counters", "شمارنده‌های رابط‌های محلی"},
+	"node_interface_notice":      {"Cumulative local counters, not traffic rates or peer loss.", "شمارنده‌های تجمعی محلی؛ نه نرخ ترافیک یا افت بسته همتا."},
+	"node_interface":             {"Interface", "رابط"},
+	"node_ingress_bytes":         {"Received bytes", "بایت دریافتی"},
+	"node_egress_bytes":          {"Sent bytes", "بایت ارسالی"},
+	"node_agent_artifact":        {"Reported Agent SHA-256", "چکیده SHA-256 گزارش‌شده Agent"},
+
 	"node_id":                    {"Node ID", "شناسه نود"},
 	"node_location":              {"Location", "موقعیت"},
 	"node_reported_platform":     {"Reported platform", "پلتفرم گزارش‌شده"},

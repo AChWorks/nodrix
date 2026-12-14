@@ -29,8 +29,9 @@ type currentResourceRecord struct {
 	localAuthority bool
 }
 
+const currentResourcePresence = `CASE WHEN d.verified_fence=a.fence THEN d.present WHEN r.fence=a.fence THEN r.present END`
 const currentResourceRecordFields = `CASE WHEN d.verified_fence=a.fence THEN d.spec WHEN r.fence=a.fence THEN r.spec END,
- CASE WHEN d.verified_fence=a.fence THEN d.present WHEN r.fence=a.fence THEN r.present END,
+ ` + currentResourcePresence + `,
  CASE WHEN d.verified_fence=a.fence THEN 'central' WHEN r.fence=a.fence THEN 'returned' ELSE '' END,
  coalesce(CASE WHEN d.verified_fence=a.fence THEN d.operation_id WHEN r.fence=a.fence THEN r.operation_id END,''),
  a.local_authority`

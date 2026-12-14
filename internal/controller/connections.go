@@ -367,12 +367,40 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow connec
 	}
 	defer tx.Rollback(ctx)
 	out.AsOf = at
-	// Page both sources by the same stable tuple. Equal names/IDs do not
-	// merge unrelated groups and workflows. Filters run before pagination.
-	const connectionCandidates = `WITH candidates AS (
+
+	var nodes []string
+	if q.Node != "" {
+		nodes = []string{q.Node}
+	}
+	batchSize := limit + 1
+	if allow != nil {
+		batchSize = max(batchSize, 64)
+	}
+	err = s.visitConnections(ctx, tx, pos.LastNode, pos.LastResource, nodes, q.Search, batchSize, allow, func(d ConnectionSummary) (bool, error) {
+		if q.State == "active" && d.Retired || q.State == "retired" && !d.Retired {
+			return true, nil
+		}
+		if int64(len(out.Items)) == limit {
+			last := out.Items[len(out.Items)-1]
+			pos.LastNode, pos.LastResource = last.ID, last.Kind
+			out.NextCursor, err = cursorEncode(pos)
+			return false, err
+		}
+		out.Items = append(out.Items, d)
+		return true, nil
+	})
+	if err != nil {
+		return out, err
+	}
+	return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))
+}
+
+// Page both sources by the same stable tuple. Equal names/IDs do not
+// merge unrelated groups and workflows. Filters run before pagination.
+const connectionCandidates = `WITH candidates AS (
 SELECT r.id,'group' AS kind FROM connection_revisions r
 WHERE r.id >= $1 AND NOT EXISTS(SELECT 1 FROM connection_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision)
-AND ($3='' OR r.document->'pair'->>'node_a'=$3 OR r.document->'pair'->>'node_b'=$3 OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE m->>'node'=$3))
+AND (coalesce(cardinality($3::text[]),0)=0 OR r.document->'pair'->>'node_a'=ANY($3) OR r.document->'pair'->>'node_b'=ANY($3) OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE m->>'node'=ANY($3)))
 AND ($4='' OR strpos(lower(r.id),lower($4))>0 OR strpos(lower(r.document->>'name'),lower($4))>0
  OR strpos(lower(r.document->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(r.document->'pair'->>'node_b'),lower($4))>0
  OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE strpos(lower(m->>'node'),lower($4))>0))
@@ -382,68 +410,57 @@ JOIN creation_workflow_plans initial ON initial.workflow_id=p.workflow_id AND in
 LEFT JOIN LATERAL (SELECT name FROM connection_workflow_names n WHERE n.workflow_id=p.workflow_id ORDER BY revision DESC LIMIT 1) named ON true
 WHERE p.workflow_id >= $1 AND p.selection ? 'pair'
 AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
-AND ($3='' OR p.selection->'pair'->>'node_a'=$3 OR p.selection->'pair'->>'node_b'=$3)
+AND (coalesce(cardinality($3::text[]),0)=0 OR p.selection->'pair'->>'node_a'=ANY($3) OR p.selection->'pair'->>'node_b'=ANY($3))
 AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(COALESCE(named.name,NULLIF(initial.selection->>'name',''),p.workflow_id)),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_b'),lower($4))>0)
 ) SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) ORDER BY id,kind LIMIT $5`
-	// Scan bounded batches within the same snapshot. Scope filtering
-	// precedes the visible limit/lookahead, so a foreign row never
-	// occupies a page slot or becomes the caller's cursor. No duplicate
-	// stored membership projection and no fleet-size or scan ceiling.
-	batchSize := limit + 1
-	if allow != nil {
-		batchSize = max(batchSize, 64)
-	}
-	afterID, afterKind := pos.LastNode, pos.LastResource
+
+// Reuse the exact catalog reader and participant checks for ordinary
+// pagination and page-scoped fleet aggregation. A shared association is
+// visited once even when several selected nodes participate. The batch
+// size bounds buffering, not the number of associations examined.
+func (s *Store) visitConnections(ctx context.Context, tx pgx.Tx, afterID, afterKind string, nodes []string, search string, batchSize int64, allow connectionAuthorize, visit func(ConnectionSummary) (bool, error)) error {
 	for {
-		rows, err := tx.Query(ctx, connectionCandidates, afterID, afterKind, q.Node, q.Search, batchSize)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, connectionCandidates, afterID, afterKind, nodes, search, batchSize)
 		if err != nil {
-			return out, diagnostic.Wrap("connection.list", err)
+			return diagnostic.Wrap("connection.list", err)
 		}
 		var selections []ConnectionSelection
 		for rows.Next() {
 			var v ConnectionSelection
 			if err = rows.Scan(&v.ID, &v.Kind); err != nil {
 				rows.Close()
-				return out, err
+				return err
 			}
 			selections = append(selections, v)
 		}
 		rows.Close()
 		if err = rows.Err(); err != nil {
-			return out, err
+			return err
 		}
 		for _, sel := range selections {
 			afterID, afterKind = sel.ID, sel.Kind
 			d, members, err := s.connectionFrom(ctx, tx, sel)
 			if err != nil {
-				return out, err
+				return err
 			}
 			if allow != nil {
-				err = allow(connectionReadScope(d, members))
-				if errors.Is(err, ErrDenied) {
+				if err = allow(connectionReadScope(d, members)); errors.Is(err, ErrDenied) {
 					continue
 				}
 				if err != nil {
-					return out, err
+					return err
 				}
 			}
-			if q.State == "active" && d.Retired || q.State == "retired" && !d.Retired {
-				continue
+			next, err := visit(d.ConnectionSummary)
+			if err != nil || !next {
+				return err
 			}
-			if int64(len(out.Items)) == limit {
-				last := out.Items[len(out.Items)-1]
-				pos.LastNode, pos.LastResource = last.ID, last.Kind
-				out.NextCursor, err = cursorEncode(pos)
-				if err != nil {
-					return out, err
-				}
-				return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))
-			}
-			out.Items = append(out.Items, d.ConnectionSummary)
 		}
 		if int64(len(selections)) < batchSize {
-			break
+			return nil
 		}
 	}
-	return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))
 }

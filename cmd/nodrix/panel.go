@@ -60,6 +60,8 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	NodeFleet                                              *controller.NodeFleetSnapshot
+	NodeFleetFailed                                        bool
 	Human                                                  bool
 	ReadNavigation                                         bool
 	HumanView                                              *panelHumanView
@@ -217,6 +219,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"nodeContact":              panelNodeContact,
 		"nodeContactWindow":        panelNodeContactWindow,
 		"nodeReportedRoute":        panelNodeReportedRoute,
+		"nodeFleetEntry":           panelNodeFleetEntry,
+		"optionalBytes":            panelOptionalBytes,
 		"percent":                  panelPercent,
 		"capacity":                 capacityValue,
 		"engine":                   panelEngine,

@@ -2189,6 +2189,19 @@ namespace, reader restart, and unchanged native Job history. The ordinary
 operational workspace and human-panel fixtures cover the Web and TUI paths.
 These fixtures are not installed fleet or ordinary recovery qualification.
 
+### Node fleet retained projection (R1)
+
+Use a dedicated empty private Unix-socket PostgreSQL database named
+`nodrix_stage_b_test_node_fleet`, set `NODRIX_TEST_NODE_FLEET_DSN`,
+and run
+`go test -race -v ./internal/controller -run '^TestNodeFleetPostgres$' -count=1`.
+The fixture covers exact page-scoped catalog aggregation beyond one scan
+batch, same-ID group/workflow namespaces, retired and shared members,
+distinct peers, current-fence precedence, independently authorized
+discovery/capacity/history, and live grant edits. Its records and receipts
+are synthetic; no installed workload or live health qualification is implied.
+The human-panel and populated presentation fixtures cover the Web paths.
+
 ### Connection credential reference selection (R1)
 
 Use a dedicated empty private Unix-socket PostgreSQL database named

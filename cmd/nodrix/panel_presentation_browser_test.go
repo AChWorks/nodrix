@@ -31,6 +31,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Ops.Epoch = "fixture-epoch"
 		v.Ops.Node = &v.Ops.Nodes[0]
 		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
+		v.NodeFleet = nodeFleetPresentationFixture(false, page == "node")
 	case "node_management", "node_management_review", "node_management_pending", "node_management_unavailable":
 		v.Page = "node_management"
 		n := v.Ops.Node
@@ -200,6 +201,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			at, nodes := inventoryPresentationFixture()
 			v.HumanView.Nodes, v.HumanView.Node, v.HumanView.AsOf, v.HumanView.Epoch = nodes, &nodes[0], at, "fixture-epoch"
 			v.HumanView.Selected.Grants = []controller.AccessGrant{{Operation: "node", Node: nodes[0].Node, Resource: "*"}, {Operation: "node_metadata_save", Node: nodes[0].Node, Resource: "*"}}
+			v.NodeFleet = nodeFleetPresentationFixture(true, page == "human_node")
 			if page == "human_node" {
 				v.HumanView.Metadata = metadataDraft(nodes[0])
 				v.HumanView.MetadataNode = nodes[0].Node

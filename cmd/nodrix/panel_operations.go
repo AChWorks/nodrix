@@ -282,6 +282,7 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.loadNodeFleet(ctx, w, &v, s, x.Items, false)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -298,6 +299,7 @@ func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelS
 	}
 	v.Ops.Node = &x
 	v.Ops.NodeMetadata = metadataDraft(x)
+	p.loadNodeFleet(ctx, w, &v, s, []protocol.NodeInventory{x}, true)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s panelSession) {

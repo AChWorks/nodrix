@@ -494,6 +494,7 @@ func TestNativeHumanPanel(t *testing.T) {
 			raw, _ := owner.post("/settings/users/preview", f, 200)
 			submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
 		}
+		testHumanNodeFleet(t, ctx, store, owner, login, setGrants)
 		testHumanConnectionWorkflows(t, ctx, store, login, setGrants)
 		testHumanConnectionReuse(t, ctx, store, login, setGrants)
 		testHumanNativeMember(t, ctx, store, login, setGrants)

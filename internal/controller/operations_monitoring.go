@@ -46,17 +46,22 @@ func (s *Store) ListCapacityObservations(ctx context.Context, node, raw string) 
 		if e != nil {
 			return CapacityPage{}, e
 		}
-		v := CapacityObservation{Stream: row.Stream, Sequence: row.Sequence, ObservedAt: sample.ObservedAt, ReceivedAt: row.ReceivedAt, MemoryState: sample.Memory.State, CPUState: sample.CPU.State, NetworkState: sample.Network.State, Capacity: evidence.DeriveNodeCapacity(sample), Filesystems: []string{}}
-		for _, fs := range sample.Filesystems {
-			path := fs.Path
-			if path == "" {
-				path = "[non-UTF-8 path]"
-			}
-			v.Filesystems = append(v.Filesystems, path)
-		}
+		v := capacityObservation(sample, evidence.ObservationRef{Stream: row.Stream, Sequence: row.Sequence, ReceivedAt: row.ReceivedAt})
 		out.Observations = append(out.Observations, v)
 	}
 	return out, nil
+}
+
+func capacityObservation(sample evidence.NodeResourceEvidence, ref evidence.ObservationRef) CapacityObservation {
+	v := CapacityObservation{Stream: ref.Stream, Sequence: ref.Sequence, ObservedAt: sample.ObservedAt, ReceivedAt: ref.ReceivedAt, MemoryState: sample.Memory.State, CPUState: sample.CPU.State, NetworkState: sample.Network.State, Capacity: evidence.DeriveNodeCapacity(sample), Filesystems: []string{}}
+	for _, fs := range sample.Filesystems {
+		path := fs.Path
+		if path == "" {
+			path = "[non-UTF-8 path]"
+		}
+		v.Filesystems = append(v.Filesystems, path)
+	}
+	return v
 }
 
 func (s *Store) ListTelemetryHistory(ctx context.Context, node string, q url.Values) (TelemetryHistoryPage, error) {
