@@ -36,6 +36,7 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 		}
 		if state == "existing-agent" {
 			view.Page = "register"
+			view.Onboarding = nil
 			view.Ops = &panelOperations{Form: map[string]string{}}
 		}
 		if state == "independent-ssh" {
