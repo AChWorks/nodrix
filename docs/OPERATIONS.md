@@ -2373,6 +2373,15 @@ the ordinary resource operation can prepare and import the native resource.
 A later admitted installation can reuse the same verified archive; first-use
 installation without a preceding preview uses the ordinary acquisition path.
 
+Protected local STL commands (`wireguard-local`, `ipsec-local` and
+`carrier-local`) use the same retained exact provider selection as the
+running Agent when managed provisioning is enabled and no explicit STL
+configuration is selected. They do not install a provider, prepare a mode,
+rewrite enrollment configuration, or open the live Journal to resolve that
+selection. If no provider has been selected, use the ordinary authorized
+preparation workflow; inspect an invalid or foreign profile instead of
+substituting another executable.
+
 The private managed-profile directory is included in local Agent snapshot
 format 3; retain native binaries, units, dependencies and external materials
 separately. See [Recovery](RECOVERY.md). Actual system-wide first-use,
@@ -3748,7 +3757,7 @@ remain R1 gates; advanced correction and cross-interface expansion are deferred.
 
 In the Owner or appropriately authorized human Web workspace, open a node to edit its groups and labels. In Nodes, use the group filter or search across the node identity, labels and groups. A metadata edit carries the current revision and Controller writer generation; the same retry is idempotent, while a competing edit requires reloading and explicit reconciliation. Failed catalog saves retain the submitted non-secret draft with an authorized current readback when available. Changing the language retains only a signed session-bound submitted draft, not an old server observation; the human view re-reads current authority and records. A grant change invalidates the stale presentation, not the native exact-retry contract.
 
-Open **Connectivity → Logical services** to create a ServiceID and stable endpoint IDs with logical address, protocol and port. To associate an existing resource, choose its exact central or returned record on Connectivity, then choose an existing or new service. Keep or remove associations independently of native resources. Enter selected retained path run IDs as evidence. Review the saved revision, recorded binding state, and historical revisions. Retiring a service is a logical catalog change, not native removal. A reference matching the retained record is not a live health check. After a writer change or resource replacement, explicitly select a new binding when needed. The human workspace uses the same forms through the typed scoped service operations; service list visibility, exact record/history read and save are independent grants, with existing participant checks. A save-only grant does not require list or detail access: a successful save is reported with its recorded identity and revision even if subsequent detail readback is unavailable. The UI preserves selected retained path references without linking a human account to Owner-only native operation pages.
+Open **Connectivity → Services** to create a ServiceID and stable endpoint IDs with logical address, protocol and port. To associate an existing resource, choose its exact central or returned record on Connectivity, then choose an existing or new service. Keep or remove associations independently of native resources. Enter selected retained path run IDs as evidence. Review the saved revision, recorded binding state, and historical revisions. Retiring a service is a logical catalog change, not native removal. A reference matching the retained record is not a live health check. After a writer change or resource replacement, explicitly select a new binding when needed. The human workspace uses the same forms through the typed scoped service operations; service list visibility, exact record/history read and save are independent grants, with existing participant checks. A save-only grant does not require list or detail access: a successful save is reported with its recorded identity and revision even if subsequent detail readback is unavailable. The UI preserves selected retained path references without linking a human account to Owner-only native operation pages.
 
 The structured owner-local equivalents are `nodrix ops -socket <controller-socket> -group <id> nodes`, `node-metadata-save`, `services`, `service`, and `service-save`. Read the existing node or service first to obtain the exact revision and writer generation; save actions accept the typed change document on stdin. Select an exact historical service revision with `-service-revision`. Interactive Controller menus expose these same operations, including prepared-document saves. The delegated catalog exposes `node_metadata_save`, `services`, `service`, and `service_save` with explicit operation/node/resource scope. Service reads and writes use exact binding and path dependencies; group membership does not imply authorization. Neither service catalog edits nor metadata edits submit a native operation. Native lifecycle remains separately explicit.
 
@@ -4481,7 +4490,7 @@ not final product completion or distribution readiness.
 
 ## Coordinated path qualification
 
-From **Connectivity → Path qualification**, select the two enrolled nodes,
+From **Connectivity → Network Tests**, select the two enrolled nodes,
 one or both directions, numeric sender/receiver IPs, optional source and
 receiver interfaces and endpoint-local managed resource keys. Preview
 resolves the selected resource fences and specification digests. Choose
