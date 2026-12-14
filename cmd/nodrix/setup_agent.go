@@ -33,6 +33,15 @@ func agentSetupError(stage, detail string) error {
 	return diagnostic.Known("deployment.agent_setup."+stage, "configuration", errors.New(detail))
 }
 
+// The release launcher requests this private, stderr-only observation
+// protocol for SSH progress. Native results and the ordinary CLI output
+// remain authoritative; no configuration or credential is included.
+func agentInstallProgress(w io.Writer, stage string) {
+	if os.Getenv("NODRIX_INSTALL_PROGRESS") == "1" {
+		fmt.Fprintf(w, "NODRIX_INSTALL_PROGRESS_V1 %s -\n", stage)
+	}
+}
+
 func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Writer) error {
 	f := flag.NewFlagSet("setup agent", flag.ContinueOnError)
 	f.SetOutput(prompts)
@@ -75,6 +84,7 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 		if configSelected {
 			selected = filepath.Clean(*config)
 		}
+		agentInstallProgress(prompts, "identity_prepare")
 		fmt.Fprintln(prompts, "Preparing the selected Node identity and enrollment...")
 		*config, err = prepareIndependentJoin(ctx, *join, *version, running.File.Identity, selected)
 		if err != nil {
@@ -114,6 +124,7 @@ func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Write
 		}
 		*config = selected
 	}
+	agentInstallProgress(prompts, "service_install")
 	fmt.Fprintln(prompts, "Installing and checking the native Agent service...")
 	result, err := setupAgentHost(ctx, filepath.Clean(*config), exe, running.File.Identity)
 	if *asJSON {

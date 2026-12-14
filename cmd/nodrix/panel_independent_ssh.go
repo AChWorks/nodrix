@@ -5,12 +5,17 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	releasepackaging "github.com/AChWorks/nodrix/packaging"
 )
@@ -23,6 +28,8 @@ type independentSSHReceipt struct {
 	Attempt                    int
 	StartedAt, FinishedAt      string
 	FailureStage, FailureClass string
+	Progress                   deployment.SSHInstallProgress
+	ObservedAt                 string
 }
 
 // Elapsed is presentation derived from retained observed timestamps.
@@ -34,6 +41,21 @@ func (r independentSSHReceipt) Elapsed() string {
 		return ""
 	}
 	return finish.Sub(start).Round(time.Millisecond).String()
+}
+
+func (r independentSSHReceipt) LauncherProgress() string {
+	return observedInstallBytes(r.Progress.LauncherBytes, r.Progress.ExpectedLauncherBytes)
+}
+
+func (r independentSSHReceipt) ArtifactProgress() string {
+	return observedInstallBytes(r.Progress.ArtifactBytes, r.Progress.ExpectedArtifactBytes)
+}
+
+func observedInstallBytes(observed *int64, expected int64) string {
+	if observed == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d / %d B", *observed, expected)
 }
 
 func (p *panel) readIndependentSSHReceipt(id string) (*independentSSHReceipt, error) {
@@ -123,7 +145,29 @@ func (p *panel) executeIndependentSSH(ctx context.Context, record independentOnb
 	if err = writeOnboardingJSON(lock, "receipt.json", receipt); err != nil {
 		return err
 	}
-	err = deployment.RunSSHAgentInstall(ctx, access, plan, invitation)
+	// Update the same private receipt, not a parallel job store. A
+	// read-only poll does not acquire the invocation lock or contact the
+	// SSH host. Persist stage changes immediately; sample byte-only
+	// updates at a presentation cadence to avoid excessive disk writes.
+	var progressErr error
+	var lastSaved time.Time
+	report, err := deployment.RunSSHAgentInstallObserved(ctx, access, plan, invitation, func(progress deployment.SSHInstallProgress) {
+		now := time.Now().UTC()
+		stageChanged := receipt.Progress.Stage != progress.Stage
+		receipt.Progress = progress
+		receipt.ObservedAt = now.Format(time.RFC3339Nano)
+		if stageChanged || lastSaved.IsZero() || now.Sub(lastSaved) >= time.Second {
+			if e := writeOnboardingJSON(lock, "receipt.json", receipt); e != nil {
+				if progressErr == nil {
+					progressErr = e
+				}
+			} else {
+				lastSaved = now
+			}
+		}
+	})
+	receipt.Progress = report
+	receipt.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	receipt.FinishedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	if err == nil {
 		receipt.State = "onboarding_ssh_completed"
@@ -134,5 +178,51 @@ func (p *panel) executeIndependentSSH(ctx context.Context, record independentOnb
 			receipt.State = "onboarding_ssh_failed"
 		}
 	}
+	if progressErr != nil {
+		// A lost intermediate observation must not transform a known
+		// native success into a failed installation. The final receipt
+		// still has its normal persistence/error boundary.
+		slog.Warn("SSH installation progress persistence incomplete", append([]any{"operation", record.Profile.ID}, diagnostic.Describe(progressErr).Attrs()...)...)
+	}
 	return errors.Join(err, writeOnboardingJSON(lock, "receipt.json", receipt))
+}
+
+// No SSH connection, credential retrieval or mutation. Only the
+// already-authorized Owner may inspect the exact retained selection.
+func (p *panel) independentSSHProgress(w http.ResponseWriter, r *http.Request, _ panelSession) {
+	id := r.PathValue("id")
+	record, err := p.loadIndependentRecord(id)
+	if err != nil || record.Mode != "ssh" {
+		http.NotFound(w, r)
+		return
+	}
+	receipt, err := p.readIndependentSSHReceipt(id)
+	if err != nil {
+		http.Error(w, "Installation receipt unavailable", http.StatusUnprocessableEntity)
+		return
+	}
+	if receipt == nil {
+		localapi.JSON(w, http.StatusOK, map[string]string{"state": "not_started"})
+		return
+	}
+	lang := panelLang(r)
+	// The stage and failure text use only fixed codes, not target output.
+	stage := ""
+	if receipt.Progress.Stage != "" {
+		stage = panelText(lang, "onboarding_progress_"+receipt.Progress.Stage)
+	}
+	elapsed := receipt.Elapsed()
+	if elapsed == "" {
+		start, e1 := time.Parse(time.RFC3339Nano, receipt.StartedAt)
+		end, e2 := time.Parse(time.RFC3339Nano, receipt.ObservedAt)
+		if e1 == nil && e2 == nil && !end.Before(start) {
+			elapsed = end.Sub(start).Round(time.Millisecond).String()
+		}
+	}
+	failure := strings.TrimSpace(receipt.FailureStage + " " + receipt.FailureClass)
+	localapi.JSON(w, http.StatusOK, struct {
+		State, Stage, Elapsed, Failure, ObservedAt string
+		Attempt                                    int
+		Progress                                   deployment.SSHInstallProgress
+	}{panelText(lang, receipt.State), stage, elapsed, failure, receipt.ObservedAt, receipt.Attempt, receipt.Progress})
 }

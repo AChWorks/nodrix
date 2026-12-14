@@ -24,6 +24,7 @@ import (
 type independentOnboardingRecord struct {
 	Mode                  string                 `json:"mode"`
 	LauncherArch          string                 `json:"launcher_arch,omitempty"`
+	LocalArtifactSource   string                 `json:"local_artifact_source,omitempty"`
 	MirrorURL             string                 `json:"mirror_url,omitempty"`
 	EnrollmentDialAddress string                 `json:"enrollment_dial_address,omitempty"`
 	Profile               independentNodeProfile `json:"profile"`
@@ -41,6 +42,7 @@ type panelIndependentView struct {
 	RegistrationExpiryMode                                           string
 	ProfileJSON, ResponseJSON, Command, LocalCommand, State, Version string
 	PrepareCommand, FinishCommand                                    string
+	OfflineBundleAvailable                                           bool
 	MirrorURL, EnrollmentDialAddress, ManagementDialAddress          string
 	Target, Jump                                                     deployment.SSHPeer
 	JumpEnabled                                                      string
@@ -80,7 +82,8 @@ func (p *panel) loadIndependentRecord(id string) (r independentOnboardingRecord,
 	if r.Profile.ID != id || (!onlineIndependentMode(r.Mode) && r.Mode != "offline") ||
 		(r.LauncherArch != "" && !protocol.ValidID(r.LauncherArch)) ||
 		(onlineIndependentMode(r.Mode) && !protocol.ValidDigest(r.TokenSHA256)) ||
-		(r.Mode == "offline" && r.TokenSHA256 != "") {
+		(r.Mode == "offline" && (r.TokenSHA256 != "" || !filepath.IsAbs(r.LocalArtifactSource))) ||
+		(r.Mode != "offline" && r.LocalArtifactSource != "") {
 		return r, onboardingError("record", "retained independent enrollment differs from selection")
 	}
 	if r.Mode == "ssh" {
@@ -329,6 +332,9 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		record := independentOnboardingRecord{Mode: mode, LauncherArch: arch, MirrorURL: view.MirrorURL, EnrollmentDialAddress: view.EnrollmentDialAddress, Profile: profile, Issuer: sshOnboardingIssuer{
 			Certificate: resolved.Profile.IssuerCertificate, Key: resolved.Profile.IssuerKey,
 			SHA256: resolved.IssuerSHA256, NotAfter: certEnd.Format(time.RFC3339)}}
+		if mode == "offline" {
+			record.LocalArtifactSource = resolved.Profile.BinarySource
+		}
 		var command, localCommand, code string
 		var sshAuth panelOnboardingAuth
 		if mode == "ssh" {
@@ -491,6 +497,10 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 		view.State = observation.State
 	}
 	if view.Mode == "offline" {
+		// Availability is checked against the exact bytes when downloaded.
+		// A missing/unrecognized platform does not block the separate
+		// profile or manual local launcher workflow.
+		view.OfflineBundleAvailable = record.LauncherArch != "" && record.LocalArtifactSource != ""
 		launcher := "sh " + independentLocalLauncher(record.LauncherArch) + " -- "
 		view.PrepareCommand = launcher + `-prepare-profile "$PWD/profile.json" > request.json`
 		view.FinishCommand = launcher + `-finish-profile "$PWD/response.json"`
@@ -512,8 +522,18 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 
 func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 	return func(w http.ResponseWriter, r *http.Request, s panelSession) {
-		if submit && !panelForm(w, r, s) {
-			return
+		var uploaded *localNodeIdentityResult
+		var uploadErr error
+		if submit {
+			if mode == "offline" && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+				var admitted bool
+				uploaded, admitted, uploadErr = readIndependentRequestUpload(w, r, s)
+				if !admitted {
+					return
+				}
+			} else if !panelForm(w, r, s) {
+				return
+			}
 		}
 		page, ok := p.independentView(w, r, s, mode)
 		if !ok {
@@ -530,9 +550,17 @@ func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 			p.fail(w, r, page, "onboarding.independent", err)
 		}
 		if submit {
+			if uploadErr != nil {
+				fail(uploadErr)
+				return
+			}
 			ctx, cancel := p.operationContext(r)
 			defer cancel()
-			switch r.PostForm.Get("action") {
+			action := r.PostForm.Get("action")
+			if uploaded != nil {
+				action = "issue"
+			}
+			switch action {
 			case "ssh-install":
 				if mode != "ssh" || r.PostForm.Get("confirm") != "yes" {
 					fail(onboardingError("ssh", "confirm the selected SSH installation"))
@@ -558,7 +586,9 @@ func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 					return
 				}
 				var request localNodeIdentityResult
-				if err = decodeConfig(strings.NewReader(r.PostForm.Get("request")), &request); err != nil {
+				if uploaded != nil {
+					request = *uploaded
+				} else if err = decodeConfig(strings.NewReader(r.PostForm.Get("request")), &request); err != nil {
 					fail(onboardingError("identity", "select the public Node request JSON"))
 					return
 				}

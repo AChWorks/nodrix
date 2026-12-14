@@ -83,6 +83,21 @@ func AgentReleaseSources(version, osName, arch string, selected artifact.Identit
 	return
 }
 
+// The shell helper is defined once in the launcher template. Extract its
+// exact body using the template's named delimiters, not a second renderer.
+var installProgressShell = func() string {
+	_, body, ok := strings.Cut(releaseLauncherTemplate, "# BEGIN NODRIX_PROGRESS_HELPER\n")
+	helper, _, end := strings.Cut(body, "# END NODRIX_PROGRESS_HELPER\n")
+	if !ok || !end {
+		panic("release launcher progress helper missing")
+	}
+	return helper
+}()
+
+func (p AgentInstallPlan) ExpectedBytes() (launcher, artifact int64) {
+	return p.launcherBytes, p.artifactBytes
+}
+
 // AgentInstallPlan builds the same release-bound launcher invocation for
 // the owner-copyable command and authenticated SSH installation. It has
 // no invitation secret and does not accept an arbitrary command or URL
@@ -90,6 +105,8 @@ func AgentReleaseSources(version, osName, arch string, selected artifact.Identit
 type AgentInstallPlan struct {
 	script        string
 	localLauncher string
+	launcherBytes int64
+	artifactBytes int64
 }
 
 func NewAgentInstallPlan(version, osName, arch string, selected artifact.Identity, mirror string) (AgentInstallPlan, error) {
@@ -106,10 +123,14 @@ func NewAgentInstallPlan(version, osName, arch string, selected artifact.Identit
 		artifactOption = " --artifact " + ShellQuote(artifactURL)
 	}
 	digest := sha256.Sum256(launcher)
-	script := "umask 077; d=$(mktemp -d) || exit; trap 'rm -f -- \"$d/install\"; rmdir -- \"$d\"' 0; " +
-		"curl --disable --globoff --proto '=https' --proto-redir '=https' -fsSL -o \"$d/install\" -- " + ShellQuote(source) +
-		" && printf '%s  %s\\n' " + hex.EncodeToString(digest[:]) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\"" + artifactOption + " -- -join \"$1\""
-	return AgentInstallPlan{script: script, localLauncher: "install-agent-" + osName + "-" + arch + ".sh"}, nil
+	// Report only fixed stage names and observed byte counts, through the
+	// same stderr-only protocol as the exact generated launcher. The
+	// outer launcher is small; report its acquired size, not an estimate.
+	script := installProgressShell + "umask 077; d=$(mktemp -d) || exit; trap 'rm -f -- \"$d/install\"; rmdir -- \"$d\"' 0; " +
+		"nodrix_progress launcher_acquire 0; rc=0; curl --disable --globoff --proto '=https' --proto-redir '=https' -fsSL -o \"$d/install\" -- " + ShellQuote(source) +
+		" || rc=$?; if [ -f \"$d/install\" ]; then n=$(wc -c < \"$d/install\") && nodrix_progress launcher_acquire \"$n\"; fi; [ \"$rc\" -eq 0 ] || exit \"$rc\"; " +
+		"n=$(wc -c < \"$d/install\") && nodrix_progress launcher_verify \"$n\" && printf '%s  %s\\n' " + hex.EncodeToString(digest[:]) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\"" + artifactOption + " -- -join \"$1\""
+	return AgentInstallPlan{script: script, localLauncher: "install-agent-" + osName + "-" + arch + ".sh", launcherBytes: int64(len(launcher)), artifactBytes: selected.Bytes}, nil
 }
 
 // Commands returns the existing manual and locally verified alternatives.
@@ -124,5 +145,5 @@ func (p AgentInstallPlan) SSHCommand() (string, error) {
 	if p.script == "" {
 		return "", errors.New("select a verified Agent installation plan")
 	}
-	return "sh -c " + ShellQuote("IFS= read -r invitation || exit 1; set -- \"$invitation\"; "+p.script), nil
+	return "sh -c " + ShellQuote("IFS= read -r invitation || exit 1; set -- \"$invitation\"; NODRIX_INSTALL_PROGRESS=1; export NODRIX_INSTALL_PROGRESS; "+p.script), nil
 }

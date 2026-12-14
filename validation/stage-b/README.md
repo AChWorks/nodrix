@@ -1252,11 +1252,25 @@ in the same module for the ordinary SSH/command views: four widths,
 separate host/port, no-expiry/finite choice, existing-Agent document and
 manual-digest views, intercepted synthetic peer metadata responses, explicit
 fingerprint selection, stale-selection invalidation, jump-only request
-credentials and exact clipboard/manual fallback. No live POST effects,
-Controller store, login, SSH effects or installed native verification
-are provided. Treat the
-browser observations and any captures, not a fixture exit alone, as
-the presentation evidence.
+credentials and exact clipboard/manual fallback. Also run
+`validateSSHInstallationProgressBrowser(page, base)` for intercepted
+synthetic single-POST progress, failed/lost response reconciliation,
+and offline download/upload presentation at four widths in both languages
+and themes. No actual POST effects, Controller store, login, SSH effects
+or installed native verification are provided by the browser fixture.
+Treat the browser observations and any captures, not fixture exit alone,
+as presentation evidence.
+
+The separate `TestIndependentOnboardingPostgres` and
+`TestIndependentOnboardingRelayPostgres` use explicitly selected private
+PostgreSQL databases and actual loopback TLS/SSH transports. They exercise
+verified offline archive/member downloads, same-length source tampering,
+multipart public-request CSRF/validation/replay, and a deliberately
+paused artifact transfer so an intermediate target-reported file length,
+measured SSH stream and final outcome can be observed through the
+authorized receipt endpoint. The downloaded shell fixture is inert;
+these tests do not establish installed native service readiness or WAN
+performance.
 
 ### Explicit native link diagnosis and independent receiver evidence
 

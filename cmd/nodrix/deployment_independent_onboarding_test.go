@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -11,8 +12,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"html"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -461,12 +465,65 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		offlineValues.Del("registration_expiry")
 		offlineValues.Set("registration_expiry_mode", "never")
 	}
-	owner.post("/node-onboarding/offline", offlineValues, 200)
+	rawOffline, _ := owner.post("/node-onboarding/offline", offlineValues, 200)
+	requirePanelText(t, rawOffline, "Download verified installation bundle")
+	requirePanelText(t, rawOffline, "request_file")
+	offlineRoute := "/node-onboarding/offline/" + offlineID
+	profileDownload, _, profileHeaders := owner.request("GET", offlineRoute+"/profile.json/download", "", nil, 200)
+	if !strings.Contains(profileHeaders.Get("Content-Disposition"), "profile.json") {
+		t.Fatal("profile download header")
+	}
+	zipBytes, _, zipHeaders := owner.request("GET", offlineRoute+"/bundle.zip/download", "", nil, 200)
+	if zipHeaders.Get("Content-Type") != "application/zip" {
+		t.Fatal("bundle download header")
+	}
+	archive, e := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	must(e)
+	members := map[string][]byte{}
+	for _, member := range archive.File {
+		reader, e := member.Open()
+		must(e)
+		body, e := io.ReadAll(reader)
+		must(e)
+		must(reader.Close())
+		members[member.Name] = body
+	}
+	owner.get(offlineRoute+"/response.json/download", 404)
+	// Same-size local source tampering must never produce a completed
+	// download; the immutable profile remains independently usable.
+	artifactSource := offlineProfile.Profile.BinarySource
+	original, e := os.ReadFile(artifactSource)
+	must(e)
+	altered := bytes.Clone(original)
+	altered[len(altered)-1] ^= 1
+	must(os.WriteFile(artifactSource, altered, 0600))
+	failure, _, failureHeaders := owner.request("GET", offlineRoute+"/bundle.zip/download", "", nil, 422)
+	if failureHeaders.Get("Content-Type") == "application/zip" || bytes.Contains(failure, []byte(artifactSource)) {
+		t.Fatal("invalid bundle or private locator exposed")
+	}
+	must(os.WriteFile(artifactSource, original, 0600))
+	owner.get(offlineRoute+"/profile.json/download", 200)
+
 	var record independentOnboardingRecord
 	recordPath := filepath.Join(cfg.State, "onboarding-independent-"+offlineID)
 	data, err := os.ReadFile(filepath.Join(recordPath, "selection.json"))
 	must(err)
 	must(json.Unmarshal(data, &record))
+	var downloadedProfile independentNodeProfile
+	must(json.Unmarshal(profileDownload, &downloadedProfile))
+	expectedProfile, e := json.Marshal(record.Profile)
+	must(e)
+	gotProfile, e := json.Marshal(downloadedProfile)
+	must(e)
+	launcherName := independentLocalLauncher(record.LauncherArch)
+	binaryName := "nodrix-linux-" + record.LauncherArch
+	exactLauncher, _ := releasepackaging.AgentReleaseLauncher(record.Profile.Version, "linux", record.LauncherArch, record.Profile.Artifact)
+	if len(members) != 4 || !bytes.Equal(expectedProfile, gotProfile) || !bytes.Equal(members["profile.json"], profileDownload) ||
+		!bytes.Equal(members[launcherName], exactLauncher) || !bytes.Equal(members[binaryName], original) ||
+		!bytes.Contains(members["SHA256SUMS"], []byte(record.Profile.Artifact.SHA256+"  "+binaryName)) ||
+		bytes.Contains(zipBytes, []byte(record.LocalArtifactSource)) || bytes.Contains(zipBytes, []byte("PRIVATE KEY")) {
+		t.Fatal("offline bundle is not exact public installation material")
+	}
 	if useRelay && record.Profile.RegistrationExpiresAt != "" || !useRelay && record.Profile.RegistrationExpiresAt == "" {
 		t.Fatal("offline expiry differs from selected policy")
 	}
@@ -474,11 +531,45 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 	must(err)
 	reqRaw, err := json.Marshal(req)
 	must(err)
-	owner.post("/node-onboarding/offline/"+offlineID, url.Values{"action": {"issue"}, "request": {string(reqRaw)}}, 303)
+	upload := func(token string, raw []byte, extra bool, want int) {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		must(form.WriteField("csrf", token))
+		part, e := form.CreateFormFile("request_file", "request.json")
+		must(e)
+		_, e = part.Write(raw)
+		must(e)
+		if extra {
+			must(form.WriteField("extra", "unexpected"))
+		}
+		must(form.Close())
+		res, _, _ := owner.request("POST", offlineRoute, form.FormDataContentType(), &body, want)
+		if bytes.Contains(res, []byte("fixture-private-upload")) {
+			t.Fatal("private invalid input reflected")
+		}
+	}
+	upload("invalid", reqRaw, false, 403)
+	upload(owner.csrf, []byte(`{"private_key":"fixture-private-upload"}`), false, 422)
+	upload(owner.csrf, reqRaw, true, 422)
+	f.absent(filepath.Join(recordPath, "response"), filepath.Join(recordPath, "issued-client"))
+	if useRelay {
+		upload(owner.csrf, reqRaw, false, 303)
+	} else {
+		owner.post(offlineRoute, url.Values{"action": {"issue"}, "request": {string(reqRaw)}}, 303)
+	}
+	// Reuse exact same retained response; no duplicate identity or issue.
+	upload(owner.csrf, reqRaw, false, 303)
 	data, err = os.ReadFile(filepath.Join(recordPath, "response", "response.json"))
 	must(err)
 	var response independentNodeResponse
 	must(json.Unmarshal(data, &response))
+	responseDownload, _, responseHeaders := owner.request("GET", offlineRoute+"/response.json/download", "", nil, 200)
+	var downloadedResponse independentNodeResponse
+	must(json.Unmarshal(responseDownload, &downloadedResponse))
+	if downloadedResponse != response || !strings.Contains(responseHeaders.Get("Content-Disposition"), "response.json") ||
+		bytes.Contains(responseDownload, []byte("PRIVATE KEY")) {
+		t.Fatal("offline response download differs")
+	}
 	_, err = response.finish(ctx, response.Directory)
 	must(err)
 	joinMachine(filepath.Join(response.Directory, nodeIdentityConfig), "offline-node")
@@ -489,7 +580,11 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		// The fixture executable records the exact native setup arguments.
 		// The fixture SSH server then performs the real enrollment exchange;
 		// it never changes a host's systemd services or privileged paths.
-		payload := []byte("#!/bin/sh\n exit 0\n")
+		payload := []byte("#!/bin/sh\n exit 0\n#" + strings.Repeat("x", 1<<20) + "\n")
+		partialStarted := make(chan struct{})
+		allowDownload := make(chan struct{})
+		var allowOnce sync.Once
+		releaseDownload := func() { allowOnce.Do(func() { close(allowDownload) }) }
 		profileSource := sshProfile.Profile
 		profileSource.BinaryArch = "amd64"
 		profileSource.BinaryIdentity = bundleIdentity(payload)
@@ -511,12 +606,21 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 				}
 				w.Write(launcher)
 			case "nodrix-linux-amd64":
-				w.Write(payload)
+				w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+				w.Write(payload[:len(payload)/2])
+				w.(http.Flusher).Flush()
+				close(partialStarted)
+				select {
+				case <-allowDownload:
+				case <-r.Context().Done():
+					return
+				}
+				w.Write(payload[len(payload)/2:])
 			default:
 				http.NotFound(w, r)
 			}
 		}))
-		defer mirror.Close()
+		defer func() { releaseDownload(); mirror.Close() }()
 		ca := filepath.Join(t.TempDir(), "ca.pem")
 		must(os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: mirror.Certificate().Raw}), 0600))
 		plan, err := releasepackaging.NewAgentInstallPlan(profileSource.Version, "linux", "amd64", profileSource.BinaryIdentity, mirror.URL)
@@ -609,9 +713,84 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 			t.Fatal("GET exposed invitation")
 		}
 		requirePanelText(t, detail, credential.ID+":"+credential.Revision)
+		progressRoute := "/node-onboarding/ssh/" + sshID + "/progress"
+		anonymous.get(progressRoute, 303)
+		var report struct {
+			Attempt                                    int
+			Stage, State, Elapsed, Failure, ObservedAt string
+			Progress                                   deployment.SSHInstallProgress
+		}
+		getProgress := func() {
+			raw := owner.get(progressRoute, 200)
+			if bytes.Contains(raw, []byte(sshCode)) || bytes.Contains(raw, []byte("fixture-password")) {
+				t.Fatal("progress exposed credential")
+			}
+			must(json.Unmarshal(raw, &report))
+		}
+		getProgress()
+		if report.Attempt != 1 || report.Progress.Stage != "launcher_verify" || report.Progress.LauncherBytes == nil ||
+			*report.Progress.LauncherBytes != int64(len("bad launcher")) || report.Progress.ArtifactBytes != nil ||
+			report.Progress.SSHReadBytes <= 0 || report.Progress.SSHWrittenBytes <= 0 || report.Failure == "" {
+			t.Fatal("failed launcher observation inaccurate", report)
+		}
 		tampered.Store(false)
-		retry := url.Values{"action": {"ssh-install"}, "confirm": {"yes"}, "invitation": {sshCode}, "target_mode": {"saved"}, "target_saved": {credential.ID + ":" + credential.Revision}}
-		owner.post("/node-onboarding/ssh/"+sshID, retry, 303)
+		retry := url.Values{"csrf": {owner.csrf}, "action": {"ssh-install"}, "confirm": {"yes"}, "invitation": {sshCode}, "target_mode": {"saved"}, "target_saved": {credential.ID + ":" + credential.Revision}}
+		done := make(chan error, 1)
+		go func() {
+			req, e := http.NewRequestWithContext(ctx, http.MethodPost, panelServer.URL+"/node-onboarding/ssh/"+sshID, strings.NewReader(retry.Encode()))
+			if e == nil {
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				var res *http.Response
+				res, e = owner.client.Do(req)
+				if e == nil {
+					res.Body.Close()
+					if res.StatusCode != 303 {
+						e = fmt.Errorf("retry status %d", res.StatusCode)
+					}
+				}
+			}
+			done <- e
+		}()
+		select {
+		case <-partialStarted:
+		case <-ctx.Done():
+			t.Fatal("partial artifact not started", ctx.Err())
+		case e := <-done:
+			t.Fatal("installer completed before partial transfer", e)
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			getProgress()
+			if report.Attempt == 2 && report.Progress.Stage == "artifact_acquire" && report.Progress.ArtifactBytes != nil &&
+				*report.Progress.ArtifactBytes > 0 && *report.Progress.ArtifactBytes < int64(len(payload)) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("live partial file measurement not observed", report)
+			}
+			select {
+			case e := <-done:
+				t.Fatal("installer ended during partial acquisition", e)
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		partialBytes := *report.Progress.ArtifactBytes
+		releaseDownload()
+		select {
+		case e := <-done:
+			must(e)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		getProgress()
+		if report.Attempt != 2 || report.Progress.Stage != "native_setup" || report.Progress.ArtifactBytes == nil ||
+			*report.Progress.ArtifactBytes != int64(len(payload)) || report.Progress.LauncherBytes == nil ||
+			*report.Progress.LauncherBytes != int64(len(launcher)) || report.Progress.SSHReadBytes <= 0 ||
+			report.Progress.SSHWrittenBytes <= 0 || report.Elapsed == "" || report.Failure != "" {
+			t.Fatal("final byte/timing observation differs", report)
+		}
+		t.Logf("SSH_ACTUAL_PROGRESS_PASS partial=%d artifact=%d launcher=%d target_ssh_rx=%d target_ssh_tx=%d elapsed=%s",
+			partialBytes, *report.Progress.ArtifactBytes, *report.Progress.LauncherBytes, report.Progress.SSHReadBytes, report.Progress.SSHWrittenBytes, report.Elapsed)
 		if executed.Load() != 1 || downloads.Load() != 3 {
 			t.Fatal("shared SSH did not download and invoke the exact installer")
 		}

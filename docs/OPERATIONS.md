@@ -1285,28 +1285,46 @@ through authenticated SSH stdin, not in the SSH exec request. Native setup
 requires root privileges on the selected host. Operation-only SSH
 credentials are not retained; explicitly selected encrypted credential
 storage uses the existing credential contract. The per-selection invocation
-receipt retains attempt, actual start/end time and safe outcome class
-separately from registration and live authenticated Agent state. The
-panel displays measured elapsed invocation time only when the two observed
-timestamps exist; it does not invent download bytes or progress. A disconnected or lost
-terminal result remains unconfirmed. Inspect native state and the retained
-selection before an explicit retry with the original invitation and same
-pinned peers. A missing invitation after an interruption does not imply
-permission to replace an admitted identity; use the existing prepared
-configuration/identity recovery path. The initial failed invocation can
-also return the corresponding manual command to the authorized Owner.
-This flow does not implement a managed relay listener or live streaming
-of remote command output.
+receipt retains attempt, actual start/end time, latest installation
+observation and safe outcome class separately from registration and live
+authenticated Agent state. The matching release launcher reports typed
+stages and observed local download file lengths, including partial Agent
+artifact acquisition. Expected lengths come from the selected release.
+The Controller independently measures bytes read/written on the target
+SSH stream (including SSH protocol overhead, excluding TCP/IP headers,
+target HTTPS downloads and outer jump encapsulation). These are not total
+network traffic or proof of native activation. The Owner view polls the
+same selection receipt while the original request is executing; ordinary
+form submission remains available without JavaScript. Elapsed time is
+derived from observed timestamps, not a completion estimate. Remote
+arbitrary output is not retained as progress. A disconnected or lost
+terminal result remains unconfirmed; execution after request interruption
+is not guaranteed. Inspect native state and the retained selection before
+an explicit retry with the original invitation and same pinned peers.
+A missing invitation after an interruption does not imply permission to
+replace an admitted identity; use the existing prepared configuration/
+identity recovery path. The initial failed invocation can also return
+the corresponding manual command to the authorized Owner. No automatic
+retry, managed relay listener or parallel installation executor is added.
+Progress-enabled installation requires the matching release launcher;
+the previously published Preview is not modified.
 
-For **Manual / Offline installation**, save the selected profile as `profile.json`
-beside the matching verified local launcher and executable on the Node. If no
-launcher target is known, name that independently verified matching local
-launcher `install-agent.sh`. Use the
-displayed `-prepare-profile` invocation to generate `request.json`, submit the
-public request on the retained selection, transfer the resulting `response.json`
-back to the same Node, and use the displayed `-finish-profile` invocation. This
-uses the same local identity, dedicated issuer, registration and native setup
-contracts as Install with command. Existing Agent registration and manual
+For **Manual / Offline installation**, use the selected offline record to
+download the verified bundle when its exact local Agent artifact and target
+are available. The Controller verifies the selected bytes while assembling
+a private temporary ZIP containing the profile, matching launcher,
+executable and SHA256SUMS; it does not download an alternative executable
+or include the issuer private key. Extract it in a private directory on
+the intended Node and verify the checksums. The separate profile download
+and independently verified local launcher and executable remain usable
+when the bundle source is unavailable. If no launcher target is known,
+name that matching local launcher `install-agent.sh`. Use the displayed
+`-prepare-profile` invocation to generate `request.json`, upload that
+public request file (or use manual paste) on the retained selection,
+download `response.json`, transfer it back to the same Node and use the
+displayed `-finish-profile` invocation. Both input paths use the same
+identity, dedicated issuer, registration and native setup contracts as
+Install with command. Existing Agent registration and manual
 external-issuer/custom native preparation remain available. Check authenticated
 Agent contact separately from registration and local service activation.
 

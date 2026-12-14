@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/deployment"
 )
 
 // This is a presentation-only fixture for the actual embedded templates,
@@ -39,11 +41,29 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 			view.Onboarding = nil
 			view.Ops = &panelOperations{Form: map[string]string{}}
 		}
-		if state == "independent-ssh" {
+		if state == "independent-ssh" || state == "independent-ssh-live" {
 			view = onboardingIdentityTemplateFixture(lang, "create")
 			view.Page = "onboarding_ssh"
 			view.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture-install", Node: "fixture-node", Profile: view.Onboarding.Profiles[0].Selection, JumpEnabled: "no"}
 			view.Onboarding.TargetChoices, view.Onboarding.JumpChoices = nil, nil
+			view.ReadNavigation = state == "independent-ssh-live"
+		}
+		if state == "independent-ssh-result" {
+			view = onboardingIdentityTemplateFixture(lang, "create")
+			view.Page = "onboarding_ssh"
+			observed, expected := int64(524288), int64(1048576)
+			view.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", Invitation: "synthetic-retained-invitation", SSHResult: &independentSSHReceipt{State: "onboarding_ssh_failed", Attempt: 1, StartedAt: "2026-12-14T03:00:00Z", FinishedAt: "2026-12-14T03:00:03Z", ObservedAt: "2026-12-14T03:00:03Z", FailureStage: "deployment.ssh.exit", FailureClass: "native_failure", Progress: deployment.SSHInstallProgress{Stage: "artifact_acquire", ArtifactBytes: &observed, ExpectedArtifactBytes: expected, SSHReadBytes: 1500, SSHWrittenBytes: 1200}}}
+			view.Error = "Synthetic installer failure"
+		}
+		if state == "independent-offline" || state == "independent-offline-issued" {
+			view = onboardingIdentityTemplateFixture(lang, "create")
+			view.Page = "onboarding_offline"
+			view.Onboarding.Independent = &panelIndependentView{Mode: "offline", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", OfflineBundleAvailable: true, ProfileJSON: "{\"id\":\"fixture-install\"}", PrepareCommand: "sh install-agent-linux-amd64.sh -- -prepare-profile \"$PWD/profile.json\" > request.json"}
+			if state == "independent-offline-issued" {
+				view.Onboarding.Independent.ResponseJSON = "{\"id\":\"fixture-install\"}"
+				view.Onboarding.Independent.FinishCommand = "sh install-agent-linux-amd64.sh -- -finish-profile \"$PWD/response.json\""
+				view.Onboarding.Independent.State = "pending"
+			}
 		}
 		if state == "independent-command" {
 			view = onboardingIdentityTemplateFixture(lang, "create")

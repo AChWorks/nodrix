@@ -161,3 +161,91 @@ export async function validateIndependentSSHBrowser(page, base) {
         page.off("pageerror",onError);
     }
 }
+
+// Only intercepted synthetic responses, never an actual host install.
+// Verify the scoped live POST presentation and failure/recovery semantics;
+// actual streaming bytes, authorization and exact retry are separate PG/SSH tests.
+export async function validateSSHInstallationProgressBrowser(page,base) {
+    const errors=[];
+    const onError=e=>errors.push(String(e));
+    page.on("pageerror",onError);
+    const postPattern="**/node-onboarding/ssh?*";
+    const progressPattern="**/node-onboarding/ssh/fixture-install/progress?*";
+    const failureHTML=await (await page.request.get(base+"?lang=en&state=independent-ssh-result")).text();
+    const fp="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let posts=0, polls=0, posted, gate, release;
+    let mode="failure";
+    const post=async route=>{
+        if(route.request().method()!=="POST"){await route.abort();return;}
+        posts++;
+        posted=Object.fromEntries(new URLSearchParams(route.request().postData()||""));
+        if(mode==="lost"){await route.abort();return;}
+        await gate;
+        await route.fulfill({status:422,contentType:"text/html",body:failureHTML});
+    };
+    const progress=async route=>{
+        if(route.request().method()!=="GET")throw Error("progress request not read-only");
+        polls++;
+        await route.fulfill({json:{Attempt:1,State:"Started; final result unconfirmed",Stage:"Receiving Agent",ObservedAt:"2026-12-14T03:00:02Z",Elapsed:"2s",Progress:{Stage:"artifact_acquire",LauncherBytes:4096,ExpectedLauncherBytes:4096,ArtifactBytes:524288,ExpectedArtifactBytes:1048576,SSHReadBytes:1500,SSHWrittenBytes:1200}}});
+    };
+    await page.route(postPattern,post);
+    await page.route(progressPattern,progress);
+    async function setup(){
+        await page.goto(base+"?lang=en&state=independent-ssh-live");
+        await page.locator('[name=target_host]').fill("127.0.0.1");
+        await page.locator('[name=target_user]').fill("fixture");
+        await page.locator('[name=target_host_key]').fill(fp);
+        await page.locator('[name=target_password]').fill("synthetic-operation-secret");
+        await page.locator('[name=confirm]').check();
+        await page.locator('[data-ssh-install-progress] button[type=submit]').click();
+    }
+    try{
+        gate=new Promise(resolve=>{release=resolve;});
+        await page.setViewportSize({width:390,height:844});
+        await setup();
+        await page.waitForFunction(()=>document.querySelector('[data-progress-artifact]')?.textContent==="524,288 B / 1,048,576 B");
+        if(posts!==1||polls<1||posted.target_password!=="synthetic-operation-secret"||posted.confirm!=="yes"||posted.operation!=="fixture-install"||posted.jump_password!==undefined)throw Error("live request scope or duplicate effect");
+        if(!await page.locator('[data-ssh-install-progress] button[type=submit]').isDisabled()||await page.locator('[data-progress-elapsed]').textContent()!=="2s")throw Error("progress or duplicate suppression differs");
+        const progressWidth=await page.evaluate(()=>document.documentElement.scrollWidth);
+        if(progressWidth>391)throw Error("live progress horizontal overflow");
+        release();
+        await page.waitForURL("**/node-onboarding/ssh/fixture-install?lang=en");
+        await page.locator("#panel-error").waitFor();
+        if(await page.locator('[name=invitation]').inputValue()!=="synthetic-retained-invitation"||await page.locator('[name=action][value=ssh-install]').count()!==1||await page.locator('[name=target_password]').inputValue()!=="")throw Error("retained failure or native retry input differs");
+        if(posts!==1)throw Error("failure replayed installation");
+        // A failed response must never replay the mutation or discard
+        // the exact receipt locator, even when no response HTML arrives.
+        mode="lost";posts=0;
+        await setup();
+        await page.locator('[data-progress-receipt]').waitFor({state:"visible"});
+        const unknown=await page.locator('[data-progress-status]').textContent();
+        if(!unknown.includes("without a confirmed result")||posts!==1||
+           await page.locator('[name=target_password]').inputValue()!==""||
+           await page.locator('[data-progress-receipt]').getAttribute("href")!=="/node-onboarding/ssh/fixture-install")throw Error("lost POST response is not safely recoverable");
+        const offline=[];
+        for(const lang of ["en","fa"])for(const theme of ["light","dark"])for(const width of [1440,768,390,320])for(const state of ["independent-offline","independent-offline-issued"]){
+            await page.setViewportSize({width,height:900});
+            await page.goto(base+"?lang="+lang+"&state="+state);
+            await page.evaluate(t=>{localStorage.setItem("nodrix-theme",t);document.documentElement.dataset.theme=t;},theme);
+            await page.evaluate(()=>document.fonts.ready);
+            const actual=await page.evaluate(()=>({width:document.documentElement.scrollWidth,dir:document.documentElement.dir}));
+            if(actual.width>width+1||actual.dir!==(lang==="fa"?"rtl":"ltr")||
+                await page.locator('a[download][href$="bundle.zip/download"]').count()!==1||
+                await page.locator('a[download][href$="profile.json/download"]').count()!==1)throw Error("offline view differs "+JSON.stringify({state,width,actual}));
+            if(state==="independent-offline"){
+                if(await page.locator('input[type=file][name=request_file]').count()!==1||await page.locator('form[enctype="multipart/form-data"]').count()!==1)throw Error("native request upload absent");
+                if(await page.locator('textarea[name=request]').isVisible())throw Error("manual paste must be secondary");
+            }else if(await page.locator('a[download][href$="response.json/download"]').count()!==1||await page.locator('input[name=request_file]').count()!==0)throw Error("final response download state differs");
+            offline.push({lang,theme,width,state});
+        }
+        if(errors.length)throw Error(JSON.stringify(errors));
+        await page.setViewportSize({width:1024,height:720});
+        await page.goto(base+"?lang=fa&state=independent-offline-issued");
+        return {liveBytes:true,exactSinglePOST:true,retainedFailure:true,lostResponseRecovery:true,offlineMatrix:offline.length,errors};
+    }finally{
+        release?.();
+        await page.unroute(postPattern,post);
+        await page.unroute(progressPattern,progress);
+        page.off("pageerror",onError);
+    }
+}

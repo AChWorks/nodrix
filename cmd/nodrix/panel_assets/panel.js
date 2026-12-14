@@ -172,6 +172,7 @@ function bindPanelView() {
   listen(window,"pageshow", event => {
     if (!event.persisted) return;
     for (const form of document.querySelectorAll(".busy-form")) {
+      if (form.hasAttribute("data-install-outcome-unknown")) continue;
       delete form.dataset.submitted;
       for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) button.disabled = false;
       form.querySelector(".working-msg")?.remove();
@@ -382,7 +383,7 @@ function enableReadNavigation() {
     return false;
   };
   captureDraftStructure();
-  let pending = null, leaving = false, replaying = false;
+  let pending = null, installation = null, leaving = false, replaying = false;
   const currentMain = () => document.getElementById("main");
   const stateIndex = () => history.state?.nodrixView === group ? history.state.index : null;
   const state = index => ({nodrixView:group,index});
@@ -396,7 +397,7 @@ function enableReadNavigation() {
   document.querySelector(".topbar").after(feedback);
 
   const beforeUnload = event => {
-    if (leaving || ![...dirty].some(form=>form.isConnected&&changed(form))) return;
+    if (leaving || (!installation && ![...dirty].some(form=>form.isConnected&&changed(form)))) return;
     event.preventDefault();
     event.returnValue = "";
   };
@@ -404,8 +405,11 @@ function enableReadNavigation() {
     dirty.clear();
     removeEventListener("beforeunload",beforeUnload);
   };
-  const canLeave = except => ![...draftForms()].some(form => form !== except && changed(form)) ||
-    window.confirm(document.body.dataset.navDiscard);
+  const canLeave = except => {
+    if (installation && installation.form !== except && !window.confirm(installation.region.dataset.leave)) return false;
+    return ![...draftForms()].some(form => form !== except && changed(form)) ||
+      window.confirm(document.body.dataset.navDiscard);
+  };
   const samePage = (a,b) => {
     const x=new URL(a,location.href),y=new URL(b,location.href);
     x.hash=y.hash="";
@@ -485,13 +489,131 @@ function enableReadNavigation() {
     document.documentElement.dir=next.documentElement.dir;
     document.title=next.title;
     for (const name of ["navLoading","navError","navRetry","navDiscard"])
-      document.body.dataset[name]=next.body.dataset[name];
+      if (next.body.dataset[name] !== undefined) document.body.dataset[name]=next.body.dataset[name];
     clearDirty();
     bindPanelView();
     captureDraftStructure();
   }
+  // Only the already approved ordinary SSH installation form uses a
+  // live POST observation. The same server action, CSRF, selection lock,
+  // response markup and native no-JS POST remain authoritative. Never
+  // retry a mutation on a lost response or convert it to a second job.
+  function stopInstallation(interrupted=false) {
+    if (!installation) return;
+    const job=installation;
+    installation=null;
+    clearTimeout(job.timer);
+    job.poll?.abort();
+    job.controller.abort();
+    if (interrupted) {
+      job.form.setAttribute("data-install-outcome-unknown","");
+      job.region.querySelector("[data-progress-status]").textContent=job.region.dataset.unknown;
+      job.region.querySelector("[data-progress-receipt]").hidden=false;
+      for (const el of job.form.elements) {
+        if (el.type==="password"||el.name==="target_key"||el.name==="jump_key") el.value="";
+      }
+      clearDirty();
+    }
+    removeEventListener("beforeunload",beforeUnload);
+    if (dirty.size) addEventListener("beforeunload",beforeUnload);
+  }
+  async function submitSSHInstallation(form, submitter) {
+    const region=form.querySelector("[data-ssh-live]");
+    if (!region || installation) return;
+    if (!canLeave(form)) return;
+    const url=eligibleURL(form.action), statusURL=eligibleURL(region.dataset.statusUrl);
+    if (!url || !statusURL) return;
+    let values;
+    try { values=new URLSearchParams(new FormData(form,submitter || undefined)); }
+    catch (_) { return; }
+    url.searchParams.set("lang",document.documentElement.lang);
+    statusURL.searchParams.set("lang",document.documentElement.lang);
+    cancelPending();
+    rememberPosition();
+    const job={form,region,controller:new AbortController(),poll:null,timer:null};
+    installation=job;
+    addEventListener("beforeunload",beforeUnload);
+    form.dataset.submitted="true";
+    for(const el of form.elements) el.disabled=true;
+    region.hidden=false;
+    const status=region.querySelector("[data-progress-status]");
+    const details=region.querySelector("[data-progress-details]");
+    const value=(selector,v)=>{region.querySelector(selector).textContent=v || "—";};
+    const fmt=n=>Number.isSafeInteger(n)&&n>=0?new Intl.NumberFormat("en-US").format(n)+" B":"—";
+    const file=(n,total)=>n==null?"—":fmt(n)+" / "+fmt(total);
+    let lastAttempt=Number(region.dataset.priorAttempt||0);
+    let lastObservation="";
+    async function poll() {
+      if (installation!==job) return;
+      job.poll=new AbortController();
+      try {
+        const response=await fetch(statusURL,{credentials:"same-origin",cache:"no-store",signal:job.poll.signal,headers:{Accept:"application/json"}});
+        if (installation!==job) return;
+        if (response.ok && (response.headers.get("Content-Type")||"").includes("application/json")) {
+          const result=await response.json();
+          if (installation!==job) return;
+          if (result.Attempt>lastAttempt && result.Progress) {
+            details.hidden=false;
+            const v=result.Progress;
+            if (result.ObservedAt!==lastObservation || status.textContent===region.dataset.unavailable) {
+              lastObservation=result.ObservedAt;
+              status.textContent=result.Stage || result.State;
+            }
+            value("[data-progress-stage]",result.Stage);
+            value("[data-progress-launcher]",file(v.LauncherBytes,v.ExpectedLauncherBytes));
+            value("[data-progress-artifact]",file(v.ArtifactBytes,v.ExpectedArtifactBytes));
+            value("[data-progress-read]",fmt(v.SSHReadBytes));
+            value("[data-progress-written]",fmt(v.SSHWrittenBytes));
+            value("[data-progress-elapsed]",result.Elapsed);
+            value("[data-progress-observed]",result.ObservedAt);
+          }
+        } else if (response.status!==404 || lastObservation) status.textContent=region.dataset.unavailable;
+      } catch (_) {
+        if (installation===job) status.textContent=region.dataset.unavailable;
+      } finally {
+        if (installation===job) job.timer=setTimeout(poll,1000);
+      }
+    }
+    try {
+      const result=fetch(url,{method:"POST",body:values,credentials:"same-origin",cache:"no-store",signal:job.controller.signal,headers:{Accept:"text/html"}});
+      poll();
+      const response=await result;
+      if (installation!==job) return;
+      const finalURL=new URL(response.url);
+      const type=response.headers.get("Content-Type")||"";
+      if (finalURL.origin!==location.origin || !type.includes("text/html") || ![200,422].includes(response.status)) throw Error("unconfirmed");
+      const next=new DOMParser().parseFromString(await response.text(),"text/html");
+      if (installation!==job) return;
+      const required=[".topbar","#navigation","#nav-toggle",".skip","#main"];
+      if (required.some(selector=>!next.querySelector(selector)) ||
+        next.querySelector(".owner-label bdi")?.textContent!==document.querySelector(".owner-label bdi")?.textContent ||
+        next.documentElement.lang!==document.documentElement.lang) throw Error("unconfirmed");
+      // Only the exact selected receipt may become the canonical detail
+      // URL. The POST response may contain the one-time invitation after
+      // a failure, so do not discard it by issuing an extra GET.
+      const detail=next.querySelector("[data-ssh-receipt-url]")?.dataset.sshReceiptUrl;
+      const canonical=detail===region.dataset.receiptUrl ? eligibleURL(detail) : finalURL;
+      if (!canonical) throw Error("unconfirmed");
+      canonical.searchParams.set("lang",document.documentElement.lang);
+      stopInstallation();
+      const index=samePage(activeURL,canonical.href)?activeIndex:activeIndex+1;
+      if(index===activeIndex)history.replaceState(state(index),"",canonical.href);
+      else history.pushState(state(index),"",canonical.href);
+      activeIndex=index;activeURL=canonical.href;
+      try { adoptView(next); } catch (_) { nativeNavigate(canonical.href,true); return; }
+      hideFeedback();
+      focusPanelView();
+      if(!document.getElementById("panel-error"))scrollTo({top:0,left:0});
+    } catch (_) {
+      if (installation!==job) return;
+      // Preserve the last observation and offer only an explicit receipt
+      // lookup. No automatic replay and no browser persistence of secrets.
+      stopInstallation(true);
+    }
+  }
   async function navigate(url, popIndex=null) {
     const pop=popIndex!==null;
+    stopInstallation(true);
     cancelPending();
     rememberPosition();
     const job={controller:new AbortController()};
@@ -591,8 +713,14 @@ function enableReadNavigation() {
         }
       }
     }
+    if(method==="post" && form.hasAttribute("data-ssh-install-progress") && form.querySelector("[data-ssh-live]")) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!installation && form.dataset.submitted!=="true") submitSSHInstallation(form,submitter);
+      return;
+    }
     // Preserve the native POST/redirect, signed review and download behavior.
     if(!canLeave(form)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    stopInstallation(true);
     cancelPending();
     leaving=true;
     queueMicrotask(()=>{if(event.defaultPrevented) leaving=false;});
@@ -610,7 +738,7 @@ function enableReadNavigation() {
     }
     navigate(location.href,index);
   });
-  addEventListener("pagehide",cancelPending);
+  addEventListener("pagehide",()=>{stopInstallation(true);cancelPending();});
   addEventListener("pageshow",()=>{leaving=false;});
 }
 enableReadNavigation();
