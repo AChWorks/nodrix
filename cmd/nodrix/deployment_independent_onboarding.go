@@ -280,7 +280,7 @@ func (p independentNodeProfile) withManagementDial(address string) (independentN
 	if address == "" {
 		return p, nil
 	}
-	if err := protocol.ValidateManagementAddresses([]string{address}); err != nil {
+	if err := protocol.ValidateManagementAddress(address); err != nil {
 		return p, onboardingError("profile", err.Error())
 	}
 	var fields map[string]json.RawMessage

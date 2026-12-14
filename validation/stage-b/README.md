@@ -1309,8 +1309,9 @@ For selected-service activation, build the exact candidate executable
 and supply its absolute path and SHA256 as
 `NODRIX_TEST_MANAGEMENT_BIN` and `NODRIX_TEST_MANAGEMENT_SHA256`.
 Run `go test -race -count=1 -v ./cmd/nodrix -run '^TestLocalManagementPathsNativeActivation$'`
-in a private administrator fixture (an isolated mapped-root user
-namespace is sufficient). The actual candidate CLI and Agent process
+in an authorized private administrator fixture with actual root-owned
+trusted path ancestry. A bare mapped-root user namespace does not make
+host-owned ancestors trusted. The actual candidate CLI and Agent process
 use real retained ownership, kernel process identity, local authorized
 socket readiness and journal, with a private native-manager fixture
 limited to its own child process. It checks same-version restart, exact

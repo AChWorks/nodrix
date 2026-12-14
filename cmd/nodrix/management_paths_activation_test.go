@@ -28,7 +28,7 @@ func TestLocalManagementPathsNativeActivation(t *testing.T) {
 		t.Skip("requires exact candidate and isolated administrator fixture")
 	}
 	if !filepath.IsAbs(binary) || !protocol.ValidDigest(digest) || os.Geteuid() != 0 {
-		t.Fatal("select exact candidate and run in a private administrator fixture (a mapped-root user namespace suffices)")
+		t.Fatal("select exact candidate and run in a private administrator fixture with trusted root-owned ancestry")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

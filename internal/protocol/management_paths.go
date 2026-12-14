@@ -23,14 +23,22 @@ type ManagementPathSelection struct {
 	Alternates    []string `json:"alternates"`
 }
 
-// ValidateManagementAddresses is shared by actual dial transports,
-// enrollment, retained local selections and report consumers.
+// ValidateManagementAddress is the common TCP dial locator grammar.
+func ValidateManagementAddress(address string) error {
+	host, port, err := net.SplitHostPort(address)
+	n, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || host == "" || portErr != nil || n == 0 {
+		return errors.New("requires a TCP host:port address")
+	}
+	return nil
+}
+
+// ValidateManagementAddresses identifies an invalid ordered alternate
+// using the same grammar as the primary route and actual transport.
 func ValidateManagementAddresses(addresses []string) error {
 	for i, address := range addresses {
-		host, port, err := net.SplitHostPort(address)
-		n, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || host == "" || portErr != nil || n == 0 {
-			return fmt.Errorf("management path %d requires a TCP host:port address", i+1)
+		if err := ValidateManagementAddress(address); err != nil {
+			return fmt.Errorf("alternate management path %d %w", i+1, err)
 		}
 	}
 	return nil
@@ -44,8 +52,8 @@ func (p ManagementPathSelection) Validate() error {
 		return errors.New("select an existing managed Agent and canonical HTTPS Controller")
 	}
 	if p.Primary != "" {
-		if err := ValidateManagementAddresses([]string{p.Primary}); err != nil {
-			return err
+		if err := ValidateManagementAddress(p.Primary); err != nil {
+			return fmt.Errorf("primary management path %w", err)
 		}
 	}
 	return ValidateManagementAddresses(p.Alternates)

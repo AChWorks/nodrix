@@ -23,7 +23,7 @@ func ManagementRouteTransport(base *http.Transport, address string) (*http.Trans
 	if address == "" {
 		return transport, nil
 	}
-	if err := protocol.ValidateManagementAddresses([]string{address}); err != nil {
+	if err := protocol.ValidateManagementAddress(address); err != nil {
 		return nil, err
 	}
 	// Explicit TCP routing must not be interpreted as a CONNECT proxy.

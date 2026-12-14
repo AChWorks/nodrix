@@ -42,7 +42,7 @@ func (c independentJoinCode) validate() (*url.URL, error) {
 		return nil, onboardingError("join", "invalid independent enrollment invitation")
 	}
 	if c.DialAddress != "" {
-		if err := protocol.ValidateManagementAddresses([]string{c.DialAddress}); err != nil {
+		if err := protocol.ValidateManagementAddress(c.DialAddress); err != nil {
 			return nil, onboardingError("join", err.Error())
 		}
 	}
