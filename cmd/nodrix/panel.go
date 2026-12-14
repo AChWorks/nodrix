@@ -220,6 +220,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"nodeContactWindow":        panelNodeContactWindow,
 		"nodeReportedRoute":        panelNodeReportedRoute,
 		"nodeFleetEntry":           panelNodeFleetEntry,
+		"nodeConnectionURL":        panelNodeConnectionURL,
+		"nodePathURL":              panelNodePathURL,
 		"optionalBytes":            panelOptionalBytes,
 		"percent":                  panelPercent,
 		"capacity":                 capacityValue,

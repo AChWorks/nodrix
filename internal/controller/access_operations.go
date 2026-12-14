@@ -284,11 +284,14 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		return s.SaveNodeMetadata(ctx, v, p.actor())
 	}))
 	add(addAccess(reg, "services", "Browse logical services authorized across all selected participants.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ServiceSummary], error) {
-		q, e := p.browse("services", v.browse(), false)
+		// Filtering by a dependency Node must not discard grants for
+		// the logical service or its other participants. The SQL predicate
+		// still checks the full scope before pagination.
+		q, e := p.serviceBrowse(v.browse())
 		if e != nil {
 			return BrowsePage[ServiceSummary]{}, e
 		}
-		return s.ListServices(ctx, q)
+		return s.listServices(ctx, q, func(pairs []accessPair) error { return p.requirePairs("service", "", pairs) })
 	}))
 	add(addAccess(reg, "service", "Read exact logical service and binding revision; no live health claim.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v ServiceSelection) (ServiceView, error) {
 		r, e := s.readServiceView(ctx, v.ID, v.Revision, func(pairs []accessPair) error { return p.requirePairs("service", "", pairs) })

@@ -385,37 +385,49 @@ type ServiceSummary struct {
 	Retired   bool   `json:"retired"`
 	Endpoints int    `json:"endpoints"`
 	Bindings  int    `json:"bindings"`
+	// Presentation-only independent detail-read hint, not a public API field.
+	CanDetail bool `json:"-"`
 }
 
 // Scoped list authorization covers every participant before sorting and
 // paging. A cursor remains bound to the current grant revision/query.
 func (s *Store) ListServices(ctx context.Context, q BrowseQuery) (BrowsePage[ServiceSummary], error) {
+	return s.listServices(ctx, q, nil)
+}
+func (s *Store) listServices(ctx context.Context, q BrowseQuery, allowDetail connectionAuthorize) (BrowsePage[ServiceSummary], error) {
 	out := BrowsePage[ServiceSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ServiceSummary{}}
-	p, limit, err := s.browsePosition("services", q)
-	if err != nil {
-		return out, err
-	}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	return s.listServicesFrom(ctx, tx, at, q, allowDetail)
+}
+
+func (s *Store) listServicesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery, allowDetail connectionAuthorize) (BrowsePage[ServiceSummary], error) {
+	out := BrowsePage[ServiceSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ServiceSummary{}}
+	p, limit, err := s.browsePosition("services", q)
+	if err != nil {
+		return out, err
+	}
 	out.AsOf = at
-	rows, err := tx.Query(ctx, `SELECT s.id,s.revision,r.document->>'name',(r.document->>'retired')::boolean,jsonb_array_length(r.document->'endpoints'),jsonb_array_length(r.document->'bindings')
+	rows, err := tx.Query(ctx, `SELECT s.id,s.revision,r.document->>'name',(r.document->>'retired')::boolean,jsonb_array_length(r.document->'endpoints'),jsonb_array_length(r.document->'bindings'),r.scope
 FROM services s JOIN service_revisions r ON r.service=s.id AND r.revision=s.revision
 WHERE s.id>$1 AND ($2='' OR strpos(lower(s.id),lower($2))>0 OR strpos(lower(r.document->>'name'),lower($2))>0)
+AND ($5='' OR EXISTS (SELECT 1 FROM jsonb_to_recordset(r.scope) AS dep(node text,resource text) WHERE dep.node=$5))
 AND ($4::jsonb IS NULL OR NOT EXISTS (
  SELECT 1 FROM jsonb_to_recordset(r.scope) AS required(node text,resource text)
  WHERE NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($4::jsonb) AS g(node text,resource text)
  WHERE (g.node='*' OR g.node=required.node) AND (g.resource='*' OR g.resource=required.resource))))
-ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope))
+ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Node)
 	if err != nil {
 		return out, diagnostic.Wrap("service.list", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v ServiceSummary
-		if err = rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Retired, &v.Endpoints, &v.Bindings); err != nil {
+		var scopeRaw []byte
+		if err = rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Retired, &v.Endpoints, &v.Bindings, &scopeRaw); err != nil {
 			return out, err
 		}
 		if int64(len(out.Items)) == limit {
@@ -426,6 +438,11 @@ ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessS
 			}
 			break
 		}
+		var scope []accessPair
+		if json.Unmarshal(scopeRaw, &scope) != nil || len(scope) == 0 {
+			return out, catalogInvalid("service.scope")
+		}
+		v.CanDetail = allowDetail == nil || allowDetail(scope) == nil
 		out.Items = append(out.Items, v)
 	}
 	rows.Close()

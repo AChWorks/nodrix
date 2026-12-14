@@ -89,6 +89,7 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	case "nodes":
 		names = append(names, "group")
 	case "services":
+		names = append(names, "node")
 	case "connections":
 		names = append(names, "node", "state")
 	case "probe_definitions", "path_runs", "creation_pairs":

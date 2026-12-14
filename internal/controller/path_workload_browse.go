@@ -24,15 +24,20 @@ type PathRunSummary struct {
 // progress, not a receiver-qualified throughput result.
 func (s *Store) ListPathRuns(ctx context.Context, q BrowseQuery) (BrowsePage[PathRunSummary], error) {
 	out := BrowsePage[PathRunSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []PathRunSummary{}}
-	p, limit, err := s.browsePosition("path_runs", q)
-	if err != nil {
-		return out, err
-	}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	return s.listPathRunsFrom(ctx, tx, at, q)
+}
+
+func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery) (BrowsePage[PathRunSummary], error) {
+	out := BrowsePage[PathRunSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []PathRunSummary{}}
+	p, limit, err := s.browsePosition("path_runs", q)
+	if err != nil {
+		return out, err
+	}
 	out.AsOf = at
 	rows, err := tx.Query(ctx, `SELECT j.seq,j.command,j.created_at,
  (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'),

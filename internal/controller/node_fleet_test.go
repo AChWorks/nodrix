@@ -66,6 +66,8 @@ func TestNodeFleetPostgres(t *testing.T) {
 		return protocol.Resource{Engine: "frp", Instance: id, FRP: &protocol.FRP{Credential: "fixture-ref", Server: &protocol.FRPServer{Control: fmt.Sprintf("127.0.0.1:%d", port)}}}
 	}
 	actor := creationPanelActor("fixture-owner")
+	_, e := s.SaveNodeMetadata(ctx, NodeMetadataChange{CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, Node: b, Labels: map[string]string{"name": "Private peer label"}, Groups: []string{}}, actor)
+	must(e)
 	ab := CreationPair{a, b}
 	draft := PairCreationDraft{WorkflowID: "pair", Name: "Paired workflow", Pair: ab, Transfer: []PairEndpoint{{Node: a, Resource: resource("workflow", 24001)}}}
 	review, e := s.PreviewPanelCreationPair(ctx, draft, "fixture-owner")
@@ -132,6 +134,14 @@ func TestNodeFleetPostgres(t *testing.T) {
 		_, e = s.SaveConnection(ctx, ConnectionChange{ID: id, CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ConnectionDocument: ConnectionDocument{Name: id, Members: sel}}, actor)
 		must(e)
 	}
+	run := protocol.PathRun{ID: "fleet-path", PlanID: "fleet-plan", Revision: 1, WindowSeconds: 10, Directions: []protocol.PathDirection{{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: a, Address: "192.0.2.1"}, Receiver: protocol.PathEndpoint{Node: b, Address: "192.0.2.2"}, Port: 12345, Protocol: "tcp", DurationSeconds: 1, Streams: 1}}}
+	must(s.EnqueuePathRun(ctx, run, actor))
+	for _, id := range []string{"fleet-service-one", "fleet-service-two"} {
+		_, e = s.SaveService(ctx, ServiceChange{ID: id, Name: id, CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, Endpoints: []ServiceEndpoint{}, Bindings: []ServiceBindingSelection{{Selection: sel[0], Endpoints: []string{}}}, PathRunIDs: []string{}}, actor)
+		must(e)
+	}
+	_, e = s.SaveService(ctx, ServiceChange{ID: "fleet-path-service", Name: "Path dependency", CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, Endpoints: []ServiceEndpoint{}, Bindings: []ServiceBindingSelection{}, PathRunIDs: []string{run.ID}}, actor)
+	must(e)
 	publish := func(node, stream string, sample evidence.TelemetrySample) {
 		raw, e := json.Marshal(sample)
 		must(e)
@@ -187,6 +197,31 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if _, e = s.ReadNodeFleet(ctx, []string{"missing"}, false); !errors.Is(e, pgx.ErrNoRows) {
 		t.Fatal("missing node became zero", e)
 	}
+	if len(view.Nodes[a].ConnectionPreview) != 0 || view.Nodes[a].Services != nil || view.Nodes[a].Paths != nil {
+		t.Fatal("list unexpectedly loaded detail")
+	}
+	ownerDetail, e := s.ReadNodeFleetDetail(ctx, a, NodeFleetSelection{Connection: &ConnectionSelection{Kind: "workflow", ID: "pair"}, PathRun: run.ID})
+	must(e)
+	oa := ownerDetail.Nodes[a]
+	if len(oa.ConnectionPreview) != nodeConnectionPreviewSize || oa.ConnectionPreview[0].Peers[0].Name != "Private peer label" || !oa.ConnectionPreview[0].CanDetail || oa.SelectedConnection == nil || oa.SelectedConnection.Evidence.AsOf != ownerDetail.AsOf || oa.Paths == nil || len(oa.Paths.Items) != 1 || oa.SelectedPath == nil || oa.SelectedPath.Intent.ID != run.ID || oa.Services == nil || len(oa.Services.Items) != 1 || oa.Services.Items[0].ID != "fleet-path-service" {
+		t.Fatalf("owner detail incorrect: %+v", oa)
+	}
+	foreign, e := s.ReadNodeFleetDetail(ctx, n, NodeFleetSelection{Connection: &ConnectionSelection{Kind: "workflow", ID: "pair"}, PathRun: run.ID})
+	must(e)
+	f := foreign.Nodes[n]
+	if !f.ConnectionUnavailable || !f.PathUnavailable || f.SelectedConnection != nil || f.SelectedPath != nil || len(f.Services.Items) != 2 || len(f.Paths.Items) != 0 {
+		t.Fatal("foreign selection not rejected", f)
+	}
+	services, e := s.ListServices(ctx, BrowseQuery{Node: n, Limit: 1})
+	must(e)
+	if len(services.Items) != 1 || services.NextCursor == "" || !services.Items[0].CanDetail {
+		t.Fatal("service dependency filter did not page", services)
+	}
+	services2, e := s.ListServices(ctx, BrowseQuery{Node: n, Limit: 1, Cursor: services.NextCursor})
+	must(e)
+	if len(services2.Items) != 1 || services.Items[0].ID == services2.Items[0].ID {
+		t.Fatal("service dependency pagination failed", services2)
+	}
 	// Human supplements follow the existing independent operation grants,
 	// not just the fact that a node was visible in the initial list.
 	hash, e := argon2id.CreateHash("fleet-test-password", argon2id.DefaultParams)
@@ -221,10 +256,20 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if rr == nil || rr.Capacity == nil || rr.HistoryAllowed || rr.LogicalCPUs != nil || len(rr.Interfaces) != 0 {
 		t.Fatal("capacity grant exposed history", rr)
 	}
+	hidden, e := h.ReadNodeFleetDetail(ctx, session, a, NodeFleetSelection{Connection: &ConnectionSelection{Kind: "workflow", ID: "pair"}, PathRun: run.ID})
+	must(e)
+	ha := hidden.Nodes[a]
+	if len(ha.ConnectionPreview) != nodeConnectionPreviewSize || ha.ConnectionPreview[0].CanDetail || ha.ConnectionPreview[0].Peers[0].Name != b || ha.ConnectionPreview[0].Peers[0].CanDetail || !ha.ConnectionUnavailable || !ha.PathUnavailable || ha.Paths != nil || ha.Services != nil {
+		t.Fatal("independent grant bypass", ha)
+	}
 	// Re-read current grants without requiring a new login.
 	updated := account
 	updated.Revision = diagnostic.NewRequestID()
-	updated.Grants = append(grants, AccessGrant{Operation: "capabilities", Node: a, Resource: "*"}, AccessGrant{Operation: "history", Node: n, Resource: protocol.TelemetryNodeResource})
+	updated.Grants = append(append([]AccessGrant{}, grants...), AccessGrant{Operation: "capabilities", Node: a, Resource: "*"}, AccessGrant{Operation: "history", Node: n, Resource: protocol.TelemetryNodeResource},
+		AccessGrant{Operation: "node", Node: b, Resource: "*"},
+		AccessGrant{Operation: "connection_detail", Node: a, Resource: "*"}, AccessGrant{Operation: "connection_detail", Node: b, Resource: "*"},
+		AccessGrant{Operation: "services", Node: "*", Resource: "service:fleet-service-one"}, AccessGrant{Operation: "services", Node: n, Resource: "frp:present"},
+		AccessGrant{Operation: "path_run", Node: a, Resource: "*"}, AccessGrant{Operation: "path_run", Node: b, Resource: "*"})
 	account, e = s.SaveHumanAccount(ctx, HumanAccountChange{HumanAccount: updated, ExpectedRevision: account.Revision}, actor)
 	must(e)
 	scoped, e = h.ReadNodeFleet(ctx, session, []string{a}, false)
@@ -236,6 +281,18 @@ func TestNodeFleetPostgres(t *testing.T) {
 	must(e)
 	if rr = restricted.Nodes[n].Resources; !rr.HistoryAllowed || len(rr.Interfaces) != 1 {
 		t.Fatal("current history grant not applied")
+	}
+	granted, e := h.ReadNodeFleetDetail(ctx, session, a, NodeFleetSelection{Connection: &ConnectionSelection{Kind: "workflow", ID: "pair"}, PathRun: run.ID})
+	must(e)
+	ga := granted.Nodes[a]
+	if !ga.ConnectionPreview[0].CanDetail || ga.ConnectionPreview[0].Peers[0].Name != "Private peer label" || !ga.ConnectionPreview[0].Peers[0].CanDetail || ga.SelectedConnection == nil || ga.SelectedPath == nil || ga.Paths != nil {
+		t.Fatal("detail-only grant did not qualify", ga)
+	}
+	restricted, e = h.ReadNodeFleetDetail(ctx, session, n, NodeFleetSelection{})
+	must(e)
+	gs := restricted.Nodes[n].Services
+	if gs == nil || len(gs.Items) != 1 || gs.Items[0].ID != "fleet-service-one" || gs.Items[0].CanDetail {
+		t.Fatal("service scope/filter not conjunctive", gs)
 	}
 	updated = account
 	updated.Revision = diagnostic.NewRequestID()

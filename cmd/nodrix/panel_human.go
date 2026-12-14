@@ -567,7 +567,7 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 	case controller.BrowsePage[protocol.NodeInventory]:
 		h.Nodes, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
-		p.loadNodeFleet(ctx, w, &v, s, x.Items, false)
+		p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
 	case controller.BrowsePage[controller.ResourceInventory]:
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
@@ -604,7 +604,7 @@ func (p *panel) humanDetail(w http.ResponseWriter, r *http.Request, s panelSessi
 	switch x := result.Result.(type) {
 	case protocol.NodeInventory:
 		h.Node = &x
-		p.loadNodeFleet(ctx, w, &v, s, []protocol.NodeInventory{x}, true)
+		p.loadNodeFleet(ctx, w, r, &v, s, []protocol.NodeInventory{x}, true)
 		if h.Selected.Allows("node_metadata_save", x.Node, "*", "") {
 			h.Metadata, h.MetadataNode = metadataDraft(x), x.Node
 		}

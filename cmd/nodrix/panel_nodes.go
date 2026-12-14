@@ -92,7 +92,7 @@ func panelNodeURL(human bool, node string) string {
 // Supplemental reads never turn a successful basic inventory read into
 // an empty list. Permission absence is represented by nil components;
 // actual failures retain the request reference in normal diagnostics.
-func (p *panel) loadNodeFleet(ctx context.Context, w http.ResponseWriter, v *panelPage, s panelSession, nodes []protocol.NodeInventory, detail bool) {
+func (p *panel) loadNodeFleet(ctx context.Context, w http.ResponseWriter, r *http.Request, v *panelPage, s panelSession, nodes []protocol.NodeInventory, detail bool) {
 	if len(nodes) == 0 {
 		return
 	}
@@ -102,7 +102,18 @@ func (p *panel) loadNodeFleet(ctx context.Context, w http.ResponseWriter, v *pan
 	}
 	var data controller.NodeFleetSnapshot
 	var err error
-	if s.Human != nil {
+	if detail {
+		q := r.URL.Query()
+		sel := controller.NodeFleetSelection{PathRun: q.Get("path_run"), PathCursor: q.Get("path_cursor")}
+		if q.Has("connection_kind") || q.Has("connection_id") {
+			sel.Connection = &controller.ConnectionSelection{Kind: q.Get("connection_kind"), ID: q.Get("connection_id")}
+		}
+		if s.Human != nil {
+			data, err = p.humanAccess.ReadNodeFleetDetail(ctx, *s.Human, ids[0], sel)
+		} else {
+			data, err = p.backup.store.ReadNodeFleetDetail(ctx, ids[0], sel)
+		}
+	} else if s.Human != nil {
 		data, err = p.humanAccess.ReadNodeFleet(ctx, *s.Human, ids, detail)
 	} else {
 		data, err = p.backup.store.ReadNodeFleet(ctx, ids, detail)
@@ -126,4 +137,25 @@ func panelOptionalBytes(v *uint64) string {
 		return "—"
 	}
 	return panelBytes(*v)
+}
+
+func panelNodeConnectionURL(human bool, node, kind, id string) string {
+	return panelNodeURL(human, node) + "?" + url.Values{"connection_kind": {kind}, "connection_id": {id}}.Encode() + "#node-connection-evidence"
+}
+func panelNodePathURL(human bool, node, run, cursor string) string {
+	q := url.Values{}
+	if run != "" {
+		q.Set("path_run", run)
+	}
+	if cursor != "" {
+		q.Set("path_cursor", cursor)
+	}
+	link := panelNodeURL(human, node)
+	if len(q) != 0 {
+		link += "?" + q.Encode()
+	}
+	if run != "" {
+		return link + "#node-path-evidence"
+	}
+	return link + "#node-path-runs"
 }

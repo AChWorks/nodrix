@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -24,7 +26,27 @@ type NodeFleetEntry struct {
 	Resources   *NodeFleetResources
 	Connections *NodeConnectionCounts
 	Instances   *NodeInstanceCounts
+	// A compact first page for an explicit detail view. The existing
+	// connection catalog remains the unbounded, paginated browse path.
+	ConnectionPreview                      []NodeFleetConnection
+	Services                               *BrowsePage[ServiceSummary]
+	Paths                                  *BrowsePage[PathRunSummary]
+	SelectedConnection                     *ConnectionDetail
+	SelectedPath                           *PathRunView
+	ConnectionUnavailable, PathUnavailable bool
 }
+type NodeFleetConnection struct {
+	ConnectionSummary
+	CanDetail bool
+	Peers     []NodeFleetPeer
+}
+type NodeFleetPeer struct {
+	ID, Name  string
+	CanDetail bool
+}
+
+const nodeConnectionPreviewSize = 8
+
 type NodeFleetObservation struct {
 	Selection RetainedSelection
 	Source    *evidence.SourceFreshness
@@ -91,12 +113,25 @@ func fleetResources(r retainedResult, capacity, history bool) *NodeFleetResource
 // existing capabilities/capacity/connections/resources grants. Revalidate
 // the human session in the same read-only snapshot as the supplement.
 func (s *Store) ReadNodeFleet(ctx context.Context, nodes []string, detail bool) (NodeFleetSnapshot, error) {
-	return s.readNodeFleet(ctx, nodes, detail, nil)
+	return s.readNodeFleet(ctx, nodes, detail, nil, NodeFleetSelection{})
 }
 func (h *HumanAccess) ReadNodeFleet(ctx context.Context, session HumanAccessSession, nodes []string, detail bool) (NodeFleetSnapshot, error) {
-	return h.store.readNodeFleet(ctx, nodes, detail, &session)
+	return h.store.readNodeFleet(ctx, nodes, detail, &session, NodeFleetSelection{})
 }
-func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, session *HumanAccessSession) (NodeFleetSnapshot, error) {
+
+type NodeFleetSelection struct {
+	Connection *ConnectionSelection
+	PathRun    string
+	PathCursor string
+}
+
+func (s *Store) ReadNodeFleetDetail(ctx context.Context, node string, sel NodeFleetSelection) (NodeFleetSnapshot, error) {
+	return s.readNodeFleet(ctx, []string{node}, true, nil, sel)
+}
+func (h *HumanAccess) ReadNodeFleetDetail(ctx context.Context, session HumanAccessSession, node string, sel NodeFleetSelection) (NodeFleetSnapshot, error) {
+	return h.store.readNodeFleet(ctx, []string{node}, true, &session, sel)
+}
+func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, session *HumanAccessSession, selection NodeFleetSelection) (NodeFleetSnapshot, error) {
 	out := NodeFleetSnapshot{Nodes: map[string]*NodeFleetEntry{}}
 	if len(nodes) == 0 {
 		return out, nil
@@ -214,7 +249,7 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 		for _, id := range connectionNodes {
 			peers[id] = map[string]struct{}{}
 		}
-		err = s.visitConnections(ctx, tx, "", "", connectionNodes, "", 64, allow, func(c ConnectionSummary) (bool, error) {
+		err = s.visitConnections(ctx, tx, "", "", connectionNodes, "", 64, allow, func(c ConnectionSummary, scope []accessPair) (bool, error) {
 			if c.Retired {
 				return true, nil
 			}
@@ -223,8 +258,17 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 				if !ok {
 					continue
 				}
-				row := out.Nodes[id].Connections
-				row.Connections++
+				entry := out.Nodes[id]
+				entry.Connections.Connections++
+				if detail && len(entry.ConnectionPreview) < nodeConnectionPreviewSize {
+					preview := NodeFleetConnection{ConnectionSummary: c, CanDetail: principal == nil || principal.requirePairs("connection_detail", "", scope) == nil}
+					for _, peer := range c.Nodes {
+						if peer != id {
+							preview.Peers = append(preview.Peers, NodeFleetPeer{ID: peer, Name: peer, CanDetail: principal == nil || principal.allows("node", peer, "*", "")})
+						}
+					}
+					entry.ConnectionPreview = append(entry.ConnectionPreview, preview)
+				}
 				for _, peer := range c.Nodes {
 					if peer != id {
 						set[peer] = struct{}{}
@@ -239,8 +283,75 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 		for id, set := range peers {
 			out.Nodes[id].Connections.Peers = len(set)
 		}
+		if detail {
+			if err = s.fillFleetPeerNames(ctx, tx, out.Nodes, principal); err != nil {
+				return NodeFleetSnapshot{}, err
+			}
+		}
+	}
+	if detail {
+		for _, id := range nodes {
+			if err = s.fillFleetConnectivity(ctx, tx, at, id, out.Nodes[id], principal, selection); err != nil {
+				return NodeFleetSnapshot{}, err
+			}
+		}
 	}
 	return out, diagnostic.Wrap("nodes.fleet.commit", tx.Commit(ctx))
+}
+
+// Connection authority exposes participant IDs, not their private Node
+// labels. Resolve names only with an independent Node read grant, in one
+// batch over the displayed preview (never one lookup per connection).
+func (s *Store) fillFleetPeerNames(ctx context.Context, tx pgx.Tx, entries map[string]*NodeFleetEntry, principal *accessPrincipal) error {
+	var ids []string
+	for _, entry := range entries {
+		for _, c := range entry.ConnectionPreview {
+			for _, p := range c.Peers {
+				if p.CanDetail || principal == nil || principal.allows("nodes", p.ID, "*", "") {
+					ids = append(ids, p.ID)
+				}
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	rows, err := tx.Query(ctx, "SELECT nodes.id,"+nodeMetadataJSON+" FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE nodes.id=ANY($1::text[])", ids)
+	if err != nil {
+		return diagnostic.Wrap("nodes.fleet.peers", err)
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err = rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		m, e := decodeNodeMetadata(raw)
+		if e != nil {
+			return e
+		}
+		if m != nil {
+			names[id] = strings.TrimSpace(m.Labels["name"])
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		for i := range entry.ConnectionPreview {
+			for j := range entry.ConnectionPreview[i].Peers {
+				p := &entry.ConnectionPreview[i].Peers[j]
+				if name := names[p.ID]; name != "" {
+					p.Name = name
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Count distinct authority keys, not members, jobs, historical revisions,
@@ -275,4 +386,68 @@ func (d *NodeFleetDiscovery) Network() *engine.ConnectionNetwork {
 		return nil
 	}
 	return d.Report.Network
+}
+
+// These are bounded previews of existing catalogs. A selected exact record
+// follows its own read grant independently of the list grant, and must
+// actually involve this Node. No live probes or configuration effects.
+func (s *Store) fillFleetConnectivity(ctx context.Context, tx pgx.Tx, at time.Time, node string, entry *NodeFleetEntry, principal *accessPrincipal, selection NodeFleetSelection) error {
+	q := BrowseQuery{Node: node, Limit: nodeConnectionPreviewSize}
+	var allowService connectionAuthorize
+	serviceQ, serviceErr := q, error(nil)
+	if principal != nil {
+		serviceQ, serviceErr = principal.serviceBrowse(q)
+		allowService = func(pairs []accessPair) error { return principal.requirePairs("service", "", pairs) }
+	}
+	if serviceErr == nil {
+		page, err := s.listServicesFrom(ctx, tx, at, serviceQ, allowService)
+		if err != nil {
+			return err
+		}
+		entry.Services = &page
+	} else if !errors.Is(serviceErr, ErrDenied) {
+		return serviceErr
+	}
+	if principal == nil || principal.allows("path_runs", "*", "*", "") {
+		pathQ := q
+		pathQ.Cursor = selection.PathCursor
+		page, err := s.listPathRunsFrom(ctx, tx, at, pathQ)
+		if err != nil {
+			return err
+		}
+		entry.Paths = &page
+	}
+	if sel := selection.Connection; sel != nil {
+		entry.ConnectionUnavailable = true
+		if protocol.ValidID(sel.ID) && validConnectionKind(sel.Kind) && sel.Revision == 0 {
+			d, members, err := s.connectionFrom(ctx, tx, *sel)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil && slices.Contains(d.Nodes, node) && (principal == nil || principal.requirePairs("connection_detail", "", connectionReadScope(d, members)) == nil) {
+				var allowJob func(protocol.Command) bool
+				if principal != nil {
+					allowJob = func(c protocol.Command) bool { return principal.command("job", c, false) == nil }
+				}
+				d, err = s.qualifyConnectionDetail(ctx, tx, at, DefaultDiscoveryPolicy(), d, members, allowJob)
+				if err != nil {
+					return err
+				}
+				entry.SelectedConnection, entry.ConnectionUnavailable = &d, false
+			}
+		}
+	}
+	if selection.PathRun != "" {
+		entry.PathUnavailable = true
+		if protocol.ValidID(selection.PathRun) {
+			v, err := s.readPathRun(ctx, tx, selection.PathRun)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil && slices.ContainsFunc(v.Intent.Directions, func(d protocol.PathDirection) bool { return d.Sender.Node == node || d.Receiver.Node == node }) && (principal == nil || principal.pathView("path_run", v) == nil) {
+				entry.SelectedPath, entry.PathUnavailable = &v, false
+			}
+		}
+	}
+	return nil
 }

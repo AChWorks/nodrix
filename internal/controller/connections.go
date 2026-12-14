@@ -335,6 +335,15 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 			return ConnectionDetail{}, err
 		}
 	}
+	out, err = s.qualifyConnectionDetail(ctx, tx, at, p, out, members, allowJob)
+	if err != nil {
+		return ConnectionDetail{}, err
+	}
+	return out, diagnostic.Wrap("connection.detail.commit", tx.Commit(ctx))
+}
+
+func (s *Store) qualifyConnectionDetail(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, out ConnectionDetail, members []CreationPairMember, allowJob func(protocol.Command) bool) (ConnectionDetail, error) {
+	var err error
 	out.Evidence.AsOf, out.Evidence.Policy, out.Evidence.Members = at, p, []CreationEvidenceMember{}
 	out.Evidence, err = s.readConnectionEvidenceFrom(ctx, tx, out.Evidence, members)
 	if err != nil {
@@ -349,7 +358,7 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	// ownership context; avoid collapsing them to invented peer health.
 	out.RuntimeState = "member_evidence"
 	out.CurrentWriterGeneration = s.writerGeneration
-	return out, diagnostic.Wrap("connection.detail.commit", tx.Commit(ctx))
+	return out, nil
 }
 
 func (s *Store) ListConnections(ctx context.Context, q BrowseQuery) (BrowsePage[ConnectionSummary], error) {
@@ -376,7 +385,7 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow connec
 	if allow != nil {
 		batchSize = max(batchSize, 64)
 	}
-	err = s.visitConnections(ctx, tx, pos.LastNode, pos.LastResource, nodes, q.Search, batchSize, allow, func(d ConnectionSummary) (bool, error) {
+	err = s.visitConnections(ctx, tx, pos.LastNode, pos.LastResource, nodes, q.Search, batchSize, allow, func(d ConnectionSummary, _ []accessPair) (bool, error) {
 		if q.State == "active" && d.Retired || q.State == "retired" && !d.Retired {
 			return true, nil
 		}
@@ -418,7 +427,7 @@ AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(COALESCE(
 // pagination and page-scoped fleet aggregation. A shared association is
 // visited once even when several selected nodes participate. The batch
 // size bounds buffering, not the number of associations examined.
-func (s *Store) visitConnections(ctx context.Context, tx pgx.Tx, afterID, afterKind string, nodes []string, search string, batchSize int64, allow connectionAuthorize, visit func(ConnectionSummary) (bool, error)) error {
+func (s *Store) visitConnections(ctx context.Context, tx pgx.Tx, afterID, afterKind string, nodes []string, search string, batchSize int64, allow connectionAuthorize, visit func(ConnectionSummary, []accessPair) (bool, error)) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -446,15 +455,16 @@ func (s *Store) visitConnections(ctx context.Context, tx pgx.Tx, afterID, afterK
 			if err != nil {
 				return err
 			}
+			scope := connectionReadScope(d, members)
 			if allow != nil {
-				if err = allow(connectionReadScope(d, members)); errors.Is(err, ErrDenied) {
+				if err = allow(scope); errors.Is(err, ErrDenied) {
 					continue
 				}
 				if err != nil {
 					return err
 				}
 			}
-			next, err := visit(d.ConnectionSummary)
+			next, err := visit(d.ConnectionSummary, scope)
 			if err != nil || !next {
 				return err
 			}

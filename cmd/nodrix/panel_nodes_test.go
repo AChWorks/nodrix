@@ -162,6 +162,9 @@ func nodeFleetPresentationFixture(human, detail bool) *controller.NodeFleetSnaps
 	used := evidence.CapacityUsage{State: "observed", TotalBytes: opsPtr(uint64(100000000)), RemainingBytes: opsPtr(uint64(70000000)), UsedBytes: opsPtr(uint64(30000000)), UsedFraction: opsPtr(.3)}
 	entry := &controller.NodeFleetEntry{Discovery: discovery, Connections: &controller.NodeConnectionCounts{Connections: 3, Peers: 2}, Instances: &controller.NodeInstanceCounts{Present: 1, Unqualified: 2}}
 	if detail {
+		entry.ConnectionPreview = []controller.NodeFleetConnection{{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture-link", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"frp"}, Members: 2}, CanDetail: true, Peers: []controller.NodeFleetPeer{{ID: "fixture-peer", Name: "Fixture peer", CanDetail: !human}}}}
+		entry.Services = &controller.BrowsePage[controller.ServiceSummary]{Items: []controller.ServiceSummary{{ID: "fixture-svc", Name: "Fixture service", Endpoints: 1, Bindings: 2, CanDetail: true}}}
+		entry.Paths = &controller.BrowsePage[controller.PathRunSummary]{Items: []controller.PathRunSummary{{ID: "fixture-run", Sender: "fixture-node", Receiver: "fixture-peer", Children: 2, Finished: 1, CreatedAt: at}}}
 		entry.Resources = &controller.NodeFleetResources{NodeFleetObservation: obs, CapacityAllowed: true, ObservedAt: at, Capacity: &controller.CapacityObservation{Filesystems: []string{"/fixture-data"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: used, SwapUsed: evidence.CapacityUsage{State: "unknown"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: used}}}}, HistoryAllowed: !human}
 		if !human {
 			entry.Resources.LogicalCPUs = opsPtr(uint64(4))
@@ -194,7 +197,7 @@ func TestNodeFleetSupplementPresentation(t *testing.T) {
 				}
 			}
 			if kind == "node" || kind == "human_node" {
-				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data"} {
+				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data", "Fixture connection", "Fixture peer", "Fixture service", "fixture-run", "node-connection-evidence", "node-path-evidence"} {
 					if !strings.Contains(raw, want) {
 						t.Fatalf("%s/%s missing %s", lang, kind, want)
 					}

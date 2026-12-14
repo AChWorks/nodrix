@@ -208,7 +208,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
 	}
-	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" {
+	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" || kind == "services" {
 		allowedEmpty["node"] = true
 	}
 	for k, v := range values {
@@ -282,7 +282,7 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
-	p.loadNodeFleet(ctx, w, &v, s, x.Items, false)
+	p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -299,7 +299,7 @@ func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelS
 	}
 	v.Ops.Node = &x
 	v.Ops.NodeMetadata = metadataDraft(x)
-	p.loadNodeFleet(ctx, w, &v, s, []protocol.NodeInventory{x}, true)
+	p.loadNodeFleet(ctx, w, r, &v, s, []protocol.NodeInventory{x}, true)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s panelSession) {
