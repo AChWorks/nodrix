@@ -457,6 +457,204 @@ func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRe
 		t.Fatal("cancelled invitation accepted")
 	}
 
+	// Lose the original invitation before the first identity exchange.
+	// The Owner recovers the same retained selection through the shared
+	// public profile/request/response workflow, without rotating any
+	// credential, recreating the registration or invoking an installer.
+	recoveryProfile := independentFixtureProfile(t, f, g, catalog, "recovery", machineOrigin)
+	recoveryID := diagnostic.NewRequestID()
+	recoveryValues := values("recovery", recoveryID, "recovery-node", recoveryProfile)
+	recoveryValues.Set("registration_expiry_mode", "never")
+	recoveryValues.Del("registration_expiry")
+	owner.post("/node-onboarding/command", recoveryValues, 200)
+	recoveryRoute := "/node-onboarding/command/" + recoveryID
+	recoveryPage := owner.get(recoveryRoute+"?lang=en", 200)
+	requirePanelText(t, recoveryPage, "Recover prepared identity")
+	requirePanelText(t, recoveryPage, "nodrix enrollment request")
+	anonymous := panelClientAt(t, panelServer)
+	anonymous.client.Transport = owner.client.Transport
+	anonymous.get(recoveryRoute+"/profile.json/download", 303)
+	anonymous.post(recoveryRoute, url.Values{"action": {"issue"}}, 401)
+	anonymous.get(recoveryRoute+"/bundle.zip/download", 303)
+	recoveryBundle, _, recoveryHeaders := owner.request("GET", recoveryRoute+"/bundle.zip/download", "", nil, 200)
+	if recoveryHeaders.Get("Content-Type") != "application/zip" {
+		t.Fatal("local recovery bundle response differs")
+	}
+	recoveryZIP, e := zip.NewReader(bytes.NewReader(recoveryBundle), int64(len(recoveryBundle)))
+	must(e)
+	recoveryMembers := map[string][]byte{}
+	for _, member := range recoveryZIP.File {
+		reader, e := member.Open()
+		must(e)
+		raw, e := io.ReadAll(reader)
+		must(e)
+		must(reader.Close())
+		recoveryMembers[member.Name] = raw
+	}
+	recoveryOriginal, e := os.ReadFile(recoveryProfile.Profile.BinarySource)
+	must(e)
+	if len(recoveryMembers) != 4 || !bytes.Equal(recoveryMembers["nodrix-linux-amd64"], recoveryOriginal) || bytes.Contains(recoveryBundle, []byte("PRIVATE KEY")) {
+		t.Fatal("same-selection local recovery bundle differs")
+	}
+	recoveryAltered := bytes.Clone(recoveryOriginal)
+	recoveryAltered[len(recoveryAltered)-1] ^= 1
+	must(os.WriteFile(recoveryProfile.Profile.BinarySource, recoveryAltered, 0600))
+	_, _, badBundleHeaders := owner.request("GET", recoveryRoute+"/bundle.zip/download", "", nil, 422)
+	if badBundleHeaders.Get("Content-Type") == "application/zip" {
+		t.Fatal("tampered local recovery artifact downloaded")
+	}
+	must(os.WriteFile(recoveryProfile.Profile.BinarySource, recoveryOriginal, 0600))
+	owner.get(recoveryRoute+"/response.json/download", 404)
+	profileBytes, _, _ := owner.request("GET", recoveryRoute+"/profile.json/download", "", nil, 200)
+	var recoveredProfile independentNodeProfile
+	must(json.Unmarshal(profileBytes, &recoveredProfile))
+	if !bytes.Equal(recoveryMembers["profile.json"], profileBytes) {
+		t.Fatal("same-selection profile differs")
+	}
+	recoveredRequest, e := recoveredProfile.prepare(ctx, recoveredProfile.Directory, recoveredProfile.Version, recoveredProfile.Artifact)
+	must(e)
+	var exported bytes.Buffer
+	must(runEnrollmentCommand(ctx, []string{"request", "-directory", recoveredProfile.Directory}, &exported, &exported))
+	var exportedRequest localNodeIdentityResult
+	must(json.Unmarshal(exported.Bytes(), &exportedRequest))
+	if exportedRequest != recoveredRequest || bytes.Contains(exported.Bytes(), []byte("PRIVATE KEY")) {
+		t.Fatal("recovery exported a different identity or private key")
+	}
+	badRequest := exportedRequest
+	badRequest.RequestSHA256 = protocol.Digest([]byte("foreign request"))
+	badRaw, e := json.Marshal(badRequest)
+	must(e)
+	owner.post(recoveryRoute, url.Values{"action": {"issue"}, "request": {string(badRaw)}}, 422)
+	owner.get(recoveryRoute+"/response.json/download", 404)
+	uploadRecovery := func(token string, want int) {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		must(form.WriteField("csrf", token))
+		part, e := form.CreateFormFile("request_file", "request.json")
+		must(e)
+		_, e = part.Write(exported.Bytes())
+		must(e)
+		must(form.Close())
+		owner.request("POST", recoveryRoute, form.FormDataContentType(), &body, want)
+	}
+	uploadRecovery("invalid", 403)
+	uploadRecovery(owner.csrf, 303)
+	responseBytes, _, _ := owner.request("GET", recoveryRoute+"/response.json/download", "", nil, 200)
+	// Model publication interrupted after certificate issuance/admission,
+	// leaving the existing native issuer receipt. Retrying must return
+	// exactly the original public certificate and registration.
+	responseDir := filepath.Join(cfg.State, "onboarding-independent-"+recoveryID, "response")
+	must(os.Remove(filepath.Join(responseDir, "response.json")))
+	must(os.Remove(responseDir))
+	uploadRecovery(owner.csrf, 303)
+	replayed, _, _ := owner.request("GET", recoveryRoute+"/response.json/download", "", nil, 200)
+	if !bytes.Equal(responseBytes, replayed) {
+		t.Fatal("lost response recovery changed exact issuance/admission")
+	}
+	var recoveredResponse independentNodeResponse
+	must(json.Unmarshal(replayed, &recoveredResponse))
+	responseFile := filepath.Join(f.dir, "recovered-response.json")
+	f.write(responseFile, replayed)
+	var finished bytes.Buffer
+	must(runEnrollmentCommand(ctx, []string{"finish", "-directory", recoveredProfile.Directory, "-response", responseFile}, &finished, &finished))
+	var finalized localNodeFinalizeResult
+	must(json.Unmarshal(finished.Bytes(), &finalized))
+	if finalized.Registration != recoveredResponse.Registration || finalized.RequestSHA256 != recoveredRequest.RequestSHA256 {
+		t.Fatal("local finalization changed retained identity")
+	}
+	finished.Reset()
+	must(runEnrollmentCommand(ctx, []string{"finish", "-directory", recoveredProfile.Directory, "-response", responseFile}, &finished, &finished))
+	owner.post(recoveryRoute, url.Values{"action": {"cancel"}}, 303)
+	uploadRecovery(owner.csrf, 422)
+	recoveryPage = owner.get(recoveryRoute+"?lang=en", 200)
+	requirePanelText(t, recoveryPage, "previously admitted Node is not revoked")
+	requirePanelText(t, recoveryPage, "recovery-finish-command")
+
+	// Use the actual Agent runtime with the exact retained identity and
+	// journal. A deliberately blocked management route does not disable
+	// the local socket. The ordinary local route editor restores contact
+	// with no reinstall and no new invitation; subsequent reconnection
+	// works after the one-use join material is removed.
+	recoveryConfig := filepath.Join(recoveredProfile.Directory, nodeIdentityConfig)
+	configBytes, e := os.ReadFile(recoveryConfig)
+	must(e)
+	var recoveryAgent agentConfig
+	must(decodeConfig(bytes.NewReader(configBytes), &recoveryAgent))
+	certBefore, e := os.ReadFile(recoveryAgent.TLS.Cert)
+	must(e)
+	keyBefore, e := os.ReadFile(recoveryAgent.TLS.Key)
+	must(e)
+	blocked, blockedAttempts := independentTCPPath(t, "")
+	firstRelay, firstAttempts := independentTCPPath(t, machine.Listener.Addr().String())
+	secondRelay, secondAttempts := independentTCPPath(t, machine.Listener.Addr().String())
+	setRoute := func(address string) {
+		var result bytes.Buffer
+		must(runRecoveryCommand(ctx, []string{"node", "management-paths", "set", "-config", recoveryConfig, "-primary", address}, nil, &result, &result))
+		var routes localManagementPathsResult
+		must(json.Unmarshal(result.Bytes(), &routes))
+		if routes.Primary != address || routes.State != "saved_for_next_start" || routes.ControllerURL != recoveryAgent.ControllerURL {
+			t.Fatal("route change differs from selected authority", routes)
+		}
+	}
+	waitFor := func(reason string, ready func() bool) {
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) && ctx.Err() == nil {
+			if ready() {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatal(reason)
+	}
+	setRoute(blocked)
+	stopRecovery := startConfigAgent(t, recoveryConfig, recoveryAgent.Socket)
+	waitFor("blocked route not exercised", func() bool { return blockedAttempts.Load() > 0 })
+	inv, e := store.Inventory(ctx, "recovery-node")
+	must(e)
+	if inv.Enrolled || inv.LastSeen != nil {
+		t.Fatal("blocked route incorrectly reported enrollment/contact")
+	}
+	setRoute(firstRelay)
+	stopRecovery()
+	stopRecovery = startConfigAgent(t, recoveryConfig, recoveryAgent.Socket)
+	waitFor("same prepared Agent did not enroll through changed route", func() bool {
+		inv, e = store.Inventory(ctx, "recovery-node")
+		return e == nil && inv.Enrolled && inv.LastRuntime != nil && firstAttempts.Load() > 0
+	})
+	firstContact := *inv.LastSeen
+	journalBefore, e := os.Stat(recoveryAgent.Journal)
+	must(e)
+	stopRecovery()
+	must(os.Remove(recoveryAgent.JoinFile))
+	setRoute(secondRelay)
+	stopRecovery = startConfigAgent(t, recoveryConfig, recoveryAgent.Socket)
+	waitFor("enrolled Agent did not reconnect without invitation or used join material", func() bool {
+		inv, e = store.Inventory(ctx, "recovery-node")
+		return e == nil && inv.Enrolled && inv.LastSeen != nil && inv.LastSeen.After(firstContact) && inv.LastRuntime != nil && secondAttempts.Load() > 0
+	})
+	stopRecovery()
+	observed, e := store.ObserveRegistration(ctx, recoveryAgent.Epoch, recoveredResponse.Registration)
+	must(e)
+	if observed.State != "enrolled" {
+		t.Fatal("registration changed during recovery", observed)
+	}
+	journalAfter, e := os.Stat(recoveryAgent.Journal)
+	must(e)
+	if !os.SameFile(journalBefore, journalAfter) {
+		t.Fatal("route edit replaced Agent journal")
+	}
+	for _, pair := range []struct {
+		path   string
+		before []byte
+	}{{recoveryConfig, configBytes}, {recoveryAgent.TLS.Cert, certBefore}, {recoveryAgent.TLS.Key, keyBefore}} {
+		after, e := os.ReadFile(pair.path)
+		must(e)
+		if !bytes.Equal(after, pair.before) {
+			t.Fatal("route edit changed existing identity/configuration")
+		}
+	}
+	t.Log("PREPARED_IDENTITY_RECOVERY_PASS owner public exchange, lost response, exact replay, cancellation independent of admission; actual Agent runtime local socket during partition, same registration/journal/key/certificate and authenticated reconnect through two selected routes without invitation or join file")
+
 	offlineID := diagnostic.NewRequestID()
 	offlineValues := values("offline", offlineID, "offline-node", offlineProfile)
 	// Exercise both the explicit finite selection and default absence

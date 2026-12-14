@@ -1253,6 +1253,7 @@ separate host/port, no-expiry/finite choice, existing-Agent document and
 manual-digest views, intercepted synthetic peer metadata responses, explicit
 fingerprint selection, stale-selection invalidation, jump-only request
 credentials and exact clipboard/manual fallback. Also run
+`validatePreparedIdentityRecoveryBrowser(page, base)` for the retained public request/response recovery states, cancellation separate from admission, EN/FA responsive views and exact clipboard commands. Use
 `validateSSHInstallationProgressBrowser(page, base)` for intercepted
 synthetic single-POST progress, failed/lost response reconciliation,
 and offline download/upload presentation at four widths in both languages

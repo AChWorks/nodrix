@@ -290,3 +290,59 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
         page.off("pageerror",onError);
     }
 }
+
+export async function validatePreparedIdentityRecoveryBrowser(page,base) {
+    const errors=[];
+    const onError=e=>errors.push(String(e));
+    page.on("pageerror",onError);
+    let cases=0,copies=0;
+    const states=["independent-recovery-command","independent-recovery-ssh","independent-recovery-command-issued","independent-recovery-ssh-enrolled-cancelled"];
+    try {
+        for(const lang of ["en","fa"])for(const theme of ["light","dark"])for(const width of [1440,768,390,320])for(const state of states) {
+            await page.setViewportSize({width,height:900});
+            await page.goto(base+"?lang="+lang+"&state="+state);
+            await page.evaluate(t=>{localStorage.setItem("nodrix-theme",t);document.documentElement.dataset.theme=t;},theme);
+            await page.evaluate(()=>document.fonts.ready);
+            const recovery=page.locator("[data-identity-recovery]");
+            if(await recovery.count()!==1)throw Error("missing recovery section");
+            await recovery.locator(":scope > summary").click();
+            const response=state.endsWith("issued")||state.endsWith("cancelled");
+            const mode=state.includes("-ssh")?"ssh":"command";
+            const expected="/node-onboarding/"+mode+"/fixture-install";
+            if(response) {
+                if(await recovery.locator('input[name=request_file]').count()!==0||
+                   await recovery.locator('a[download][href$="response.json/download"]').getAttribute("href")!==expected+"/response.json/download"||
+                   !(await recovery.locator("#recovery-finish-command").inputValue()).includes("nodrix enrollment finish"))throw Error("retained response differs");
+                if(state.endsWith("cancelled")&&(await page.locator('[name=action][value=ssh-install]').count()!==0||await page.locator('button[name=action][value=cancel]').count()!==0||await page.locator('a[href="/nodes/fixture-node"]').count()!==1))throw Error("cancelled invitation obscures admitted node");
+            } else {
+                const upload=recovery.locator('form[enctype="multipart/form-data"]');
+                if(await upload.getAttribute("action")!==expected||await upload.locator('input[name=request_file][required]').count()!==1||
+                   await recovery.locator('textarea[name=request]').isVisible()||
+                   !(await recovery.locator("#recovery-request-command").inputValue()).includes("nodrix enrollment request"))throw Error("public request path differs");
+            }
+            await recovery.locator(':scope > div > details').last().locator(':scope > summary').click();
+            const local=await recovery.locator(response?"#recovery-local-finish-command":"#recovery-local-prepare-command").inputValue();
+            if(!local.includes("sha256sum -c SHA256SUMS")||(response&&(!local.includes("enrollment finish")||local.includes("-finish-profile"))))throw Error("local recovery command must verify bytes and avoid reinstall");
+            if(await recovery.locator('a[download][href$="bundle.zip/download"]').getAttribute("href")!==expected+"/bundle.zip/download")throw Error("local bundle scope differs");
+            const layout=await page.evaluate(()=>({width:document.documentElement.scrollWidth,dir:document.documentElement.dir}));
+            if(layout.width>width+1||layout.dir!==(lang==="fa"?"rtl":"ltr"))throw Error("recovery layout "+JSON.stringify({lang,theme,width,state,layout}));
+            cases++;
+        }
+        await page.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:base});
+        for(const lang of ["en","fa"])for(const state of [states[0],states[2]]) {
+            await page.setViewportSize({width:390,height:900});
+            await page.goto(base+"?lang="+lang+"&state="+state);
+            await page.locator("[data-identity-recovery] > summary").click();
+            const id=state.endsWith("issued")?"recovery-finish-command":"recovery-request-command";
+            const value=await page.locator("#"+id).inputValue();
+            await page.locator('[data-copy-target="'+id+'"]').click();
+            await page.waitForFunction(v=>navigator.clipboard.readText().then(actual=>actual===v),value);
+            copies++;
+        }
+        if(errors.length)throw Error(JSON.stringify(errors));
+        return {preparedRecoveryMatrix:cases,exactRecoveryClipboard:copies,errors};
+    }finally {
+        await page.context().clearPermissions();
+        page.off("pageerror",onError);
+    }
+}

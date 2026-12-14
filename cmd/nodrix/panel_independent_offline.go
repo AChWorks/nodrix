@@ -27,6 +27,25 @@ func offlineBundleName(id string) string {
 	return "nodrix-agent-" + id + ".zip"
 }
 
+func fillIndependentRecoveryCommands(view *panelIndependentView, profile independentNodeProfile) {
+	q := releasepackaging.ShellQuote
+	work := filepath.Join(offlineTransferDirectory, "nodrix-agent-"+profile.ID)
+	view.RecoveryRequestPath = filepath.Join(work, "request.json")
+	view.RecoveryResponsePath = filepath.Join(work, "response.json")
+	view.RecoveryPrepareCommand = "(\nset -e\numask 077\nmkdir -p -- " + q(work) + "\ncd " + q(work) +
+		"\ntmp=$(mktemp .request.XXXXXXXXXX)\ntrap 'rm -f -- \"$tmp\"' 0\n" +
+		"nodrix enrollment request -directory " + q(profile.Directory) + " > \"$tmp\"\nmv -f -- \"$tmp\" request.json\n)"
+	view.RecoveryFinishCommand = "nodrix enrollment finish -directory " + q(profile.Directory) + " -response " + q(view.RecoveryResponsePath)
+	if view.OfflineBundleAvailable {
+		// The local bundle can recover a previously selected identity
+		// without executing the native installation phase.
+		view.RecoveryLocalFinishCommand = "(\nset -e\numask 077\ncd " + q(offlineTransferDirectory) +
+			"\nunzip -n " + q(view.OfflineBundleName) + " -d " + q(work) +
+			"\ncd " + q(work) + "\nsha256sum -c SHA256SUMS\n" +
+			q("./"+view.OfflineArtifactName) + " enrollment finish -directory " + q(profile.Directory) + " -response " + q(view.RecoveryResponsePath) + "\n)"
+	}
+}
+
 func offlineArtifactName(arch string) string {
 	if arch == "" {
 		return "nodrix"
@@ -107,7 +126,7 @@ func readIndependentRequestUpload(w http.ResponseWriter, r *http.Request, s pane
 // and the central directory is complete. No second retained artifact
 // store, remote fetch, or private issuer/Node credential in the export.
 func writeIndependentOfflineBundle(ctx context.Context, out io.Writer, record independentOnboardingRecord) error {
-	if record.Mode != "offline" || !protocol.ValidID(record.LauncherArch) || record.LocalArtifactSource == "" {
+	if (record.Mode != "offline" && !onlineIndependentMode(record.Mode)) || !protocol.ValidID(record.LauncherArch) || record.LocalArtifactSource == "" {
 		return onboardingError("source", "matching local release unavailable; download the profile and use an independently verified local launcher/artifact")
 	}
 	profile, err := json.MarshalIndent(record.Profile, "", "  ")
@@ -158,9 +177,15 @@ func writeIndependentOfflineBundle(ctx context.Context, out io.Writer, record in
 	return z.Close()
 }
 
-func (p *panel) independentOfflineDownload(w http.ResponseWriter, r *http.Request, s panelSession) {
+func (p *panel) independentDownload(mode string) ownerHandler {
+	return func(w http.ResponseWriter, r *http.Request, s panelSession) {
+		p.serveIndependentDownload(w, r, s, mode)
+	}
+}
+
+func (p *panel) serveIndependentDownload(w http.ResponseWriter, r *http.Request, s panelSession, mode string) {
 	record, err := p.loadIndependentRecord(r.PathValue("id"))
-	if err != nil || record.Mode != "offline" {
+	if err != nil || record.Mode != mode {
 		http.NotFound(w, r)
 		return
 	}
@@ -202,7 +227,7 @@ func (p *panel) independentOfflineDownload(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if e = writeIndependentOfflineBundle(r.Context(), f, record); e != nil {
-			page, ok := p.independentView(w, r, s, "offline")
+			page, ok := p.independentView(w, r, s, mode)
 			if !ok {
 				return
 			}

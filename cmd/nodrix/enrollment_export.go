@@ -16,8 +16,15 @@ import (
 // preparation as SSH and offline installation. It does not need a plan,
 // release artifact, running daemon, Controller connection or new identity.
 func runEnrollmentCommand(ctx context.Context, args []string, out, help io.Writer) error {
-	if len(args) == 0 || args[0] != "export" {
-		return lifecycleArgument("use nodrix enrollment export -help")
+	if len(args) == 0 || args[0] == "-help" || args[0] == "--help" || args[0] == "help" {
+		_, err := io.WriteString(help, "nodrix enrollment export -help | enrollment request -help | enrollment finish -help\n")
+		return err
+	}
+	if args[0] == "request" || args[0] == "finish" {
+		return recoverPreparedEnrollment(ctx, args[0], args[1:], out, help)
+	}
+	if args[0] != "export" {
+		return lifecycleArgument("use nodrix enrollment -help")
 	}
 	f := flag.NewFlagSet("enrollment export", flag.ContinueOnError)
 	f.SetOutput(help)
@@ -38,6 +45,51 @@ func runEnrollmentCommand(ctx context.Context, args []string, out, help io.Write
 		Role: deployment.AgentRole, Config: filepath.Clean(*config), UID: uint32(*uid), GID: uint32(*gid),
 	}, RegistrationExpiresAt: *expiry, RegistrationEpoch: *epoch}
 	result, err := prepareLocalEnrollment(ctx, p)
+	if err != nil {
+		return err
+	}
+	return emitRecovery(out, result)
+}
+
+// Recover only the already prepared local identity. The public request is
+// reconstructed from verified retained bytes; no invitation, issuer key,
+// installation artifact, journal or running service is needed. Finalizing
+// a response reuses the existing exact identity/certificate checks and
+// cannot replace an already finalized certificate.
+func recoverPreparedEnrollment(ctx context.Context, action string, args []string, out, help io.Writer) error {
+	f := flag.NewFlagSet("enrollment "+action, flag.ContinueOnError)
+	f.SetOutput(help)
+	directory := f.String("directory", native.DefaultAgentIdentityDirectory, "existing protected Node identity directory")
+	response := f.String("response", "", "selected public response JSON (finish only)")
+	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if f.NArg() != 0 || !identityDirectory(*directory) {
+		return lifecycleArgument("select the existing absolute Node identity directory")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if action == "request" {
+		if *response != "" {
+			return lifecycleArgument("response is for enrollment finish")
+		}
+		node, err := readLocalNodeIdentity(*directory)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, node.result)
+	}
+	if action != "finish" || !filepath.IsAbs(*response) {
+		return lifecycleArgument("select the exact downloaded public response with -response")
+	}
+	var selected independentNodeResponse
+	if err := readIndependentDocument(*response, &selected); err != nil {
+		return err
+	}
+	result, err := selected.finish(ctx, *directory)
 	if err != nil {
 		return err
 	}

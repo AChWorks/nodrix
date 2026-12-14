@@ -25,6 +25,9 @@ const recoveryUsage = `NODRIX local recovery
   recovery node backup  -config AGENT -artifact NEW_DIR
   recovery node status  -artifact DIR [-client-cert PEM]
   recovery node resolve-update -config AGENT -request REQUEST_JSON [-note TEXT] -confirm
+  recovery node management-paths show [-config AGENT]
+  recovery node management-paths set [-config AGENT] -primary HOST:PORT [-alternate HOST:PORT ...]
+  recovery node management-paths inherit [-config AGENT]
   recovery node prepare -config AGENT [-replacement AGENT] -controller-cert PEM -artifact DIR [-previous KEY] [-writer-generation KEY] [-controller-client-ca PEM] -confirm
   recovery node admit   -plan FILE -config CONTROLLER -artifact DIR -manifest-sha256 DIGEST -client-cert PEM [-registration FILE] -confirm
   recovery merge   -archive NEW_ZIP -part ZIP [-part ZIP ...] [-archive-sha256 DIGEST]
@@ -48,10 +51,13 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	args = args[1:]
 	if action == "node" {
 		if len(args) == 0 {
-			return operatorError("action", "select node backup, status, prepare, admit or resolve-update")
+			return operatorError("action", "select node backup, status, prepare, admit, resolve-update or management-paths")
 		}
 		action += " " + args[0]
 		args = args[1:]
+		if action == "node management-paths" {
+			return runLocalManagementPaths(ctx, args, out, prompts)
+		}
 	}
 	f := flag.NewFlagSet("recovery "+action, flag.ContinueOnError)
 	f.SetOutput(prompts)

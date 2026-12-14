@@ -70,6 +70,27 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 			view.Page = "onboarding_command"
 			view.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", Command: "printf '%s\n' fixture-command", LocalCommand: "printf '%s\n' fixture-local"}
 		}
+		if strings.HasPrefix(state, "independent-recovery-") {
+			view = onboardingIdentityTemplateFixture(lang, "create")
+			mode := "command"
+			if strings.Contains(state, "-ssh") {
+				mode = "ssh"
+			}
+			view.Page = "onboarding_" + mode
+			i := &panelIndependentView{Mode: mode, ID: "fixture-install", Node: "fixture-node", State: "onboarding_new", JumpEnabled: "no", OfflineBundleAvailable: true}
+			fillIndependentOfflineCommands(i, i.ID, "amd64")
+			fillIndependentRecoveryCommands(i, independentNodeProfile{ID: i.ID, Directory: "/var/lib/nodrix-agent-identity"})
+			if strings.Contains(state, "-issued") {
+				i.RecoveryResponseAvailable = true
+				i.State = "pending"
+			}
+			if strings.Contains(state, "-enrolled-cancelled") {
+				i.RecoveryResponseAvailable = true
+				i.Cancelled = true
+				i.State = "enrolled"
+			}
+			view.Onboarding.Independent = i
+		}
 		view.LanguageEN = "?lang=en&state=" + state
 		view.LanguageFA = "?lang=fa&state=" + state
 		var raw bytes.Buffer

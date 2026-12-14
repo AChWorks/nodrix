@@ -445,6 +445,7 @@ func (c *operatorConsole) installMenu() error {
 		{"Prepare optional new Controller trust", "آماده‌سازی اختیاری Trust جدید کنترلر", "controller-trust", false},
 		{"Issue selected Node certificate (dedicated issuer)", "صدور گواهی نود انتخابی (صادرکننده مستقل)", "identity-issue", false},
 		{"Observe and prepare missing native packages", "بررسی و آماده‌سازی بسته‌های بومی ناموجود", "native-package", false},
+		{"Recover existing Agent identity / management routes", "بازیابی هویت و مسیر مدیریت Agent موجود", "agent-recovery", false},
 	}
 	for {
 		c.heading("Installation & setup", "نصب و راه‌اندازی")
@@ -493,6 +494,8 @@ func (c *operatorConsole) installMenu() error {
 			err = c.worker(a.action)
 		case "enrollment":
 			err = c.enrollment()
+		case "agent-recovery":
+			err = c.preparedAgentRecovery()
 		default:
 			err = c.nativeLifecycle(a)
 		}

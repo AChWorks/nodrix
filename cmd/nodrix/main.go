@@ -524,12 +524,15 @@ func runAgent(ctx context.Context, path string) error {
 		slog.Info("local-only operation configured", "node", c.Node)
 	} else {
 		t, tlsErr := tlsConfig(c.TLS, false)
-		if tlsErr == nil {
+		routes, routeErr := readLocalManagementPaths(path, c)
+		if routeErr != nil {
+			slog.Warn("management route selection unavailable; local authority remains active", diagnostic.Describe(routeErr).Attrs()...)
+		} else if tlsErr == nil {
 			pathRunner := engine.PathRunner{}
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: c.ControllerDialAddress, AlternateAddresses: c.ControllerAlternateAddresses, ObserveRuntime: observeAgentRuntime, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer
@@ -677,7 +680,7 @@ func main() {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		if err := runEnrollmentCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
-			slog.Error("enrollment export stopped", diagnostic.Describe(err).Attrs()...)
+			slog.Error("enrollment operation stopped", diagnostic.Describe(err).Attrs()...)
 			os.Exit(1)
 		}
 		return
@@ -740,7 +743,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix [controller|agent] (interactive) | nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix enrollment export -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix [controller|agent] (interactive) | nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix enrollment -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

@@ -44,6 +44,9 @@ type panelIndependentView struct {
 	PrepareCommand, FinishCommand                                                                           string
 	ManualPrepareCommand, OfflineWorkDirectory, OfflineBundleName, OfflineArtifactName, OfflineLauncherName string
 	OfflineBundleAvailable                                                                                  bool
+	RecoveryPrepareCommand, RecoveryFinishCommand, RecoveryRequestPath, RecoveryResponsePath                string
+	RecoveryLocalFinishCommand                                                                              string
+	RecoveryResponseAvailable, Cancelled                                                                    bool
 	MirrorURL, EnrollmentDialAddress, ManagementDialAddress                                                 string
 	Target, Jump                                                                                            deployment.SSHPeer
 	JumpEnabled                                                                                             string
@@ -84,7 +87,7 @@ func (p *panel) loadIndependentRecord(id string) (r independentOnboardingRecord,
 		(r.LauncherArch != "" && !protocol.ValidID(r.LauncherArch)) ||
 		(onlineIndependentMode(r.Mode) && !protocol.ValidDigest(r.TokenSHA256)) ||
 		(r.Mode == "offline" && (r.TokenSHA256 != "" || !filepath.IsAbs(r.LocalArtifactSource))) ||
-		(r.Mode != "offline" && r.LocalArtifactSource != "") {
+		(r.LocalArtifactSource != "" && !filepath.IsAbs(r.LocalArtifactSource)) {
 		return r, onboardingError("record", "retained independent enrollment differs from selection")
 	}
 	if r.Mode == "ssh" {
@@ -333,9 +336,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		record := independentOnboardingRecord{Mode: mode, LauncherArch: arch, MirrorURL: view.MirrorURL, EnrollmentDialAddress: view.EnrollmentDialAddress, Profile: profile, Issuer: sshOnboardingIssuer{
 			Certificate: resolved.Profile.IssuerCertificate, Key: resolved.Profile.IssuerKey,
 			SHA256: resolved.IssuerSHA256, NotAfter: certEnd.Format(time.RFC3339)}}
-		if mode == "offline" {
-			record.LocalArtifactSource = resolved.Profile.BinarySource
-		}
+		record.LocalArtifactSource = resolved.Profile.BinarySource
 		var command, localCommand, code string
 		var sshAuth panelOnboardingAuth
 		if mode == "ssh" {
@@ -477,6 +478,7 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 	if err != nil {
 		return err
 	}
+	view.Cancelled = cancelled
 	if cancelled {
 		view.State = "onboarding_cancelled"
 	}
@@ -487,7 +489,9 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 	if err != nil {
 		return err
 	}
-	if response != nil && !cancelled {
+	// Cancellation retires the invitation, not the admitted registration.
+	// Keep observing the original admitted Node even after cancellation.
+	if response != nil {
 		view.State = "pending"
 		ctx, cancel := p.operationContext(r)
 		defer cancel()
@@ -497,12 +501,14 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 		}
 		view.State = observation.State
 	}
+	// Availability is checked against the exact bytes when downloaded.
+	view.OfflineBundleAvailable = record.LauncherArch != "" && record.LocalArtifactSource != ""
+	fillIndependentOfflineCommands(view, record.Profile.ID, record.LauncherArch)
+	if onlineIndependentMode(view.Mode) {
+		fillIndependentRecoveryCommands(view, record.Profile)
+		view.RecoveryResponseAvailable = response != nil
+	}
 	if view.Mode == "offline" {
-		// Availability is checked against the exact bytes when downloaded.
-		// A missing/unrecognized platform does not block the separate
-		// profile or manual local launcher workflow.
-		view.OfflineBundleAvailable = record.LauncherArch != "" && record.LocalArtifactSource != ""
-		fillIndependentOfflineCommands(view, record.Profile.ID, record.LauncherArch)
 		raw, err := json.Marshal(record.Profile)
 		if err != nil {
 			return err
@@ -524,7 +530,7 @@ func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 		var uploaded *localNodeIdentityResult
 		var uploadErr error
 		if submit {
-			if mode == "offline" && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
 				var admitted bool
 				uploaded, admitted, uploadErr = readIndependentRequestUpload(w, r, s)
 				if !admitted {
@@ -580,10 +586,10 @@ func (p *panel) independentDetail(mode string, submit bool) ownerHandler {
 					return
 				}
 			case "issue":
-				if mode != "offline" {
-					fail(onboardingError("identity", "select the offline enrollment request"))
-					return
-				}
+				// The authenticated Owner may complete the same retained
+				// selection by public document exchange if the original
+				// invitation is lost. This is the existing issuer/admission,
+				// never a fresh invitation or a replacement Node.
 				var request localNodeIdentityResult
 				if uploaded != nil {
 					request = *uploaded

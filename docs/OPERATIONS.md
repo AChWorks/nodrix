@@ -688,6 +688,33 @@ available. If the selected join material is unavailable, inspect the
 actual existing identity/admission state rather than generating another
 identity or silently extending a previously selected finite deadline.
 
+### Recover an existing prepared identity
+
+If the invitation or the issuance result is lost, open the original
+command/SSH installation receipt and expand **Recover prepared identity**.
+Use its copy-ready public request command and upload the resulting
+request.json; the exact retained response can be downloaded again.
+The local commands reuse the existing prepared identity and issuer result:
+
+```sh
+nodrix enrollment request -directory "$IDENTITY_DIRECTORY" > request.json
+nodrix enrollment finish -directory "$IDENTITY_DIRECTORY" -response "$RESPONSE_JSON"
+```
+
+The receipt also provides the retained public profile and, when the
+selected Controller-local release is available, its verified ZIP bundle
+for preparation or local executable recovery without release-network
+access. The copy-ready local commands verify the archive members and use
+the same selection, never an unverified fallback. If nodrix is not
+installed yet, the local finish command runs only identity finalization;
+it does not call the installation phase. Finalization is not installation or
+re-enrollment, and a revoked/expired/conflicting registration is not
+reactivated or extended. Cancellation retires the invitation independently
+of an existing admission. If the Node is already enrolled, normal
+certificate-authenticated reconnection does not need the original
+invitation or the consumed join material. Do not run installation again
+just to change a route.
+
 On the Controller, using its existing authorized owner socket:
 
 ```sh
@@ -855,6 +882,33 @@ HTTPS authority, server name (including an explicitly configured
 unchanged. A relay forwards TCP/TLS end to end; NODRIX does not provision
 it, send it plaintext credentials, change host routing or require any
 relay product. Omit the list for existing direct-only behavior.
+
+For an already prepared or installed Agent, inspect or change only its
+management route selection without rewriting the original installation
+configuration, certificate, identity, journal or service unit:
+
+```sh
+nodrix recovery node management-paths show
+nodrix recovery node management-paths set -primary relay.example.invalid:7443 -alternate '[2001:db8::20]:17443'
+nodrix recovery node management-paths inherit
+```
+
+Use `-config /absolute/agent.json` for a non-default existing Agent
+configuration. For direct primary, explicitly pass `-primary ''`; repeat
+`-alternate` to select ordered alternatives, or omit it to select none.
+`inherit` returns to the original configuration. The local installation
+menu also exposes **Recover existing Agent identity / management routes**.
+A save reports `saved_for_next_start`, not live connectivity. Restart only
+the selected Agent through its normal service manager when ready, then
+inspect authenticated contact. No network probe, reinstall or automatic
+service restart is required to save. The optional protected
+`<agent.json>.management-paths.json` belongs with the local deployment
+configuration: retain it alongside that configuration for disaster
+recovery. It is not a journal, a new trust store, or a change to the
+original preparation evidence. If its content is invalid or belongs to
+another canonical authority, remote synchronization stays unavailable
+with a diagnostic while local authority remains active; correct it with
+`set` or `inherit`.
 
 When a transport attempt fails, the next read-only session query may use
 an alternate. Each route uses the existing request budget and independent
