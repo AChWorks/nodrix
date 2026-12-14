@@ -81,6 +81,13 @@ func validateIdentityClient(chain [][]byte, leaf *x509.Certificate, csr *x509.Ce
 	return nil
 }
 
+func identityControllerConfigReadFailure(err error) error {
+	if errors.Is(err, errUnexpectedConfigOwner) {
+		return identityFailure("controller", "configuration", "selected Controller configuration belongs to another account; run issuance as its authorized configuration owner", err)
+	}
+	return identityFailure("controller", "configuration", "selected Controller configuration unavailable", err)
+}
+
 func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clientIssueResult, err error) {
 	if err = ctx.Err(); err != nil {
 		return
@@ -91,7 +98,7 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	}
 	cfgRaw, err := readConfigBytes(p.ControllerConfig)
 	if err != nil {
-		return out, identityFailure("controller", "configuration", "selected Controller configuration unavailable", err)
+		return out, identityControllerConfigReadFailure(err)
 	}
 	cfg, err := decodeControllerRuntimeConfig(cfgRaw)
 	if err != nil {

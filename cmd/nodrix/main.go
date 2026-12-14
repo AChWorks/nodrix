@@ -126,6 +126,8 @@ type agentConfig struct {
 	Telemetry                    json.RawMessage      `json:"telemetry,omitempty"`
 }
 
+var errUnexpectedConfigOwner = errors.New("unexpected config owner")
+
 func openConfig(path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("absolute config path required")
@@ -143,7 +145,7 @@ func openConfig(path string) (*os.File, error) {
 	if e == nil {
 		uid := st.Sys().(*syscall.Stat_t).Uid
 		if uid != 0 && uid != uint32(os.Geteuid()) {
-			e = errors.New("unexpected config owner")
+			e = errUnexpectedConfigOwner
 		}
 	}
 	if e != nil {

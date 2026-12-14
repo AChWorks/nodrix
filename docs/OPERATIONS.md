@@ -1377,6 +1377,13 @@ is created by these actions.
    `issuer_key` (independently selected protected TLS-compatible PEM
    signing key), `request`, `request_sha256`, and `not_after`
    (explicit RFC3339 certificate expiry, second resolution).
+   Execute issuance as the authorized account owning the selected
+   Controller configuration and issuer files. For the standard installed
+   Controller, use its actual service account (normally
+   `runuser -u nodrix-controller -- nodrix deployment-local -action node-client-issue -plan PATH`
+   from an authorized administrator). Prepare the request, plan and
+   issuance parent directory for access by that account; do not loosen
+   permissions or change ownership of the original configuration or keys.
    The Controller's public serving certificate and actual configured
    client trust are inspected, not its serving private key. The issuer
    must already be trusted for the entire selected client lifetime and
