@@ -14,13 +14,14 @@ func (c *operatorConsole) preparedAgentRecovery() error {
 	c.line("1. Export retained public request", "1. دریافت درخواست عمومی ثبت‌شده")
 	c.line("2. Finalize retained public response", "2. نهایی‌سازی پاسخ عمومی ثبت‌شده")
 	c.line("3. Inspect or edit management routes", "3. مشاهده یا ویرایش مسیرهای مدیریت")
+	c.line("4. Connect an existing local-only Agent", "4. اتصال Agent محلی موجود به کنترلر")
 	c.line("0. Back", "0. بازگشت")
 	choice, err := c.required("Select", "انتخاب", "")
 	if err != nil {
 		return err
 	}
 	n, err := consoleNumber(choice)
-	if err != nil || n < 0 || n > 3 {
+	if err != nil || n < 0 || n > 4 {
 		return consoleInstallError("select an available recovery action")
 	}
 	switch n {
@@ -42,6 +43,8 @@ func (c *operatorConsole) preparedAgentRecovery() error {
 		return runEnrollmentCommand(c.ctx, []string{"finish", "-directory", dir, "-response", response}, c.out, c.out)
 	case 3:
 		return c.managementPathsSelection()
+	case 4:
+		return c.localAgentManagementSelection()
 	}
 	return nil
 }
@@ -101,5 +104,105 @@ func (c *operatorConsole) managementPathsSelection() error {
 		return err
 	}
 	c.line("Saved, not yet active. Restart only the selected Agent normally; inspect actual authenticated contact. No reinstall is needed.", "ذخیره شد، هنوز فعال نیست. فقط Agent انتخاب‌شده را به روش عادی راه‌اندازی مجدد کنید و تماس احراز هویت‌شده را بررسی کنید. نصب مجدد لازم نیست.")
+	return nil
+}
+
+func (c *operatorConsole) localAgentManagementSelection() error {
+	c.heading("Connect local-only Agent", "اتصال Agent محلی")
+	c.line("Keep the existing Node, epoch, journal, native configuration and service. Do not reinstall.", "نود، Epoch، Journal، تنظیمات بومی و سرویس موجود حفظ می‌شوند؛ نصب مجدد لازم نیست.")
+	action, err := c.choice("Step", "مرحله", []string{"prepare", "request", "finish", "apply"}, "prepare")
+	if err != nil {
+		return err
+	}
+	path, err := c.absPath("Existing Agent configuration", "پیکربندی Agent موجود", filepath.Join(native.DefaultAgentIdentityDirectory, nodeIdentityConfig))
+	if err != nil {
+		return err
+	}
+	dir, err := c.absPath("Management identity directory", "پوشه هویت مدیریت", path+".managed-identity")
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "request":
+		return runEnrollmentCommand(c.ctx, []string{"request", "-directory", dir}, c.out, c.out)
+	case "finish":
+		cert, err := c.absPath("Issued public client certificate", "گواهی عمومی Client صادرشده", "")
+		if err != nil {
+			return err
+		}
+		expiry, err := c.registrationExpirySelection()
+		if err != nil {
+			return err
+		}
+		c.line("Copy the registration document to Controller / Add node / Connect existing Agent. This does not register or start the Agent.", "سند عضویت را در Controller / Add node / Connect existing Agent وارد کنید. این مرحله Agent را ثبت یا اجرا نمی‌کند.")
+		return runEnrollmentCommand(c.ctx, []string{"finish", "-directory", dir, "-certificate", cert, "-expires-at", expiry}, c.out, c.out)
+	case "apply":
+		c.line("First admit the registration on the intended Controller and stop only the selected Agent service. Keep other native services running.", "ابتدا عضویت را در کنترلر موردنظر ثبت و فقط سرویس Agent انتخاب‌شده را متوقف کنید. سایر سرویس‌های بومی دست‌نخورده می‌مانند.")
+		if err := c.confirm("Save the prepared management settings to the existing stopped Agent configuration?", "تنظیمات آماده مدیریت در پیکربندی Agent متوقف‌شده ذخیره شوند؟"); err != nil {
+			return err
+		}
+		if err := runEnrollmentCommand(c.ctx, []string{"manage-apply", "-config", path, "-directory", dir}, c.out, c.out); err != nil {
+			return err
+		}
+		c.line("Saved for next start, not connected. Start only the selected Agent service and verify authenticated contact on the Controller.", "برای اجرای بعدی ذخیره شد؛ اتصال هنوز تأیید نشده است. فقط سرویس Agent انتخاب‌شده را اجرا و تماس احراز هویت‌شده را در کنترلر بررسی کنید.")
+		return nil
+	case "prepare":
+		var local agentConfig
+		if err := config(path, &local); err != nil {
+			return err
+		}
+		if local.ControllerURL != "" || local.TLS.Key != "" || local.TLS.Cert != "" || local.JoinFile != "" {
+			return consoleInstallError("existing management identity selected; use existing registration or recovery")
+		}
+		c.line("The existing Node and epoch must match the intended Controller.", "نود و Epoch موجود باید با کنترلر موردنظر مطابقت داشته باشند.")
+		if err := c.show(map[string]string{"node": local.Node, "epoch": local.Epoch}); err != nil {
+			return err
+		}
+		epoch, err := c.required("Actual Controller epoch", "Epoch واقعی کنترلر", local.Epoch)
+		if err != nil {
+			return err
+		}
+		endpoint, err := c.required("Controller machine HTTPS URL", "نشانی HTTPS مدیریت کنترلر", "")
+		if err != nil {
+			return err
+		}
+		server, err := c.absPath("Trusted public server CA", "مسیر CA عمومی معتبر سرور", "")
+		if err != nil {
+			return err
+		}
+		client, err := c.absPath("Trusted public client CA", "مسیر CA عمومی معتبر Client", "")
+		if err != nil {
+			return err
+		}
+		name, err := c.ask("TLS name override (optional)", "نام TLS جایگزین (اختیاری)", "")
+		if err != nil {
+			return err
+		}
+		primary, err := c.required("Primary TCP host:port or direct", "مسیر اصلی host:port یا direct", "direct")
+		if err != nil {
+			return err
+		}
+		if primary == "direct" {
+			primary = ""
+		}
+		alternates, err := c.required("Ordered alternate host:port values separated by commas, or none", "مسیرهای جایگزین host:port به ترتیب با ویرگول، یا none", "none")
+		if err != nil {
+			return err
+		}
+		args := []string{"manage-prepare", "-config", path, "-directory", dir, "-epoch", epoch, "-controller-url", endpoint, "-server-ca", server, "-client-ca", client, "-server-name", name, "-primary", primary}
+		if alternates != "none" {
+			for _, v := range strings.Split(alternates, ",") {
+				args = append(args, "-alternate", strings.TrimSpace(v))
+			}
+		}
+		if err := c.confirm("Prepare the public request and private management identity without stopping or changing the current Agent?", "درخواست عمومی و هویت خصوصی مدیریت بدون توقف یا تغییر Agent فعلی آماده شوند؟"); err != nil {
+			return err
+		}
+		if err := runEnrollmentCommand(c.ctx, args, c.out, c.out); err != nil {
+			return err
+		}
+		c.line("Obtain the issued client certificate from the independently trusted issuer, then use finish. You can retrieve the same public request with request.", "گواهی Client را از صادرکننده معتبر دریافت کنید و سپس finish را انتخاب کنید. درخواست عمومی ثبت‌شده از گزینه request قابل دریافت است.")
+		return nil
+	}
 	return nil
 }

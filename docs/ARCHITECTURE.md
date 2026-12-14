@@ -295,11 +295,17 @@ existing Node-local key/CSR/join preparation and certificate finalization.
 It emits only the public request and ordinary registration document;
 Controller Owner admission and authenticated contact remain separately
 observed facts. Existing configured Agents retain their identity and can
-export registration independently of installation. A change from an
-existing local-only identity to managed operation is not an implicit
-configuration rewrite or native install replay; preserve the selected
-node, epoch, journal and native ownership under the existing transition
-and recovery contracts.
+export registration independently of installation. The explicit same-epoch local-only-to-managed workflow prepares the
+ordinary private management identity separately from the existing
+configuration. It retains the public request and independently finalized
+certificate, uses the existing registration contract, and publishes only
+the prepared management settings at the selected configuration path
+under the stopped Agent's existing journal ownership boundary. Preserve
+the original local configuration, Node, epoch, journal, telemetry spool
+and native service ownership; no installer replay or inferred contact.
+Recovered writer admission remains its separate existing recovery
+workflow. This is a current lifecycle operation, not compatibility with
+obsolete Preview data.
 
 **Prepared identity and route recovery.** The existing owner-scoped
 installation receipt remains the selection for public CSR/request

@@ -1282,6 +1282,26 @@ of local admission, submit the exact registration via the authenticated
 Owner endpoint, and observe ordinary mTLS Join and session over direct
 and relay paths. Neither fixture alone attests installed service readiness.
 
+The existing local-only Agent transition uses the current same-epoch
+runtime, not a Preview migration. Run
+`go test -race -count=1 -v ./cmd/nodrix -run '^TestLocalAgentManagement'`
+for preparation/finalization, exact configuration publication and replay,
+prior local authority/receipt, queued telemetry preservation, live/foreign
+and recovered writer conflict, and EN/FA terminal workflows.
+For authenticated qualification set `NODRIX_TEST_LOCAL_MANAGEMENT_DSN`
+and `NODRIX_TEST_LOCAL_MANAGEMENT_RELAY_DSN` to separate empty, private
+Unix-socket PostgreSQL databases named
+`nodrix_stage_b_test_local_management` and
+`nodrix_stage_b_test_local_management_relay`, respectively.
+`TestLocalAgentManagementPostgres` starts the actual local-only runtime,
+prepares the public identity while it is operating, verifies explicit
+Owner admission, stops and starts the same runtime configuration and
+journal, and reads back prior local authority/receipt and authenticated
+contact, including reconnection without the Join secret and an
+independent blocked-direct TCP forwarding fixture. This is private
+runtime qualification, not an installed systemd/host or managed Relay
+mechanism acceptance.
+
 The separate `TestIndependentOnboardingPostgres` and
 `TestIndependentOnboardingRelayPostgres` use explicitly selected private
 PostgreSQL databases and actual loopback TLS/SSH transports. They exercise

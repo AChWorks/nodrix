@@ -602,10 +602,10 @@ engine provisioning. Local installation does not itself install engines.
 An independent epoch is generated once and retained across retries.
 If the operator intends subsequent enrollment into a known Controller,
 select that Controller's actual epoch with `-epoch EPOCH` from the outset.
-Independent epochs cannot be silently exchanged. The guide does not
-convert an already installed local-only Agent into a managed identity or
-replace its journal; use the existing selected-configuration and manual
-enrollment/recovery contracts for that transition.
+Independent epochs cannot be silently exchanged. To connect an already
+installed local-only Agent without reinstalling, use the guided
+same-epoch transition below. Independent epochs and recovered writer
+bindings still require their existing recovery contracts.
 
 ### Independent enrollment with an external issuer
 
@@ -695,6 +695,53 @@ configuration and telemetry spool; do not create a new journal to enroll it.
 This procedure is for an ordinary same-epoch, unbound writer. A recovered
 writer requires the independent binding and admission procedure in
 [Recovery](RECOVERY.md#4-migrate-each-agent-independently).
+
+### Guided transition of an existing local-only Agent
+
+Open the Agent console and choose **Recover existing Agent / Connect an
+existing local-only Agent**. This workflow applies to an existing
+local-only Agent of the current product generation, not an upgrade
+from a superseded Preview release. It preserves the Node and Controller
+epoch, existing Journal, local configuration, telemetry spool and native
+service ownership.
+
+1. Prepare the management identity while the Agent continues operating
+   locally. Select the actual Controller epoch and HTTPS machine
+   authority, independent public server/client CA files and, if needed,
+   the authorized primary and alternate management TCP routes.
+2. Obtain the issued public client certificate from the trusted issuer.
+   Finish the retained request and copy the registration document into
+   **Add node / Connect existing Agent** on the intended Controller.
+3. Stop only the selected Agent through its ordinary native service
+   lifecycle; do not stop independent engine services. Apply the
+   prepared management settings to the existing configuration, then
+   start the same Agent and verify its authenticated Controller contact.
+
+The equivalent CLI uses the same preparation and registration
+consumers (replace placeholders with the selected actual values):
+
+```sh
+nodrix enrollment manage-prepare -config "$AGENT_CONFIG" -epoch "$CONTROLLER_EPOCH" -controller-url "$CONTROLLER_URL" -server-ca "$SERVER_CA" -client-ca "$CLIENT_CA"
+nodrix enrollment request -directory "$AGENT_CONFIG.managed-identity" -pem
+nodrix enrollment finish -directory "$AGENT_CONFIG.managed-identity" -certificate "$CLIENT_CERT"
+# After registration and stopping the selected Agent:
+nodrix enrollment manage-apply -config "$AGENT_CONFIG"
+```
+
+The management identity directory defaults to the selected configuration
+path followed by `.managed-identity`; a custom directory can be selected
+consistently. Use `-primary` and repeat `-alternate` for authorized TCP
+routes, and `-server-name` for a selected TLS name override. The original
+configuration bytes are retained privately in the identity directory at
+`previous-local/agent.json`. Preparation and repeated request retrieval
+do not alter the active configuration. Apply uses the actual stopped
+journal's existing executor lock and identity; a foreign, active or
+recovered writer is not silently adopted. Configuration publication is
+not enrollment or authenticated contact. Exact successful apply replay
+does not recreate credentials or require the used join secret.
+Use ordinary local route recovery for subsequent dial-target edits.
+
+### Manual configuration and existing registration
 
 Prepare the one-use join credential in a private file on the intended Agent
 (or transfer it through an independently trusted private channel). For

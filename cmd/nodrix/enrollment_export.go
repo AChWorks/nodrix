@@ -17,8 +17,11 @@ import (
 // release artifact, running daemon, Controller connection or new identity.
 func runEnrollmentCommand(ctx context.Context, args []string, out, help io.Writer) error {
 	if len(args) == 0 || args[0] == "-help" || args[0] == "--help" || args[0] == "help" {
-		_, err := io.WriteString(help, "nodrix enrollment export -help | enrollment request -help | enrollment finish -help\n")
+		_, err := io.WriteString(help, "nodrix enrollment export -help | enrollment request -help | enrollment finish -help | enrollment manage-prepare -help | enrollment manage-apply -help\n")
 		return err
+	}
+	if args[0] == "manage-prepare" || args[0] == "manage-apply" {
+		return runLocalAgentManagement(ctx, args[0], args[1:], out, help)
 	}
 	if args[0] == "request" || args[0] == "finish" {
 		return recoverPreparedEnrollment(ctx, args[0], args[1:], out, help)
@@ -61,6 +64,8 @@ func recoverPreparedEnrollment(ctx context.Context, action string, args []string
 	f.SetOutput(help)
 	directory := f.String("directory", native.DefaultAgentIdentityDirectory, "existing protected Node identity directory")
 	response := f.String("response", "", "selected public response JSON (finish only)")
+	certificate := f.String("certificate", "", "selected external issued public certificate PEM (finish only)")
+	expiry := f.String("expires-at", "", "optional RFC3339 registration deadline for external certificate")
 	pem := f.Bool("pem", false, "emit the public CSR PEM instead of JSON (request only)")
 	if err := f.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -74,7 +79,7 @@ func recoverPreparedEnrollment(ctx context.Context, action string, args []string
 		return err
 	}
 	if action == "request" {
-		if *response != "" {
+		if *response != "" || *certificate != "" || *expiry != "" {
 			return lifecycleArgument("response is for enrollment finish")
 		}
 		node, err := readLocalNodeIdentity(*directory)
@@ -87,8 +92,23 @@ func recoverPreparedEnrollment(ctx context.Context, action string, args []string
 		}
 		return emitRecovery(out, node.result)
 	}
-	if action != "finish" || *pem || !filepath.IsAbs(*response) {
-		return lifecycleArgument("select the exact downloaded public response with -response")
+	if action == "finish" && !*pem && *response == "" && filepath.IsAbs(*certificate) {
+		node, err := readLocalNodeIdentity(*directory)
+		if err != nil {
+			return err
+		}
+		raw, err := readConfigBytes(*certificate)
+		if err != nil {
+			return err
+		}
+		result, err := finalizeSelectedNodeIdentity(ctx, *directory, *expiry, node, raw)
+		if err != nil {
+			return err
+		}
+		return emitRecovery(out, result.Registration)
+	}
+	if action != "finish" || *pem || *certificate != "" || *expiry != "" || !filepath.IsAbs(*response) {
+		return lifecycleArgument("select the exact public response with -response or issued certificate with -certificate")
 	}
 	var selected independentNodeResponse
 	if err := readIndependentDocument(*response, &selected); err != nil {
