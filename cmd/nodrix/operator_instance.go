@@ -83,15 +83,20 @@ func (c *operatorConsole) guidedInstance() error {
 	if err != nil {
 		return err
 	}
-	err = runOpsCommand(c.ctx, append(args, "-id", id, "job"), nil, &result, &messages)
-	c.noteLocalResponse(err)
-	if err != nil {
-		return err
-	}
+	return c.guidedInstanceJob(id, mode)
+}
+
+func (c *operatorConsole) guidedInstanceJob(id, mode string) error {
 	var job controller.Job
-	if err = decodeConfig(bytes.NewReader(result.Bytes()), &job); err != nil {
+	if err := c.connectionRequest("job", []string{"-id", id}, nil, &job); err != nil {
 		return err
 	}
+	return c.guidedInstanceFromJob(job, id, mode)
+}
+
+func (c *operatorConsole) guidedInstanceFromJob(job controller.Job, id, mode string) error {
+	args := []string{"-socket", c.socket}
+	var err error
 	if job.Command.ID != id || job.State != "verified" || job.Receipt == nil || job.Command.InstanceLifecycle == nil || job.Command.Action != "inspect" || job.Receipt.ValidateFor(job.Command, "remote") != nil {
 		return errors.New("select a verified lifecycle inspection")
 	}

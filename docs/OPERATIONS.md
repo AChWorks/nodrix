@@ -3995,9 +3995,23 @@ inspect durable status and correct rejected members without replacing
 verified siblings. Web review remains session-bound until confirmation.
 Authorized human Web accounts use the same ordinary forms and native
 participant checks, including explicit rejected-stage correction and review
-of remaining intent. From a current member, inspect the exact retained
-record; from a verified native inspection, review an available independent
-lifecycle action or supported STL MTU/TX Queue edit. Review a targeted repair
+of remaining intent. Connection details distinguish the original reviewed
+reference from the current retained record. A changed current record may
+represent an independent replacement; explicitly select its actions, without
+implicitly rebinding the connection or its services. Choose **Inspect for
+edit / lifecycle** on the selected member. The latest retained lifecycle
+inspection matching the current writer, fence, specification and effective
+record is shown with its actual Job state and completion time (with
+independent Job-read authority). Reopen its progress/result or manage the
+verified inspection directly; a read or resume never submits another Job.
+A later effective record, including a lifecycle change with identical
+configuration, invalidates this convenience projection. In the Controller
+TUI, open a Connection's details, select **manage**, choose the current
+member and resume its inspection, inspect again or open its Doctor report.
+No inspection ID needs to be copied. A fresh inspection remains available;
+the retained observation is not live proof. From a verified native
+inspection, review an available independent lifecycle action, supported
+Backhaul/FRP configuration edit or (Web) STL MTU/TX Queue edit. Review a targeted repair
 from the existing Doctor advisory only when it identifies an exact repair
 revision. These forms reuse the existing typed preview and submission
 operations, including current participant authority for explicitly selected

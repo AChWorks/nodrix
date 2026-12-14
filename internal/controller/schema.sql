@@ -55,6 +55,9 @@ CREATE INDEX IF NOT EXISTS jobs_pending ON jobs(node,resource,seq) WHERE state I
 -- Uncertain reservations are independently unresolved; reuse the pending
 -- index for queued/dispatched and avoid scanning settled history.
 CREATE INDEX IF NOT EXISTS jobs_uncertain ON jobs(node,resource,seq) WHERE state='uncertain';
+-- Retained exact lifecycle inspection resume by selected member; no new queue.
+CREATE INDEX IF NOT EXISTS jobs_instance_inspect_seq ON jobs(node,resource,seq DESC)
+ WHERE command->>'action'='inspect' AND command ? 'instance_lifecycle';
 CREATE INDEX IF NOT EXISTS jobs_probe_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'probe:%';
 CREATE TABLE IF NOT EXISTS desired (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,

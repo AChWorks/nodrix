@@ -1220,6 +1220,14 @@ zero/false values, rows, active/stopped state, cancellation, exact reviewed
 submission, private prepared files and stale selection rejection. Its Agent
 receipts are synthetic; this qualifies the operator workflow and durable
 Controller state, not installed engine changes or network payload.
+The native editor fixture also exercises the integrated connection-member
+management journey (`CONNECTION_MEMBER_MANAGEMENT_PG_PASS`): original
+association vs explicit current record, retained inspection progress and
+resume, independently authorized Job links, TUI edit, signed Web lifecycle
+preview/submit, invalidation after edit and same-spec lifecycle change, and
+unaffected sibling preservation. The retained Job query is read-only; no
+extra Job is admitted by resume. Native receipts are synthetic.
+
 
 For the focused instance lifecycle browser matrix, run
 `NODRIX_LIFECYCLE_BROWSER=1 bash validation/stage-b/operational-workspace.sh`.

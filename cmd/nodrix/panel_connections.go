@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -51,6 +52,14 @@ func connectionURL(kind, id string) string { return connectionLink(false, kind, 
 func connectionLink(human bool, kind, id string) string {
 	return connectionBase(human) + "/" + url.PathEscape(kind) + "/" + url.PathEscape(id)
 }
+func connectionMemberDiagnosisURL(human bool, s controller.InspectSelection) string {
+	base := "/connectivity/diagnosis"
+	if human {
+		base = "/human/diagnosis"
+	}
+	return base + "?" + url.Values{"node": {s.Node}, "resource": {s.Resource}, "source": {s.Source}, "operation": {s.OperationID}, "fence": {strconv.FormatInt(s.Fence, 10)}, "epoch": {s.Epoch}, "writer_generation": {s.WriterGeneration}}.Encode()
+}
+
 func connectionServiceURL(s controller.InspectSelection) string {
 	return "/connectivity/services?" + url.Values{"attach": {selectionJSON(s)}}.Encode()
 }

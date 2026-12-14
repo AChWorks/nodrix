@@ -250,5 +250,6 @@ func TestNativeConfigurationOperatorPG(t *testing.T) {
 			}
 		})
 	}
+	testConnectionMemberManagement(t, ctx, s, epoch, socket)
 	t.Log("NATIVE_CONFIG_TUI_PG_PASS: exact Unix owner review, cancellation, private retained command, active/stopped admission, synthetic verified receipts, stale-selection rejection; no installed native effects")
 }

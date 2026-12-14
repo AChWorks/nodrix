@@ -311,9 +311,9 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 }
 
 func (s *Store) ReadConnectionDetail(ctx context.Context, sel ConnectionSelection) (ConnectionDetail, error) {
-	return s.readConnectionDetail(ctx, sel, nil)
+	return s.readConnectionDetail(ctx, sel, nil, nil)
 }
-func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, allow connectionAuthorize) (ConnectionDetail, error) {
+func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, allow connectionAuthorize, allowJob func(protocol.Command) bool) (ConnectionDetail, error) {
 	p := DefaultDiscoveryPolicy()
 	if sel.Policy != nil {
 		p = *sel.Policy
@@ -339,6 +339,11 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	out.Evidence, err = s.readConnectionEvidenceFrom(ctx, tx, out.Evidence, members)
 	if err != nil {
 		return out, err
+	}
+	// A scoped retained inspection is a navigation/resume hint only, not
+	// current native proof. Reuse the same detail snapshot and Job store.
+	if err = s.fillConnectionMemberInspections(ctx, tx, out.Evidence.Members, allowJob); err != nil {
+		return ConnectionDetail{}, err
 	}
 	// The individual observations carry independent freshness and
 	// ownership context; avoid collapsing them to invented peer health.

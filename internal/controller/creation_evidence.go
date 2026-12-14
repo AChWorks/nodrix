@@ -31,6 +31,9 @@ type CreationEvidenceMember struct {
 	// evidence. These remain separate native/receiver diagnostic tasks.
 	PeerState    string `json:"peer_state"`
 	PayloadState string `json:"payload_state"`
+	// Optional retained lifecycle inspection for the selected current record.
+	// Connection detail includes it only with independent Job-read authority.
+	Inspection *ConnectionMemberInspection `json:"inspection,omitempty"`
 }
 type CreationEvidenceReport struct {
 	WorkflowID string                   `json:"workflow_id,omitempty"`

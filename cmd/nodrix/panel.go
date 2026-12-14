@@ -152,6 +152,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionBase":               connectionBase,
 		"connectionLink":               connectionLink,
 		"connectionServiceURL":         connectionServiceURL,
+		"connectionMemberDiagnosisURL": connectionMemberDiagnosisURL,
 		"connectionCanRetry":           connectionCanRetry,
 		"humanConnectionCanCorrect":    humanConnectionCanCorrect,
 		"humanLifecycleAvailable":      humanLifecycleAvailable,

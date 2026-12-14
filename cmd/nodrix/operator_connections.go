@@ -543,6 +543,90 @@ func (c *operatorConsole) confirmConnectionGroup(group controller.ConnectionChan
 	return c.connectionRequest("connection-save", nil, group, nil)
 }
 
+func connectionNativeMembers(detail controller.ConnectionDetail) []controller.CreationEvidenceMember {
+	var out []controller.CreationEvidenceMember
+	for _, member := range detail.Evidence.Members {
+		if member.Current == nil {
+			continue
+		}
+		engine, _, _ := strings.Cut(member.Current.Selection.Resource, ":")
+		if engine == "stl" || engine == "backhaul" || engine == "frp" {
+			out = append(out, member)
+		}
+	}
+	return out
+}
+
+// Select the actual current record explicitly. A later replacement is
+// shown separately from the historical association; no rebinding occurs.
+func (c *operatorConsole) guidedConnectionMember(detail controller.ConnectionDetail) error {
+	members := connectionNativeMembers(detail)
+	options := []string{"cancel"}
+	for i, m := range members {
+		key := strconv.Itoa(i + 1)
+		options = append(options, key)
+		fmt.Fprintf(c.out, "  %s. %s / %s — %s (%s)\n", key, strconv.Quote(m.Current.Selection.Node), strconv.Quote(m.Current.Selection.Resource), panelText(c.lang, m.RecordState), panelText(c.lang, "connection_current_record"))
+		if m.RecordState == "selection_changed" {
+			c.line(panelText("en", "connection_current_changed_notice"), panelText("fa", "connection_current_changed_notice"))
+		}
+	}
+	choice, err := c.choice("Select current native member", "عضو بومی جاری را انتخاب کنید", options, "cancel")
+	if err != nil || choice == "cancel" {
+		return err
+	}
+	index, _ := strconv.Atoi(choice)
+	member := members[index-1]
+	sel := member.Current.Selection
+	if err = c.show(sel); err != nil {
+		return err
+	}
+	actions := []string{"inspect", "diagnosis", "cancel"}
+	if member.Inspection != nil {
+		c.line(panelText("en", "connection_inspection_retained"), panelText("fa", "connection_inspection_retained"))
+		fmt.Fprintln(c.out, panelText(c.lang, member.Inspection.State))
+		actions = append([]string{"resume"}, actions...)
+	}
+	action, err := c.choice("Member action", "عملیات عضو", actions, "cancel")
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "diagnosis":
+		return c.connectionRequest("diagnosis", nil, controller.DoctorQuery{Selection: sel}, nil)
+	case "inspect":
+		sel.ID, sel.Lifecycle = diagnostic.NewRequestID(), true
+		raw, err := json.Marshal(sel)
+		if err != nil {
+			return err
+		}
+		return c.dispatch(consoleAction{action: "inspect", confirm: true}, []string{"-socket", c.socket}, raw)
+	case "resume":
+		var job controller.Job
+		id := member.Inspection.ID
+		if err = c.connectionRequest("job", []string{"-id", id}, nil, &job); err != nil {
+			return err
+		}
+		// Resume only this displayed Job. The ordinary native preview
+		// and Agent independently recheck all ownership/selection proof.
+		if job.Command.ID != id || job.Command.Node != sel.Node || job.Command.Resource.Key() != sel.Resource || job.Command.Fence != sel.Fence || job.Command.Epoch != sel.Epoch || job.Command.WriterGeneration != sel.WriterGeneration || job.Command.Action != "inspect" || job.Command.InstanceLifecycle == nil {
+			return errors.New("retained inspection no longer matches selected member")
+		}
+		if job.State != "verified" || job.Receipt == nil || job.Receipt.LocalAuthority {
+			return c.show(job)
+		}
+		modes := []string{"action", "cancel"}
+		if configurationAvailable(job) {
+			modes = append([]string{"edit"}, modes...)
+		}
+		mode, err := c.choice("Manage inspected member", "مدیریت عضو بررسی‌شده", modes, "cancel")
+		if err != nil || mode == "cancel" {
+			return err
+		}
+		return c.guidedInstanceFromJob(job, id, mode)
+	}
+	return nil
+}
+
 func (c *operatorConsole) guidedConnectionDetail() error {
 	kind, err := c.choice("Connection type", "نوع اتصال", []string{"group", "workflow"}, "workflow")
 	if err != nil {
@@ -561,6 +645,9 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 	}
 	if kind == "workflow" {
 		options := []string{"rename", "cancel"}
+		if len(connectionNativeMembers(detail)) != 0 {
+			options = append([]string{"manage"}, options...)
+		}
 		if detail.Progress != nil && detail.Progress.State != "retired" {
 			options = append([]string{"retire"}, options...)
 			if detail.Progress.State != "deleting" && detail.Progress.State != "delete_blocked" {
@@ -585,6 +672,8 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 			return e
 		}
 		switch action {
+		case "manage":
+			return c.guidedConnectionMember(detail)
 		case "rename":
 			name, err := c.required("Connection name", "نام اتصال", detail.Name)
 			if err != nil {
@@ -602,7 +691,14 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 	if detail.Group == nil || detail.Group.Revision != detail.CurrentRevision {
 		return nil
 	}
-	edit, err := c.choice("Edit association metadata?", "ویرایش ارتباط منطقی؟", []string{"yes", "no"}, "no")
+	choices := []string{"yes", "no"}
+	if len(connectionNativeMembers(detail)) != 0 {
+		choices = append(choices, "manage")
+	}
+	edit, err := c.choice("Edit association metadata or manage member?", "ویرایش ارتباط منطقی یا مدیریت عضو؟", choices, "no")
+	if err == nil && edit == "manage" {
+		return c.guidedConnectionMember(detail)
+	}
 	if err != nil || edit == "no" {
 		return err
 	}

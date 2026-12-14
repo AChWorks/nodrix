@@ -21,7 +21,7 @@ func (s *Store) registerAccessConnections(reg accessRegistry) error {
 			return s.listConnections(ctx, q, p.connectionAuthorizer("connections"))
 		}),
 		addAccess(reg, "connection_detail", "Read exact scoped association and native member evidence.", "all selected participants", false, func(ctx context.Context, p accessPrincipal, v ConnectionSelection) (ConnectionDetail, error) {
-			r, err := s.readConnectionDetail(ctx, v, p.connectionAuthorizer("connection_detail"))
+			r, err := s.readConnectionDetail(ctx, v, p.connectionAuthorizer("connection_detail"), func(c protocol.Command) bool { return p.command("job", c, false) == nil })
 			return r, p.recordError("connection_detail", err)
 		}),
 		addAccess(reg, "connection_save", "Save or retire exact logical association; no native effect.", "old and new selected participants", true, func(ctx context.Context, p accessPrincipal, v ConnectionChange) (ConnectionRecord, error) {
