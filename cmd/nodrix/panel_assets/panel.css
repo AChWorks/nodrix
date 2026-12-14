@@ -352,7 +352,12 @@ tr:last-child td { border: 0; }
 dl { display: grid; grid-template-columns: minmax(110px,1fr) minmax(0,2fr); gap: var(--s2) var(--s4); margin: 0; }
 dt { color: var(--muted); }
 .node-counts { grid-template-columns: minmax(0,1fr) auto; gap: var(--s1) var(--s2); }
+.node-counts dt { overflow-wrap: normal; }
 .node-counts dd { text-align: end; font-variant-numeric: tabular-nums; }
+@media (min-width: 801px) {
+  [data-node-inventory]:has(.node-counts) { min-width: 70rem; }
+  [data-node-inventory] .node-counts { min-width: 11rem; }
+}
 [data-node-inventory] td { vertical-align: top; }
 dd { margin: 0; overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace,SFMono-Regular,Consolas,monospace; overflow-wrap: anywhere; word-break: break-word; }

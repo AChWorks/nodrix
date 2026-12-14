@@ -35,7 +35,7 @@
 <dl class="node-counts">
 <dt>{{t .page.Lang "node_logical_connections"}}</dt><dd data-node-count="connections">{{with .entry}}{{with .Connections}}<bdi>{{.Connections}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</dd>
 <dt>{{t .page.Lang "node_associated_peers"}}</dt><dd data-node-count="peers">{{with .entry}}{{with .Connections}}<bdi>{{.Peers}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</dd>
-<dt>{{t .page.Lang "node_retained_instances"}}</dt><dd data-node-count="instances">{{with .entry}}{{with .Instances}}<bdi>{{.Present}}</bdi>{{if .Unqualified}}<small class="sub">{{t $.page.Lang "node_unqualified_instances"}}: <bdi>{{.Unqualified}}</bdi></small>{{end}}{{else}}—{{end}}{{else}}—{{end}}</dd>
+<dt>{{t .page.Lang "node_retained_instances"}}</dt><dd data-node-count="instances">{{with .entry}}{{with .Instances}}<bdi>{{.Present}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</dd>{{with .entry}}{{with .Instances}}{{if .Unqualified}}<dt>{{t $.page.Lang "node_unqualified_instances"}}</dt><dd data-node-count="unqualified"><bdi>{{.Unqualified}}</bdi></dd>{{end}}{{end}}{{end}}
 </dl>
 {{end}}
 {{define "node_fleet_observation"}}

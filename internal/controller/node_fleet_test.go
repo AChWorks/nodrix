@@ -57,7 +57,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 	}
 	const a, b, n = "fleet-a", "fleet-b", "fleet-c"
 	for _, id := range []string{a, b, n} {
-		cert, secret := protocol.Digest([]byte(id)), id+"-fixture-only-enrollment"
+		cert, secret := protocol.Digest([]byte(id)), id+"-fixture-only-enrollment-secret"
 		must(s.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
 		_, e := s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: id, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Secret: secret})
 		must(e)
