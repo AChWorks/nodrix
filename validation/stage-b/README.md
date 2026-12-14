@@ -2181,6 +2181,18 @@ namespace, reader restart, and unchanged native Job history. The ordinary
 operational workspace and human-panel fixtures cover the Web and TUI paths.
 These fixtures are not installed fleet or ordinary recovery qualification.
 
+### Connection credential reference selection (R1)
+
+Use a dedicated empty private Unix-socket PostgreSQL database named
+`nodrix_stage_b_test_connection_credential`, set
+`NODRIX_TEST_CONNECTION_CREDENTIAL_DSN`, and run
+`go test -race -v -count=1 ./cmd/nodrix -run '^TestConnectionCredential(PickerPostgres|SelectionForm)$'`.
+The fixture checks current-fence present retained reference projection,
+scope-before-pagination, exact node/engine search, cursor isolation and
+grant changes, Owner/Human HTTP and Unix TUI, and unchanged manual and
+automatic draft compilation. Synthetic retained native records do not
+establish installed local material availability or matching peer secrets.
+
 ### Reviewed connection deletion (R1)
 
 Use an empty, dedicated private PostgreSQL database named

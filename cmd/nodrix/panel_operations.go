@@ -126,6 +126,7 @@ func (p *panel) operationalRoutes() {
 		{"GET /connectivity/connections", p.operationalConnections},
 		{"GET /connectivity/connections/new", p.operationalConnectionNew},
 		{"GET /connectivity/connections/node-options", p.connectionNodeOptions},
+		{"GET /connectivity/connections/credential-options", p.connectionCredentialOptions},
 		{"POST /connectivity/connections/preview", p.operationalConnectionPreview},
 		{"POST /connectivity/connections/suggest", p.operationalConnectionPreview},
 		{"POST /connectivity/connections/confirm", p.operationalConnectionConfirm},

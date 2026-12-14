@@ -43,12 +43,13 @@ type ResourceSnapshot struct {
 	ProbeRevision    string     `json:"probe_revision,omitempty"`
 }
 type ResourceInventory struct {
-	Node           string            `json:"node"`
-	Resource       string            `json:"resource"`
-	Fence          int64             `json:"fence"`
-	LocalAuthority bool              `json:"local_authority"`
-	CentralDesired *ResourceSnapshot `json:"central_desired,omitempty"`
-	ReturnedState  *ResourceSnapshot `json:"returned_state,omitempty"`
+	Node                string            `json:"node"`
+	Resource            string            `json:"resource"`
+	Fence               int64             `json:"fence"`
+	LocalAuthority      bool              `json:"local_authority"`
+	CentralDesired      *ResourceSnapshot `json:"central_desired,omitempty"`
+	ReturnedState       *ResourceSnapshot `json:"returned_state,omitempty"`
+	credentialReference string            // private, only populated by the scoped connection picker
 }
 type OperationSummary struct {
 	ID            string     `json:"id"`
@@ -222,6 +223,10 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 }
 
 func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[ResourceInventory], error) {
+	return s.listResources(ctx, q, false)
+}
+
+func (s *Store) listResources(ctx context.Context, q BrowseQuery, credentialReferences bool) (BrowsePage[ResourceInventory], error) {
 	out := BrowsePage[ResourceInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ResourceInventory{}}
 	p, limit, err := s.browsePosition("resources", q)
 	if err != nil {
@@ -236,22 +241,31 @@ func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[Re
 	rows, err := tx.Query(ctx, `SELECT a.node,a.resource,a.fence,a.local_authority,
         CASE WHEN d.node IS NOT NULL THEN jsonb_build_object('fence',d.verified_fence,'present',d.present,'operation_id',d.operation_id,'at',j.finished_at,'probe_revision',j.receipt->>'probe_revision','desired_lifecycle',j.receipt->>'desired_lifecycle','native_lifecycle',j.receipt->>'native_lifecycle') END,
         CASE WHEN r.node IS NOT NULL THEN jsonb_build_object('fence',r.fence,'present',r.present,'operation_id',r.operation_id,'at',r.received_at,'probe_revision',le.receipt->>'probe_revision','desired_lifecycle',le.receipt->>'desired_lifecycle','native_lifecycle',le.receipt->>'native_lifecycle') END
+        , cred.reference
         FROM resource_authority a LEFT JOIN desired d ON d.node=a.node AND d.resource=a.resource
         LEFT JOIN jobs j ON j.id=d.operation_id
         LEFT JOIN returned_state r ON r.node=a.node AND r.resource=a.resource
         LEFT JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id
+        CROSS JOIN LATERAL (
+          SELECT coalesce(CASE WHEN $8::boolean THEN
+            CASE WHEN d.verified_fence=a.fence THEN
+              CASE WHEN d.present THEN d.spec->split_part(a.resource,':',1)->>'credential' END
+            WHEN r.fence=a.fence AND r.present THEN r.spec->split_part(a.resource,':',1)->>'credential' END
+          END,'') AS reference
+        ) cred
         WHERE (a.node,a.resource)>($1,$2) AND ($3='' OR a.node=$3)
         AND ($4='' OR split_part(a.resource,':',1)=$4)
-        AND ($5='' OR strpos(lower(a.resource),lower($5))>0)
+        AND ($5='' OR strpos(lower(a.resource),lower($5))>0 OR ($8 AND strpos(lower(cred.reference),lower($5))>0))
+        AND (NOT $8 OR cred.reference<>'')
         AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=a.node) AND (g.resource='*' OR g.resource=a.resource)))
- ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1, accessSQLScope(q.accessScope))
+ ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1, accessSQLScope(q.accessScope), credentialReferences)
 	if err != nil {
 		return out, diagnostic.Wrap("operations.resources.query", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var n ResourceInventory
-		if err = rows.Scan(&n.Node, &n.Resource, &n.Fence, &n.LocalAuthority, &n.CentralDesired, &n.ReturnedState); err != nil {
+		if err = rows.Scan(&n.Node, &n.Resource, &n.Fence, &n.LocalAuthority, &n.CentralDesired, &n.ReturnedState, &n.credentialReference); err != nil {
 			return out, diagnostic.Wrap("operations.resources.decode", err)
 		}
 		if int64(len(out.Items)) == limit {

@@ -3962,8 +3962,20 @@ configuration, even when submitted to the preview endpoint. The planned
 composition shows the two nodes, selected layers, transfer roles, derived
 or overridden endpoints and credential source; it is not a live connectivity
 assessment. Automatic transfer endpoint derivation and shared token creation use the existing
-form compiler and material workflow; advanced references and independent
-bind/dial overrides remain available. Refresh does not create a Job or
+form compiler and material workflow. For Backhaul or FRP, choose a retained
+credential reference independently for each selected node, or enter a known
+local reference manually. The searchable Web picker and paginated TUI
+use current-fence present retained resources of the selected engine; the
+Owner-local read is `connection-credential-references` (GET
+`/v1/connection-credential-references`, with node and engine). Human
+suggestions require the existing resource `authority` read scope, not an
+additional creation grant. The picker exposes reference and resource IDs,
+never credential material, and is not proof of live availability or equal
+peer material. If both references are empty, the existing shared-token
+workflow generates material. If only one is entered, its reference is used
+on both nodes. Missing/denied suggestions do not prevent manual input or
+ordinary automatic generation. Independent bind/dial overrides remain
+available. Refresh does not create a Job or
 a prepared native review. The ordinary connection planner does not replace
 native claims, correction, or lifecycle operations.
 

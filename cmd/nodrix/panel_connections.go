@@ -241,6 +241,42 @@ func (p *panel) connectionNodeOptions(w http.ResponseWriter, r *http.Request, s 
 	_ = json.NewEncoder(w).Encode(result)
 }
 
+// Only references from authorized, present, current-fence retained
+// resources are presented. The typed operation owns actual validation.
+func (p *panel) connectionCredentialOptions(w http.ResponseWriter, r *http.Request, s panelSession) {
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := opQuery(r, "resources")
+	if err != nil || !protocol.ValidID(q.Node) || (q.Engine != "frp" && q.Engine != "backhaul") {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusBadRequest)
+		return
+	}
+	if p.backup == nil || p.backup.store == nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var page controller.BrowsePage[controller.ConnectionCredentialReference]
+	if s.Human != nil {
+		page, err = p.humanAccess.ConnectionCredentialReferences(ctx, *s.Human, q)
+	} else {
+		page, err = p.backup.store.ListConnectionCredentialReferences(ctx, q)
+	}
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, controller.ErrDenied) {
+			status = http.StatusForbidden
+		}
+		if errors.Is(err, controller.ErrBrowseQuery) {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(page)
+}
+
 func (p *panel) operationalConnectionNew(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "connection_new")
 	if !ok {

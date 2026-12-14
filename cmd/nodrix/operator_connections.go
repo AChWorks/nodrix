@@ -159,6 +159,50 @@ func (c *operatorConsole) connectionReuse(v url.Values) error {
 	return nil
 }
 
+func (c *operatorConsole) connectionCredential(v url.Values, side, engine string) error {
+	key := "credential_" + side
+	node := v.Get("node_" + side)
+	cursor := ""
+	for {
+		var page controller.BrowsePage[controller.ConnectionCredentialReference]
+		args := []string{"-node", node, "-engine", engine, "-limit", "25"}
+		if cursor != "" {
+			args = append(args, "-cursor", cursor)
+		}
+		if err := c.connectionRequest("connection-credential-references", args, nil, &page); err != nil {
+			c.line(panelText("en", "connection_credential_unavailable"), panelText("fa", "connection_credential_unavailable"))
+			return c.connectionFields(v, key)
+		}
+		for i, item := range page.Items {
+			fmt.Fprintf(c.out, "  /%d. %s [%s]\n", i+1, strconv.Quote(item.Reference), strconv.Quote(item.Resource))
+		}
+		for {
+			raw, err := c.ask(panelText("en", key)+" ("+node+"; /number, /next, or manual)", panelText("fa", key)+" ("+node+"؛ /شماره، /next یا ورود دستی)", v.Get(key))
+			if err != nil {
+				return err
+			}
+			if raw == "/next" {
+				if page.NextCursor == "" {
+					c.line("No further page.", "صفحه دیگری وجود ندارد.")
+					continue
+				}
+				cursor = page.NextCursor
+				break
+			}
+			if strings.HasPrefix(raw, "/") {
+				n, err := consoleNumber(strings.TrimPrefix(raw, "/"))
+				if err != nil || n < 1 || n > len(page.Items) {
+					c.line("Select displayed numbers.", "شماره‌های نمایش داده شده را انتخاب کنید.")
+					continue
+				}
+				raw = page.Items[n-1].Reference
+			}
+			v.Set(key, raw)
+			return nil
+		}
+	}
+}
+
 func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
 	for {
 		add, err := c.choice("Add a mapping?", "نگاشت اضافه شود؟", []string{"yes", "no"}, "no")
@@ -262,8 +306,18 @@ func (c *operatorConsole) guidedConnection() error {
 		}
 		v.Set("server_side", side)
 		c.suggestConnection(v, false)
-		if err = c.connectionFields(v, "server_host", "control_port", "credential_a", "credential_b"); err != nil {
+		if err = c.connectionFields(v, "server_host", "control_port"); err != nil {
 			return err
+		}
+		engine := "frp"
+		if isBackhaulTransfer(transfer) {
+			engine = "backhaul"
+		}
+		c.line(panelText("en", "connection_auto_credentials"), panelText("fa", "connection_auto_credentials"))
+		for _, side := range []string{"a", "b"} {
+			if err = c.connectionCredential(v, side, engine); err != nil {
+				return err
+			}
 		}
 		advanced, e := c.choice("Override bind/dial?", "Bind/Dial تغییر کند؟", []string{"yes", "no"}, "no")
 		if e != nil {

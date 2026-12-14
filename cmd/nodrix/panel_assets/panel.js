@@ -182,21 +182,23 @@ function bindNodePickers(listen, signal) {
       more.hidden = true;
       if (!cursor) results.replaceChildren();
       status.textContent = field.dataset.loading;
-      const params = new URLSearchParams({q:search.value.trim()});
-      if (cursor) params.set("cursor",cursor);
+      const url = new URL(field.dataset.nodeOptions, window.location.href);
+      url.searchParams.set("q", search.value.trim());
+      if (cursor) url.searchParams.set("cursor",cursor);
       try {
-        const response = await fetch(field.dataset.nodeOptions+"?"+params, {
+        const response = await fetch(url, {
           credentials:"same-origin", cache:"no-store", signal:request.signal
         });
         if (!response.ok || response.redirected) throw new Error("read unavailable");
         const page = await response.json();
         if (signal.aborted || current !== serial || !disclosure.open) return;
         if (!cursor) results.replaceChildren();
-        for (const id of page.items) {
+        for (const item of page.items) {
+          const id = typeof item === "string" ? item : item.reference;
           const button = document.createElement("button");
           button.type = "button";
           button.dataset.nodeChoice = id;
-          button.textContent = id;
+          button.textContent = typeof item === "string" ? id : id+" — "+item.resource;
           button.dir = "auto";
           if (id === value.value) button.setAttribute("aria-current","true");
           results.appendChild(button);

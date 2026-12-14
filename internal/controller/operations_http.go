@@ -75,6 +75,9 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		{"/v1/services", "services", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListServices(ctx, q) }},
 		{"/v1/nodes", "nodes", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListNodes(ctx, q) }},
 		{"/v1/resources", "resources", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListResources(ctx, q) }},
+		{"/v1/connection-credential-references", "resources", func(ctx context.Context, q BrowseQuery) (any, error) {
+			return s.ListConnectionCredentialReferences(ctx, q)
+		}},
 		{"/v1/jobs", "jobs", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListJobs(ctx, q) }},
 	} {
 		m.HandleFunc("GET "+x.path, func(w http.ResponseWriter, r *http.Request) {
