@@ -24,7 +24,7 @@ import (
 )
 
 type SyncConfig struct {
-	URL, JoinFile                               string
+	URL, JoinFile, PrimaryAddress               string
 	AlternateAddresses                          []string
 	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
 	HandleUpdate                                func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error)
@@ -120,7 +120,11 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, handoffReady: make(chan handoffOpportunity), client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
+	primary, err := ManagementRouteTransport(tr, c.PrimaryAddress)
+	if err != nil {
+		return nil, err
+	}
+	return &Syncer{j: j, c: c, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -271,4 +272,33 @@ func readIndependentDocument(path string, result any) error {
 	}
 	defer f.Close()
 	return decodeConfig(f, result)
+}
+
+// withManagementDial selects the runtime route independently of enrollment.
+// Preserve all other selected template fields and bind the new exact
+// configuration before CSR preparation and admission.
+func (p independentNodeProfile) withManagementDial(address string) (independentNodeProfile, error) {
+	if address == "" {
+		return p, nil
+	}
+	if err := agent.ValidateManagementAlternateAddresses([]string{address}); err != nil {
+		return p, onboardingError("profile", err.Error())
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(p.Template, &fields); err != nil {
+		return p, err
+	}
+	fields["controller_dial_address"], _ = json.Marshal(address)
+	var err error
+	p.Template, err = json.Marshal(fields)
+	if err != nil {
+		return p, err
+	}
+	config, _, err := renderNodeIdentityConfig(p.Template, p.Directory)
+	if err != nil {
+		return p, err
+	}
+	p.Configuration = bundleIdentity(config)
+	_, _, err = p.validate(p.Directory)
+	return p, err
 }

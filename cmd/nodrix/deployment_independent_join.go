@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -22,10 +23,11 @@ import (
 // The owner-selected invitation is only a pre-enrollment capability.
 // It cannot call the Controller's authenticated management API or SSH.
 type independentJoinCode struct {
-	Origin string `json:"origin"`
-	ID     string `json:"id"`
-	Secret string `json:"secret"`
-	Pin    string `json:"pin,omitempty"`
+	Origin      string `json:"origin"`
+	ID          string `json:"id"`
+	Secret      string `json:"secret"`
+	Pin         string `json:"pin,omitempty"`
+	DialAddress string `json:"dial_address,omitempty"`
 }
 
 func (c independentJoinCode) validate() (*url.URL, error) {
@@ -38,6 +40,11 @@ func (c independentJoinCode) validate() (*url.URL, error) {
 		base64.RawURLEncoding.EncodeToString(secret) != c.Secret ||
 		(c.Pin != "" && !protocol.ValidDigest(c.Pin)) {
 		return nil, onboardingError("join", "invalid independent enrollment invitation")
+	}
+	if c.DialAddress != "" {
+		if err := agent.ValidateManagementAlternateAddresses([]string{c.DialAddress}); err != nil {
+			return nil, onboardingError("join", err.Error())
+		}
 	}
 	return u, nil
 }
@@ -161,7 +168,10 @@ func prepareIndependentJoin(ctx context.Context, code, version string, id artifa
 	if err != nil {
 		return "", err
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport, err := agent.ManagementRouteTransport(http.DefaultTransport.(*http.Transport), c.DialAddress)
+	if err != nil {
+		return "", err
+	}
 	transport.TLSClientConfig = independentJoinTLS(origin, c.Pin)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

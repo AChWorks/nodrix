@@ -21,11 +21,13 @@ import (
 )
 
 type independentOnboardingRecord struct {
-	Mode         string                 `json:"mode"`
-	LauncherArch string                 `json:"launcher_arch,omitempty"`
-	Profile      independentNodeProfile `json:"profile"`
-	Issuer       sshOnboardingIssuer    `json:"issuer"`
-	TokenSHA256  string                 `json:"token_sha256,omitempty"`
+	Mode                  string                 `json:"mode"`
+	LauncherArch          string                 `json:"launcher_arch,omitempty"`
+	MirrorURL             string                 `json:"mirror_url,omitempty"`
+	EnrollmentDialAddress string                 `json:"enrollment_dial_address,omitempty"`
+	Profile               independentNodeProfile `json:"profile"`
+	Issuer                sshOnboardingIssuer    `json:"issuer"`
+	TokenSHA256           string                 `json:"token_sha256,omitempty"`
 }
 
 type independentSelectionLink struct{ ID, Node, Version, Expiry string }
@@ -35,6 +37,7 @@ type panelIndependentView struct {
 	Mode, ID, Node, Profile, RegistrationExpiry, CertificateExpiry   string
 	ProfileJSON, ResponseJSON, Command, LocalCommand, State, Version string
 	PrepareCommand, FinishCommand                                    string
+	MirrorURL, EnrollmentDialAddress, ManagementDialAddress          string
 }
 
 func independentURL(mode, id string) string {
@@ -162,7 +165,7 @@ func (p *panel) independentView(w http.ResponseWriter, r *http.Request, s panelS
 		return page, false
 	}
 	page.Onboarding.Independent = &panelIndependentView{Mode: mode, ID: diagnostic.NewRequestID(),
-		RegistrationExpiry: time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04")}
+		RegistrationExpiry: time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04"), MirrorURL: p.cfg.AgentMirrorURL}
 	p.fillOnboardingProfiles(page.Onboarding)
 	// Recover selections from their existing durable records, not a
 	// second catalog or any readable copy of the invitation secret.
@@ -208,6 +211,15 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		get := r.PostForm.Get
 		view.ID, view.Node, view.Profile = get("operation"), strings.TrimSpace(get("node")), get("profile")
 		view.RegistrationExpiry, view.CertificateExpiry = get("registration_expiry"), get("certificate_expiry")
+		view.ManagementDialAddress = strings.TrimSpace(get("management_dial_address"))
+		if mode == "command" {
+			if r.PostForm.Has("mirror_url") {
+				view.MirrorURL = strings.TrimSpace(get("mirror_url"))
+			}
+			view.EnrollmentDialAddress = strings.TrimSpace(get("enrollment_dial_address"))
+		} else {
+			view.MirrorURL = ""
+		}
 		fail := func(err error) { p.fail(w, r, page, "onboarding.independent", err) }
 		profileID, rev, valid := strings.Cut(view.Profile, ":")
 		if !diagnostic.ValidRequestID(view.ID) || !protocol.ValidID(view.Node) || !valid ||
@@ -236,6 +248,11 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			return
 		}
 		profile, err := independentProfileFor(resolved, view.ID, view.Node, expiry)
+		if err != nil {
+			fail(err)
+			return
+		}
+		profile, err = profile.withManagementDial(view.ManagementDialAddress)
 		if err != nil {
 			fail(err)
 			return
@@ -283,10 +300,10 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(onboardingError("profile", "Agent release launcher target is unverified; select the exact release target metadata or use the independently selected local launcher with offline enrollment"))
 			return
 		}
-		record := independentOnboardingRecord{Mode: mode, LauncherArch: arch, Profile: profile, Issuer: sshOnboardingIssuer{
+		record := independentOnboardingRecord{Mode: mode, LauncherArch: arch, MirrorURL: view.MirrorURL, EnrollmentDialAddress: view.EnrollmentDialAddress, Profile: profile, Issuer: sshOnboardingIssuer{
 			Certificate: resolved.Profile.IssuerCertificate, Key: resolved.Profile.IssuerKey,
 			SHA256: resolved.IssuerSHA256, NotAfter: certEnd.Format(time.RFC3339)}}
-		var code string
+		var command, localCommand, code string
 		if mode == "command" {
 			origin, e := p.cfg.origin()
 			if e != nil || origin == nil || origin.Scheme != "https" || !p.secure {
@@ -299,12 +316,17 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 				return
 			}
 			token := panelToken()
-			code, err = (independentJoinCode{Origin: origin.String(), ID: view.ID, Secret: token, Pin: pin}).encode()
+			code, err = (independentJoinCode{Origin: origin.String(), ID: view.ID, Secret: token, Pin: pin, DialAddress: record.EnrollmentDialAddress}).encode()
 			if err != nil {
 				fail(err)
 				return
 			}
 			record.TokenSHA256 = protocol.Digest([]byte(token))
+			command, localCommand, err = independentCommands(profile, record.LauncherArch, code, record.MirrorURL)
+			if err != nil {
+				fail(err)
+				return
+			}
 		}
 		ctx, cancel := p.operationContext(r)
 		defer cancel()
@@ -324,9 +346,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(err)
 			return
 		}
-		if mode == "command" {
-			view.Command, view.LocalCommand = independentCommands(profile, record.LauncherArch, code)
-		}
+		view.Command, view.LocalCommand = command, localCommand
 		p.render(w, r, page, http.StatusOK)
 	}
 }
@@ -334,13 +354,20 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 // Pin the exact public release launcher generated from the same template
 // and profile artifact as the release builder. No unverified curl | sh.
 // Offline and selected mirror acquisition retain the existing launcher path.
-func independentCommands(profile independentNodeProfile, arch, code string) (string, string) {
-	launcher, source := releasepackaging.AgentReleaseLauncher(profile.Version, "linux", arch, profile.Artifact)
+func independentCommands(profile independentNodeProfile, arch, code, mirror string) (string, string, error) {
+	launcher, source, artifactURL, err := releasepackaging.AgentReleaseSources(profile.Version, "linux", arch, profile.Artifact, mirror)
+	if err != nil {
+		return "", "", onboardingError("source", err.Error())
+	}
 	q := releasepackaging.ShellQuote
+	artifactOption := ""
+	if artifactURL != "" {
+		artifactOption = " --artifact " + q(artifactURL)
+	}
 	script := "umask 077; d=$(mktemp -d) || exit; trap 'rm -f -- \"$d/install\"; rmdir -- \"$d\"' 0; " +
 		"curl --disable --globoff --proto '=https' --proto-redir '=https' -fsSL -o \"$d/install\" -- " + q(source) +
-		" && printf '%s  %s\\n' " + q(protocol.Digest(launcher)) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\" -- -join \"$1\""
-	return "sh -c " + q(script) + " sh " + q(code), "sh " + independentLocalLauncher(arch) + " -- -join " + q(code)
+		" && printf '%s  %s\\n' " + q(protocol.Digest(launcher)) + " \"$d/install\" | sha256sum -c - && sh \"$d/install\"" + artifactOption + " -- -join \"$1\""
+	return "sh -c " + q(script) + " sh " + q(code), "sh " + independentLocalLauncher(arch) + " -- -join " + q(code), nil
 }
 
 // The native installation profile selects Linux systemd. The unknown
@@ -360,6 +387,7 @@ func (p *panel) fillIndependentDetail(r *http.Request, view *panelIndependentVie
 		return err
 	}
 	view.Node, view.State = cfg.Node, "onboarding_new"
+	view.MirrorURL, view.EnrollmentDialAddress, view.ManagementDialAddress = record.MirrorURL, record.EnrollmentDialAddress, cfg.ControllerDialAddress
 	view.RegistrationExpiry = record.Profile.RegistrationExpiresAt
 	view.CertificateExpiry = record.Issuer.NotAfter
 	cancelled, err := independentCancelled(p.independentDir(view.ID))

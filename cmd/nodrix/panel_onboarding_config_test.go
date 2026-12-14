@@ -26,14 +26,14 @@ func TestPanelOnboardingConfigurationCommands(t *testing.T) {
 	run := func(args ...string) error {
 		return panelCommand(ctx, append([]string{args[0], "-config", path}, args[1:]...), bytes.NewReader(nil), io.Discard)
 	}
-	if err := run("init", "-state", filepath.Join(dir, "state"), "-catalog", filepath.Join(dir, "backups"), "-listen", "127.0.0.1:0", "-password-file", password, "-ssh-onboarding-catalog", catalog, "-ssh-onboarding-profiles", profiles, "-ssh-credential-key", key); err != nil {
+	if err := run("init", "-state", filepath.Join(dir, "state"), "-catalog", filepath.Join(dir, "backups"), "-listen", "127.0.0.1:0", "-password-file", password, "-ssh-onboarding-catalog", catalog, "-ssh-onboarding-profiles", profiles, "-ssh-credential-key", key, "-agent-mirror-url", "https://mirror.example/nodrix"); err != nil {
 		t.Fatal(err)
 	}
 	p, err := loadPanelConfig(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.SSHOnboardingCatalog != catalog || p.SSHOnboardingProfiles != profiles || p.SSHCredentialKey != key {
+	if p.SSHOnboardingCatalog != catalog || p.SSHOnboardingProfiles != profiles || p.SSHCredentialKey != key || p.AgentMirrorURL != "https://mirror.example/nodrix" {
 		t.Fatal("init did not persist exact onboarding selection")
 	}
 	changed := filepath.Join(dir, "new-profiles")
@@ -62,10 +62,18 @@ func TestPanelOnboardingConfigurationCommands(t *testing.T) {
 			t.Fatalf("invalid selection modified config: %v", err)
 		}
 	}
-	if err := run("configure", "-ssh-credential-key", ""); err != nil {
+	if err := run("configure", "-agent-mirror-url", "http://mirror.example"); err == nil {
+		t.Fatal("accepted non-HTTPS release source")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(raw, previous) {
+		t.Fatal("invalid mirror selection modified configuration", err)
+	}
+	if err := run("configure", "-ssh-credential-key", "", "-agent-mirror-url", ""); err != nil {
 		t.Fatal(err)
 	}
 	want.SSHCredentialKey = ""
+	want.AgentMirrorURL = ""
 	got, err = loadPanelConfig(path)
 	if err != nil || !reflect.DeepEqual(want, got) {
 		t.Fatalf("explicit removal of saved-key selection changed other settings: %v", err)

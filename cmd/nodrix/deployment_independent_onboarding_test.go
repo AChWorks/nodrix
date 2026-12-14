@@ -7,6 +7,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"html"
 	"io"
@@ -19,9 +20,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/deployment"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -154,7 +158,10 @@ func TestIndependentOnboardingIdentity(t *testing.T) {
 	if bytes.Contains(raw, bytes.TrimSpace(secret)) || bytes.Contains(raw, []byte("PRIVATE KEY")) || bytes.Contains(raw, []byte(f.issuerKey)) {
 		t.Fatal("private enrollment material escaped Node or issuer")
 	}
-	command, _ := independentCommands(p, "amd64", "synthetic-fixture-code")
+	command, _, err := independentCommands(p, "amd64", "synthetic-fixture-code", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if out, err := exec.Command("sh", "-n", "-c", command).CombinedOutput(); err != nil {
 		t.Fatalf("command syntax: %v: %s", err, out)
 	}
@@ -163,12 +170,18 @@ func TestIndependentOnboardingIdentity(t *testing.T) {
 // Private database, real HTTPS, actual enrollment handlers and local identity
 // files. No installed native unit, external network or existing Node changes.
 func TestIndependentOnboardingPostgres(t *testing.T) {
-	dsn := os.Getenv("NODRIX_TEST_INDEPENDENT_ONBOARDING_DSN")
+	testIndependentOnboardingPostgres(t, os.Getenv("NODRIX_TEST_INDEPENDENT_ONBOARDING_DSN"), "nodrix_stage_b_test_independent_onboarding", false)
+}
+func TestIndependentOnboardingRelayPostgres(t *testing.T) {
+	testIndependentOnboardingPostgres(t, os.Getenv("NODRIX_TEST_RELAY_ONBOARDING_DSN"), "nodrix_stage_b_test_relay_onboarding", true)
+}
+
+func testIndependentOnboardingPostgres(t *testing.T, dsn, database string, useRelay bool) {
 	if dsn == "" {
 		t.Skip("requires private independent-onboarding PostgreSQL fixture")
 	}
 	db, err := pgx.ParseConfig(dsn)
-	if err != nil || db.Database != "nodrix_stage_b_test_independent_onboarding" || !filepath.IsAbs(db.Host) || db.Password != "" {
+	if err != nil || db.Database != database || !filepath.IsAbs(db.Host) || db.Password != "" {
 		t.Fatal("select private empty fixture database")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -201,6 +214,16 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 	_, port, err := net.SplitHostPort(machine.Listener.Addr().String())
 	must(err)
 	machineOrigin := "https://localhost:" + port
+	var managementDial, enrollmentDial string
+	var blockedMachine, blockedPanel *atomic.Int64
+	if useRelay {
+		blocked, attempts := independentTCPPath(t, "")
+		blockedMachine = attempts
+		_, port, err = net.SplitHostPort(blocked)
+		must(err)
+		machineOrigin = "https://localhost:" + port
+		managementDial, _ = independentTCPPath(t, machine.Listener.Addr().String())
+	}
 	catalog := filepath.Join(f.dir, "profiles")
 	must(os.Mkdir(catalog, 0700))
 	commandProfile := independentFixtureProfile(t, f, g, catalog, "command", machineOrigin)
@@ -213,6 +236,15 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 	_, port, err = net.SplitHostPort(panelServer.Listener.Addr().String())
 	must(err)
 	cfg.PublicURL = "https://localhost:" + port
+	if useRelay {
+		blocked, attempts := independentTCPPath(t, "")
+		blockedPanel = attempts
+		_, port, err = net.SplitHostPort(blocked)
+		must(err)
+		cfg.PublicURL = "https://localhost:" + port
+		enrollmentDial, _ = independentTCPPath(t, panelServer.Listener.Addr().String())
+		cfg.AgentMirrorURL = "https://mirror.example/nodrix"
+	}
 	h, err := newPanel(ctx, cfg, &backupManager{store: store, current: g, requestTimeout: 5 * time.Second}, "")
 	must(err)
 	panelServer.Config.Handler = h
@@ -222,14 +254,29 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 	panelServer.StartTLS()
 	panelServer.URL = cfg.PublicURL
 	owner := panelClientAt(t, panelServer)
+	if useRelay {
+		// The local owner can administer the panel independently of
+		// the destination's blocked canonical TCP route.
+		transport, e := agent.ManagementRouteTransport(owner.client.Transport.(*http.Transport), panelServer.Listener.Addr().String())
+		must(e)
+		defer transport.CloseIdleConnections()
+		owner.client.Transport = transport
+	}
 	owner.login()
 	// Independent profiles remain selectable without an SSH bundle catalog.
 	requirePanelText(t, owner.get("/node-onboarding/command?lang=en", 200), "command:"+commandProfile.Revision)
 	requirePanelText(t, owner.get("/node-onboarding/offline?lang=en", 200), "offline:"+offlineProfile.Revision)
 	values := func(mode, id, node string, p resolvedOnboardingProfile) url.Values {
-		return url.Values{"operation": {id}, "node": {node}, "profile": {mode + ":" + p.Revision},
+		v := url.Values{"operation": {id}, "node": {node}, "profile": {mode + ":" + p.Revision},
 			"registration_expiry": {time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)},
 			"certificate_expiry":  {time.Now().Add(20 * time.Minute).UTC().Format(time.RFC3339)}}
+		if useRelay {
+			v.Set("management_dial_address", managementDial)
+			if mode == "command" {
+				v.Set("enrollment_dial_address", enrollmentDial)
+			}
+		}
+		return v
 	}
 	operation := diagnostic.NewRequestID()
 	raw, _ := owner.post("/node-onboarding/command", values("command", operation, "command-node", commandProfile), 200)
@@ -244,8 +291,23 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 	code := match[1]
 	invitation, err := decodeIndependentJoinCode(code)
 	must(err)
-	if invitation.ID != operation || invitation.Pin == "" {
-		t.Fatal("private HTTPS trust not selected")
+	if invitation.ID != operation || invitation.Pin == "" || invitation.DialAddress != enrollmentDial {
+		t.Fatal("private HTTPS trust or selected dial route not retained")
+	}
+	if useRelay {
+		requirePanelText(t, raw, cfg.AgentMirrorURL+"/releases/"+commandProfile.Profile.Version+"/install-agent-linux-arm64.sh")
+		requirePanelText(t, raw, cfg.AgentMirrorURL+"/releases/"+commandProfile.Profile.Version+"/nodrix-linux-arm64")
+		// The authentic invitation is not usable through the blocked
+		// direct route; the explicit relay is sufficient, not a fallback
+		// that requires a successful direct probe first.
+		direct := invitation
+		direct.DialAddress = ""
+		directCode, e := direct.encode()
+		must(e)
+		if _, e = prepareIndependentJoin(ctx, directCode, commandProfile.Profile.Version, commandProfile.Profile.BinaryIdentity, ""); e == nil || blockedPanel.Load() == 0 {
+			t.Fatal("direct enrollment unexpectedly available", e)
+		}
+		f.absent(commandProfile.Profile.IdentityDirectory)
 	}
 	bad := invitation
 	bad.Pin = protocol.Digest([]byte("wrong pin"))
@@ -281,7 +343,11 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 		data, e := os.ReadFile(config)
 		must(e)
 		must(decodeConfig(bytes.NewReader(data), &c))
-		transport := &http.Transport{}
+		if c.ControllerURL != machineOrigin || c.ControllerDialAddress != managementDial {
+			t.Fatal("selected canonical authority or management route not retained")
+		}
+		transport, e := agent.ManagementRouteTransport(&http.Transport{}, c.ControllerDialAddress)
+		must(e)
 		transport.TLSClientConfig, e = tlsConfig(c.TLS, false)
 		must(e)
 		defer transport.CloseIdleConnections()
@@ -292,13 +358,24 @@ func TestIndependentOnboardingPostgres(t *testing.T) {
 		must(e)
 		body, e := json.Marshal(protocol.Join{Version: protocol.Version, Node: node, Epoch: c.Epoch, WriterGeneration: inv.WriterGeneration, Secret: strings.TrimSpace(string(secret))})
 		must(e)
-		res, e := client.Post(machineOrigin+"/v1/join", "application/json", bytes.NewReader(body))
+		if useRelay {
+			direct := &http.Client{Transport: &http.Transport{TLSClientConfig: transport.TLSClientConfig.Clone()}, Timeout: time.Second}
+			defer direct.CloseIdleConnections()
+			if response, directErr := direct.Get(c.ControllerURL + "/v1/session"); directErr == nil {
+				response.Body.Close()
+				t.Fatal("direct management unexpectedly available")
+			}
+			if blockedMachine.Load() == 0 {
+				t.Fatal("direct management failure did not reach the blocked fixture")
+			}
+		}
+		res, e := client.Post(c.ControllerURL+"/v1/join", "application/json", bytes.NewReader(body))
 		must(e)
 		defer res.Body.Close()
 		if res.StatusCode != 200 {
 			t.Fatalf("mTLS Join status %d", res.StatusCode)
 		}
-		res2, e := client.Get(machineOrigin + "/v1/session")
+		res2, e := client.Get(c.ControllerURL + "/v1/session")
 		must(e)
 		defer res2.Body.Close()
 		if res2.StatusCode != 200 {
@@ -377,7 +454,10 @@ func TestIndependentLauncherUsesExactAgentTarget(t *testing.T) {
 				t.Fatal(got, err)
 			}
 			profile := independentNodeProfile{Version: p.Version, Artifact: p.BinaryIdentity}
-			command, local := independentCommands(profile, got, "synthetic-code")
+			command, local, err := independentCommands(profile, got, "synthetic-code", "")
+			if err != nil {
+				t.Fatal(err)
+			}
 			name := "install-agent-linux-" + arch + ".sh"
 			launcher, source := releasepackaging.AgentReleaseLauncher(profile.Version, "linux", arch, p.BinaryIdentity)
 			if !strings.Contains(command, source) || !strings.Contains(command, protocol.Digest(launcher)) || !strings.Contains(local, name) {
@@ -401,5 +481,165 @@ func TestIndependentLauncherUsesExactAgentTarget(t *testing.T) {
 	}
 	if independentLocalLauncher("") != "install-agent.sh" {
 		t.Fatal("unknown target guessed a published launcher")
+	}
+}
+
+// independentTCPPath is a fixture-only TCP forwarder; the empty target
+// accepts and closes so the canonical direct port cannot be used.
+func independentTCPPath(t *testing.T, target string) (string, *atomic.Int64) {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accepts atomic.Int64
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	conns := make(map[net.Conn]bool)
+	closing := false
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			from, err := l.Accept()
+			if err != nil {
+				return
+			}
+			accepts.Add(1)
+			mu.Lock()
+			if closing || target == "" {
+				mu.Unlock()
+				from.Close()
+				continue
+			}
+			conns[from] = true
+			wg.Add(1)
+			mu.Unlock()
+			go func() {
+				defer wg.Done()
+				defer from.Close()
+				defer func() { mu.Lock(); delete(conns, from); mu.Unlock() }()
+				to, err := net.DialTimeout("tcp", target, time.Second)
+				if err != nil {
+					return
+				}
+				defer to.Close()
+				mu.Lock()
+				if closing {
+					mu.Unlock()
+					return
+				}
+				conns[to] = true
+				mu.Unlock()
+				defer func() { mu.Lock(); delete(conns, to); mu.Unlock() }()
+				done := make(chan struct{})
+				go func() { defer close(done); io.Copy(to, from); to.Close() }()
+				io.Copy(from, to)
+				from.Close()
+				<-done
+			}()
+		}
+	}()
+	t.Cleanup(func() {
+		mu.Lock()
+		closing = true
+		for conn := range conns {
+			conn.Close()
+		}
+		mu.Unlock()
+		l.Close()
+		wg.Wait()
+	})
+	return l.Addr().String(), &accepts
+}
+
+func TestIndependentMirrorCommand(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not installed")
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "executed")
+	// The payload is an inert fixture executable, not a real Agent.
+	payload := []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$NODRIX_FIXTURE_MARKER\"\n")
+	profile := independentNodeProfile{Version: "v0.0.0-fixture", Artifact: bundleIdentity(payload)}
+	launcher, _ := releasepackaging.AgentReleaseLauncher(profile.Version, "linux", "amd64", profile.Artifact)
+	base := "/nodrix/releases/" + profile.Version + "/"
+	var launcherCalls, artifactCalls atomic.Int64
+	var mode atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" {
+			t.Error("invitation leaked to mirror")
+		}
+		switch r.URL.Path {
+		case base + "install-agent-linux-amd64.sh":
+			launcherCalls.Add(1)
+			if mode.Load() == 1 {
+				w.Write([]byte("tampered"))
+				return
+			}
+			w.Write(launcher)
+		case base + "nodrix-linux-amd64":
+			artifactCalls.Add(1)
+			if mode.Load() == 2 {
+				bad := bytes.Clone(payload)
+				bad[len(bad)-1] = 'x'
+				w.Write(bad)
+				return
+			}
+			w.Write(payload)
+		default:
+			t.Errorf("unexpected mirror asset path: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	ca := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CURL_CA_BUNDLE", ca)
+	t.Setenv("NODRIX_FIXTURE_MARKER", marker)
+	t.Setenv("TMPDIR", dir)
+	command, _, err := independentCommands(profile, "amd64", "synthetic-private-code", server.URL+"/nodrix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(command, "github.com") {
+		t.Fatal("mirror command still selects GitHub")
+	}
+	run := func() error {
+		_, err := exec.Command("sh", "-c", command).CombinedOutput()
+		return err
+	}
+	if err = run(); err != nil {
+		t.Fatal("verified mirror command failed", err)
+	}
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "setup\nagent\n-join\nsynthetic-private-code\n-version\n" + profile.Version + "\n-sha256\n" + profile.Artifact.SHA256 + "\n"
+	if string(raw) != want || launcherCalls.Load() != 1 || artifactCalls.Load() != 1 {
+		t.Fatal("shared installer did not receive exact selected inputs")
+	}
+	if err = os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []int32{1, 2} {
+		mode.Store(bad)
+		before := artifactCalls.Load()
+		if err = run(); err == nil {
+			t.Fatal("tampered mirror bytes executed", bad)
+		}
+		if _, err = os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatal("native setup ran after tampering", bad)
+		}
+		if bad == 1 && artifactCalls.Load() != before {
+			t.Fatal("unverified launcher ran")
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "ca.pem" {
+		t.Fatal("temporary installer files not cleaned")
 	}
 }

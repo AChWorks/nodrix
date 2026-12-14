@@ -2,6 +2,7 @@ package packaging
 
 import (
 	_ "embed"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -47,4 +48,35 @@ func AgentReleaseLauncher(version, osName, arch string, selected artifact.Identi
 	}
 	out.WriteString(releaseLauncherTemplate)
 	return []byte(out.String()), base + releaseSegment("install-agent-"+osName+"-"+arch+".sh")
+}
+
+// ValidateAgentMirrorURL accepts the existing HTTPS distribution trust
+// model. The base is a directory, not an enrollment or management endpoint.
+// The empty selection retains the official release origin.
+func ValidateAgentMirrorURL(base string) error {
+	if base == "" {
+		return nil
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("select an HTTPS mirror directory URL without credentials, query or fragment")
+	}
+	return nil
+}
+
+// AgentReleaseSources keeps the exact official launcher bytes unchanged.
+// A mirror copies the same launcher and executable under releases/<version>/;
+// the explicit artifact URL prevents the launcher contacting GitHub.
+func AgentReleaseSources(version, osName, arch string, selected artifact.Identity, mirror string) (launcher []byte, launcherURL, artifactURL string, err error) {
+	if err = ValidateAgentMirrorURL(mirror); err != nil {
+		return nil, "", "", err
+	}
+	launcher, launcherURL = AgentReleaseLauncher(version, osName, arch, selected)
+	if mirror == "" {
+		return launcher, launcherURL, "", nil
+	}
+	base := strings.TrimRight(mirror, "/") + "/releases/" + releaseSegment(version) + "/"
+	launcherURL = base + releaseSegment("install-agent-"+osName+"-"+arch+".sh")
+	artifactURL = base + releaseSegment("nodrix-"+osName+"-"+arch)
+	return
 }

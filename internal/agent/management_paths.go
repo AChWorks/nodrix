@@ -28,23 +28,40 @@ func ValidateManagementAlternateAddresses(addresses []string) error {
 	return nil
 }
 
-// Alternate paths change the TCP destination, never the HTTPS authority,
-// TLS name/verification, client identity or writer-generation verifier.
-// A configured transparent relay does not receive plaintext credentials
-// and cannot grant a node authority. Each route owns its connection pool.
+// ManagementRouteTransport is shared by enrollment and authenticated
+// runtime management. An explicit transparent endpoint changes only TCP
+// dialing. HTTPS authority, TLS verification, and request contents stay
+// those of the canonical Controller, including through a relay. Each route
+// owns its connection pool; relaying does not grant authority.
+func ManagementRouteTransport(base *http.Transport, address string) (*http.Transport, error) {
+	transport := base.Clone()
+	if address == "" {
+		return transport, nil
+	}
+	if err := ValidateManagementAlternateAddresses([]string{address}); err != nil {
+		return nil, err
+	}
+	// Explicit TCP routing must not be interpreted as a CONNECT proxy.
+	transport.Proxy = nil
+	dial := transport.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dial(ctx, network, address)
+	}
+	return transport, nil
+}
+
 func alternateManagementClients(base *http.Transport, addresses []string, timeout time.Duration) ([]*http.Client, error) {
 	if err := ValidateManagementAlternateAddresses(addresses); err != nil {
 		return nil, err
 	}
 	out := make([]*http.Client, 0, len(addresses))
 	for _, address := range addresses {
-		transport := base.Clone()
-		dial := transport.DialContext
-		if dial == nil {
-			dial = (&net.Dialer{}).DialContext
-		}
-		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return dial(ctx, network, address)
+		transport, err := ManagementRouteTransport(base, address)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, managementClient(transport, timeout))
 	}

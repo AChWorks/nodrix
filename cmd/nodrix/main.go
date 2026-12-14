@@ -106,6 +106,7 @@ type agentConfig struct {
 	Journal                      string               `json:"journal"`
 	Socket                       string               `json:"socket"`
 	ControllerURL                string               `json:"controller_url"`
+	ControllerDialAddress        string               `json:"controller_dial_address,omitempty"`
 	ControllerAlternateAddresses []string             `json:"controller_alternate_addresses,omitempty"`
 	TLS                          tlsFiles             `json:"tls"`
 	JoinFile                     string               `json:"join_file"`
@@ -528,7 +529,7 @@ func runAgent(ctx context.Context, path string) error {
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, AlternateAddresses: c.ControllerAlternateAddresses, ObserveRuntime: observeAgentRuntime, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: c.ControllerDialAddress, AlternateAddresses: c.ControllerAlternateAddresses, ObserveRuntime: observeAgentRuntime, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer

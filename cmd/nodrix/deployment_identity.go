@@ -298,6 +298,11 @@ func renderNodeIdentityConfig(original []byte, directory string) (raw []byte, c 
 		c.RequestBytes <= 0 || c.RequestTimeout <= 0 || c.EffectTimeout <= 0 || c.PollInterval <= 0 || c.Parallelism <= 0 {
 		return nil, c, identityFailure("template", "validation", "select valid Agent identity, trusted HTTPS Controller and existing positive runtime settings", nil)
 	}
+	if c.ControllerDialAddress != "" {
+		if e = agent.ValidateManagementAlternateAddresses([]string{c.ControllerDialAddress}); e != nil {
+			return nil, c, identityFailure("template_management_path", "validation", e.Error(), e)
+		}
+	}
 	if e = agent.ValidateManagementAlternateAddresses(c.ControllerAlternateAddresses); e != nil {
 		return nil, c, identityFailure("template_management_path", "validation", e.Error(), e)
 	}

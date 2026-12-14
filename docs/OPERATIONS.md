@@ -1156,6 +1156,44 @@ registration. Retry the original command for an interrupted exchange; cancel an
 unused/lost invitation and create another selection. Cancelling stops further
 exchange; it does not revoke an admitted Node or remove services.
 
+**Operator HTTPS Mirror:** copy the unchanged published
+`install-agent-linux-ARCH.sh` and `nodrix-linux-ARCH` files from the same
+exact release into `MIRROR_BASE/releases/VERSION/`. A versioned directory
+on any trusted HTTPS web server is sufficient; no mirror executable,
+separate signing authority, GitHub API access from the destination, or
+generated replacement launcher is required. The optional local panel
+setting `agent_mirror_url` (native `nodrix panel configure -config PATH
+-agent-mirror-url HTTPS_BASE`) preselects the base in the command form.
+The Owner may override or clear it for an individual selection. The
+generated command fetches the exact selected launcher and verifies its
+digest, then supplies the matching mirror binary URL to the existing
+launcher `--artifact` option. The native launcher verifies size and
+digest before executing setup. Both downloads are from the selected
+mirror, not a hidden official-origin fallback. The independently verified
+local launcher/binary path remains available. Selection is not proof of
+publication, host reachability or successful installation. Existing
+installations do not depend on the mirror.
+
+**Existing authorized transparent Relay:** the enrollment HTTPS panel
+origin and Agent management origin are distinct. The command form can
+select an existing enrollment relay TCP address (`host:port`) and
+independently a management relay TCP address. The invitation retains the
+canonical HTTPS origin, token and original TLS trust; only the TCP
+destination is changed. The selected management address is bound into
+the exact native Agent configuration as optional
+`controller_dial_address`; the existing
+`controller_alternate_addresses` remain ordered alternatives.
+When a primary dial address is explicitly selected, the direct canonical
+address is not an implicit route. With no explicit address the original
+direct-primary behavior is unchanged. The canonical hostname, certificate
+trust, mTLS and admission/registration contracts are unchanged. An
+authenticated denial is not an alternate-route discovery signal.
+An offline selection can select the runtime address without any
+enrollment endpoint. This is support for a reachable independently
+configured compatible transparent TCP endpoint; automatic Agent-managed
+Relay provisioning and unified SSH command execution remain separate
+work. Use only a release implementing the selected configuration field.
+
 For **Manual / Offline installation**, save the selected profile as `profile.json`
 beside the matching verified local launcher and executable on the Node. If no
 launcher target is known, name that independently verified matching local
