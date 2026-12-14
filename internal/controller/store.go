@@ -97,7 +97,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // SupportsControllerSchema is the runtime and writer preparation capability,
 // not an archive-format or native data-only restore restriction.
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 24
+	return version >= 1 && version <= 26
 }
 
 func (s *Store) Close() {
@@ -609,6 +609,9 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	// A compatible authenticated poll is the opportunity to admit
 	// compensation. Failure to qualify optional cleanup cannot prevent
 	// the ordinary management contact or independent commands.
+	if e := s.admitDeleteForPoll(ctx, node, report.ResourceFeatures); e != nil {
+		slog.WarnContext(ctx, "reviewed connection delete unavailable", append([]any{"node", node}, diagnostic.Describe(e).Attrs()...)...)
+	}
 	if e := s.admitCleanupForPoll(ctx, node, report.ResourceFeatures); e != nil {
 		slog.WarnContext(ctx, "automatic creation cleanup unavailable", append([]any{"node", node}, diagnostic.Describe(e).Attrs()...)...)
 	}

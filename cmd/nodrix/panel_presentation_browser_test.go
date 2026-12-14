@@ -17,7 +17,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
@@ -91,6 +91,31 @@ func panelPresentationFixture(lang, page string) panelPage {
 		if page == "human_connection_new" {
 			v.Human = true
 			v.HumanView = &panelHumanView{CanConnectionNew: true}
+		}
+	case "connection_delete_review", "connection_delete_pending", "connection_delete_done":
+		v.Page = "connection_detail"
+		selection := controller.ConnectionRetirementSelection{WorkflowID: "fixture", PlanRevision: 1, StageRevision: 1, WriterGeneration: "fixture-writer"}
+		review := controller.ConnectionDeleteReview{Selection: selection, Actor: "panel-owner:fixture-owner", Targets: []controller.ConnectionDeleteTarget{
+			{Origin: controller.CreationOperationRef{ID: "fixture-create-a"}, Node: "fixture-node", Resource: "frp:fixture-a", Disposition: "waiting"},
+			{Origin: controller.CreationOperationRef{ID: "fixture-create-b"}, Node: "fixture-peer", Resource: "frp:fixture-b", Disposition: "preserved", Reason: "shared_or_reused"},
+		}}
+		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "workflow", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, CurrentWriterGeneration: selection.WriterGeneration}
+		if page == "connection_delete_review" {
+			raw, _ := json.Marshal(review)
+			v.Ops.ConnectionDelete = &panelConnectionDelete{Review: review, Raw: string(raw), Signature: "fixture-signed-review"}
+		} else {
+			status := &controller.CreationOwnerStatus{}
+			status.Plan.WorkflowID = "fixture"
+			status.Plan.Pair = &controller.CreationPair{NodeA: "fixture-node", NodeB: "fixture-peer"}
+			status.Progress.State = "deleting"
+			status.History.Deletion = &controller.ConnectionDeleteRecord{Review: review, Steps: []controller.ConnectionDeleteStep{{State: "blocked", Reason: "removal_unresolved"}, {State: "preserved", Reason: "shared_or_reused"}}}
+			if page == "connection_delete_done" {
+				status.Progress.State = "retired"
+				v.Ops.Connection.Retired = true
+				status.History.Deletion.Steps[0] = controller.ConnectionDeleteStep{State: "verified_absent", Evidence: "fixture-remove"}
+				status.History.Retirement = &controller.ConnectionRetirementRecord{Mode: controller.ConnectionRetirementDelete}
+			}
+			v.Ops.ConnectionStatus = status
 		}
 	case "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done":
 		v.Page = "connection_detail"

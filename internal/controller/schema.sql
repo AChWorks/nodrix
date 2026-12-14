@@ -388,6 +388,15 @@ CREATE TABLE IF NOT EXISTS creation_workflow_plans (
 -- Explicit logical closure retains the original reviewed plan and all Jobs.
 ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS retirement jsonb;
 ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS retirement_sha256 text;
+-- A confirmed Delete freezes further creation stages. Progress retains
+-- ordinary Job references, never a second native effect queue.
+ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS deletion jsonb;
+ALTER TABLE creation_workflow_plans ADD COLUMN IF NOT EXISTS deletion_sha256 text;
+CREATE INDEX IF NOT EXISTS creation_workflow_delete_steps ON creation_workflow_plans
+ USING gin ((deletion->'steps') jsonb_path_ops) WHERE deletion IS NOT NULL;
+CREATE INDEX IF NOT EXISTS creation_workflow_delete_pending ON creation_workflow_plans
+ USING gin ((deletion#>'{review,targets}') jsonb_path_ops)
+ WHERE deletion IS NOT NULL AND retirement IS NULL;
 CREATE INDEX IF NOT EXISTS creation_workflow_plan_operation_refs ON creation_workflow_plans
  USING gin ((selection->'stages') jsonb_path_ops);
 -- Runtime scheduling index only; the immutable plan and Job receipts

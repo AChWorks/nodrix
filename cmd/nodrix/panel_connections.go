@@ -353,7 +353,7 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 	p.redirect(w, r, connectionURL("group", change.ID))
 }
 func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
-	if s == nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
+	if s == nil || s.History.Deletion != nil || s.History.Retirement != nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
 		return false
 	}
 	if s.Progress.State == "partial" || s.Progress.State == "rejected" {

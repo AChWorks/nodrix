@@ -481,7 +481,32 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 		return err
 	}
 	if kind == "workflow" && detail.Progress != nil && detail.Progress.State != "retired" {
-		return c.guidedWorkflowRetirement(detail)
+		options := []string{"retire", "cancel"}
+		if detail.Progress.State != "deleting" && detail.Progress.State != "delete_blocked" {
+			options = append([]string{"delete"}, options...)
+		} else {
+			c.line(panelText("en", "connection_delete_progress_notice"), panelText("fa", "connection_delete_progress_notice"))
+			var status controller.CreationOwnerStatus
+			if err = c.connectionRequest("creation-status", []string{"-id", detail.ID}, nil, &status); err == nil {
+				if err = c.show(status.History.Deletion); err != nil {
+					return err
+				}
+			} else {
+				return err
+			}
+		}
+		action, e := c.choice("Connection action", "عملیات اتصال", options, "cancel")
+		if e != nil {
+			return e
+		}
+		switch action {
+		case "delete":
+			return c.guidedWorkflowDelete(detail)
+		case "retire":
+			return c.guidedWorkflowRetirement(detail)
+		default:
+			return nil
+		}
 	}
 	if detail.Group == nil || detail.Group.Revision != detail.CurrentRevision {
 		return nil
@@ -693,4 +718,24 @@ func (c *operatorConsole) guidedWorkflowRetirement(detail controller.ConnectionD
 		return err
 	}
 	return c.connectionRequest("connection-retirement-confirm", nil, controller.ConnectionRetirementRecord{Review: review, Mode: mode}, nil)
+}
+
+func (c *operatorConsole) guidedWorkflowDelete(detail controller.ConnectionDetail) error {
+	sel := controller.ConnectionRetirementSelection{WorkflowID: detail.ID, PlanRevision: detail.Progress.PlanRevision, StageRevision: detail.Progress.StageRevision, WriterGeneration: detail.CurrentWriterGeneration}
+	var review controller.ConnectionDeleteReview
+	if err := c.connectionRequest("connection-delete-preview", nil, sel, &review); err != nil {
+		return err
+	}
+	if err := c.show(review); err != nil {
+		return err
+	}
+	c.line(panelText("en", "connection_delete_notice"), panelText("fa", "connection_delete_notice"))
+	if err := c.confirm(panelText("en", "connection_delete_confirm"), panelText("fa", "connection_delete_confirm")); err != nil {
+		return err
+	}
+	if err := c.connectionRequest("connection-delete-confirm", nil, review, nil); err != nil {
+		return err
+	}
+	c.line(panelText("en", "connection_delete_confirmed"), panelText("fa", "connection_delete_confirmed"))
+	return nil
 }

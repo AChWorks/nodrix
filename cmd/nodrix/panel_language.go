@@ -62,7 +62,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
 			Query: o.Query, QueryAttempt: o.QueryAttempt,
-			ConnectionDraft: o.ConnectionDraft, ConnectionRetirement: o.ConnectionRetirement, NodeMetadata: o.NodeMetadata, Service: o.Service, ServiceDraft: o.ServiceDraft, ServiceAttach: o.ServiceAttach, ServiceAttachment: o.ServiceAttachment,
+			ConnectionDraft: o.ConnectionDraft, ConnectionRetirement: o.ConnectionRetirement, ConnectionDelete: o.ConnectionDelete, NodeMetadata: o.NodeMetadata, Service: o.Service, ServiceDraft: o.ServiceDraft, ServiceAttach: o.ServiceAttach, ServiceAttachment: o.ServiceAttachment,
 		}
 		if o.InspectSelection != nil {
 			ops.ReadComplete, ops.Resources, ops.AsOf, ops.Next = o.ReadComplete, o.Resources, o.AsOf, o.Next

@@ -250,7 +250,7 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, history, err
 	}
-	rows, err := tx.Query(ctx, "SELECT revision,admitted_through,selection,selection_sha256,retirement,retirement_sha256 FROM creation_workflow_plans WHERE workflow_id=$1 ORDER BY revision", id)
+	rows, err := tx.Query(ctx, "SELECT revision,admitted_through,selection,selection_sha256,retirement,retirement_sha256,deletion,deletion_sha256 FROM creation_workflow_plans WHERE workflow_id=$1 ORDER BY revision", id)
 	if err != nil {
 		return nil, history, err
 	}
@@ -262,19 +262,28 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 		var fp string
 		var retirement []byte
 		var retirementFP *string
-		if err = rows.Scan(&revision, &through, &raw, &fp, &retirement, &retirementFP); err != nil {
+		var deletion []byte
+		var deletionFP *string
+		if err = rows.Scan(&revision, &through, &raw, &fp, &retirement, &retirementFP, &deletion, &deletionFP); err != nil {
 			return nil, history, err
 		}
 		r, err := decodeCreationPlan(raw, fp, id, revision)
 		if err != nil {
 			return nil, history, err
 		}
-		if history.Retirement != nil {
+		if history.Retirement != nil || history.Deletion != nil {
 			return nil, history, creationPlanIntegrity()
 		}
 		history.Retirement, err = decodeConnectionRetirement(retirement, retirementFP, id, revision, through)
 		if err != nil {
 			return nil, history, err
+		}
+		history.Deletion, err = decodeConnectionDelete(deletion, deletionFP, id, revision, through)
+		if err != nil {
+			return nil, history, err
+		}
+		if history.Deletion == nil && history.Retirement != nil && history.Retirement.Mode == ConnectionRetirementDelete {
+			return nil, history, creationPlanIntegrity()
 		}
 		plans = append(plans, retainedCreationPlan{r, through})
 	}
@@ -283,6 +292,11 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 	}
 	if err = validateCreationPlanHistory(plans, history); err != nil {
 		return nil, history, err
+	}
+	if history.Deletion != nil {
+		if err = validateDeleteHistory(history); err != nil {
+			return nil, history, err
+		}
 	}
 	rows.Close()
 	if err = s.observeCreationFailure(ctx, tx, plans, &history); err != nil {
@@ -305,7 +319,7 @@ func creationHistoryMissing(history CreationWorkflowView) bool {
 // applies to correction of a partially applied logical stage, not to
 // ordinary explicitly chosen new stages or independent workflows.
 func validateCreationCorrection(plan CreationPlanRecord, history CreationWorkflowView) error {
-	if history.Retirement != nil {
+	if history.Retirement != nil || history.Deletion != nil {
 		return creationConflict("retired")
 	}
 	if history.terminalFailure != nil {
@@ -572,6 +586,14 @@ func (s *Store) creationPlanProgress(plan CreationPlanRecord, history CreationWo
 	switch {
 	case history.Retirement != nil:
 		out.State, out.Failure = "retired", history.terminalFailure
+	case history.Deletion != nil:
+		out.State = "deleting"
+		for _, step := range history.Deletion.Steps {
+			if step.State == deleteBlocked {
+				out.State = "delete_blocked"
+				break
+			}
+		}
 	case creationHistoryMissing(history):
 		out.State = "history_missing"
 	case history.terminalFailure != nil:

@@ -56,7 +56,12 @@ func (c Command) validateInstanceLifecycle() error {
 		if l.NativeIdentity == "" || l.NativeState != InstanceActive && l.NativeState != InstanceStopped {
 			return errors.New("select the observed active or stopped native state for adoption")
 		}
-	case "start", "stop", "restart", "detach", "release", "remove":
+	case "remove":
+		if !ValidDigest(l.Revision) || (l.NativeState == InstanceAbsent && l.NativeIdentity != "") ||
+			(l.NativeState != InstanceAbsent && (l.NativeState != "" || l.NativeIdentity == "")) {
+			return errors.New("exact managed instance selection or verified absence required")
+		}
+	case "start", "stop", "restart", "detach", "release":
 		if l.NativeState != "" || !ValidDigest(l.Revision) || c.Action != "release" && l.NativeIdentity == "" {
 			return errors.New("exact current instance ownership revision required")
 		}
@@ -174,8 +179,13 @@ func InstanceActionFromInspection(inspect Command, r Receipt, id, action string)
 	if action == "adopt" {
 		c.InstanceLifecycle.NativeState = r.NativeLifecycle
 	}
-	if action == "remove" && (r.DesiredLifecycle != InstanceActive && r.DesiredLifecycle != InstanceStopped || r.NativeInstanceIdentity == "") {
-		return Command{}, errors.New("select an exactly observed managed native configuration for removal")
+	if action == "remove" {
+		if r.DesiredLifecycle != InstanceActive && r.DesiredLifecycle != InstanceStopped {
+			return Command{}, errors.New("select an exactly observed managed native configuration for removal")
+		}
+		if r.NativeLifecycle == InstanceAbsent {
+			c.InstanceLifecycle.NativeState = InstanceAbsent
+		}
 	}
 	if action != "adopt" && action != "release" && action != "remove" && !c.IsInstanceLifecycleMutation() {
 		return Command{}, errors.New("select an explicit instance lifecycle action")

@@ -21,7 +21,7 @@ type creationCleanupAuthority struct {
 var errCleanupInFlight = fmt.Errorf("automatic creation cleanup in flight: %w", ErrConflict)
 
 func cleanupConflictMessage(node, resource string) string {
-	return fmt.Sprintf("node %s resource %s: automatic removal is in flight or its outcome is unresolved; inspect the resource and reconcile if needed, then refresh and retry or choose another resource", node, resource)
+	return fmt.Sprintf("node %s resource %s: reviewed or automatic removal is in flight or its outcome is unresolved; inspect the resource and reconcile if needed, then refresh and retry or choose another resource", node, resource)
 }
 
 func IsCreationCleanupConflictDiagnostic(message string) bool {
@@ -46,7 +46,8 @@ func checkCreationCleanupInFlight(ctx context.Context, q rowReader, node, resour
 	var busy bool
 	err := q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM jobs j JOIN resource_authority a ON a.node=j.node AND a.resource=j.resource
 JOIN nodes n ON n.id=j.node JOIN controller_identity ci ON ci.singleton
-WHERE j.node=$1 AND j.resource=$2 AND j.command ? 'creation_cleanup'
+WHERE j.node=$1 AND j.resource=$2 AND (j.command ? 'creation_cleanup' OR
+ (j.command->>'action'='remove' AND EXISTS(SELECT 1 FROM creation_workflow_plans p WHERE p.deletion IS NOT NULL AND p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('removal',jsonb_build_object('id',j.id))))))
 AND j.state IN ('dispatched','uncertain') AND j.command->'fence'=to_jsonb(a.fence)
 AND NOT a.local_authority AND coalesce(j.command->>'writer_generation','')=n.writer_generation
 AND n.writer_generation=ci.writer_generation AND j.command->>'epoch'=ci.epoch)`, node, resource).Scan(&busy)
@@ -120,7 +121,7 @@ func creationCleanupCommand(plan CreationPlanRecord, j Job) (protocol.Command, b
 }
 
 func creationCleanupCandidates(v CreationPlanView) []protocol.Command {
-	if v.Plan.Pair == nil || v.Progress.State != "failed" || v.Progress.Failure == nil {
+	if v.Plan.Pair == nil || v.History.Deletion != nil || v.Progress.State != "failed" || v.Progress.Failure == nil {
 		return nil
 	}
 	// Only ordinary create-only workflows are eligible for automatic
@@ -185,37 +186,51 @@ func cleanupMayDispatch(ctx context.Context, tx pgx.Tx, c protocol.Command) (boo
 	err = tx.QueryRow(ctx, `SELECT
 EXISTS(SELECT 1 FROM jobs original JOIN jobs j ON j.node=original.node AND j.resource=original.resource AND j.seq>original.seq
  WHERE original.id=$1 AND j.command->>'action' NOT IN ('inspect','measure','route_prepare') AND j.state IN ('queued','dispatched','verified','uncertain'))
-OR EXISTS(SELECT 1 FROM jobs j WHERE j.node=$2 AND j.resource=$3 AND j.state IN ('queued','dispatched','uncertain'))
-OR EXISTS(SELECT 1 FROM jobs j WHERE j.node=$2 AND $5='stl' AND j.state IN ('queued','dispatched','uncertain')
- AND j.command->>'action'='stl_tune' AND j.command#>'{stl_tuning,expected_dependents}' @> jsonb_build_array($6::text))
-OR EXISTS(SELECT 1 FROM connection_revisions r WHERE r.document->'members' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)))
-OR EXISTS(SELECT 1 FROM service_revisions r WHERE r.scope @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)))
-OR EXISTS(SELECT 1 FROM creation_workflow_plans p WHERE p.workflow_id<>$4 AND
- (p.selection->'stages' @> jsonb_build_array(jsonb_build_object('dependencies',jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text))))
- OR p.selection->'stages' @> jsonb_build_array(jsonb_build_object('commands',jsonb_build_array(jsonb_build_object('node',$2::text,'resource',jsonb_build_object('engine',$5::text,'instance',$6::text)))))))
+OR EXISTS(SELECT 1 FROM jobs j WHERE j.node=$2 AND j.resource=$3 AND j.state IN ('queued','dispatched','uncertain'))`, g.SourceOperation, c.Node, c.Resource.Key()).Scan(&blocked)
+	if err != nil || blocked {
+		return false, err
+	}
+	used, err := connectionRemovalUsed(ctx, tx, g.WorkflowID, c.Node, c.Resource, true)
+	return !used, err
+}
+
+// Shared logical/native dependency arbitration for automatic compensation and
+// explicitly reviewed connection removal. Callers hold the same node locks as
+// reference admission when making an effect decision. The own-workflow flag
+// distinguishes external reuse from the reverse ordering of its own effects.
+func connectionRemovalUsed(ctx context.Context, tx pgx.Tx, workflow, node string, resource protocol.Resource, own bool) (bool, error) {
+	var used bool
+	err := tx.QueryRow(ctx, `SELECT
+EXISTS(SELECT 1 FROM jobs j WHERE j.node=$1 AND $4='stl' AND j.state IN ('queued','dispatched','uncertain')
+ AND j.command->>'action'='stl_tune' AND j.command#>'{stl_tuning,expected_dependents}' @> jsonb_build_array($5::text))
+OR EXISTS(SELECT 1 FROM connection_revisions r WHERE r.document->'members' @> jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text)))
+OR EXISTS(SELECT 1 FROM service_revisions r WHERE r.scope @> jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text)))
+OR EXISTS(SELECT 1 FROM creation_workflow_plans p WHERE p.workflow_id<>$3 AND
+ (p.selection->'stages' @> jsonb_build_array(jsonb_build_object('dependencies',jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text))))
+ OR p.selection->'stages' @> jsonb_build_array(jsonb_build_object('commands',jsonb_build_array(jsonb_build_object('node',$1::text,'resource',jsonb_build_object('engine',$4::text,'instance',$5::text)))))))
 OR EXISTS(SELECT 1 FROM creation_workflow_stages st JOIN jobs j ON st.selection->'operations' @> jsonb_build_array(jsonb_build_object('id',j.id))
- WHERE st.workflow_id<>$4 AND j.node=$2 AND j.resource=$3)
-OR EXISTS(SELECT 1 FROM creation_workflow_stages st WHERE st.workflow_id<>$4 AND st.selection->'dependencies' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)))
+ WHERE st.workflow_id<>$3 AND j.node=$1 AND j.resource=$2)
+OR EXISTS(SELECT 1 FROM creation_workflow_stages st WHERE st.workflow_id<>$3 AND st.selection->'dependencies' @> jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text)))
 OR EXISTS(SELECT 1 FROM creation_workflow_stages st JOIN jobs dependent ON st.selection->'operations' @> jsonb_build_array(jsonb_build_object('id',dependent.id))
  LEFT JOIN desired live ON live.node=dependent.node AND live.resource=dependent.resource
- WHERE st.workflow_id=$4 AND st.selection->'dependencies' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text))
- AND (dependent.node<>$2 OR dependent.resource<>$3) AND (dependent.state IN ('queued','dispatched','uncertain') OR live.present))
+ WHERE $6 AND st.workflow_id=$3 AND st.selection->'dependencies' @> jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text))
+ AND (dependent.node<>$1 OR dependent.resource<>$2) AND (dependent.state IN ('queued','dispatched','uncertain') OR live.present))
 OR EXISTS(
  SELECT 1 FROM (
   SELECT node,spec FROM desired WHERE present AND (resource LIKE 'route:%' OR resource LIKE 'probe:%')
   UNION ALL SELECT node,spec FROM returned_state WHERE present AND (resource LIKE 'route:%' OR resource LIKE 'probe:%')
   UNION ALL SELECT node,command->'resource' FROM jobs WHERE state IN ('queued','dispatched','uncertain') AND (resource LIKE 'route:%' OR resource LIKE 'probe:%')
   UNION ALL SELECT node,command#>'{route_transition,guard}' FROM jobs WHERE state IN ('queued','dispatched','uncertain') AND command ? 'route_transition'
- ) d WHERE (d.node=$2 AND (
-  d.spec#>'{route,attachment}' @> jsonb_build_object('engine',$5::text,'instance',$6::text)
-  OR ($5='stl' AND d.spec#>>'{route,link_id}'=$6)))
- OR d.spec#>'{probe,spec,dependency}' @> jsonb_build_object('node',$2::text,'resource',$3::text)
- OR d.spec#>'{probe,spec,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)))
+ ) d WHERE (d.node=$1 AND (
+  d.spec#>'{route,attachment}' @> jsonb_build_object('engine',$4::text,'instance',$5::text)
+  OR ($4='stl' AND d.spec#>>'{route,link_id}'=$5)))
+ OR d.spec#>'{probe,spec,dependency}' @> jsonb_build_object('node',$1::text,'resource',$2::text)
+ OR d.spec#>'{probe,spec,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text)))
 OR EXISTS(SELECT 1 FROM jobs j WHERE j.state IN ('queued','dispatched','uncertain') AND j.command->>'action' IN ('path_measure','path_service_measure') AND
- (j.command#>'{path_workload,direction,sender,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text)) OR
- j.command#>'{path_workload,direction,receiver,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$2::text,'resource',$3::text))))
-`, g.SourceOperation, c.Node, c.Resource.Key(), g.WorkflowID, c.Resource.Engine, c.Resource.Instance).Scan(&blocked)
-	return !blocked, err
+ (j.command#>'{path_workload,direction,sender,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text)) OR
+ j.command#>'{path_workload,direction,receiver,dependencies}' @> jsonb_build_array(jsonb_build_object('node',$1::text,'resource',$2::text))))
+`, node, resource.Key(), workflow, resource.Engine, resource.Instance, own).Scan(&used)
+	return used, err
 }
 
 // Discover only current desired resources on the reporting node with
@@ -228,7 +243,7 @@ func (s *Store) cleanupWorkflowHints(ctx context.Context, node string) ([]string
 JOIN creation_workflow_stages st ON st.selection->'operations' @> jsonb_build_array(jsonb_build_object('id',j.id))
 JOIN creation_workflow_plans p ON p.workflow_id=st.workflow_id
 JOIN creation_workflow_stages last ON last.workflow_id=p.workflow_id AND last.revision=p.admitted_through
-WHERE d.node=$1 AND p.retirement IS NULL AND d.present AND j.receipt ? 'creation_native_identity' AND p.selection ? 'pair'
+WHERE d.node=$1 AND p.retirement IS NULL AND p.deletion IS NULL AND d.present AND j.receipt ? 'creation_native_identity' AND p.selection ? 'pair'
 AND p.selection->>'epoch'=$2 AND p.selection->>'writer_generation'=$3
 AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
 AND EXISTS(SELECT 1 FROM jsonb_array_elements(last.selection->'operations') ref JOIN jobs bad ON bad.id=ref->>'id' WHERE bad.state='rejected')
@@ -282,7 +297,7 @@ func (s *Store) admitCleanupWorkflow(ctx context.Context, node, id string, featu
 	if err != nil {
 		return err
 	}
-	if v.History.Retirement != nil || v.Plan.WriterGeneration != s.writerGeneration || v.Plan.Epoch != s.epoch {
+	if v.History.Retirement != nil || v.History.Deletion != nil || v.Plan.WriterGeneration != s.writerGeneration || v.Plan.Epoch != s.epoch {
 		return nil
 	}
 	var candidates []protocol.Command

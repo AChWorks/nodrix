@@ -57,6 +57,7 @@ type CreationStageView struct {
 type CreationWorkflowView struct {
 	terminalFailure *CreationFailureFinding
 	Retirement      *ConnectionRetirementRecord `json:"retirement,omitempty"`
+	Deletion        *ConnectionDeleteRecord     `json:"deletion,omitempty"`
 	ID              string
 	Revision        int64
 	Stages          []CreationStageView
@@ -257,7 +258,12 @@ func checkMissingCreationJob(ctx context.Context, reader rowReader, id string) e
 		WHERE p.selection->'stages' @> jsonb_build_array(jsonb_build_object('commands',jsonb_build_array(jsonb_build_object('id',$1::text))))
 		AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.selection->'stages') WITH ORDINALITY AS stage(value,ord)
 			WHERE stage.ord <= p.admitted_through - (p.selection->>'base_stage_revision')::bigint
-			AND stage.value->'commands' @> jsonb_build_array(jsonb_build_object('id',$1::text))))`, id).Scan(&retained); err != nil {
+			AND stage.value->'commands' @> jsonb_build_array(jsonb_build_object('id',$1::text))))
+        OR EXISTS(SELECT 1 FROM creation_workflow_plans p
+          WHERE p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('inspection',jsonb_build_object('id',$1::text)))
+          OR p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('reconcile',jsonb_build_object('id',$1::text)))
+          OR p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('removal',jsonb_build_object('id',$1::text)))
+          OR p.deletion->'steps' @> jsonb_build_array(jsonb_build_object('recovery',jsonb_build_object('id',$1::text))))`, id).Scan(&retained); err != nil {
 		return diagnostic.Wrap("creation.check_job_reference", err)
 	}
 	if retained {

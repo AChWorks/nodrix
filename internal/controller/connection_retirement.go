@@ -17,6 +17,7 @@ import (
 const (
 	ConnectionRetirementCleanup = "verified_cleanup"
 	ConnectionRetirementDetach  = "detach"
+	ConnectionRetirementDelete  = "delete"
 )
 
 type ConnectionRetirementSelection struct {
@@ -26,11 +27,12 @@ type ConnectionRetirementSelection struct {
 	WriterGeneration string `json:"writer_generation"`
 }
 type ConnectionRetirementFinding struct {
-	OperationID        string `json:"operation_id"`
-	Node               string `json:"node,omitempty"`
-	Resource           string `json:"resource,omitempty"`
-	State              string `json:"state"`
-	RemovalOperationID string `json:"removal_operation_id,omitempty"`
+	OperationID           string `json:"operation_id"`
+	Node                  string `json:"node,omitempty"`
+	Resource              string `json:"resource,omitempty"`
+	State                 string `json:"state"`
+	RemovalOperationID    string `json:"removal_operation_id,omitempty"`
+	InspectionOperationID string `json:"inspection_operation_id,omitempty"`
 }
 type ConnectionRetirementReview struct {
 	Selection       ConnectionRetirementSelection `json:"selection"`
@@ -59,7 +61,7 @@ func decodeConnectionRetirement(raw []byte, digest *string, id string, revision,
 	sel := r.Review.Selection
 	if err != nil || fp != *digest || sel.WorkflowID != id || sel.PlanRevision != revision || sel.StageRevision != through ||
 		!protocol.ValidWriterGeneration(sel.WriterGeneration) || r.Review.Actor == "" || r.Review.Findings == nil ||
-		(r.Mode != ConnectionRetirementCleanup && r.Mode != ConnectionRetirementDetach) {
+		(r.Mode != ConnectionRetirementCleanup && r.Mode != ConnectionRetirementDetach && r.Mode != ConnectionRetirementDelete) {
 		return nil, creationPlanIntegrity()
 	}
 	clean := true
@@ -71,11 +73,20 @@ func decodeConnectionRetirement(raw []byte, digest *string, id string, revision,
 		seen[f.OperationID] = true
 		switch f.State {
 		case "verified_absent":
-			if !protocol.ValidID(f.RemovalOperationID) || !protocol.ValidID(f.Node) || f.Resource == "" {
+			if !protocol.ValidID(f.RemovalOperationID) || f.InspectionOperationID != "" || !protocol.ValidID(f.Node) || f.Resource == "" {
 				return nil, creationPlanIntegrity()
 			}
+		case deleteNoEffect:
+			if r.Mode != ConnectionRetirementDelete || !protocol.ValidID(f.InspectionOperationID) || f.RemovalOperationID != "" || !protocol.ValidID(f.Node) || f.Resource == "" {
+				return nil, creationPlanIntegrity()
+			}
+		case deletePreserved:
+			if r.Mode != ConnectionRetirementDelete || f.InspectionOperationID != "" || f.RemovalOperationID != "" || !protocol.ValidID(f.Node) || f.Resource == "" {
+				return nil, creationPlanIntegrity()
+			}
+			clean = false
 		case "unresolved", "unverified":
-			if f.RemovalOperationID != "" {
+			if r.Mode == ConnectionRetirementDelete || f.InspectionOperationID != "" || f.RemovalOperationID != "" {
 				return nil, creationPlanIntegrity()
 			}
 			clean = false

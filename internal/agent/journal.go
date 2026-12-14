@@ -863,8 +863,16 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if guard := c.CreationCleanup; guard != nil && (selectionErr != nil || !o.Exact || !o.Present || !o.Owned || !selectedNative.Owned || selectedNative.State != protocol.InstanceActive || selectedNative.Identity != guard.NativeIdentity || selectedNative.Revision != guard.NativeRevision) {
 		return reject("automatic cleanup skipped: exact native creation identity or activation changed; inspect and choose ordinary removal if still appropriate")
 	}
-	if guard := c.InstanceLifecycle; c.Action == "remove" && guard != nil && (selectionErr != nil || !selectedNative.Owned || !exactLifecycleObservation(selectedNative) || selectedNative.Identity != guard.NativeIdentity || selectedNative.Revision != guard.NativeRevision || !o.Present || !o.Owned) {
-		return reject("native instance identity or revision changed; inspect before removal")
+	if guard := c.InstanceLifecycle; c.Action == "remove" && guard != nil {
+		matches := selectionErr == nil && exactLifecycleObservation(selectedNative)
+		if guard.NativeState == protocol.InstanceAbsent {
+			matches = matches && selectedNative.State == protocol.InstanceAbsent && o.Exact && !o.Present
+		} else {
+			matches = matches && selectedNative.Owned && selectedNative.Identity == guard.NativeIdentity && selectedNative.Revision == guard.NativeRevision && o.Present && o.Owned
+		}
+		if !matches {
+			return reject("native instance identity or revision changed; inspect before removal")
+		}
 	}
 	if c.Action == "inspect" {
 		if !o.Exact {

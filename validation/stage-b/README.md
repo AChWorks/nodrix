@@ -2137,3 +2137,21 @@ preserved journal/base configuration, and rejection of a stale separately
 saved route selection. This is not installed systemd or WAN acceptance.
 The shared presentation fixture covers populated, review, pending and
 unavailable states in EN/FA.
+
+### Reviewed connection deletion (R1)
+
+Use an empty, dedicated private PostgreSQL database named
+`nodrix_stage_b_test_connection_delete` on an absolute Unix socket,
+without a password, and set `NODRIX_TEST_CONNECTION_DELETE_DSN`.
+Run `go test -race -v -count=1 ./internal/controller -run '^TestConnectionDeletePostgres$'`.
+The fixture exercises exact confirmation and replay, pending creation,
+selected active/stopped cleanup, uncertain-result reconciliation,
+offline progress, Controller reopen, shared-member preservation and
+rejected/absent readback. Native receipts are synthetic. The Agent's
+`TestSelectedInstanceRemovalJournal` separately exercises the SQLite
+journal and synthetic provider, including a stale absent selection.
+The shared presentation contract renders review, pending and completed
+deletion views in both languages. These checks do not replace installed
+non-root systemd, composed-provider/payload, authenticated interactive
+Web/console and blocked-recovery qualification. Do not use a live
+database or interpret a skipped opt-in test as a pass.

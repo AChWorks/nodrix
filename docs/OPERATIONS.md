@@ -4178,7 +4178,37 @@ For a historical explicit group revision, include `revision` in
 connection-detail. Workflow detail projects the latest reviewed plan;
 complete historical workflow evidence remains in creation-status.
 
-For a reviewed workflow, use **Review retirement** on its detail page or
+For a reviewed workflow, use **Review deletion** on its detail page or
+the equivalent guided console task. Review the exact eligible native
+members and preserved shared, independent or reused members. Confirmation
+retains a single deletion commitment, prevents further creation-stage
+admission and automatic compensation, and uses ordinary native Jobs
+and receipts. Already admitted Jobs are not canceled. A compatible
+authenticated Agent poll advances the relevant work; an offline member
+remains pending. Reconciliation, inspection and exact selected removal
+are ordered so dependents are handled before their prerequisites.
+Ownership, current revision and other use are checked again before
+removal; stopped instances need not be activated. Verified absent
+managed intent can be settled without removing a replacement instance.
+An unknown or rejected effect is not proof of removal. Unresolved
+protected pairing and blocked or changed selections require explicit
+recovery using the current authoritative evidence, not hidden retries.
+Existing independently verified removal receipts can settle blocked
+members. The association retires when its eligible members are settled;
+preserved members remain distinct from verified cleanup, and the original
+plan, commitment and receipts remain available in history.
+
+The Unix-owner CLI accepts the same exact selection used for retirement:
+`connection-delete-preview` reads `workflow_id`, `plan_revision`,
+`stage_revision` and `writer_generation`. Review the returned document,
+then pass it to `connection-delete-confirm`. Exact confirmation replay
+recovers a lost acknowledgment without duplicating effects.
+`creation-status` exposes the retained deletion commitment and its
+progress. There is no separate delegated Delete grant or native executor.
+A fresh guided retry after blocked cleanup is not yet implemented;
+use the ordinary exact native recovery and removal operations as appropriate.
+
+For metadata-only closure of a reviewed workflow, use **Review retirement** on its detail page or
 the equivalent guided console task. The review is read-only. Retire
 after verified cleanup requires exact, current-authority removal receipts
 for all admitted native mutations; a rejected ensure, missing history,
@@ -4197,8 +4227,8 @@ The same Unix-owner CLI accepts the exact selection and review:
 `writer_generation`; `connection-retirement-confirm` accepts
 `{"review": REVIEW, "mode": "verified_cleanup"}` or mode `detach`.
 Refresh the review after a changed selection; repeat the exact confirmed
-document to recover a lost acknowledgment. Logical closure is not an
-orchestrated native delete of unresolved or shared resources.
+document to recover a lost acknowledgment. This retirement command is metadata-only; it does not initiate the
+reviewed native deletion workflow.
 
 The detail reports both selected historical and current retained records,
 with the same management and qualified Native evidence as creation-evidence.

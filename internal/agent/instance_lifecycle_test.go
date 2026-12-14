@@ -445,6 +445,32 @@ func TestSelectedInstanceRemovalJournal(t *testing.T) {
 		t.Fatal("replayed removal removed replacement")
 	}
 	countClaims(v, 1)
+	a.mu.Lock()
+	delete(a.states, v.Key())
+	a.mu.Unlock()
+	absent := selection("absent-remove", "remove")
+	if absent.InstanceLifecycle.NativeState != protocol.InstanceAbsent {
+		t.Fatal(absent)
+	}
+	// A replacement appearing after the exact absent observation is not
+	// selected by that removal.
+	a.mu.Lock()
+	a.states[v.Key()] = native
+	a.mu.Unlock()
+	run(absent, "rejected")
+	countClaims(v, 1)
+	if a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("absent selection removed replacement")
+	}
+	a.mu.Lock()
+	delete(a.states, v.Key())
+	a.mu.Unlock()
+	r = run(selection("settle-absent", "remove"), "verified")
+	if r.Observed != "absent" || a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("absent claim settlement invoked native removal")
+	}
+	countClaims(v, 0)
+	run(cmd("ordinary-recreate", "ensure", v, 0), "verified")
 	// The unselected ordinary native Remove remains available.
 	run(cmd("ordinary-remove", "remove", v, 0), "verified")
 	countClaims(v, 0)
