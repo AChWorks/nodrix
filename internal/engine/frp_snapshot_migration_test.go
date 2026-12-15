@@ -114,7 +114,7 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		endpoints frpLoopbackEndpoints
 		s, c      *role
 	}
-	publish := func(name string, v protocol.Resource, credentials string, a artifact, retained bool) *role {
+	publish := func(name string, v protocol.Resource, credentials string, a artifact) *role {
 		t.Helper()
 		dir := filepath.Join(root, name)
 		d, err := frpDefinition(v)
@@ -132,21 +132,6 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		id := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: a.digest}
 		layout := frpLayout(refs, uint32(gid))
 		published := raw
-		if retained {
-			if v.FRP.Client == nil || v.FRP.Client.LoginFailExit != nil {
-				t.Fatal("historical client fixture requires omitted intent")
-			}
-			var c frpClientConfig
-			if err := json.Unmarshal(raw, &c); err != nil {
-				t.Fatal(err)
-			}
-			retry := false
-			c.LoginFailExit = &retry
-			published, err = renderFRPClient(c)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
 		if err := publishFRPFiles(id, published, refs, credentials, dir, uid, gid, gid, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -156,7 +141,7 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		}
 		return &role{id: id, layout: layout, dir: dir, raw: raw, artifact: a, original: *m}
 	}
-	makePair := func(name string, retained bool) pair {
+	makePair := func(name string) pair {
 		t.Helper()
 		credentials := filepath.Join(root, name+"-provisioner")
 		if err := os.Mkdir(credentials, 0700); err != nil {
@@ -165,7 +150,7 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 		sr, cr := frpFixtureMaterial(t, credentials, name)
 		e := frpFixtureNetwork(t)
 		s, c := e.resources(name, sr, cr, true, false)
-		p := pair{e, publish(name+"-server", s, credentials, old.server, false), publish(name+"-client", c, credentials, old.client, retained)}
+		p := pair{e, publish(name+"-server", s, credentials, old.server), publish(name+"-client", c, credentials, old.client)}
 		for _, ref := range []string{sr.Token, sr.Certificate, sr.Key} {
 			if err := os.Remove(filepath.Join(credentials, ref)); err != nil {
 				t.Fatal(err)
@@ -273,12 +258,12 @@ func TestFRPNativeSnapshotVersionMigration(t *testing.T) {
 			return complete && conflict == "" && expected[claim].State == "verified"
 		}, "selected native server control listener unavailable")
 	}
-	selected := makePair("migration", true)
+	selected := makePair("migration")
 	start(selected.s)
 	waitServer(selected)
 	start(selected.c)
 	verifyPair("FRP initial selected", selected)
-	sibling := makePair("sibling", false)
+	sibling := makePair("sibling")
 	start(sibling.s)
 	waitServer(sibling)
 	start(sibling.c)

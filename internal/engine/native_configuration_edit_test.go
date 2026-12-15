@@ -30,7 +30,7 @@ func TestRetainedNativeConfigurationPreparation(t *testing.T) {
 		}
 		return nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(raw), Binary: protocol.Digest([]byte("fixture binary"))}
 	}
-	for _, mode := range []string{"backhaul", "frp-server", "frp-client", "frp-legacy-client"} {
+	for _, mode := range []string{"backhaul", "frp-server", "frp-client"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			credentials, dir := filepath.Join(root, "credentials"), filepath.Join(root, "instance")
@@ -78,10 +78,6 @@ func TestRetainedNativeConfigurationPreparation(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				if mode == "frp-legacy-client" {
-					retry := false
-					d.Client.LoginFailExit = &retry
-				}
 				raw, refs, e := d.render(dir)
 				if e != nil {
 					t.Fatal(e)
@@ -121,9 +117,6 @@ func TestRetainedNativeConfigurationPreparation(t *testing.T) {
 				var c frpClientConfig
 				if json.Unmarshal(next, &c) != nil || c.ClientID != "edited-client" {
 					t.Fatal("native setting missing")
-				}
-				if mode == "frp-legacy-client" && (c.LoginFailExit == nil || *c.LoginFailExit) {
-					t.Fatal("legacy default not retained")
 				}
 				if mode == "frp-client" && c.LoginFailExit != nil {
 					t.Fatal("omission changed")

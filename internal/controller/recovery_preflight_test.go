@@ -28,7 +28,6 @@ func TestRestorePropertyObservation(t *testing.T) {
 		m     recovery.Manifest
 		state string
 	}{
-		{recovery.Manifest{Version: recovery.LegacyFormatVersion}, "legacy_unobserved"},
 		{recovery.Manifest{Version: recovery.FormatVersion, Snapshot: recovery.Snapshot{Dependencies: &recovery.DependencyInventory{CatalogUnavailable: &recovery.InventoryFailure{Class: "database_error"}}}}, "unavailable"},
 		{recovery.Manifest{Version: recovery.FormatVersion, Snapshot: recovery.Snapshot{Dependencies: &recovery.DependencyInventory{Catalog: &recovery.DatabaseCatalog{}}}}, "observed"},
 	} {

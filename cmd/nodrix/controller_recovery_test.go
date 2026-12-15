@@ -508,29 +508,12 @@ func testNativeRuntimeRecovery(t *testing.T, env, database string, unavailable, 
 			testNativeDestinationReconciliation(t, ctx, archive, first, targetDSN, binding)
 			legacyPath := filepath.Join(dir, "historical-v1.zip")
 			writeLegacyRecoveryFixture(t, archive, legacyPath, inspected)
-			legacy, err := controller.PreviewRecoveryTarget(ctx, legacyPath, target)
-			if err != nil || legacy.Target == nil || legacy.Source.Version != recovery.LegacyFormatVersion ||
-				legacy.SourceCatalogState != "legacy_unobserved" || legacy.ClusterComparison.SourceState != "legacy_unobserved" || legacy.ClusterComparison.State != "unknown" || legacy.Properties != nil ||
-				legacy.Target.Roles != nil || legacy.Target.Tablespaces != nil || legacy.Target.Extensions != nil || legacy.Cluster == nil || legacy.Cluster.State != "observed" {
-				t.Fatal("historical V1 preview invented source dependencies", err)
+			if _, err := controller.PreviewRecoveryTarget(ctx, legacyPath, target); err == nil {
+				t.Fatal("superseded backup preview admitted")
 			}
-			t.Log("RESTORE_PREFLIGHT_V1_PASS")
-			legacyStage := filepath.Join(dir, "legacy-stage")
-			stagedLegacy, err := stageControllerRestore(ctx, legacyPath, legacyStage, binding)
-			if err != nil || !reflect.DeepEqual(stagedLegacy, legacy.Source) {
-				t.Fatal("historical V1 staging failed", err)
+			if _, err := stageControllerRestore(ctx, legacyPath, filepath.Join(dir, "legacy-stage"), binding); err == nil {
+				t.Fatal("superseded backup staging admitted")
 			}
-			assertControllerStage(t, legacyStage, first, binding)
-			t.Log("RECOVERY_STAGING_V1_PASS")
-			targetBinding := binding
-			targetBinding.DSN = targetDSN
-			report, err := previewControllerRecovery(ctx, legacyPath, recoveryReconciliationInput{Binding: &targetBinding, ObserveDatabase: true})
-			if err != nil || report.Target == nil || report.SourceCatalogState != "legacy_unobserved" ||
-				report.ReferenceState != "not_declared_in_archive" || report.ReferenceCounts != nil {
-				t.Fatal("legacy reconciliation invented dependency evidence or lost target facts", err)
-			}
-			recoveryFindingFor(t, report, "database_catalog", "unresolved")
-			recoveryFindingFor(t, report, "database_occupancy", "reconciliation_required")
 
 			denied, err := pgx.ParseConfig(os.Getenv("NODRIX_TEST_RECOVERY_PREVIEW_DENIED_DSN"))
 			if err != nil || denied.Database != "nodrix_stage_b_test_recovery_preview_denied" ||
@@ -618,7 +601,7 @@ func writeLegacyRecoveryFixture(t *testing.T, src, dst string, manifest recovery
 			}
 		}
 	}
-	manifest.Version = recovery.LegacyFormatVersion
+	manifest.Version = 1
 	manifest.Snapshot.Dependencies = nil
 	if last := len(manifest.Components) - 1; manifest.Components[last].Name == recovery.ReferencesMember {
 		manifest.Components = manifest.Components[:last]

@@ -158,17 +158,5 @@ func renderRetainedFRPConfiguration(from, to protocol.Resource, dir string, raw 
 	if bytes.Equal(old, raw) {
 		return next, nil
 	}
-	if a.Client == nil || !matchesRetainedFRPClientDefault(old, protocol.Digest(raw)) {
-		return nil, ErrForeign
-	}
-	var target frpClientConfig
-	if json.Unmarshal(next, &target) != nil {
-		return nil, ErrForeign
-	}
-	if target.LoginFailExit == nil {
-		retry := false
-		target.LoginFailExit = &retry
-		return renderFRPClient(target)
-	}
-	return next, nil
+	return nil, ErrForeign
 }

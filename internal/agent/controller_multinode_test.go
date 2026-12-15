@@ -358,7 +358,7 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		t.Fatal("fresh fenced effect or independent node state mismatch")
 	}
 	t.Log("stale command rejection, returned state, fresh fenced reapply, both outboxes empty: PASS")
-	t.Run("populated_schema_upgrade", func(t *testing.T) {
+	t.Run("current_schema_reopen", func(t *testing.T) {
 		dsn := os.Getenv("NODRIX_TEST_PG_DSN")
 		conn, err := pgx.Connect(ctx, dsn)
 		if err != nil {
@@ -367,39 +367,33 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		defer conn.Close(ctx)
 		var count int
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM telemetry_streams").Scan(&count); err != nil || count != 0 {
-			t.Fatal("upgrade fixture not empty", count, err)
+			t.Fatal("reopen fixture not empty", count, err)
 		}
-		// Reconstruct the pre-telemetry schema without copying SQL or
-		// touching populated management tables. All dropped tables are
-		// empty in this explicitly disposable test database.
-		if _, err = conn.Exec(ctx, "DROP TABLE alert_delivery_attempts,alert_deliveries,incident_transitions,incident_domains,incident_policy_revisions,telemetry_observations,telemetry_streams"); err != nil {
-			t.Fatal(err)
-		}
-		upgrade, err := controller.Open(ctx, dsn, "epoch-a")
+		reopen, err := controller.Open(ctx, dsn, "epoch-a")
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer upgrade.Close()
-		after, err := upgrade.Job(ctx, fresh.ID)
+		defer reopen.Close()
+		after, err := reopen.Job(ctx, fresh.ID)
 		if err != nil || after.State != "verified" || after.Receipt == nil || !after.Receipt.Match(fresh) {
-			t.Fatal("upgrade lost existing receipt", after, err)
+			t.Fatal("reopen lost existing receipt", after, err)
 		}
 		if err = a.sync.cycle(ctx); err != nil {
-			t.Fatal("upgrade broke enrolled management", err)
+			t.Fatal("reopen broke enrolled management", err)
 		}
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM telemetry_streams").Scan(&count); err != nil || count != 0 {
-			t.Fatal("upgrade did not create history schema", count, err)
+			t.Fatal("reopen did not preserve history schema", count, err)
 		}
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM incident_domains").Scan(&count); err != nil || count != 0 {
-			t.Fatal("upgrade did not create incident schema", count, err)
+			t.Fatal("reopen did not preserve incident schema", count, err)
 		}
 		if err = conn.QueryRow(ctx, "SELECT count(*) FROM alert_deliveries").Scan(&count); err != nil || count != 0 {
-			t.Fatal("upgrade did not create notification schema", count, err)
+			t.Fatal("reopen did not preserve notification schema", count, err)
 		}
-		t.Log("populated pre-telemetry schema upgrade preserves enrollment and management receipts")
+		t.Log("current-schema reopen preserves enrollment and management receipts")
 	})
 	// The owner runtime now publishes authenticated Native evidence. Run it
-	// after the pre-telemetry migration fixture, which requires empty history.
+	// after the current-schema reopen fixture, which requires empty history.
 	t.Run("owner_creation_runtime", func(t *testing.T) {
 		testOwnerCreationRuntimeMTLS(t, ctx, s, newNode("owner-runtime-a", "192.0.2.199", 155, true), newNode("owner-runtime-b", "192.0.2.200", 156, true))
 	})

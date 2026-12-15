@@ -198,7 +198,7 @@ func TestStageConcurrentPublication(t *testing.T) {
 	assertOnly(t, root, "source.zip", "staged")
 }
 
-func TestStageLegacyManifestAndTraversalRejection(t *testing.T) {
+func TestStageSupersededManifestAndTraversalRejection(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	src := filepath.Join(root, "source.zip")
@@ -208,7 +208,7 @@ func TestStageLegacyManifestAndTraversalRejection(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := filepath.Join(root, "legacy.zip")
-	want.Version = LegacyFormatVersion
+	want.Version = 1
 	want.Snapshot.Dependencies = nil
 	rewriteFixture(t, src, legacy, func(n string, b []byte) (string, []byte, bool) {
 		if n == ManifestMember {
@@ -221,13 +221,8 @@ func TestStageLegacyManifestAndTraversalRejection(t *testing.T) {
 		return n, b, true
 	}, "")
 	dest := filepath.Join(root, "legacy-stage")
-	got, err := Stage(ctx, legacy, dest, nil)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatal("legacy stage failed", err)
-	}
-	assertStage(t, dest, want, nil)
-	if _, err := os.Lstat(filepath.Join(dest, CandidateConfigMember)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("unrequested proposal created")
+	if _, err := Stage(ctx, legacy, dest, nil); err == nil {
+		t.Fatal("superseded backup stage admitted")
 	}
 	bad := filepath.Join(root, "traversal.zip")
 	rewriteFixture(t, src, bad, func(n string, b []byte) (string, []byte, bool) {
@@ -239,5 +234,5 @@ func TestStageLegacyManifestAndTraversalRejection(t *testing.T) {
 	if _, err := Stage(ctx, bad, filepath.Join(root, "bad-stage"), nil); err == nil {
 		t.Fatal("unexpected member accepted")
 	}
-	assertOnly(t, root, "legacy-stage", "legacy.zip", "source.zip", "traversal.zip")
+	assertOnly(t, root, "legacy.zip", "source.zip", "traversal.zip")
 }
