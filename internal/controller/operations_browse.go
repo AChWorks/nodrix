@@ -352,12 +352,21 @@ func readOperationalJobRows(rows pgx.Rows, limit int64) ([]OperationSummary, int
 	return out, next, nil
 }
 func (s *Store) ReadOperationalOverview(ctx context.Context) (OperationalOverview, error) {
-	out := OperationalOverview{Epoch: s.epoch}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
-		return out, err
+		return OperationalOverview{}, err
 	}
 	defer tx.Rollback(ctx)
+	out, err := s.readOperationalOverviewFrom(ctx, tx, at)
+	if err != nil {
+		return OperationalOverview{}, err
+	}
+	return out, diagnostic.Wrap("operations.overview.commit", tx.Commit(ctx))
+}
+
+func (s *Store) readOperationalOverviewFrom(ctx context.Context, tx pgx.Tx, at time.Time) (OperationalOverview, error) {
+	out := OperationalOverview{Epoch: s.epoch}
+	var err error
 	out.AsOf = at
 	for _, x := range []struct {
 		target *[]OperationalCount

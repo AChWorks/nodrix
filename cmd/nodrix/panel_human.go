@@ -41,21 +41,22 @@ type panelHumanView struct {
 	Credential           string
 	// Navigation is a presentation hint. All effects/readbacks use
 	// the native shared authorization adapter, never these hints.
-	CanNodes, CanResources, CanJobs                           bool
-	CanMonitoring                                             bool
-	CanServices, CanServiceSave, CanConnections               bool
-	CanConnectionNew, CanConnectionSave, CanConnectionCorrect bool
-	Epoch, WriterGeneration                                   string
-	Nodes                                                     []protocol.NodeInventory
-	Resources                                                 []controller.ResourceInventory
-	Jobs                                                      []controller.OperationSummary
-	Node                                                      *protocol.NodeInventory
-	Job                                                       *controller.Job
-	Query                                                     controller.BrowseQuery
-	Observed                                                  bool
-	AsOf                                                      time.Time
-	Metadata                                                  *nodeMetadataDraft
-	MetadataNode                                              string
+	CanNodes, CanResources, CanJobs                            bool
+	CanMonitoring                                              bool
+	CanMonitorConnections, CanMonitorServices, CanMonitorPaths bool
+	CanServices, CanServiceSave, CanConnections                bool
+	CanConnectionNew, CanConnectionSave, CanConnectionCorrect  bool
+	Epoch, WriterGeneration                                    string
+	Nodes                                                      []protocol.NodeInventory
+	Resources                                                  []controller.ResourceInventory
+	Jobs                                                       []controller.OperationSummary
+	Node                                                       *protocol.NodeInventory
+	Job                                                        *controller.Job
+	Query                                                      controller.BrowseQuery
+	Observed                                                   bool
+	AsOf                                                       time.Time
+	Metadata                                                   *nodeMetadataDraft
+	MetadataNode                                               string
 }
 
 func (p *panel) humanRoutes() {
@@ -176,6 +177,15 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 		}
 		if g.Operation == "capacity" || g.Operation == "streams" || g.Operation == "history" || g.Operation == "*" {
 			v.CanMonitoring = true
+		}
+		if g.Operation == "connections" || g.Operation == "connection_detail" || g.Operation == "*" {
+			v.CanMonitorConnections, v.CanMonitoring = true, true
+		}
+		if g.Operation == "services" || g.Operation == "service" || g.Operation == "*" {
+			v.CanMonitorServices, v.CanMonitoring = true, true
+		}
+		if g.Operation == "path_runs" || g.Operation == "path_run" || g.Operation == "*" {
+			v.CanMonitorPaths, v.CanMonitoring = true, true
 		}
 		if g.Operation == "jobs" || g.Operation == "*" {
 			v.CanJobs = true

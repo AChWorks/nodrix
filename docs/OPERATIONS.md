@@ -34,6 +34,15 @@ Native local authority takeover/release stays on the Agent's authorized local
 interface. Registration requires an independently provisioned certificate and
 join digest; revocation does not uninstall the Agent or tear down native links.
 
+Overview counts retained connection identities by group/workflow namespace
+(including retired groups), current logical service revisions, and distinct
+STL/Backhaul/FRP authority keys by current-fence presence, absence or
+unqualified state. Shared membership does not multiply an instance count.
+Operation counts describe retained jobs, not data-plane health. Its bounded
+first-eight-node capacity preview uses the same snapshot and evidence
+projection as Monitoring, with links to the full paginated views. No
+fleet-wide utilization or live availability is inferred.
+
 Monitoring opens a searchable, group-filtered and paginated fleet view
 with retained memory/swap gauges, filesystem detail, and independent
 authenticated-contact and observation freshness. Select a node to open
@@ -51,6 +60,26 @@ a particular resource was acquired. A stopped sender or a reconciliation
 requirement does not stop management. The selected Node report uses the
 Node inventory grant, not history or capacity authority. Reported settings
 do not imply that a later file change has been loaded.
+
+Use the **Connections**, **Services** and **Path history** Monitoring tabs
+to browse the existing catalogs, filter by node or search, and select exact
+evidence. Connection detail separates membership and admission from
+current-fence records, retained local runtime, authenticated management,
+peer/payload status and source/receipt freshness. For an eligible STL
+resource, open the exact rate history: ingress and egress use the same
+scale and qualified native interval calculations. Receipt time positions
+the points but is never their rate denominator; an omitted interval is
+not an observed zero, and this is not an active bandwidth test.
+Service detail describes current revision, logical endpoints, retained
+binding comparisons and exact associated path runs. A matching binding is
+not service health. A selected path uses the existing receiver-qualified
+directional goodput, packet/loss and jitter evidence, where available;
+finished child-job counts are progress, not successful measurement.
+These tabs are read-only and use the same existing typed catalog and
+exact-detail grants as Connectivity. Listing does not grant detail, nor
+does exact-detail permission require list permission. The historical
+evidence page does not trigger a new probe, edit a service or create a
+connection.
 
 For a supporting Agent, Owner Monitoring offers **Collection settings** on
 its selected Node. Choose Inherit, Enabled or Disabled; Enabled selects

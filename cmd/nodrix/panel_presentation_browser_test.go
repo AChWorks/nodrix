@@ -19,13 +19,46 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "overview":
+		at, nodes := inventoryPresentationFixture()
+		v.Ops.MonitoringOverview = &controller.MonitoringOverview{
+			OperationalOverview: *v.Ops.Overview,
+			Connections:         []controller.OperationalCount{{State: "group", Count: 5}, {State: "workflow", Count: 2}},
+			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
+			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
+			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
+		}
+	case "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail":
+		v.Page = "monitoring"
+		c := &panelMonitoringCatalog{CanList: true}
+		v.Ops.MonitoringCatalog = c
+		switch page {
+		case "monitoring_connections":
+			c.View = "connections"
+			v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl"}, Members: 2}}
+		case "monitoring_services":
+			c.View = "services"
+		case "monitoring_paths":
+			c.View = "paths"
+			v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
+		case "monitoring_connection_detail":
+			c.View, c.Kind, c.ID = "connections", "group", "fixture-connection"
+			d := panelPresentationFixture(lang, "connection_detail")
+			v.Ops.Connection = d.Ops.Connection
+		case "monitoring_service_detail":
+			c.View, c.ID = "services", "svc"
+		case "monitoring_path_detail":
+			c.View, c.ID = "paths", "fixture-path"
+			d := panelPresentationFixture(lang, "path_detail")
+			v.Ops.PathRun = d.Ops.PathRun
+		}
 	case "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable":
 		v.Page = "monitoring_collection"
 		at, nodes := inventoryPresentationFixture()

@@ -38,6 +38,14 @@ func monitoringRateURL(v panelPage, resource, anchor string, samePage bool) stri
 	return base + "?" + q.Encode() + "#monitoring-rates"
 }
 
+func panelCountTotal(counts []controller.OperationalCount) int64 {
+	var total int64
+	for _, c := range counts {
+		total += c.Count
+	}
+	return total
+}
+
 func panelMonitoringBitrate(v *float64) string {
 	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
 		return "—"
@@ -67,4 +75,77 @@ func panelMonitoringCPUSeries(report *controller.MonitoringRates) panelCapacityT
 		samples = append(samples, v)
 	}
 	return panelPercentSeries("monitoring_rate_cpu", samples)
+}
+
+// Both directions share one rate axis. The retained interval projection
+// provides the rate; receipt time merely locates each observation.
+// Missing or invalid intervals are omitted, including across clock
+// discontinuities. A measured zero remains a real point.
+type panelLinkRatePoint struct {
+	X, Y float64
+	Rate *float64
+	At   time.Time
+}
+type panelLinkRateTrend struct {
+	From, Until     time.Time
+	Max             *float64
+	Ingress, Egress []panelLinkRatePoint
+}
+
+func panelMonitoringLinkSeries(report *controller.MonitoringRates) panelLinkRateTrend {
+	var out panelLinkRateTrend
+	if report == nil || protocol.TelemetryKind(report.Resource) != protocol.TelemetrySTL {
+		return out
+	}
+	valid := func(v *float64) bool { return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v >= 0 }
+	max := 0.0
+	for _, row := range report.Rows {
+		at := row.To.ReceivedAt
+		if at.IsZero() {
+			continue
+		}
+		if out.From.IsZero() || at.Before(out.From) {
+			out.From = at
+		}
+		if at.After(out.Until) {
+			out.Until = at
+		}
+		if row.Link == nil || row.Link.Reading == nil {
+			continue
+		}
+		for _, v := range []*float64{row.Link.Reading.Ingress.Bytes.PerSecond, row.Link.Reading.Egress.Bytes.PerSecond} {
+			if valid(v) && *v > max {
+				max = *v
+			}
+		}
+	}
+	for _, row := range report.Rows {
+		at := row.To.ReceivedAt
+		if at.IsZero() || row.Link == nil || row.Link.Reading == nil {
+			continue
+		}
+		x := 204.0
+		if out.Until.After(out.From) {
+			x = 60 + 288*float64(at.Sub(out.From))/float64(out.Until.Sub(out.From))
+		}
+		for i, v := range []*float64{row.Link.Reading.Ingress.Bytes.PerSecond, row.Link.Reading.Egress.Bytes.PerSecond} {
+			if !valid(v) {
+				continue
+			}
+			y := 112.0
+			if max > 0 {
+				y -= 100 * (*v / max)
+			}
+			point := panelLinkRatePoint{X: x, Y: y, Rate: v, At: at}
+			if i == 0 {
+				out.Ingress = append(out.Ingress, point)
+			} else {
+				out.Egress = append(out.Egress, point)
+			}
+		}
+	}
+	if len(out.Ingress)+len(out.Egress) > 0 {
+		out.Max = &max
+	}
+	return out
 }

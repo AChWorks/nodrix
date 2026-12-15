@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"math"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -57,6 +58,9 @@ func TestMonitoringRatesPresentation(t *testing.T) {
 					t.Fatalf("%s/%s missing %s", lang, kind, want)
 				}
 			}
+			if kind == "monitoring_link_rates" && (!strings.Contains(b.String(), "data-link-rate-chart") || !strings.Contains(b.String(), "rate-point-ingress") || !strings.Contains(b.String(), "rate-point-egress")) {
+				t.Fatal("missing link chart")
+			}
 			if kind != "monitoring_link_rates" && (!strings.Contains(b.String(), "62.5%") || !strings.Contains(b.String(), "capacity-trend-point")) {
 				t.Fatal("missing CPU chart")
 			}
@@ -75,5 +79,23 @@ func TestMonitoringRatesPresentation(t *testing.T) {
 func TestMonitoringRateReason(t *testing.T) {
 	if panelMonitoringReason("fa", "overlapping_intervals") != panelText("fa", "monitoring_rate_overlapping_intervals") || panelMonitoringReason("en", "future_reason") != "future_reason" {
 		t.Fatal("reason localization or diagnostic fallback lost")
+	}
+}
+
+func TestMonitoringLinkChartMissingAndZero(t *testing.T) {
+	r := monitoringRatesPresentationFixture(true)
+	ch := panelMonitoringLinkSeries(r)
+	if ch.Max == nil || *ch.Max != 100 || len(ch.Ingress) != 1 || len(ch.Egress) != 1 || ch.Egress[0].Y != 112 || *ch.Egress[0].Rate != 0 || ch.Ingress[0].Y != 12 {
+		t.Fatalf("unexpected chart: %+v", ch)
+	}
+	r.Rows[1].Link.Reading.Ingress.Bytes.PerSecond = nil
+	ch = panelMonitoringLinkSeries(r)
+	if ch.Max == nil || *ch.Max != 0 || len(ch.Ingress) != 0 || len(ch.Egress) != 1 {
+		t.Fatalf("zero lost or missing rate invented: %+v", ch)
+	}
+	r.Rows[1].Link.Reading.Egress.Bytes.PerSecond = opsPtr(math.NaN())
+	ch = panelMonitoringLinkSeries(r)
+	if ch.Max != nil || len(ch.Ingress)+len(ch.Egress) != 0 {
+		t.Fatal("nonfinite reading plotted")
 	}
 }

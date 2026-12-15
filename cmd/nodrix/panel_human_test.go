@@ -225,6 +225,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	if nativeNode.Metadata == nil || nativeNode.Metadata.Revision != 1 || nativeNode.Metadata.Groups[0] != "fixture-group" {
 		t.Fatal("failed node metadata save changed record")
 	}
+	testHumanMonitoringCatalog(t, owner, a, b)
 	connectionCursor := testHumanConnectionCatalog(t, owner, a, b)
 	serviceCursor, serviceAttempt := testHumanLogicalCatalog(t, ctx, store, a, b)
 	assertHumanCatalogAttemptNoObservation(t, serviceAttempt)
@@ -473,6 +474,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		return login(id)
 	}
 	testHumanMonitoring(t, ctx, store, owner, createMonitorAccount)
+	testMonitoringExactAndPath(t, ctx, store, owner, createMonitorAccount)
 	if !browser {
 		setGrants := func(id string, grants []controller.AccessGrant) {
 			t.Helper()

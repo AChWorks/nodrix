@@ -406,7 +406,7 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow connec
 
 // Page both sources by the same stable tuple. Equal names/IDs do not
 // merge unrelated groups and workflows. Filters run before pagination.
-const connectionCandidates = `WITH candidates AS (
+const connectionCandidateCTE = `WITH candidates AS (
 SELECT r.id,'group' AS kind FROM connection_revisions r
 WHERE r.id >= $1 AND NOT EXISTS(SELECT 1 FROM connection_revisions newer WHERE newer.id=r.id AND newer.revision>r.revision)
 AND (coalesce(cardinality($3::text[]),0)=0 OR r.document->'pair'->>'node_a'=ANY($3) OR r.document->'pair'->>'node_b'=ANY($3) OR EXISTS(SELECT 1 FROM jsonb_array_elements(r.document->'members') m WHERE m->>'node'=ANY($3)))
@@ -421,7 +421,9 @@ WHERE p.workflow_id >= $1 AND p.selection ? 'pair'
 AND NOT EXISTS(SELECT 1 FROM creation_workflow_plans newer WHERE newer.workflow_id=p.workflow_id AND newer.revision>p.revision)
 AND (coalesce(cardinality($3::text[]),0)=0 OR p.selection->'pair'->>'node_a'=ANY($3) OR p.selection->'pair'->>'node_b'=ANY($3))
 AND ($4='' OR strpos(lower(p.workflow_id),lower($4))>0 OR strpos(lower(COALESCE(named.name,NULLIF(initial.selection->>'name',''),p.workflow_id)),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_a'),lower($4))>0 OR strpos(lower(p.selection->'pair'->>'node_b'),lower($4))>0)
-) SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) ORDER BY id,kind LIMIT $5`
+)`
+
+const connectionCandidates = connectionCandidateCTE + ` SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) ORDER BY id,kind LIMIT $5`
 
 // Reuse the exact catalog reader and participant checks for ordinary
 // pagination and page-scoped fleet aggregation. A shared association is

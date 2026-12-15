@@ -61,6 +61,7 @@ type panelOperations struct {
 	BackhaulMappings                            []map[string]string
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
+	MonitoringOverview                          *controller.MonitoringOverview
 	Nodes                                       []protocol.NodeInventory
 	Node                                        *protocol.NodeInventory
 	Resources                                   []controller.ResourceInventory
@@ -68,6 +69,7 @@ type panelOperations struct {
 	Job                                         *controller.Job
 	Monitoring                                  *humanMonitoringReads
 	MonitoringFleet                             *controller.MonitoringFleetPage
+	MonitoringCatalog                           *panelMonitoringCatalog
 	MonitoringNode                              *controller.MonitoringNodeSnapshot
 	MonitoringRates                             *controller.MonitoringRates
 	MonitoringRatesEnabled                      bool
@@ -258,13 +260,14 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	x, err := p.backup.store.ReadOperationalOverview(ctx)
+	x, err := p.backup.store.ReadMonitoringOverview(ctx)
 	if err != nil {
 		p.fail(w, r, v, "overview", err)
 		return
 	}
 	v.Ops.ReadComplete = true
-	v.Ops.Overview = &x
+	v.Ops.Overview = &x.OperationalOverview
+	v.Ops.MonitoringOverview = &x
 	v.Ops.Jobs = x.RecentJobs
 	v.Ops.AsOf = x.AsOf
 	p.render(w, r, v, 200)
@@ -397,6 +400,10 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 	ops.Resource = resource
 	for k, v := range values {
 		switch k {
+		case "view":
+			if len(v) != 1 || v[0] != "nodes" {
+				queryErr = controller.ErrBrowseQuery
+			}
 		case "lang":
 			if len(v) != 1 || (v[0] != "fa" && v[0] != "en") {
 				queryErr = controller.ErrBrowseQuery
@@ -518,6 +525,10 @@ func monitoringNext(node, resource, key, cursor string, values url.Values) strin
 func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "monitoring")
 	if !ok {
+		return
+	}
+	if handled, err := monitoringCatalogQuery(r, v.Ops); handled {
+		p.renderMonitoringCatalog(w, r, s, v, err)
 		return
 	}
 	values, queryErr := monitoringQuery(r, v.Ops)

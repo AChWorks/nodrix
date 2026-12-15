@@ -23,6 +23,10 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	ops := v.Ops
+	if handled, err := monitoringCatalogQuery(r, ops); handled {
+		p.renderMonitoringCatalog(w, r, s, v, err)
+		return
+	}
 	values, err := monitoringQuery(r, ops)
 	if err != nil {
 		f := localCatalogFailure(err)

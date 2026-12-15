@@ -2,6 +2,9 @@ package controller
 
 import (
 	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -53,6 +56,16 @@ func (s *Store) readMonitoringFleet(ctx context.Context, q BrowseQuery, session 
 			return out, err
 		}
 	}
+	out, err = s.readMonitoringFleetFrom(ctx, tx, at, q, principal)
+	if err != nil {
+		return MonitoringFleetPage{}, err
+	}
+	return out, diagnostic.Wrap("monitoring.fleet.commit", tx.Commit(ctx))
+}
+
+func (s *Store) readMonitoringFleetFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery, principal *accessPrincipal) (MonitoringFleetPage, error) {
+	var out MonitoringFleetPage
+	var err error
 	out.Nodes, err = s.listNodesFrom(ctx, tx, at, q)
 	if err != nil {
 		return MonitoringFleetPage{}, err
@@ -69,7 +82,7 @@ func (s *Store) readMonitoringFleet(ctx context.Context, q BrowseQuery, session 
 	if err != nil {
 		return MonitoringFleetPage{}, err
 	}
-	return out, diagnostic.Wrap("monitoring.fleet.commit", tx.Commit(ctx))
+	return out, nil
 }
 
 // Do not create an inventory prerequisite for exact telemetry reads.

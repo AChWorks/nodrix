@@ -158,6 +158,34 @@ func TestNodeFleetPostgres(t *testing.T) {
 	publish(n, "fleet-capacity", sample)
 	view, e := s.ReadNodeFleet(ctx, []string{n, a, b, a}, false)
 	must(e)
+	overview, e := s.ReadMonitoringOverview(ctx)
+	must(e)
+	if overview.AsOf.IsZero() || !overview.AsOf.Equal(overview.Fleet.Nodes.AsOf) || len(overview.Fleet.Nodes.Items) != 3 {
+		t.Fatal("overview and monitoring fleet do not share the snapshot")
+	}
+	counts := func(values []OperationalCount) map[string]int64 {
+		out := map[string]int64{}
+		for _, c := range values {
+			out[c.State] = c.Count
+		}
+		return out
+	}
+	connectionCounts, serviceCounts := counts(overview.Connections), counts(overview.Services)
+	if connectionCounts["group"] != 70 || connectionCounts["workflow"] != 1 || serviceCounts["active"] != 3 {
+		t.Fatalf("incorrect current catalog counts: %v / %v", connectionCounts, serviceCounts)
+	}
+	var present, unqualified int64
+	for _, entry := range view.Nodes {
+		present += entry.Instances.Present
+		unqualified += entry.Instances.Unqualified
+	}
+	if len(overview.Instances) != 1 || overview.Instances[0].Engine != "frp" || overview.Instances[0].Present != present || overview.Instances[0].Unqualified != unqualified || overview.Instances[0].Absent < 1 {
+		t.Fatalf("instance aggregation diverges from distinct node authority records: %+v", overview.Instances)
+	}
+	if r := overview.Fleet.Resources[n]; r == nil || r.Capacity == nil || r.Capacity.Capacity.MemoryUnavailable.UsedFraction == nil || *r.Capacity.Capacity.MemoryUnavailable.UsedFraction != .3 {
+		t.Fatalf("missing shared monitoring evidence: %+v", r)
+	}
+
 	if len(view.Nodes) != 3 || view.AsOf.IsZero() {
 		t.Fatal("wrong selected page", view)
 	}

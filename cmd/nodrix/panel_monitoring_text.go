@@ -1,6 +1,27 @@
 package main
 
 var panelMonitoringMessages = map[string][2]string{
+	"monitoring_link_rate_chart":        {"Link traffic rate", "نرخ ترافیک تونل"},
+	"monitoring_link_rate_chart_notice": {"Qualified native interval estimates on a shared scale, positioned by receipt time. Missing intervals are not zero; these points are not a live bandwidth test.", "تخمین بازه‌های بومی معتبر با مقیاس مشترک، در زمان دریافت نمونه رسم شده‌اند. بازه ناموجود صفر نیست؛ این نقاط آزمون پهنای باند زنده نیستند."},
+	"overview_catalog_title":            {"Logical connectivity", "ارتباطات منطقی"},
+	"overview_catalog_notice":           {"All retained connection identities (including retired groups) and current service revisions. Counts do not indicate running engines or healthy payloads.", "همه شناسه‌های ثبت‌شده اتصال (از جمله گروه‌های بازنشسته) و نسخه جاری سرویس‌ها. تعدادها نشان‌دهنده اجرای موتور یا سلامت عبور داده نیستند."},
+	"overview_instances_title":          {"Native instance records", "سوابق نمونه‌های بومی"},
+	"overview_instances_notice":         {"Distinct node/resource authority keys, qualified by current writer and fence. Present means retained evidence of presence, not a running process.", "کلیدهای یکتای اختیار نود و منبع، مطابق نویسنده و Fence جاری. حضور به معنی شواهد ثبت‌شده حضور است، نه فرایند در حال اجرا."},
+	"overview_capacity_title":           {"Node capacity preview", "نمای ظرفیت نودها"},
+	"overview_capacity_notice":          {"First eight nodes in inventory order. Open Monitoring for the full paginated fleet, current evidence and history. No fleet-wide utilization is inferred.", "هشت نود نخست به ترتیب موجودی. برای فهرست کامل، شواهد جاری و تاریخچه به مانیتورینگ بروید. مصرف کل شبکه از این نمونه‌ها استنباط نمی‌شود."},
+
+	"monitoring_back_to_list":                          {"Back to evidence list", "بازگشت به فهرست شواهد"},
+	"monitoring_connection_notice":                     {"Connection membership and retained local runtime are separate from peer reachability and payload. Select a connection to inspect its exact members and freshness.", "عضویت در اتصال و وضعیت محلی ثبت‌شده با دسترسی همتا و عبور داده متفاوت است. برای بررسی اعضای دقیق و تازگی شواهد، یک اتصال را انتخاب کنید."},
+	"monitoring_service_notice":                        {"These are retained logical endpoints and exact dependency references, not a current service health verdict. Inspect linked path measurements for independent payload evidence.", "این موارد نقاط پایانی منطقی و مراجع دقیق وابستگی‌ها هستند، نه حکم سلامت فعلی سرویس. برای شواهد مستقل عبور داده، اندازه‌گیری مسیرهای مرتبط را بررسی کنید."},
+	"monitoring_anchor_direction":                      {"Anchor direction", "جهت مرجع"},
+	"monitoring_path_notice":                           {"Historical active network tests. Finished child jobs are execution progress, not successful measurement. Select a run for directional receiver evidence.", "آزمون‌های فعال پیشین شبکه. پایان کارهای فرعی نشان‌دهنده پیشرفت اجراست، نه موفقیت اندازه‌گیری. برای شواهد جهت‌دار دریافت‌کننده، یک اجرا را انتخاب کنید."},
+	"monitoring_detail_for_health":                     {"Evidence in detail", "شواهد در جزئیات"},
+	"monitoring_view_evidence":                         {"View evidence", "مشاهده شواهد"},
+	"monitoring_no_member_evidence":                    {"No native members in this association; peer and payload health are unmeasured.", "این ارتباط عضو بومی ندارد؛ سلامت همتا و عبور داده اندازه‌گیری نشده است."},
+	"monitoring_no_service_measurement":                {"No linked path measurement. Service payload health is unmeasured.", "اندازه‌گیری مسیر مرتبط وجود ندارد. سلامت عبور داده سرویس اندازه‌گیری نشده است."},
+	"monitoring_catalog_scope":                         {"List not available in your scope. You can still select an exact record you are authorized to read.", "فهرست در محدوده دسترسی شما نیست. همچنان می‌توانید سابقه دقیقی را که مجاز به خواندن آن هستید انتخاب کنید."},
+	"monitoring_job_progress":                          {"Finished jobs", "کارهای پایان‌یافته"},
+	"monitoring_workflow":                              {"Reviewed connection", "اتصال بررسی‌شده"},
 	"monitoring_analyze_rates":                         {"Analyze counter intervals", "تحلیل بازه‌های شمارنده"},
 	"monitoring_rates_title":                           {"CPU and traffic intervals", "بازه‌های CPU و ترافیک"},
 	"monitoring_rates_notice":                          {"Historical local estimates, not current utilization, throughput capacity, or receiver goodput. Rates use adjacent native acquisition windows and qualified counter identity. Both endpoints must be inside the selected receipt window.", "تخمین‌های محلی تاریخی، نه مصرف لحظه‌ای، ظرفیت عبور یا نرخ دریافت مقصد. نرخ‌ها با بازه‌های متوالی برداشت بومی و هویت معتبر شمارنده محاسبه می‌شوند. هر دو نمونه باید در بازه دریافت انتخاب‌شده باشند."},
