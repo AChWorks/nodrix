@@ -45,9 +45,9 @@
 </div>
 {{else}}<label>{{t .lang "onboarding_endpoint"}}<input name="{{.prefix}}_address" value="{{.peer.Address}}" dir="ltr" placeholder="host:22" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>{{end}}
 <label>{{t .lang "onboarding_account"}}<input name="{{.prefix}}_user" value="{{.peer.User}}" dir="ltr" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
-<label>{{t .lang "onboarding_host_key"}}<input name="{{.prefix}}_host_key" value="{{.peer.HostKeySHA256}}" dir="ltr" placeholder="SHA256:…" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+<div class="field"><label>{{t .lang "onboarding_host_key"}}<input name="{{.prefix}}_host_key" value="{{.peer.HostKeySHA256}}" dir="ltr" placeholder="SHA256:…" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+{{if .observe}}<small class="field-help" data-field-help>{{t .lang "onboarding_observe_key_help"}}</small>{{end}}</div>
 {{if .observe}}
-<small class="field-help">{{t .lang "onboarding_observe_key_help"}}</small>
 <div class="context-actions">
 <button type="button" data-ssh-observe>{{t .lang "onboarding_observe_key"}}</button>
 {{if .keyConfigured}}<button type="button" data-ssh-find-saved>{{t .lang "onboarding_find_saved"}}</button>{{end}}
@@ -311,9 +311,8 @@
 {{define "registration_expiry_fields"}}
 {{$choice := registrationExpiryForm .mode .value}}
 <div class="fields">
-<label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode"><option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<div class="field"><label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode"><option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_expiry_help"}}</small></div>
 <fieldset data-auth-when="registration_expiry_mode:date"><label>{{t .lang "onboarding_registration_expiry"}}<input name="{{.name}}" type="datetime-local" step="any" dir="ltr" value="{{$choice.Date}}" data-required-when-active></label></fieldset>
-<small class="field-help">{{t .lang "onboarding_expiry_help"}}</small>
 </div>
 {{end}}
 {{define "registration_expiry_display"}}{{if eq .value ""}}{{t .lang "onboarding_never_expires"}}{{else}}<bdi>{{.value}}</bdi>{{end}}{{end}}

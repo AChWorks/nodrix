@@ -1,6 +1,8 @@
 package main
 
 var panelOperationMessages = map[string][2]string{
+	"ui_displayed_operations":            {"Operations on this page", "عملیات این صفحه"},
+	"ui_displayed_operations_help":       {"Counts reflect the displayed records and current filters, not the entire fleet.", "تعدادها مربوط به رکوردهای این صفحه و فیلترهای فعلی هستند، نه کل ناوگان."},
 	"node_all_connections":               {"All connections for this node", "همه اتصالات این نود"},
 	"node_member_count":                  {"Retained members", "اعضای ثبت‌شده"},
 	"node_selected_evidence_unavailable": {"Selected evidence is unavailable, unrelated to this node, or outside your access scope.", "شواهد انتخاب‌شده ناموجود، نامرتبط با این نود یا خارج از محدوده دسترسی شماست."},

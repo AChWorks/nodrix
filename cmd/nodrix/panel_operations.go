@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1171,4 +1172,23 @@ func (p *panel) operationalTuningPreview(w http.ResponseWriter, r *http.Request,
 	raw, _ := json.Marshal(command)
 	setPrepared(v.Ops, command, string(raw), operationSignature(s.ViewKey, string(raw)))
 	p.render(w, r, v, http.StatusOK)
+}
+
+// panelDisplayedJobCounts summarizes only the already-authorized, filtered
+// page. It is not a fleet-wide aggregate and performs no additional read.
+func panelDisplayedJobCounts(jobs []controller.OperationSummary) []controller.OperationalCount {
+	counts := make(map[string]int64)
+	for _, job := range jobs {
+		counts[job.State]++
+	}
+	states := make([]string, 0, len(counts))
+	for state := range counts {
+		states = append(states, state)
+	}
+	sort.Strings(states)
+	result := make([]controller.OperationalCount, 0, len(states))
+	for _, state := range states {
+		result = append(result, controller.OperationalCount{State: state, Count: counts[state]})
+	}
+	return result
 }

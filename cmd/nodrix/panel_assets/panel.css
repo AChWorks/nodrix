@@ -15,6 +15,10 @@
   --success: #176e49;
   --danger: #ae303b;
   --danger-surface: #fdf0f1;
+  --success-surface: #edf7f1;
+  --warning-surface: #fff7e7;
+  --series-ingress: #2455ca;
+  --series-egress: #007b79;
   --warning: #8b5709;
   --focus: #2257d5;
   --shadow: 0 1px 3px #14284508, 0 4px 14px #14284505;
@@ -54,6 +58,10 @@
   --success: #8fdbb1;
   --danger: #ffadb4;
   --danger-surface: #382730;
+  --success-surface: #20392f;
+  --warning-surface: #352c24;
+  --series-ingress: #9ab6ff;
+  --series-egress: #54c5bf;
   --warning: #ffd29a;
   --focus: #acc3ff;
   --shadow: 0 2px 8px #00000016;
@@ -66,7 +74,7 @@
     --ink: #e9eff8; --muted: #b1c0d4; --line: #364458; --control-line: #60728a;
     --accent: #9ab6ff; --accent-ink: #0e1930; --hover: #293c5d;
     --success: #8fdbb1; --danger: #ffadb4; --danger-surface: #382730;
-    --warning: #ffd29a; --focus: #acc3ff; --shadow: 0 2px 8px #00000016; --control-shadow: none;
+    --warning: #ffd29a; --success-surface: #20392f; --warning-surface: #352c24; --series-ingress: #9ab6ff; --series-egress: #54c5bf; --focus: #acc3ff; --shadow: 0 2px 8px #00000016; --control-shadow: none;
   }
 }
 @font-face {
@@ -214,7 +222,7 @@ main.login-main { grid-column: 1/-1; align-items: center; justify-content: cente
 .workspace-grid,.metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: var(--s4); }
 .metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); }
 .metric { display: flex; flex-direction: column; gap: var(--s2); }
-.metric > span,.metric small { color: var(--muted); font-size: .88rem; }
+.metric > span:not(.status),.metric small { color: var(--muted); font-size: .88rem; }
 .metric strong,.summary-row strong { font-size: 1.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .summary-card { display: flex; flex-direction: column; gap: var(--s3); }
 .option-card { display: flex; flex-direction: column; }
@@ -335,13 +343,13 @@ details.record[open]:not([data-repeat-row]) { padding-block-end: var(--s3); }
 
 table { width: 100%; border-collapse: collapse; text-align: start; font-size: .9rem; }
 th,td { text-align: start; padding: var(--s3); border-block-end: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
-th { color: var(--muted); background: var(--sub); font-weight: 650; }
+th { color: var(--muted); background: var(--sub); font-weight: 650; overflow-wrap: normal; }
 tr:last-child td { border: 0; }
-.status { display: inline-block; font-weight: 600; color: var(--muted); font-size: .86rem; }
-.s-completed,.s-delivered,.s-verified,.s-prepared,.s-restored_identity_verified,.s-enrolled,.s-present,.s-recent { color: var(--success); }
-.s-failed,.s-rejected,.s-record_invalid,.s-invalid_archive,.s-revoked { color: var(--danger); }
-.s-outcome_unknown,.s-publication_uncertain,.s-restored_unverified,.s-preparing,.s-uncertain,.s-historical_writer,.s-stale { color: var(--warning); }
-.s-queued,.s-dispatched { color: var(--accent); }
+.status { display: inline-block; font-weight: 600; color: var(--muted); font-size: .86rem; background: var(--sub); padding: 2px var(--s2); border-radius: 6px; max-inline-size: 100%; overflow-wrap: break-word; }
+.s-completed,.s-delivered,.s-verified,.s-prepared,.s-restored_identity_verified,.s-enrolled,.s-present,.s-recent { color: var(--success); background: var(--success-surface); }
+.s-failed,.s-rejected,.s-record_invalid,.s-invalid_archive,.s-revoked { color: var(--danger); background: var(--danger-surface); }
+.s-outcome_unknown,.s-publication_uncertain,.s-restored_unverified,.s-preparing,.s-uncertain,.s-historical_writer,.s-stale { color: var(--warning); background: var(--warning-surface); }
+.s-queued,.s-dispatched { color: var(--accent); background: var(--hover); }
 .chip { display: inline-block; padding: var(--s1) var(--s2); border: 1px solid var(--line); border-radius: 6px; background: var(--sub); font-size: .8rem; }
 .alert { border: 1px solid var(--line); border-inline-start: 4px solid var(--warning); background: var(--surface); border-radius: var(--radius-small); padding: var(--s3) var(--s4); color: var(--ink); overflow-wrap: anywhere; }
 .alert.error { border-inline-start-color: var(--danger); }
@@ -357,6 +365,17 @@ dt { color: var(--muted); }
 @media (min-width: 801px) {
   [data-node-inventory]:has(.node-counts) { min-width: 70rem; }
   [data-node-inventory] .node-counts { min-width: 11rem; }
+  :is([data-node-inventory],[data-monitoring-fleet]) th,
+  :is([data-node-inventory],[data-monitoring-fleet]) td { padding: var(--s2); }
+  :is([data-node-inventory],[data-monitoring-fleet]) th:nth-child(1) { min-inline-size: 8rem; }
+  :is([data-node-inventory],[data-monitoring-fleet]) th:nth-child(2) { min-inline-size: 9rem; }
+  [data-node-inventory] th:nth-child(3) { min-inline-size: 8rem; }
+  [data-node-inventory] th:nth-child(5) { min-inline-size: 10rem; }
+  [data-monitoring-fleet] th:nth-child(3) { min-inline-size: 10rem; }
+  [data-monitoring-fleet] th:nth-child(4) { min-inline-size: 9rem; }
+  [data-monitoring-fleet] th:nth-child(5),[data-monitoring-fleet] th:nth-child(6) { min-inline-size: 7rem; }
+  [data-monitoring-fleet] th:nth-child(7) { min-inline-size: 12rem; }
+  [data-monitoring-fleet] { min-inline-size: 70rem; }
 }
 [data-node-inventory] td { vertical-align: top; }
 dd { margin: 0; overflow-wrap: anywhere; }
@@ -375,7 +394,7 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 [data-monitoring-fleet] .capacity-reading { min-width: min(100%, 8rem); padding: var(--s2); background: transparent; }
 .capacity-trend svg { width: 100%; height: auto; display: block; overflow: visible; }
 .capacity-trend-grid { fill: none; stroke: var(--line); stroke-width: 1; }
-.capacity-trend-axis { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.capacity-trend-axis { direction: ltr; unicode-bidi: isolate; fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .capacity-trend-point { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
 .capacity-trend-times { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--s1); font-size: .8rem; color: var(--muted); direction: ltr; }
 .preview-card { border-inline-start: 3px solid var(--accent); }
@@ -408,12 +427,12 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
    a direct CTA and a wrapped action group. Hidden elements are not spacers.
    Metrics, summary cards, form grids and action rows own independent gaps. */
 :is(.card:not(.metric,.summary-card),.record:not([data-repeat-row],.section-head),details)
-  > :where(h1,h2,h3,p,div,section,article,form,fieldset,details,dl,pre,ul,ol,small.sub,.button,button) {
+  > :where(h1,h2,h3,p,div,nav,section,article,form,fieldset,details,dl,pre,ul,ol,small.sub,.button,button) {
   margin-block: 0;
 }
 :is(.card:not(.metric,.summary-card),.record:not([data-repeat-row],.section-head),details)
   > :where(:not([hidden],template,datalist,input[type=hidden],:empty))
-  ~ :where(h1,h2,h3,p,div,section,article,form,fieldset,details,dl,pre,ul,ol,small.sub,.button,button) {
+  ~ :where(h1,h2,h3,p,div,nav,section,article,form,fieldset,details,dl,pre,ul,ol,small.sub,.button,button) {
   margin-block-start: var(--content-gap);
 }
 :is(.card:not(.metric,.summary-card),.record:not([data-repeat-row],.section-head),details)
@@ -428,7 +447,7 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
   > :where(h2,h3,p,.section-head) + :where(.record) { margin-block-start: var(--related-gap); }
 :is(.card:not(.metric,.summary-card),.record:not([data-repeat-row],.section-head),details)
   > :where(.record) + :where(.record) { margin-block-start: 0; }
-:is(.card:not(.metric,.summary-card),.record:not([data-repeat-row],.section-head),details) > summary + :where(form,div,p,dl,details,fieldset,pre,ul,ol) { margin-block-start: var(--related-gap); }
+:is(.card:not(.metric,.summary-card),.record:not([data-repeat-row],.section-head),details) > summary + :where(form,div,nav,p,dl,details,fieldset,pre,ul,ol) { margin-block-start: var(--related-gap); }
 
 @media (max-width: 800px) {
   .layout { display: flex; flex-direction: column; align-items: stretch; }
@@ -483,9 +502,49 @@ main[aria-busy=true] { cursor: progress; }
 .overview-distribution { width:100%; height:.45rem; }
 .rate-legend { display:flex; flex-wrap:wrap; gap:var(--s3); font-size:.875rem; color:var(--muted); }
 .rate-legend > span { display:inline-flex; align-items:center; gap:var(--s1); }
-.rate-key { display:inline-block; width:.65rem; height:.65rem; background:var(--accent); border:1px solid var(--text); border-radius:50%; }
-.rate-key.egress { background:var(--surface); border-radius:0; border:2px solid var(--accent); }
-.rate-point-ingress { fill:var(--accent); stroke:var(--surface); stroke-width:1; }
-.rate-point-egress { fill:var(--surface); stroke:var(--accent); stroke-width:1.6; }
+.rate-key { display:inline-block; width:.65rem; height:.65rem; background:var(--series-ingress); border:1px solid var(--surface); border-radius:50%; }
+.rate-key.egress { background:var(--surface); border-radius:0; border:2px solid var(--series-egress); }
+.rate-point-ingress { fill:var(--series-ingress); stroke:var(--surface); stroke-width:1; }
+.rate-point-egress { fill:var(--surface); stroke:var(--series-egress); stroke-width:1.6; }
 .monitoring-member { display:grid; align-content:start; gap:var(--s2); min-width:0; }
 .monitoring-evidence-meta { margin:0; }
+
+
+/* Task-weighted dashboard composition. Keep original data, links and
+   evidence scope; do not stretch shorter cards to unrelated content. */
+.nav-group { margin-block-start: var(--s4); }
+.overview-primary-grid,.overview-secondary-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--s4); align-items: start; }
+@media (min-width: 1250px) {
+  .overview-primary-grid { grid-template-columns: minmax(0,1.55fr) minmax(0,1fr); }
+  .overview-secondary-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+.overview-grid .summary-card { gap: var(--s2); padding: var(--s4); }
+.overview-grid .summary-row { padding-block: var(--s1); }
+.overview-contact-list,.overview-catalog-list { display: grid; gap: var(--s2); min-width: 0; }
+.overview-contact-list .record { padding-block: var(--s2); }
+.overview-primary-grid .monitoring-rate-trend { max-inline-size: none; }
+.overview-primary-grid .monitoring-rate-trend svg { max-block-size: 14rem; }
+[data-overview-node-capacity] td { vertical-align: top; }
+[data-overview-node-capacity] .capacity-reading { padding: 0; background: transparent; min-width: min(100%,8rem); }
+[data-overview-node-capacity] .capacity-reading > span { display: none; }
+.compact-metrics .metric { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--radius-small); align-items: start; }
+/* Comparable backup measurements share both a numeric scale and equal
+   physical tracks. At narrow widths each reading owns a full-width block. */
+.storage-reading { min-inline-size: 0; inline-size: 100%; }
+.storage-meter { display: block; inline-size: min(100%,14rem); min-inline-size: 0; block-size: .8rem; margin-block-start: var(--s1); accent-color: var(--series-ingress); }
+@media (min-width: 801px) {
+  .storage-backup-comparison { table-layout: fixed; }
+  .storage-backup-comparison th:first-child { inline-size: 34%; }
+  .storage-backup-comparison th:nth-child(2),.storage-backup-comparison th:nth-child(3) { inline-size: 33%; }
+}
+
+/* A meter is a quantitative reading, not a health indicator. Native
+   default green/yellow/red thresholds do not express our evidence states. */
+meter { appearance: none; -webkit-appearance: none; color: var(--accent); }
+meter::-webkit-meter-bar { background: var(--sub); border: 1px solid var(--line); border-radius: 4px; }
+meter::-webkit-meter-optimum-value { background: currentColor; border-radius: 3px; }
+meter::-webkit-meter-suboptimum-value { background: currentColor; border-radius: 3px; }
+meter::-webkit-meter-even-less-good-value { background: currentColor; border-radius: 3px; }
+meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
+.storage-meter { color: var(--series-ingress); }
+@media (forced-colors: active) { meter { appearance: auto; -webkit-appearance: auto; } }

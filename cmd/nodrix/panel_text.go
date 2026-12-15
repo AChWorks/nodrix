@@ -3,6 +3,8 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"ui_chart_values":          {"Chart values", "مقادیر نمودار"},
+	"ui_administration":        {"Administration", "مدیریت سامانه"},
 	"human_username":           {"Username", "نام کاربری"},
 	"human_settings":           {"Users & Permissions / API & MCP Access", "کاربران و مجوزها / دسترسی API و MCP"},
 	"human_users":              {"Users & Permissions", "کاربران و مجوزها"},
@@ -200,6 +202,7 @@ var panelMessages = map[string][2]string{
 	"max_bytes":                  {"Selected provider document capability (bytes)", "ظرفیت فایل سرویس انتخاب‌شده (بایت)"},
 	"confirm_scheduled":          {"Enable delivery to this selected private destination. Changing the destination creates a new generation; previous selections are not redirected.", "ارسال به این مقصد خصوصی فعال شود. تغییر مقصد نسل جدیدی ایجاد می‌کند و سوابق قبلی به مقصد جدید منتقل نمی‌شوند."},
 	"storage_desc":               {"Separate native measurements, not a complete host/fleet total or guaranteed reclaimable space.", "اندازه‌گیری‌های مستقل بومی؛ نه مجموع کامل میزبان یا ناوگان و نه فضای تضمین‌شده قابل آزادسازی."},
+	"storage_scale":              {"Full bar = largest observed value in this table (not disk capacity or utilization):", "نوار کامل = بزرگ‌ترین مقدار مشاهده‌شده در این جدول (نه ظرفیت دیسک یا درصد مصرف):"},
 	"database":                   {"Controller database", "پایگاه داده کنترلر"},
 	"database_size":              {"Observed database size", "حجم مشاهده‌شده پایگاه داده"},
 	"backups_storage":            {"Managed backup files", "فایل‌های پشتیبان مدیریت‌شده"},

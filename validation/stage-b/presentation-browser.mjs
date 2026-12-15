@@ -75,12 +75,20 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     for (const help of document.querySelectorAll("main .field-help")) {
                         if (!visible(help)) continue;
                         const group=help.closest(".field,.field-group");
+                        if (!group) {
+                            fieldHelp.push({id:help.id,text:help.textContent.trim(),issue:"missing field group"});
+                            continue;
+                        }
                         const previous=[...group.children].filter(e=>e!==help&&visible(e)).at(-1);
                         const controls=[...group.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible);
                         const gap=previous ? help.getBoundingClientRect().top-previous.getBoundingClientRect().bottom : -1;
                         if (!help.id || !controls.some(c=>(c.getAttribute("aria-describedby")||"").split(/\s+/).includes(help.id)) || gap<0 || gap>8)
                             fieldHelp.push({id:help.id,gap,controls:controls.length});
                     }
+                    const duplicateIDs=[...document.querySelectorAll("[id]")].map(e=>e.id).filter((id,i,ids)=>id && ids.indexOf(id)!==i);
+                    const plot=document.querySelector("[data-link-rate-chart]");
+                    const ingress=plot?.querySelector(".rate-key.ingress"), egress=plot?.querySelector(".rate-key.egress");
+                    const indistinctSeries=!!(ingress&&egress&&getComputedStyle(ingress).backgroundColor===getComputedStyle(egress).borderTopColor);
                     const backLinks=[...document.querySelectorAll("main .back-link")].filter(visible).filter(a=>{
                         const icon=a.querySelector("svg.panel-icon");
                         return !icon || getComputedStyle(a).textDecorationLine.includes("underline") ||
@@ -91,12 +99,12 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                         theme: document.documentElement.dataset.theme, title: document.title,
                         font: document.fonts.check("14px Vazirmatn"),
                         headings: [...document.querySelectorAll("main h1")].filter(visible).length,
-                        unnamed, geometry, contentFlow, fieldHelp, backLinks};
+                        unnamed, geometry, contentFlow, fieldHelp, backLinks, duplicateIDs, indistinctSeries};
                 });
                 views++;
                 if (actual.scroll > width + 1 || actual.dir !== (lang === "fa" ? "rtl" : "ltr") ||
                     actual.lang !== lang || actual.theme !== theme || actual.headings !== 1 ||
-                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length || actual.fieldHelp.length || actual.backLinks.length ||
+                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length || actual.fieldHelp.length || actual.backLinks.length || actual.duplicateIDs.length || actual.indistinctSeries ||
                     (lang === "fa" && !actual.font))
                     failures.push({name,lang,theme,width,actual});
             }
@@ -111,6 +119,43 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     }
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
+        await page.setViewportSize({width:1024,height:720});
+        await page.goto(url("overview",lang));
+        // The overview prioritizes the observed chart and contact evidence, not
+        // a made-up fleet aggregate. The compact capacity table follows.
+        await page.setViewportSize({width:1440,height:900});
+        const overview = await page.evaluate(() => {
+            const chart = document.querySelector("[data-overview-traffic]");
+            const contact = document.querySelector("[data-overview-contact]");
+            const capacity = document.querySelector("[data-overview-node-capacity]");
+            const rect = el => el.getBoundingClientRect();
+            return {weighted: rect(chart).width > rect(contact).width && Math.abs(rect(chart).top-rect(contact).top) < 2,
+                capacityBelow: rect(capacity).top >= Math.max(rect(chart).bottom,rect(contact).bottom),
+                chartValues: !!chart.querySelector(".chart-values summary"),
+                navGroups: document.querySelectorAll("#navigation .nav-group").length,
+                memoryMeters:capacity.querySelectorAll("meter").length};
+        });
+        if (!overview.weighted || !overview.capacityBelow || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1)
+            failures.push({lang,issue:"overview evidence hierarchy",overview});
+        await page.locator(".chart-values summary").click();
+        if (!await page.locator(".chart-values tbody tr").first().isVisible())
+            failures.push({lang,issue:"chart keyboard-readable data equivalent"});
+        await page.setViewportSize({width:390,height:844});
+        const stacked = await page.evaluate(() => {
+            const c=document.querySelector("[data-overview-traffic]").getBoundingClientRect();
+            const d=document.querySelector("[data-overview-contact]").getBoundingClientRect();
+            return d.top>=c.bottom && Math.abs(c.width-d.width)<2;
+        });
+        if(!stacked) failures.push({lang,issue:"narrow overview layout"});
+        await page.goto(url("overview_empty",lang));
+        if(await page.locator("[data-link-rate-chart], [data-overview-node-capacity], .overview-distribution").count())
+            failures.push({lang,issue:"empty overview fabricated chart or measurements"});
+        await page.goto(url("operations",lang));
+        const counts=await page.locator("[data-page-operation-summary] .metric strong").allTextContents();
+        if(JSON.stringify(counts)!==JSON.stringify(["2","1"]) || !await page.locator("[data-page-operation-summary]").isVisible())
+            failures.push({lang,issue:"current filtered page counts",counts});
+        await page.goto(url("operations_empty",lang));
+        if(await page.locator("[data-page-operation-summary]").count()) failures.push({lang,issue:"empty operations summary"});
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         const summaryHeaders = await page.locator(".overview-grid .summary-card>.section-head").evaluateAll(xs => xs.map(x => ({
@@ -174,13 +219,15 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         // Check the native select's visual wrapper, end inset and keyboard
         // semantics without replacing or intercepting the native control.
         const suggestions = await page.locator("[data-node-picker] input[name]").evaluateAll(es=>es.map(el=>({
+            name:el.name,
             editable:!el.readOnly&&!el.disabled,
             disclosure:!!el.closest("[data-node-picker]").querySelector("details:not([hidden]) summary"),
             described:!!document.getElementById(el.getAttribute("aria-describedby")),
             labelled:!!el.labels?.length
         })));
-        if(suggestions.length!==2||suggestions.some(x=>!x.editable||!x.disclosure||!x.described||!x.labelled))
-            failures.push({lang,issue:"searchable node selection semantics",suggestions});
+        if(JSON.stringify(suggestions.map(x=>x.name).sort())!==JSON.stringify(["credential_a","credential_b","node_a","node_b"])||
+            suggestions.some(x=>!x.editable||!x.disclosure||!x.described||!x.labelled))
+            failures.push({lang,issue:"searchable node and credential selection semantics",suggestions});
         const picker = page.locator("[data-node-picker]").first();
         const selected = picker.locator("input[name]");
         const search = picker.locator("[data-node-search]");
@@ -351,10 +398,130 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 failures.push({lang,issue:"restore evidence cannot be disclosed"});
         }
     }
-    if (!selection.part && !selection.names) await validateNativeEngineFormsBrowser(page, base);
+    if (!selection.part && !selection.names) {
+        await validateStorageComparisonBrowser(page, base);
+        await validateNativeEngineFormsBrowser(page, base);
+    }
     if (failures.length || errors.length)
         throw Error(JSON.stringify({views, cases:chosen.length, failures:failures.slice(0,30), failureCount:failures.length, errors}));
     return {views,cases:chosen.length,errors:0,failures:0};
+}
+
+// Storage bars compare observed values, not capacity. Exercise real layout
+// and a sampled Chromium-painted fill, not merely equal numeric maxima.
+export async function validateStorageComparisonBrowser(page, base) {
+    const cases = [
+        {name:"storage", database:[9172659,null], backup:[3000000,4000000,0,0,null,null], max:[9172659,4000000], partial:true, dbUnobserved:[0,2]},
+        {name:"storage_empty", database:[null], backup:[null,null], max:[0,0], partial:true, dbUnobserved:[1]},
+        {name:"storage_zero", database:[0,null], backup:[0,0,0,0], max:[0,0], partial:false, dbUnobserved:[0,1]},
+        {name:"storage_comparison", database:[10000000,2500000], backup:[3000000,4000000,0,0,null,null,5000000,1000000], max:[10000000,5000000], partial:true, dbUnobserved:[0,2]},
+    ];
+    const unknown = {en:"Not observed", fa:"مشاهده نشده"};
+    const scale = {
+        en:"Full bar = largest observed value in this table (not disk capacity or utilization):",
+        fa:"نوار کامل = بزرگ‌ترین مقدار مشاهده‌شده در این جدول (نه ظرفیت دیسک یا درصد مصرف):"
+    };
+    const failures=[],errors=[];
+    let checks=0,paintChecks=0,maxTrackDelta=0;
+    const paintedRatios=[];
+    const errorListener=e=>errors.push(String(e));
+    page.on("pageerror",errorListener);
+    // Measure the filled part of the real native meter at its centerline.
+    // CSS pixels and a small color tolerance absorb rasterization rounding.
+    async function paintedFill(meter) {
+        const color=await meter.evaluate(e=>getComputedStyle(e).color.match(/\d+/g).slice(0,3).map(Number));
+        const png=await meter.screenshot({scale:"css",animations:"disabled"});
+        return page.evaluate(async({bytes,color})=>{
+            const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:"image/png"}));
+            const canvas=document.createElement("canvas");
+            canvas.width=bitmap.width;canvas.height=bitmap.height;
+            const context=canvas.getContext("2d",{willReadFrequently:true});
+            context.drawImage(bitmap,0,0);
+            const row=context.getImageData(0,Math.floor(canvas.height/2),canvas.width,1).data;
+            bitmap.close();
+            let filled=0;
+            for(let i=0;i<row.length;i+=4) if(color.every((v,c)=>Math.abs(row[i+c]-v)<=5)) filled++;
+            return filled;
+        },{bytes:[...png],color});
+    }
+    try {
+        for(const fixture of cases) for(const lang of ["en","fa"]) {
+            const response=await page.goto(base+"?case="+fixture.name+"&lang="+lang);
+            if(!response.ok()) throw Error(fixture.name+" HTTP "+response.status());
+            await page.evaluate(()=>document.fonts.ready);
+            for(const theme of ["light","dark"]) {
+                await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+                for(const width of [320,390,800,801,1024,1200,1440,2400]) {
+                    await page.setViewportSize({width,height:900});
+                    const actual=await page.evaluate(()=>{
+                        const scopes=[...document.querySelectorAll("[data-storage-scope]")].map(scope=>{
+                            const table=scope.querySelector("table"), description=table.getAttribute("aria-describedby");
+                            const note=scope.querySelector("[data-storage-scale]");
+                            return {scope:scope.dataset.storageScope,
+                                scale:note?.textContent.trim()||"",
+                                described:!!note&&description===note.id&&document.getElementById(description)===note&&note.getBoundingClientRect().height>0,
+                                hasDescription:!!description,
+                                partial:!!scope.querySelector(".alert"),
+                                unobserved:scope.dataset.storageScope==="database"?[...table.querySelectorAll("tbody tr")].map(r=>Number(r.cells[2].textContent)):[],
+                                readings:[...scope.querySelectorAll(".storage-reading")].map(reading=>{
+                                    const meter=reading.querySelector("meter");
+                                    return {exact:[...reading.querySelectorAll("bdi")].at(-1)?.textContent.trim()||reading.textContent.trim(),
+                                        meter:meter?{value:meter.value,max:meter.max,width:meter.getBoundingClientRect().width,hidden:meter.getAttribute("aria-hidden")==="true"}:null};
+                                })};
+                        });
+                        return {scroll:document.documentElement.scrollWidth,scopes};
+                    });
+                    const issues=[];
+                    if(actual.scroll>width+1 || actual.scopes.length!==2) issues.push("layout/scope");
+                    for(const [i,kind] of ["database","backup"].entries()) {
+                        const actualScope=actual.scopes.find(s=>s.scope===kind), values=fixture[kind], max=fixture.max[i];
+                        if(!actualScope){issues.push(kind+" absent");continue;}
+                        if(actualScope.readings.length!==values.length) issues.push(kind+" rows");
+                        const meters=actualScope.readings.flatMap(r=>r.meter?[r.meter]:[]);
+                        if(max>0) {
+                            if(!actualScope.described||actualScope.scale!==scale[lang]+" "+max+" B.")issues.push(kind+" scale semantics");
+                            const widths=meters.map(m=>m.width);
+                            const delta=widths.length?Math.max(...widths)-Math.min(...widths):Infinity;
+                            maxTrackDelta=Math.max(maxTrackDelta,delta);
+                            if(delta>1 || widths.some(w=>w<=0))issues.push(kind+" unequal physical scales");
+                        } else if(actualScope.scale||actualScope.hasDescription||meters.length)issues.push(kind+" false positive scale");
+                        if(kind==="backup"&&actualScope.partial!==fixture.partial)issues.push("partial evidence");
+                        if(kind==="database"&&JSON.stringify(actualScope.unobserved)!==JSON.stringify(fixture.dbUnobserved))issues.push("unobserved relations");
+                        for(const [j,value] of values.entries()) {
+                            const reading=actualScope.readings[j];
+                            if(!reading||reading.exact!==(value===null?unknown[lang]:value+" B")){issues.push(kind+" exact value "+j);continue;}
+                            // No positive denominator -> no meter, even for known zero.
+                            const measured=value!==null&&max>0;
+                            if(measured!==!!reading.meter || reading.meter&&
+                                (reading.meter.value!==value||reading.meter.max!==max||!reading.meter.hidden))issues.push(kind+" meter "+j);
+                        }
+                    }
+                    if(await page.locator("[data-storage-scope]").getByRole("meter").count())issues.push("redundant meter exposed");
+                    if(width===390||width===801) {
+                        for(const [i,kind] of ["database","backup"].entries()) {
+                            const snapshot=await page.locator('[data-storage-scope="'+kind+'"]').ariaSnapshot();
+                            for(const value of new Set(fixture[kind])) {
+                                if(!snapshot.includes(value===null?unknown[lang]:value+" B"))issues.push(kind+" inaccessible exact value");
+                            }
+                            if(fixture.max[i]>0&&!snapshot.includes(scale[lang]))issues.push(kind+" inaccessible scale");
+                        }
+                    }
+                    if(fixture.name==="storage"&&[801,1024].includes(width)) {
+                        const meters=page.locator('[data-storage-scope="backup"] meter');
+                        const a=await paintedFill(meters.nth(0)),b=await paintedFill(meters.nth(1)),z=await paintedFill(meters.nth(2));
+                        const ratio=b?a/b:0;
+                        paintedRatios.push({lang,theme,width,apparent:a,allocated:b,zero:z,ratio});
+                        if(b<50||Math.abs(ratio-.75)>.025||z>1)issues.push("painted ratio/zero");
+                        paintChecks++;
+                    }
+                    checks++;
+                    if(issues.length)failures.push({case:fixture.name,lang,theme,width,issues,actual});
+                }
+            }
+        }
+    }finally{page.off("pageerror",errorListener);}
+    if(failures.length||errors.length)throw Error(JSON.stringify({checks,paintChecks,failures:failures.slice(0,8),failureCount:failures.length,errors,paintedRatios}));
+    return {checks,paintChecks,maxTrackDelta,paintedRatios,errors:0,failures:0};
 }
 
 // Exercise the actual shared native controls against the native protocol's
