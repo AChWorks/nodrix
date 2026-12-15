@@ -308,6 +308,7 @@ var panelMessageCatalogs = []map[string][2]string{
 	panelMessages,
 	panelEvidenceMessages,
 	panelOperationMessages,
+	panelMonitoringMessages,
 	panelConnectionMessages,
 	panelFRPMessages,
 	panelCapabilityMessages,

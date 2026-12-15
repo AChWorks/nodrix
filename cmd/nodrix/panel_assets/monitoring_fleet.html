@@ -28,11 +28,7 @@
 <div class="workspace-grid">
 {{range .}}
 <div class="record capacity-trend"><strong>{{t $p.Lang .Label}}</strong>
-{{if .Points}}<svg viewBox="0 0 360 134" dir="ltr" aria-hidden="true" focusable="false">
-<g class="capacity-trend-grid"><path d="M36 12H348 M36 62H348 M36 112H348"/><path d="M36 12V112"/></g>
-<g class="capacity-trend-axis" text-anchor="end"><text x="31" y="16">100%</text><text x="31" y="66">50%</text><text x="31" y="116">0%</text></g>
-{{range .Points}}<circle class="capacity-trend-point" cx="{{.X}}" cy="{{.Y}}" r="3.4"><title>{{percent .Fraction}} · {{date .At}}</title></circle>{{end}}
-</svg><div class="capacity-trend-times"><bdi>{{date .From}}</bdi>{{if not (.Until.Equal .From)}}<bdi>{{date .Until}}</bdi>{{end}}</div>
+{{if .Points}}{{template "monitoring_percent_plot" .}}
 <p class="sub"><bdi>{{len .Points}} / {{.Samples}}</bdi> · {{t $p.Lang "monitoring_samples"}}</p>
 {{else}}<p class="empty">{{t $p.Lang "unknown"}}</p>{{end}}
 </div>
@@ -40,4 +36,12 @@
 </div>
 <p class="sub">{{t $p.Lang "monitoring_trend_notice"}}</p>
 {{end}}
+{{end}}
+
+{{define "monitoring_percent_plot"}}
+<svg viewBox="0 0 360 134" dir="ltr" aria-hidden="true" focusable="false">
+<g class="capacity-trend-grid"><path d="M36 12H348 M36 62H348 M36 112H348"/><path d="M36 12V112"/></g>
+<g class="capacity-trend-axis" text-anchor="end"><text x="31" y="16">100%</text><text x="31" y="66">50%</text><text x="31" y="116">0%</text></g>
+{{range .Points}}<circle class="capacity-trend-point" cx="{{.X}}" cy="{{.Y}}" r="3.4"><title>{{percent .Fraction}} · {{date .At}}</title></circle>{{end}}
+</svg><div class="capacity-trend-times"><bdi>{{date .From}}</bdi>{{if not (.Until.Equal .From)}}<bdi>{{date .Until}}</bdi>{{end}}</div>
 {{end}}

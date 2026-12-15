@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -169,6 +170,36 @@ func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.St
 		refDigest(again.Provenance(), cpu.To) != pubs[1].PayloadSHA256 {
 		t.Fatal("edited node view contaminated bound gauge", again, err)
 	}
+	// The ordinary Monitoring projection consumes the same verified
+	// native source, with a receipt page and exact selected domain.
+	rates, err := s.ReadMonitoringRates(ctx, b.id, url.Values{"resource": {protocol.TelemetryNodeResource}, "limit": {"100"}}.Encode(), "")
+	if err != nil || rates.State != "historical" {
+		t.Fatal("monitoring native rate projection", rates.State, err)
+	}
+	var rateRow *controller.MonitoringRateRow
+	for i := range rates.Rows {
+		if rates.Rows[i].To.PayloadSHA256 == pubs[1].PayloadSHA256 {
+			rateRow = &rates.Rows[i]
+			break
+		}
+	}
+	if rateRow == nil || rateRow.CPU == nil || rateRow.CPU.Reading == nil || rateRow.CPU.Reading.ExecutionFraction == nil ||
+		*rateRow.CPU.Reading.ExecutionFraction != *cpu.Reading.ExecutionFraction ||
+		rateRow.CPU.From.PayloadSHA256 != pubs[0].PayloadSHA256 || rateRow.Network == nil || rateRow.Network.Reading == nil {
+		t.Fatal("ordinary Monitoring did not preserve native pair evidence", rateRow)
+	}
+	var lo *evidence.NodeInterfaceRates
+	for i := range *rateRow.Network.Reading {
+		row := &(*rateRow.Network.Reading)[i]
+		if row.Name == "lo" {
+			lo = row
+			break
+		}
+	}
+	if lo == nil || lo.Ingress.Bytes.PerSecond == nil || *lo.Ingress.Bytes.PerSecond != *(*net.Reading)[0].Ingress.Bytes.PerSecond {
+		t.Fatal("ordinary Monitoring loopback rate differs from qualified native analysis", lo)
+	}
+	t.Log("MONITORING_NATIVE_COLLECTOR_PASS: actual Linux CPU/interface acquisition, SQLite, mTLS, PostgreSQL and exact native rate projection")
 	t.Logf("actual native collector/mTLS/PostgreSQL CPU tick distribution and local loopback byte rates, path/RAM gauges, two exact source digests PASS")
 
 	// Deterministic native order spans independent publication streams.

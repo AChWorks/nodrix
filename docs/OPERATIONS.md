@@ -46,7 +46,25 @@ for capacity and raw observations; stream metadata remains unfiltered.
 Memory and swap plots show only the verified gauge values on the current
 capacity page at their receipt times, without interpolation or treating
 missing values as zero. The underlying exact observation details remain
-available. Memory unavailable
+available. On an exact node-resource or managed STL history page choose
+**Analyze counter intervals**. The last received sample on the displayed
+page selects its historical native clock domain by default; each retained
+sample offers its own domain selector. This is not a latest/current-state
+claim. The existing counter analytics qualify the entire retained exact
+resource in one snapshot before projecting the selected receipt page.
+The two endpoints of a displayed rate must lie in the optional receipt
+window; an earlier-page predecessor is allowed. CPU execution is the
+qualified tick fraction, not CPU entitlement. Interface and managed STL
+ingress/egress show local estimated bit/s and native acquisition-window
+bounds, with observed zero distinct from missing, excluded, changed or
+ambiguous counters. CPU points are positioned by receipt time, which is
+never the denominator. No rates are summed across interfaces, peers or
+shared members; no receiver goodput or live health is implied. The
+historical domain can be changed without entering native IDs; a stale
+selection does not silently select another. Exact history grants (not
+capacity/streams/inventory grants) govern the rate read. This is an
+explicit on-demand exact-resource read, not a fleet-wide history scan.
+Memory unavailable
 is Total minus MemAvailable, not process/cgroup consumption. Filesystem gauges
 are scoped to each observation path, not aggregated devices. Unknown/partial
 states and historical evidence are not live reachability, a traffic-rate

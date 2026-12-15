@@ -67,6 +67,10 @@ type panelOperations struct {
 	Job                                         *controller.Job
 	Monitoring                                  *humanMonitoringReads
 	MonitoringFleet                             *controller.MonitoringFleetPage
+	MonitoringRates                             *controller.MonitoringRates
+	MonitoringRatesEnabled                      bool
+	MonitoringRateAnchor                        string
+	MonitoringHistoryCursor                     string
 	MonitoringFrom, MonitoringUntil             string
 	Streams                                     []controller.TelemetryStreamState
 	Capacity                                    []controller.CapacityObservation
@@ -399,6 +403,14 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 			if len(v) != 1 || v[0] == "" {
 				queryErr = controller.ErrBrowseQuery
 			}
+		case "rates":
+			if len(v) != 1 || v[0] != "1" {
+				queryErr = controller.ErrBrowseQuery
+			}
+		case "anchor":
+			if len(v) != 1 || v[0] == "" {
+				queryErr = controller.ErrBrowseQuery
+			}
 		case "from", "until":
 			if len(v) != 1 || (node == "" && v[0] != "") {
 				queryErr = controller.ErrBrowseQuery
@@ -410,6 +422,11 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 		default:
 			queryErr = controller.ErrBrowseQuery
 		}
+	}
+	ops.MonitoringRatesEnabled = values.Get("rates") == "1"
+	ops.MonitoringRateAnchor, ops.MonitoringHistoryCursor = values.Get("anchor"), values.Get("history_cursor")
+	if ops.MonitoringRatesEnabled && (node == "" || !monitoringRateResource(resource)) || ops.MonitoringRateAnchor != "" && !ops.MonitoringRatesEnabled {
+		queryErr = controller.ErrBrowseQuery
 	}
 	// Native datetime-local form values are explicitly UTC. Exact links
 	// also accept RFC3339 offsets and normalize to the same received-time
@@ -474,6 +491,18 @@ func monitoringNext(node, resource, key, cursor string, values url.Values) strin
 	}
 	q := url.Values{"node": {node}, key: {cursor}}
 	monitoringTimeValues(q, values)
+	if values.Get("rates") == "1" {
+		q.Set("rates", "1")
+		// Only history pagination chooses a new page/domain. Independent
+		// streams/capacity navigation retains the selected history page.
+		if key != "history_cursor" {
+			for _, name := range []string{"history_cursor", "anchor"} {
+				if value := values.Get(name); value != "" {
+					q.Set(name, value)
+				}
+			}
+		}
+	}
 	if resource != "" {
 		q.Set("resource", resource)
 	}
@@ -538,10 +567,21 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	if cursor := values.Get("history_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	history, err := p.backup.store.ListTelemetryHistory(ctx, node, q)
-	if err != nil {
-		p.fail(w, r, v, "monitoring.history", err)
-		return
+	var history controller.TelemetryHistoryPage
+	if v.Ops.MonitoringRatesEnabled {
+		report, e := p.backup.store.ReadMonitoringRates(ctx, node, q.Encode(), v.Ops.MonitoringRateAnchor)
+		if e != nil {
+			p.fail(w, r, v, "monitoring.rates", e)
+			return
+		}
+		v.Ops.MonitoringRates = &report
+		history = report.Page
+	} else {
+		history, err = p.backup.store.ListTelemetryHistory(ctx, node, q)
+		if err != nil {
+			p.fail(w, r, v, "monitoring.history", err)
+			return
+		}
 	}
 	v.Ops.ReadComplete = true
 	v.Ops.History = history.Observations

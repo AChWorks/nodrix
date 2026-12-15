@@ -106,7 +106,6 @@ type counterHistorySnapshot[T evidence.TelemetrySample] struct {
 
 func readCounterSnapshot[T evidence.TelemetrySample](ctx context.Context, s *Store, nodeID, resource string) (counterHistorySnapshot[T], error) {
 	out := counterHistorySnapshot[T]{Streams: []TelemetryStreamState{}}
-	builder := evidence.NewRetainedBuilder[T](nodeID, s.epoch, resource)
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return counterHistorySnapshot[T]{}, diagnostic.Wrap("counter_history.begin_snapshot", err)
@@ -133,32 +132,43 @@ FROM telemetry_streams WHERE node=$1 AND epoch=$2 ORDER BY stream`, nodeID, s.ep
 	if err = rows.Err(); err != nil {
 		return counterHistorySnapshot[T]{}, diagnostic.Wrap("counter_history.iterate_streams", err)
 	}
-	rows, err = tx.Query(ctx, `SELECT stream,sequence,received_at,payload,payload_sha256
-FROM telemetry_observations WHERE node=$1 AND epoch=$2 AND resource=$3 ORDER BY stream,sequence`, nodeID, s.epoch, resource)
+	out.Source, err = readCounterSource[T](ctx, s, tx, nodeID, resource)
 	if err != nil {
-		return counterHistorySnapshot[T]{}, diagnostic.Wrap("counter_history.query_observations", err)
-	}
-	for rows.Next() {
-		var ref CounterObservationRef
-		var raw []byte
-		if err = rows.Scan(&ref.Stream, &ref.Sequence, &ref.ReceivedAt, &raw, &ref.PayloadSHA256); err != nil {
-			rows.Close()
-			return counterHistorySnapshot[T]{}, diagnostic.Wrap("counter_history.scan_observation", err)
-		}
-		if err = builder.Append(ref, raw); err != nil {
-			rows.Close()
-			return counterHistorySnapshot[T]{}, err
-		}
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return counterHistorySnapshot[T]{}, diagnostic.Wrap("counter_history.iterate_observations", err)
+		return counterHistorySnapshot[T]{}, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return counterHistorySnapshot[T]{}, diagnostic.Wrap("counter_history.commit_snapshot", err)
 	}
-	out.Source = builder.Seal()
 	return out, nil
+}
+
+// Read the complete exact resource scope. Native lineage and competing
+// acquisitions may cross publication streams and receipt-time boundaries.
+// Node-wide stream metadata is deliberately not part of this reader.
+func readCounterSource[T evidence.TelemetrySample](ctx context.Context, s *Store, tx pgx.Tx, nodeID, resource string) (evidence.RetainedSnapshot[T], error) {
+	var empty evidence.RetainedSnapshot[T]
+	builder := evidence.NewRetainedBuilder[T](nodeID, s.epoch, resource)
+	rows, err := tx.Query(ctx, `SELECT stream,sequence,received_at,payload,payload_sha256
+FROM telemetry_observations WHERE node=$1 AND epoch=$2 AND resource=$3 ORDER BY stream,sequence`, nodeID, s.epoch, resource)
+	if err != nil {
+		return empty, diagnostic.Wrap("counter_history.query_observations", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref CounterObservationRef
+		var raw []byte
+		if err = rows.Scan(&ref.Stream, &ref.Sequence, &ref.ReceivedAt, &raw, &ref.PayloadSHA256); err != nil {
+			return empty, diagnostic.Wrap("counter_history.scan_observation", err)
+		}
+		if err = builder.Append(ref, raw); err != nil {
+			return empty, err
+		}
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return empty, diagnostic.Wrap("counter_history.iterate_observations", err)
+	}
+	return builder.Seal(), nil
 }
 
 // NodeResourceHistoryQuery is internal only; an omitted native range

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -40,6 +41,14 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		for i := int64(1); i <= samples; i++ {
 			now := time.Now().UTC()
 			sample := evidence.NodeResourceEvidence{Node: n, Epoch: epoch, Resource: protocol.TelemetryNodeResource, StartedAt: now.Add(-time.Second), ObservedAt: now, BootID: opsReading("fixture-monitor-boot"), MountNamespace: opsReading("mnt:[1]"), NetworkNamespace: opsReading("net:[2]"), TimeNamespace: opsReading("time:[3]"), Memory: opsReading(evidence.NodeMemoryReading{Source: "linux_proc_meminfo", Total: opsPtr(uint64(100_000_000)), Available: opsPtr(memory)}), CPU: evidence.ResourceReading[evidence.NodeCPUReading]{State: "unknown", Reason: "synthetic_no_cpu"}, Network: evidence.ResourceReading[evidence.NodeNetworkReading]{State: "unknown", Reason: "synthetic_no_network"}, Filesystems: []evidence.NodeFilesystemObservation{}}
+			// Native windows and counters are intentionally independent of
+			// rapid fixture publication times. Receipt deltas must never
+			// become the denominator.
+			sample.CounterSeries, sample.CounterSequence = "fixture-resource-native", uint64(i)
+			tick := uint64(i * 10)
+			ns := i * int64(10*time.Second)
+			sample.CPU = opsReading(evidence.NodeCPUReading{Source: "linux_proc_stat", LogicalCPUs: opsPtr(uint64(1)), LogicalCPUIDs: []uint64{0}, CounterWindow: &evidence.BootTimeWindow{StartNS: ns, EndNS: ns + int64(time.Second)}, User: opsPtr(tick), Nice: opsPtr(tick), System: opsPtr(tick), Idle: opsPtr(tick), IOWait: opsPtr(tick), IRQ: opsPtr(tick), SoftIRQ: opsPtr(tick), Steal: opsPtr(tick)})
+			sample.Network = opsReading(evidence.NodeNetworkReading{Source: "linux_proc_net_dev", CounterWindow: &evidence.BootTimeWindow{StartNS: ns + int64(2*time.Second), EndNS: ns + int64(3*time.Second)}, Interfaces: []evidence.NodeInterfaceReading{{Name: "eth-monitor-fixture", IfIndex: opsPtr(3), State: "observed", Ingress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(i * 1000))}}, Egress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(0))}}}}})
 			raw, err := json.Marshal(sample)
 			must(err)
 			_, err = store.AcceptTelemetry(ctx, n, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: n, Epoch: epoch, Stream: "fixture-monitor-capacity", Sequence: i, LastSequence: i, PayloadSHA256: protocol.Digest(raw)}, Observation: raw})
@@ -78,12 +87,31 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		_, err = store.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: epoch, Stream: "fixture-monitor-native-stream", Sequence: seq, LastSequence: seq, PayloadSHA256: protocol.Digest(raw)}, Observation: raw})
 		must(err)
 	}
+	// Retain exact native link-counter samples without changing the
+	// already seeded historical runtime/Doctor observation.
+	for i := int64(1); i <= 2; i++ {
+		native := native
+		native.RuntimeOrder = protocol.RuntimeOrder{}
+		native.LocalState = "verified"
+		native.Backend, native.Local, native.Peer = "gre", link.Link.Local, link.Link.Peer
+		native.CounterSeries, native.CounterSequence = "fixture-link-counter", uint64(i)
+		native.BootID, native.NetworkNamespace = "fixture-monitor-boot", "net:[2]"
+		ns := i * int64(10*time.Second)
+		native.CounterWindow = &evidence.BootTimeWindow{StartNS: ns, EndNS: ns + int64(time.Second)}
+		native.Reading = &engine.NativeLinkReading{Source: engine.LinuxStats64Source, ArtifactSHA256: protocol.Digest([]byte("fixture-artifact")), Interface: "stl-fixture-counter", IfIndex: 5, Ingress: engine.DirectionCounters{Bytes: opsPtr(uint64(i * 2000))}, Egress: engine.DirectionCounters{Bytes: opsPtr(uint64(0))}}
+		raw, err = json.Marshal(native)
+		must(err)
+		_, err = store.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: epoch, Stream: "fixture-link-counter-stream", Sequence: i, LastSequence: i, PayloadSHA256: protocol.Digest(raw)}, Observation: raw})
+		must(err)
+	}
 	before, err := store.ListJobs(ctx, controller.BrowseQuery{Node: node})
 	must(err)
 	monitor := create("operator-monitor", [][3]string{{"capacity", node, protocol.TelemetryNodeResource}, {"history", node, protocol.TelemetryNodeResource}, {"resources", node, link.Key()}, {"diagnosis", node, link.Key()}, {"diagnosis", node, probe.Resource()}})
 	fleet := create("operator-monitor-fleet", [][3]string{{"nodes", node, "*"}, {"nodes", other, "*"}, {"capacity", other, protocol.TelemetryNodeResource}, {"history", node, protocol.TelemetryNodeResource}})
 	limited := create("operator-doctor-limited", [][3]string{{"diagnosis", node, link.Key()}})
 	streamOnly := create("operator-stream", [][3]string{{"streams", node, "*"}})
+	ratesOnly := create("operator-rates-only", [][3]string{{"history", node, protocol.TelemetryNodeResource}, {"history", node, link.Key()}})
+	capacityOnly := create("operator-capacity-only", [][3]string{{"capacity", node, protocol.TelemetryNodeResource}})
 	base := "/human/monitoring?node=" + node + "&resource=" + url.QueryEscape(protocol.TelemetryNodeResource)
 	// Monitoring without an ID uses only the visible catalog page and
 	// independently granted capacity. No new permission prerequisite for
@@ -124,6 +152,50 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		requirePanelText(t, monitor.get(next, 200), "30.0%")
 		streamOnly.get(next, 200)
 	}
+	// Exact-resource rate analysis is a history read, not a capacity,
+	// inventory or streams grant. A foreign or capacity-only account
+	// cannot get native counter rates, even with the exact URL.
+	rates := ratesOnly.get(base+"&rates=1&lang=en", 200)
+	for _, want := range []string{"data-monitoring-rates", "62.5%", "800 bit/s", "0 bit/s", "eth-monitor-fixture", "Native elapsed bounds", "Selected historical domain"} {
+		requirePanelText(t, rates, want)
+	}
+	if strings.Contains(string(rates), "fixture-link-counter-stream") || strings.Contains(string(rates), "30.0%") {
+		t.Fatal("rate read disclosed independent capacity or other resource")
+	}
+	// History rows contain original raw bytes, so the UI can choose a
+	// retained domain without requiring an operator to type native IDs.
+	selected := regexp.MustCompile("href=\"([^\" ]*anchor=[^\" ]*)\"").FindSubmatch(rates)
+	if len(selected) != 2 {
+		t.Fatal("missing historical domain selector")
+	}
+	selectedURL := html.UnescapeString(string(selected[1]))
+	requirePanelText(t, ratesOnly.get(selectedURL, 200), "62.5%")
+	nextRates := regexp.MustCompile("href=\"([^\" ]*history_cursor=[^\" ]*)\"").FindSubmatch(rates)
+	if len(nextRates) != 2 {
+		t.Fatal("missing rate history pagination")
+	}
+	nextURL := html.UnescapeString(string(nextRates[1]))
+	requirePanelText(t, ratesOnly.get("/human/monitoring"+nextURL, 200), "62.5%")
+	deniedRates := capacityOnly.get(base+"&rates=1", 200)
+	if strings.Contains(string(deniedRates), "data-cpu-estimate") || strings.Contains(string(deniedRates), "eth-monitor-fixture") {
+		t.Fatal("capacity-only grant disclosed rates")
+	}
+	streamOnly.get(base+"&rates=1", 200)
+	ratesOnly.get("/human/monitoring?node="+other+"&resource="+url.QueryEscape(protocol.TelemetryNodeResource)+"&rates=1", 403)
+	ratesOnly.get("/human/monitoring?node="+node+"&resource="+url.QueryEscape(probe.Resource())+"&rates=1", 422)
+	linkBase := "/human/monitoring?node=" + node + "&resource=" + url.QueryEscape(link.Key()) + "&rates=1&lang=en"
+	linkRates := ratesOnly.get(linkBase, 200)
+	requirePanelText(t, linkRates, "1.6 kbit/s")
+	requirePanelText(t, linkRates, "0 bit/s")
+	requirePanelText(t, owner.get(strings.Replace(linkBase, "/human/monitoring", "/monitoring", 1), 200), "1.6 kbit/s")
+	// A selected reference cannot escape the retained page or become a
+	// new capability. Invalid/stale references do not silently select a
+	// different domain.
+	stale := ratesOnly.get(base+"&rates=1&anchor=missing", 200)
+	requirePanelText(t, stale, "Selected sample is no longer on this page")
+	if strings.Contains(string(stale), "data-cpu-estimate") {
+		t.Fatal("stale anchor fell back")
+	}
 	from := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	until := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
 	window := "&from=" + url.QueryEscape(from) + "&until=" + url.QueryEscape(until)
@@ -142,6 +214,11 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 			t.Fatal("time window lost", link)
 		}
 		requirePanelText(t, monitor.get("/human/monitoring"+link, 200), "30.0%")
+	}
+	emptyRates := ratesOnly.get(base+"&rates=1&from="+url.QueryEscape(until), 200)
+	requirePanelText(t, emptyRates, "No retained samples in this receipt window")
+	if strings.Contains(string(emptyRates), "data-cpu-estimate") {
+		t.Fatal("rates escaped selected receipt window")
 	}
 	emptyWindow := monitor.get(base+"&from="+url.QueryEscape(until), 200)
 	if strings.Contains(string(emptyWindow), "30.0%") || strings.Contains(string(emptyWindow), "capacity-trend-point") {
@@ -193,5 +270,6 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	if !reflect.DeepEqual(before.Items, after.Items) {
 		t.Fatal("read-only pages changed native jobs")
 	}
+	t.Log("HUMAN_MONITORING_NATIVE_RATES_PASS: exact history grant, CPU and native interface/link rates, scope denial, pagination, domain selection, empty time window and no native jobs")
 	t.Log("HUMAN_MONITORING_PASS: independently scoped capacity, streams, exact history and contextual Doctor; partial evidence, pagination, denied dependency, bilingual readback, Owner regression and no native jobs")
 }

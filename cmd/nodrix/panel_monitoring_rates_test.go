@@ -1,0 +1,73 @@
+package main
+
+import (
+	"bytes"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func monitoringRatesPresentationFixture(link bool) *controller.MonitoringRates {
+	now := time.Date(2026, 12, 15, 1, 0, 0, 0, time.UTC)
+	a := controller.CounterObservationRef{Stream: "fixture-rates", Sequence: 1, ReceivedAt: now.Add(-time.Minute), PayloadSHA256: protocol.Digest([]byte("fixture-1"))}
+	b := controller.CounterObservationRef{Stream: "fixture-rates", Sequence: 2, ReceivedAt: now, PayloadSHA256: protocol.Digest([]byte("fixture-2"))}
+	resource := protocol.TelemetryNodeResource
+	if link {
+		resource = "stl:lnk_11111111111111111111111111111111"
+	}
+	out := &controller.MonitoringRates{Resource: resource, State: "historical", AsOf: now, Rows: []controller.MonitoringRateRow{{To: a}, {To: b}}, Page: controller.TelemetryHistoryPage{Node: "fixture-node", Epoch: "fixture-epoch"}}
+	for _, ref := range []controller.CounterObservationRef{a, b} {
+		out.Page.Observations = append(out.Page.Observations, controller.TelemetryHistoryRow{Stream: ref.Stream, Sequence: ref.Sequence, Resource: resource, ReceivedAt: ref.ReceivedAt, ObservedAt: ref.ReceivedAt, PayloadSHA256: ref.PayloadSHA256, Payload: []byte("{}")})
+	}
+	out.Anchor = controller.MonitoringRateAnchor(out.Page.Observations[1])
+	rate := evidence.CounterRate{State: "estimated", PerSecond: opsPtr(float64(100)), MinPerSecond: opsPtr(float64(90)), MaxPerSecond: opsPtr(float64(110))}
+	zero := evidence.CounterRate{State: "estimated", PerSecond: opsPtr(float64(0)), MinPerSecond: opsPtr(float64(0)), MaxPerSecond: opsPtr(float64(0))}
+	elapsed := &evidence.ElapsedBounds{MinNS: int64(9 * time.Second), EstimateNS: int64(10 * time.Second), MaxNS: int64(11 * time.Second)}
+	if link {
+		out.Rows[0].Link = &controller.MonitoringRateInterval[evidence.LinkCounterInterval]{Reason: "baseline"}
+		out.Rows[1].Link = &controller.MonitoringRateInterval[evidence.LinkCounterInterval]{From: &a, Elapsed: elapsed, Reading: &evidence.LinkCounterInterval{State: "estimated", Ingress: evidence.DirectionRates{Bytes: rate}, Egress: evidence.DirectionRates{Bytes: zero}}}
+	} else {
+		out.Rows[0].CPU = &controller.MonitoringRateInterval[evidence.CPUUtilization]{Reason: "baseline"}
+		out.Rows[0].Network = &controller.MonitoringRateInterval[[]evidence.NodeInterfaceRates]{Reason: "baseline"}
+		out.Rows[1].CPU = &controller.MonitoringRateInterval[evidence.CPUUtilization]{From: &a, Elapsed: elapsed, Reading: &evidence.CPUUtilization{State: "estimated", ExecutionFraction: opsPtr(.625)}}
+		out.Rows[1].Network = &controller.MonitoringRateInterval[[]evidence.NodeInterfaceRates]{From: &a, Elapsed: elapsed, Reading: &[]evidence.NodeInterfaceRates{{Name: "eth-fixture", State: "estimated", Ingress: evidence.NodeDirectionRates{DirectionRates: evidence.DirectionRates{Bytes: rate}}, Egress: evidence.NodeDirectionRates{DirectionRates: evidence.DirectionRates{Bytes: zero}}}}}
+	}
+	return out
+}
+
+func TestMonitoringRatesPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, kind := range []string{"monitoring_rates", "human_monitoring_rates", "monitoring_link_rates"} {
+			v := panelPresentationFixture(lang, kind)
+			var b bytes.Buffer
+			if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"data-monitoring-rates", "800 bit/s", "0 bit/s", "720 bit/s", "880 bit/s", "9s", "11s", panelText(lang, "monitoring_rate_baseline"), panelText(lang, "monitoring_rate_anchor")} {
+				if !strings.Contains(b.String(), want) {
+					t.Fatalf("%s/%s missing %s", lang, kind, want)
+				}
+			}
+			if kind != "monitoring_link_rates" && (!strings.Contains(b.String(), "62.5%") || !strings.Contains(b.String(), "capacity-trend-point")) {
+				t.Fatal("missing CPU chart")
+			}
+			if kind == "human_monitoring_rates" && strings.Contains(b.String(), "href=\"/monitoring?") {
+				t.Fatal("owner URL in human view")
+			}
+		}
+	}
+	for _, q := range []string{"node=n&rates=1", "node=n&resource=node:resources&rates=2", "node=n&resource=node:resources&anchor=x", "node=n&resource=probe:x&rates=1", "node=n&resource=node:resources&rates=1&rates=1"} {
+		if _, err = monitoringQuery(httptest.NewRequest("GET", "/monitoring?"+q, nil), &panelOperations{}); err == nil {
+			t.Fatal("invalid rate query", q)
+		}
+	}
+}

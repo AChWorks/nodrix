@@ -12,6 +12,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 // The local owner API exposes exact payload bytes, not a floating-point
@@ -185,13 +186,23 @@ func (s *Store) historyNode(ctx context.Context, node string) error {
 	return s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE id=$1", node).Scan(&id)
 }
 
+type historyReader interface {
+	rowReader
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
 func (s *Store) historyPage(ctx context.Context, node, raw string) (TelemetryHistoryPage, error) {
+	return s.historyPageFrom(ctx, s.db, node, raw)
+}
+
+func (s *Store) historyPageFrom(ctx context.Context, reader historyReader, node, raw string) (TelemetryHistoryPage, error) {
 	scope, after, limit, err := parseHistory(node, s.epoch, raw)
 	page := TelemetryHistoryPage{Node: node, Epoch: s.epoch, TimeBasis: scope.Basis, Observations: []TelemetryHistoryRow{}}
 	if err != nil {
 		return page, diagnostic.Wrap("history.validate_query", err)
 	}
-	if err = s.historyNode(ctx, node); err != nil {
+	var id string
+	if err = reader.QueryRow(ctx, "SELECT id FROM nodes WHERE id=$1", node).Scan(&id); err != nil {
 		return page, diagnostic.Wrap("history.read_node", err)
 	}
 	// Only trusted field names and generated parameter positions enter
@@ -223,7 +234,7 @@ FROM telemetry_observations WHERE node=$1 AND epoch=$2`
 		query += " AND (received_at,stream,sequence)>(" + param(after.ReceivedAt) + "," + param(after.Stream) + "," + param(after.Sequence) + ")"
 	}
 	query += " ORDER BY received_at,stream,sequence LIMIT " + param(limit+1)
-	rows, err := s.db.Query(ctx, query, args...)
+	rows, err := reader.Query(ctx, query, args...)
 	if err != nil {
 		return page, diagnostic.Wrap("history.query_rows", err)
 	}

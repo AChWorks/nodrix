@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"log/slog"
 	"net/http"
 	"net/url"
 
@@ -70,7 +72,29 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 		ops.Streams = streams.Streams
 		ops.StreamNext = monitoringNext(node, resource, "streams_cursor", streams.NextCursor, values)
 	}
-	history, failure := humanCatalogCall[controller.TelemetryHistoryPage](p, ctx, s, "history", input("history_cursor", resource))
+	var history controller.TelemetryHistoryPage
+	if ops.MonitoringRatesEnabled {
+		report, e := p.humanAccess.ReadMonitoringRates(ctx, *s.Human, node, input("history_cursor", resource)["query"], ops.MonitoringRateAnchor)
+		if e == nil {
+			ops.MonitoringRates = &report
+			history = report.Page
+			failure = nil
+		} else {
+			d := diagnostic.Describe(e)
+			status := http.StatusServiceUnavailable
+			switch {
+			case errors.Is(e, controller.ErrDenied):
+				status = http.StatusForbidden
+			case errors.Is(e, controller.ErrBrowseQuery), d.Class == "validation":
+				status = http.StatusUnprocessableEntity
+			}
+			requestID := w.Header().Get(diagnostic.RequestIDHeader)
+			slog.Warn("panel monitoring rate read failed", "request_id", requestID, "stage", d.Stage, "class", d.Class)
+			failure = &humanCatalogFailure{Status: status, RequestID: requestID, Stage: d.Stage, Class: d.Class, Outcome: "read_failed"}
+		}
+	} else {
+		history, failure = humanCatalogCall[controller.TelemetryHistoryPage](p, ctx, s, "history", input("history_cursor", resource))
+	}
 	reads.History = failure
 	if failure == nil {
 		ops.History = history.Observations
