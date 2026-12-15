@@ -74,7 +74,7 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	if loc != serviceEditURL("catalog-fixture", "") {
 		t.Fatal("service redirect", loc)
 	}
-	requirePanelText(t, p.get(loc, 200), "Retained record matches")
+	requirePanelText(t, p.get(loc+"&lang=en", 200), "Retained record matches")
 	p.post("/connectivity/services/save", sf, 303)
 	raw = p.get(loc, 200)
 	sf.Set("expected_revision", opsValue(t, raw, "expected_revision"))
