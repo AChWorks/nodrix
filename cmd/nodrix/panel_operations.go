@@ -148,6 +148,8 @@ func (p *panel) operationalRoutes() {
 		{"GET /connectivity", p.operationalResources},
 		{"POST /connectivity/inspect", p.operationalInspect},
 		{"GET /monitoring", p.operationalMonitoring},
+		{"GET /monitoring/retention", p.telemetryRetentionPage},
+		{"POST /monitoring/retention", p.telemetryRetentionAction},
 		{"GET /monitoring/reachability", p.operationalProbes},
 		{"GET /monitoring/reachability/definitions", p.operationalProbeDefinitions},
 		{"GET /monitoring/reachability/definitions/new", p.operationalProbeDefinitionForm},

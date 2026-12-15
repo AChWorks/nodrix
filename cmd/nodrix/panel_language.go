@@ -104,8 +104,12 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 	}
 	v.Error, v.FailureStage, v.FailureClass, v.RequestID = view.Error, view.Stage, view.Class, view.RequestID
 	if v.PolicyAttempt != nil {
-		v.Catalogs = p.catalogs()
-		p.fillPolicies(&v)
+		if v.Page == "monitoring_retention" {
+			p.fillTelemetryRetention(&v)
+		} else {
+			v.Catalogs = p.catalogs()
+			p.fillPolicies(&v)
+		}
 		v.PolicyAttempt.SameRevision = v.Revision == v.PolicyAttempt.OriginalRevision
 	}
 	if p.backup != nil && v.Ops != nil {

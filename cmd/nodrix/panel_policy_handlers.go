@@ -27,9 +27,10 @@ type panelPolicyAttempt struct {
 
 func policyAttempt(r *http.Request, section string, current string) *panelPolicyAttempt {
 	fields := map[string][]string{
-		"backup_schedules":  {"catalog_path", "interval", "scope", "paused", "timeout"},
-		"backup_deliveries": {"schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
-		"backup_retention":  {"catalog_path", "interval", "timeout", "age", "count", "paused"},
+		"backup_schedules":        {"catalog_path", "interval", "scope", "paused", "timeout"},
+		"backup_deliveries":       {"schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
+		"backup_retention":        {"catalog_path", "interval", "timeout", "age", "count", "paused"},
+		telemetryRetentionSection: {"mode", "max_age", "sweep_interval", "batch_rows"},
 	}
 	a := &panelPolicyAttempt{Section: section, ID: r.PostForm.Get("id"), OriginalRevision: r.PostForm.Get("revision"), Fields: map[string]string{}, SameRevision: current == r.PostForm.Get("revision")}
 	for _, k := range fields[section] {

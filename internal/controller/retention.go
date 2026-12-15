@@ -151,7 +151,10 @@ WHERE node=$1 AND epoch=$2 AND stream=$3`, node, s.epoch, stream, count, removed
 // One database-clock cutoff per sweep. Each batch releases its connection
 // before the next; the existing request budget bounds optional work.
 // Shared pool/CPU/disk contention is still a deployment capacity concern.
-func (s *Store) sweepTelemetry(ctx context.Context, p RetentionPolicy) (time.Time, int64, error) {
+func (s *Store) sweepTelemetry(ctx, stop context.Context, p RetentionPolicy) (time.Time, int64, error) {
+	if err := stop.Err(); err != nil {
+		return time.Time{}, 0, err
+	}
 	budget, cancel := context.WithTimeout(ctx, p.BatchTimeout)
 	var now time.Time
 	err := s.db.QueryRow(budget, "SELECT clock_timestamp()").Scan(&now)
@@ -161,7 +164,7 @@ func (s *Store) sweepTelemetry(ctx context.Context, p RetentionPolicy) (time.Tim
 	}
 	cutoff := now.Add(-p.MaxAge)
 	var total int64
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && stop.Err() == nil {
 		budget, cancel = context.WithTimeout(ctx, p.BatchTimeout)
 		count, err := s.PruneTelemetryBatch(budget, cutoff, p.BatchRows)
 		cancel()
@@ -173,19 +176,28 @@ func (s *Store) sweepTelemetry(ctx context.Context, p RetentionPolicy) (time.Tim
 			return cutoff, total, nil
 		}
 	}
-	return cutoff, total, ctx.Err()
+	return cutoff, total, errors.Join(ctx.Err(), stop.Err())
 }
 
 // RunTelemetryRetention is optional and never a readiness prerequisite.
 // Retry on the configured sweep interval, including after storage errors.
 func (s *Store) RunTelemetryRetention(ctx context.Context, p RetentionPolicy) {
+	s.RunTelemetryRetentionUntil(ctx, ctx, p)
+}
+
+// Stop admits no further batches after the current bounded batch completes.
+// The Controller lifetime context still cancels admitted database work.
+func (s *Store) RunTelemetryRetentionUntil(ctx, stop context.Context, p RetentionPolicy) {
 	if err := p.Validate(); err != nil {
 		slog.Warn("telemetry retention disabled", "error", err.Error())
 		return
 	}
-	for ctx.Err() == nil {
-		cutoff, count, err := s.sweepTelemetry(ctx, p)
-		if ctx.Err() != nil {
+	for ctx.Err() == nil && stop.Err() == nil {
+		cutoff, count, err := s.sweepTelemetry(ctx, stop, p)
+		if ctx.Err() != nil || stop.Err() != nil {
+			if count > 0 {
+				slog.Info("telemetry retention stopped", "epoch", s.epoch, "cutoff", cutoff, "committed_rows", count)
+			}
 			return
 		}
 		if err != nil {
@@ -197,6 +209,9 @@ func (s *Store) RunTelemetryRetention(ctx context.Context, p RetentionPolicy) {
 		timer := time.NewTimer(p.SweepInterval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-stop.Done():
 			timer.Stop()
 			return
 		case <-timer.C:

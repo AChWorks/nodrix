@@ -1,0 +1,27 @@
+{{define "monitoring_retention"}}
+<div class="page-head section-head"><div><h1>{{t .Lang "monitoring_retention"}}</h1><p>{{t .Lang "telemetry_retention_scope"}}</p></div><a class="button" href="/monitoring">{{t .Lang "monitoring"}}</a></div>
+{{template "config_state" .}}
+{{with .TelemetryRetention}}
+<section class="card">
+<div class="section-head"><h2>{{t $.Lang "telemetry_configuration"}}</h2><strong data-telemetry-retention="{{.State}}">{{t $.Lang (printf "telemetry_retention_%s" .State)}}</strong></div>
+{{if eq .State "configured"}}
+<dl><dt>{{t $.Lang "telemetry_retention_max_age"}}</dt><dd><bdi>{{.MaxAge}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_interval"}}</dt><dd><bdi>{{.SweepInterval}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_batch"}}</dt><dd><bdi>{{.BatchRows}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_timeout"}}</dt><dd><bdi>{{.BatchTimeout}}</bdi></dd></dl>
+<p class="sub">{{t $.Lang "telemetry_retention_configured_notice"}}</p>
+{{end}}
+</section>
+{{if $.ConfigWritable}}
+<section class="card"><h2>{{t $.Lang "monitoring_retention"}}</h2>
+<p>{{t $.Lang "telemetry_retention_drain"}}</p>
+<form method="post" action="/monitoring/retention" class="fields busy-form" data-working="{{t $.Lang "working"}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="revision" value="{{$.Revision}}"><input type="hidden" name="mode" value="enable">
+<div class="two-col"><label>{{t $.Lang "telemetry_retention_max_age"}}<input name="max_age" dir="ltr" required placeholder="720h" value="{{policyField $ "telemetry_retention" "" "max_age" .MaxAge}}"></label><label>{{t $.Lang "telemetry_retention_interval"}}<input name="sweep_interval" dir="ltr" required placeholder="1h" value="{{policyField $ "telemetry_retention" "" "sweep_interval" .SweepInterval}}"></label></div>
+<label>{{t $.Lang "telemetry_retention_batch"}}<input name="batch_rows" type="number" min="1" required dir="ltr" placeholder="1000" value="{{policyField $ "telemetry_retention" "" "batch_rows" .BatchRows}}"></label>
+<p class="alert">{{t $.Lang "telemetry_retention_warning"}}</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t $.Lang "telemetry_retention_confirm"}}</label>
+<div class="context-actions"><button class="primary">{{t $.Lang "telemetry_retention_enable"}}</button></div>
+</form>
+{{if ne .State "disabled"}}<form method="post" action="/monitoring/retention" class="inline-form busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="revision" value="{{$.Revision}}"><input type="hidden" name="mode" value="disable"><button>{{t $.Lang "telemetry_retention_disable"}}</button></form>{{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

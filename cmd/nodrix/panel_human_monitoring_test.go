@@ -277,6 +277,8 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		t.Fatal("stream grant implied capacity")
 	}
 	monitor.get("/human/nodes/"+node, 403)
+	monitor.get("/monitoring/retention", 403)
+	monitor.post("/monitoring/retention", url.Values{"mode": {"disable"}}, 403)
 	limited.get(base, 403)
 	owner.get("/monitoring?node="+node, 200)
 	resources := monitor.get("/human/resources?lang=en", 200)

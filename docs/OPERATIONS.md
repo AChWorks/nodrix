@@ -51,6 +51,17 @@ a particular resource was acquired. A stopped sender or a reconciliation
 requirement does not stop management. The selected Node report uses the
 Node inventory grant, not history or capacity authority. Reported settings
 are read-only here and do not imply that a later file change has been loaded.
+Owner Monitoring also offers **Telemetry retention**, using the existing
+protected Controller configuration generation. No deletion policy is
+enabled by default. The operator selects receipt age, sweep cadence and
+batch size, explicitly confirms recurring deletion, and saves the exact
+configuration revision. The previous worker stops admission between bounded
+batches; the existing generation transition waits for admitted work,
+publishes the protected configuration and starts one replacement worker.
+Disabling stops future deletion without restoring already-pruned history.
+Invalid optional retention does not stop management or newly block
+unrelated settings. Stream frontiers and management receipts are preserved;
+configured policy does not prove a completed sweep or reclaimed bytes.
 The selected history supports an optional
 Controller-receipt time window (UTC, start inclusive and end exclusive)
 for capacity and raw observations; stream metadata remains unfiltered.

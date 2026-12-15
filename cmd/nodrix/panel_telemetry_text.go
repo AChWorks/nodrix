@@ -1,6 +1,23 @@
 package main
 
 var panelTelemetryMessages = map[string][2]string{
+	"monitoring_retention":                  {"Telemetry retention", "نگهداری تاریخچه پایش"},
+	"telemetry_retention_scope":             {"Controller-wide history policy for the current epoch. This does not change Agent collection or its local spool.", "سیاست نگهداری تاریخچه در کل Controller برای دوره فعلی؛ جمع‌آوری Agent یا بافر محلی آن را تغییر نمی‌دهد."},
+	"telemetry_retention_disabled":          {"Automatic deletion disabled", "حذف خودکار غیرفعال"},
+	"telemetry_retention_invalid":           {"Invalid policy; automatic deletion disabled", "سیاست نامعتبر؛ حذف خودکار غیرفعال"},
+	"telemetry_retention_configured":        {"Automatic deletion configured", "حذف خودکار پیکربندی شده"},
+	"telemetry_retention_unknown":           {"Policy state unavailable", "وضعیت سیاست در دسترس نیست"},
+	"telemetry_retention_max_age":           {"Keep observations for", "مدت نگهداری مشاهدات"},
+	"telemetry_retention_interval":          {"Sweep interval", "فاصله بررسی حذف"},
+	"telemetry_retention_batch":             {"Observations per batch", "تعداد مشاهدات هر دسته"},
+	"telemetry_retention_timeout":           {"Existing request timeout per batch", "مهلت فعلی درخواست برای هر دسته"},
+	"telemetry_retention_warning":           {"Saving an enabled policy may immediately delete observations older than the selected age, measured by Controller receipt time. Stream frontiers, jobs and operation receipts remain. Deleted history requires a backup to recover; disabling does not restore it.", "ذخیره سیاست فعال ممکن است بلافاصله مشاهدات قدیمی‌تر از مدت انتخاب‌شده را براساس زمان دریافت Controller حذف کند. وضعیت جریان‌ها، کارها و رسیدهای عملیات باقی می‌مانند. بازیابی تاریخچه حذف‌شده نیازمند نسخه پشتیبان است؛ غیرفعال‌کردن آن را بازنمی‌گرداند."},
+	"telemetry_retention_confirm":           {"I authorize this recurring deletion policy.", "حذف دوره‌ای طبق این سیاست را تأیید می‌کنم."},
+	"telemetry_retention_enable":            {"Save and enable", "ذخیره و فعال‌سازی"},
+	"telemetry_retention_disable":           {"Disable automatic deletion", "غیرفعال‌کردن حذف خودکار"},
+	"telemetry_retention_drain":             {"Changes wait for the admitted retention batch and existing configuration workers to finish. A successful save applies the new configuration without restarting the Controller.", "تغییرات پس از پایان دسته حذف پذیرفته‌شده و کارهای نسل پیکربندی فعلی اعمال می‌شوند. ذخیره موفق، پیکربندی جدید را بدون راه‌اندازی مجدد Controller اعمال می‌کند."},
+	"telemetry_retention_configured_notice": {"Configured policy, not evidence of a completed sweep or reclaimed disk space.", "سیاست پیکربندی‌شده، نه اثبات تکمیل حذف یا آزاد شدن فضای دیسک."},
+
 	"telemetry_source_node_short":                {"Node resources", "منابع نود"},
 	"telemetry_runtime_title":                    {"Reported collection", "وضعیت گزارش‌شده جمع‌آوری"},
 	"telemetry_configuration":                    {"Loaded configuration", "پیکربندی بارگذاری‌شده"},
