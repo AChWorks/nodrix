@@ -1,12 +1,14 @@
 package main
 
 var panelMonitoringMessages = map[string][2]string{
+	"overview_link_choose":              {"Select a tunnel", "یک تونل انتخاب کنید"},
 	"monitoring_link_rate_chart":        {"Link traffic rate", "نرخ ترافیک تونل"},
 	"monitoring_link_rate_chart_notice": {"Qualified native interval estimates on a shared scale, positioned by receipt time. Missing intervals are not zero; these points are not a live bandwidth test.", "تخمین بازه‌های بومی معتبر با مقیاس مشترک، در زمان دریافت نمونه رسم شده‌اند. بازه ناموجود صفر نیست؛ این نقاط آزمون پهنای باند زنده نیستند."},
 	"overview_catalog_title":            {"Logical connectivity", "ارتباطات منطقی"},
 	"overview_catalog_notice":           {"All retained connection identities (including retired groups) and current service revisions. Counts do not indicate running engines or healthy payloads.", "همه شناسه‌های ثبت‌شده اتصال (از جمله گروه‌های بازنشسته) و نسخه جاری سرویس‌ها. تعدادها نشان‌دهنده اجرای موتور یا سلامت عبور داده نیستند."},
 	"overview_instances_title":          {"Native instance records", "سوابق نمونه‌های بومی"},
 	"overview_instances_notice":         {"Distinct node/resource authority keys, qualified by current writer and fence. Present means retained evidence of presence, not a running process.", "کلیدهای یکتای اختیار نود و منبع، مطابق نویسنده و Fence جاری. حضور به معنی شواهد ثبت‌شده حضور است، نه فرایند در حال اجرا."},
+	"overview_link_notice":              {"Select one of the first eight retained STL resource keys for its recent history page, or browse all native resources. No fleet-wide traffic sum or live test is inferred.", "یکی از هشت کلید نخست منابع ثبت‌شده STL را برای صفحه تاریخچه اخیر انتخاب کنید، یا همه منابع بومی را مرور کنید. جمع ترافیک کل شبکه یا آزمون زنده استنباط نمی‌شود."},
 	"overview_capacity_title":           {"Node capacity preview", "نمای ظرفیت نودها"},
 	"overview_capacity_notice":          {"First eight nodes in inventory order. Open Monitoring for the full paginated fleet, current evidence and history. No fleet-wide utilization is inferred.", "هشت نود نخست به ترتیب موجودی. برای فهرست کامل، شواهد جاری و تاریخچه به مانیتورینگ بروید. مصرف کل شبکه از این نمونه‌ها استنباط نمی‌شود."},
 

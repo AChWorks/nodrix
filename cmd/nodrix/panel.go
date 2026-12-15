@@ -234,6 +234,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"monitoringRateReason":         panelMonitoringReason,
 		"monitoringCPUSeries":          panelMonitoringCPUSeries,
 		"monitoringLinkSeries":         panelMonitoringLinkSeries,
+		"overviewLinkChoices":          panelOverviewLinkChoices,
 		"countTotal":                   panelCountTotal,
 		"capacityTrends":               panelCapacityTrends,
 		"nodeFleetEntry":               panelNodeFleetEntry,

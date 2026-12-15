@@ -99,3 +99,24 @@ func TestMonitoringLinkChartMissingAndZero(t *testing.T) {
 		t.Fatal("nonfinite reading plotted")
 	}
 }
+
+func TestOverviewLinkQuery(t *testing.T) {
+	const resource = "stl:lnk_11111111111111111111111111111111"
+	for _, tc := range []struct {
+		query             string
+		selected, invalid bool
+	}{
+		{"", false, false},
+		{"link=", false, false},
+		{"link=fixture-node/" + resource, true, false},
+		{"link=fixture-node/" + resource + "&link=", false, true},
+		{"link=fixture-node/stl:bad", false, true},
+		{"link=fixture-node/backhaul:x", false, true},
+		{"link=/" + resource, false, true},
+	} {
+		node, key, selected, err := overviewLinkQuery(httptest.NewRequest("GET", "/overview?"+tc.query, nil))
+		if selected != tc.selected || (err != nil) != tc.invalid || selected && (node != "fixture-node" || key != resource) {
+			t.Fatalf("%s: %s %s %v %v", tc.query, node, key, selected, err)
+		}
+	}
+}

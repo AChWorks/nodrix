@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"math"
+	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -146,6 +148,43 @@ func panelMonitoringLinkSeries(report *controller.MonitoringRates) panelLinkRate
 	}
 	if len(out.Ingress)+len(out.Egress) > 0 {
 		out.Max = &max
+	}
+	return out
+}
+
+// Overview selects an exact STL history identity, not a catalog mutation
+// or a requirement that the selected key remain on the preview page.
+func overviewLinkQuery(r *http.Request) (node, resource string, selected bool, err error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", "", false, controller.ErrBrowseQuery
+	}
+	if !q.Has("link") || len(q["link"]) == 1 && q.Get("link") == "" {
+		return "", "", false, nil
+	}
+	if len(q["link"]) != 1 {
+		return "", "", false, controller.ErrBrowseQuery
+	}
+	node, resource, ok := strings.Cut(q.Get("link"), "/")
+	if !ok || !protocol.ValidID(node) || protocol.TelemetryKind(resource) != protocol.TelemetrySTL {
+		return "", "", false, controller.ErrBrowseQuery
+	}
+	return node, resource, true, nil
+}
+func panelOverviewLinkChoices(v panelPage) []string {
+	var out []string
+	if v.Ops.MonitoringOverview != nil {
+		for _, link := range v.Ops.MonitoringOverview.Links.Items {
+			out = append(out, link.Node+"/"+link.Resource)
+		}
+	}
+	if v.Ops.OverviewLink != "" {
+		for _, id := range out {
+			if id == v.Ops.OverviewLink {
+				return out
+			}
+		}
+		out = append(out, v.Ops.OverviewLink)
 	}
 	return out
 }

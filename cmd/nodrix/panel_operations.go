@@ -62,6 +62,8 @@ type panelOperations struct {
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
 	MonitoringOverview                          *controller.MonitoringOverview
+	OverviewLink                                string
+	OverviewLinkUnavailable                     bool
 	Nodes                                       []protocol.NodeInventory
 	Node                                        *protocol.NodeInventory
 	Resources                                   []controller.ResourceInventory
@@ -270,6 +272,28 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 	v.Ops.MonitoringOverview = &x
 	v.Ops.Jobs = x.RecentJobs
 	v.Ops.AsOf = x.AsOf
+	// Read only the explicitly selected historical resource. The ordinary
+	// Overview request never scans link history. This projection has its
+	// own observation time and retains all native rate qualification.
+	node, resource, selected, err := overviewLinkQuery(r)
+	if err != nil {
+		p.fail(w, r, v, "overview.link", err)
+		return
+	}
+	if selected {
+		v.Ops.OverviewLink = node + "/" + resource
+		v.Ops.Query.Node, v.Ops.Resource = node, resource
+		values := url.Values{"resource": {resource}, "limit": {"25"}}
+		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, values.Encode(), "")
+		if e != nil {
+			v.Ops.OverviewLinkUnavailable = true
+			f := monitoringReadFailure(w, e)
+			v.RequestID = f.RequestID
+			v.FailureStage, v.FailureClass = f.Stage, f.Class
+		} else {
+			v.Ops.MonitoringRates = &rates
+		}
+	}
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panelSession) {

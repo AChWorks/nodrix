@@ -15,6 +15,7 @@ type MonitoringOverview struct {
 	Services    []OperationalCount
 	Instances   []MonitoringInstanceCount
 	Fleet       MonitoringFleetPage
+	Links       BrowsePage[ResourceInventory]
 }
 
 type MonitoringInstanceCount struct {
@@ -93,6 +94,10 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	}
 	err = rows.Err()
 	rows.Close()
+	if err != nil {
+		return MonitoringOverview{}, err
+	}
+	out.Links, err = s.listResourcesFrom(ctx, tx, at, BrowseQuery{Limit: 8, Engine: "stl"}, false)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}

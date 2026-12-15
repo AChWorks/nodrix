@@ -232,16 +232,20 @@ func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[Re
 }
 
 func (s *Store) listResources(ctx context.Context, q BrowseQuery, credentialReferences bool) (BrowsePage[ResourceInventory], error) {
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return BrowsePage[ResourceInventory]{}, err
+	}
+	defer tx.Rollback(ctx)
+	return s.listResourcesFrom(ctx, tx, at, q, credentialReferences)
+}
+
+func (s *Store) listResourcesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery, credentialReferences bool) (BrowsePage[ResourceInventory], error) {
 	out := BrowsePage[ResourceInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ResourceInventory{}}
 	p, limit, err := s.browsePosition("resources", q)
 	if err != nil {
 		return out, err
 	}
-	tx, at, err := beginBrowse(ctx, s)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback(ctx)
 	out.AsOf = at
 	rows, err := tx.Query(ctx, `SELECT a.node,a.resource,a.fence,a.local_authority,
         CASE WHEN d.node IS NOT NULL THEN jsonb_build_object('fence',d.verified_fence,'present',d.present,'operation_id',d.operation_id,'at',j.finished_at,'probe_revision',j.receipt->>'probe_revision','desired_lifecycle',j.receipt->>'desired_lifecycle','native_lifecycle',j.receipt->>'native_lifecycle') END,

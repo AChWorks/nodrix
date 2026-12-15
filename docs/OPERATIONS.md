@@ -41,7 +41,10 @@ unqualified state. Shared membership does not multiply an instance count.
 Operation counts describe retained jobs, not data-plane health. Its bounded
 first-eight-node capacity preview uses the same snapshot and evidence
 projection as Monitoring, with links to the full paginated views. No
-fleet-wide utilization or live availability is inferred.
+fleet-wide utilization or live availability is inferred. Select a retained STL
+resource on Overview to display its exact qualified ingress/egress history
+chart, with an independent evaluation time and a link to full history. The
+default Overview does not scan link history.
 
 Monitoring opens a searchable, group-filtered and paginated fleet view
 with retained memory/swap gauges, filesystem detail, and independent

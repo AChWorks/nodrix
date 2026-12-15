@@ -27,6 +27,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
 	case "overview":
+		v.Ops.MonitoringRates = monitoringRatesPresentationFixture(true)
+		v.Ops.OverviewLink = "fixture-node/" + v.Ops.MonitoringRates.Resource
+		v.Ops.Query.Node = "fixture-node"
 		at, nodes := inventoryPresentationFixture()
 		v.Ops.MonitoringOverview = &controller.MonitoringOverview{
 			OperationalOverview: *v.Ops.Overview,

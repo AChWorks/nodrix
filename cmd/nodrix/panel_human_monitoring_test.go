@@ -221,6 +221,25 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	requirePanelText(t, linkRates, "1.6 kbit/s")
 	requirePanelText(t, linkRates, "0 bit/s")
 	requirePanelText(t, owner.get(strings.Replace(linkBase, "/human/monitoring", "/monitoring", 1), 200), "1.6 kbit/s")
+	overviewDefault := owner.get("/overview?lang=en", 200)
+	requirePanelText(t, overviewDefault, "data-overview-traffic")
+	requirePanelText(t, overviewDefault, node+"/"+link.Key())
+	if strings.Contains(string(overviewDefault), "data-link-rate-chart") {
+		t.Fatal("default overview read link history")
+	}
+	overviewURL := "/overview?lang=en&link=" + url.QueryEscape(node+"/"+link.Key())
+	overviewRates := owner.get(overviewURL, 200)
+	for _, want := range []string{"data-link-rate-chart", "rate-point-ingress", "rate-point-egress", "1.6 kbit/s", "0 bit/s"} {
+		requirePanelText(t, overviewRates, want)
+	}
+	unknownLink := node + "/stl:lnk_22222222222222222222222222222222"
+	missingOverview := owner.get("/overview?lang=en&link="+url.QueryEscape(unknownLink), 200)
+	requirePanelText(t, missingOverview, "data-overview-traffic")
+	if strings.Contains(string(missingOverview), "data-link-rate-chart") {
+		t.Fatal("unknown link history invented chart")
+	}
+	owner.get("/overview?link=bad", 422)
+	t.Log("OVERVIEW_EXACT_LINK_HISTORY_PASS: opt-in native rate chart, zero, missing and malformed selection")
 	// A selected reference cannot escape the retained page or become a
 	// new capability. Invalid/stale references do not silently select a
 	// different domain.
