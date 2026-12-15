@@ -130,6 +130,22 @@ func TestTelemetryCollectionPresentation(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw := b.String()
+			// Collection reviews must not describe a management route transition.
+			for _, key := range []string{"management_previous", "management_desired", "management_operation"} {
+				if strings.Contains(raw, panelText(lang, key)) {
+					t.Fatal(lang, page, "misleading route label", key)
+				}
+			}
+			if page == "monitoring_collection_review" || page == "monitoring_collection_pending" {
+				for _, key := range []string{"telemetry_configuration_reviewed_previous", "telemetry_configuration_reviewed_desired"} {
+					if !strings.Contains(raw, panelText(lang, key)) {
+						t.Fatal(lang, page, "missing collection label", key)
+					}
+				}
+			}
+			if page == "monitoring_collection_pending" && !strings.Contains(raw, panelText(lang, "telemetry_configuration_operation")) {
+				t.Fatal(lang, page, "missing collection operation heading")
+			}
 			switch page {
 			case "monitoring_collection":
 				if !strings.Contains(raw, `name="action" value="review"`) {

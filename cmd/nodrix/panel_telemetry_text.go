@@ -1,6 +1,10 @@
 package main
 
 var panelTelemetryMessages = map[string][2]string{
+	"telemetry_configuration_reviewed_previous": {"Previous reviewed collection settings", "تنظیمات جمع‌آوری قبلیِ بررسی‌شده"},
+	"telemetry_configuration_reviewed_desired":  {"Selected new collection settings", "تنظیمات جدید جمع‌آوریِ انتخاب‌شده"},
+	"telemetry_configuration_operation":         {"Collection change operation", "عملیات تغییر تنظیمات جمع‌آوری"},
+
 	"monitoring_collection":                 {"Collection settings", "تنظیمات جمع‌آوری"},
 	"telemetry_configuration_mode":          {"Collection mode", "حالت جمع‌آوری"},
 	"telemetry_source_inherit":              {"Inherit local configuration", "استفاده از تنظیمات محلی"},
