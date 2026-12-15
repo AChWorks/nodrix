@@ -48,9 +48,21 @@ func TestPanelAddressReviewPostgres(t *testing.T) {
 	}
 	const node = "address-panel-node"
 	const addr = "192.0.2.18"
-	must(s.Register(ctx, protocol.NodeRegistration{Node: node, CertificateSHA256: protocol.Digest([]byte(node)), JoinSHA256: protocol.Digest([]byte("fixture-only-enrollment-secret-long")), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+	cert, secret := protocol.Digest([]byte(node)), "fixture-only-enrollment-secret-long"
+	must(s.Register(ctx, protocol.NodeRegistration{Node: node, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
 	n, err := s.Inventory(ctx, node)
 	must(err)
+	_, err = s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: node, Epoch: "address-panel-epoch", WriterGeneration: n.ControllerWriterGeneration, Secret: secret})
+	must(err)
+	r := protocol.Resource{Engine: "frp", Instance: "address-panel-local", FRP: &protocol.FRP{Credential: "private-fixture-reference", Server: &protocol.FRPServer{Control: addr + ":7000"}}}
+	c := protocol.Command{Version: protocol.Version, ID: "address-panel-take", Node: node, Epoch: "address-panel-epoch", Actor: "local-uid:0", Resource: r, Action: "takeover"}
+	receipt := protocol.NewReceipt(c, "verified", "fixture authority")
+	receipt.CurrentFence, receipt.LocalAuthority = 1, true
+	must(s.AcceptLocal(ctx, node, protocol.LocalEvidence{Command: c, Receipt: receipt}))
+	c.ID, c.Action, c.Fence = "address-panel-local-ensure", "ensure", 1
+	receipt = protocol.NewReceipt(c, "verified", "fixture configuration")
+	receipt.LocalAuthority, receipt.Observed = true, "present"
+	must(s.AcceptLocal(ctx, node, protocol.LocalEvidence{Command: c, Receipt: receipt}))
 	_, err = s.SaveService(ctx, controller.ServiceChange{ID: "address-panel-service", Name: "Fixture service", CatalogEdit: controller.CatalogEdit{WriterGeneration: n.ControllerWriterGeneration}, Endpoints: []controller.ServiceEndpoint{{ID: "web", Address: addr, Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBindingSelection{}, PathRunIDs: []string{}}, "panel-owner:fixture-owner")
 	must(err)
 	owner := openPanelTestClient(t, ctx, panelTestConfig(t, t.TempDir()), &backupManager{store: s, requestTimeout: 5 * time.Second}, "")
@@ -60,10 +72,13 @@ func TestPanelAddressReviewPostgres(t *testing.T) {
 	for _, lang := range []string{"en", "fa"} {
 		q := url.Values{"address": {addr}, "replacement": {"192.0.2.19"}, "lang": {lang}}
 		raw := string(owner.get(path+"?"+q.Encode(), 200))
-		for _, want := range []string{"address-panel-service", "endpoint.web.address", "192.0.2.19", panelText(lang, "address_review_match_current"), panelText(lang, "address_review_kind_service")} {
+		for _, want := range []string{"address-panel-service", "endpoint.web.address", "192.0.2.19", panelText(lang, "address_review_match_current"), panelText(lang, "address_review_kind_service"), "frp:address-panel-local", "address-panel-local-ensure", panelText(lang, "address_review_kind_local_evidence"), panelText(lang, "address_review_state_local_present")} {
 			if !strings.Contains(raw, want) {
 				t.Fatalf("%s: missing %q", lang, want)
 			}
+		}
+		if strings.Contains(raw, "private-fixture-reference") || strings.Contains(raw, "address-panel-take") {
+			t.Fatal("unqualified or protected local details appeared in review")
 		}
 	}
 	raw := string(owner.get(path+"?address="+addr+"&address=192.0.2.19", 422))

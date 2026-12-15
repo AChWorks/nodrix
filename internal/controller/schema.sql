@@ -69,8 +69,12 @@ CREATE TABLE IF NOT EXISTS local_evidence (
  received_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(node,id)
 );
 
--- Address review reads only still-uncertain local receipts.
+-- Address review reads still-uncertain receipts and qualified positive
+-- local evidence at the selected resource's current local authority fence.
 CREATE INDEX IF NOT EXISTS local_evidence_uncertain ON local_evidence(node,id) WHERE receipt->>'state'='uncertain';
+CREATE INDEX IF NOT EXISTS local_evidence_local_present ON local_evidence(node,(receipt->>'resource'),((receipt->>'current_fence')::bigint))
+ WHERE receipt->>'state'='verified' AND receipt->>'local_authority'='true'
+ AND (receipt->>'observed'='present' OR receipt->>'desired_lifecycle' IN ('active','stopped'));
 
 -- Observed authority return is independent from historical central desired intent.
 -- Do not silently replay a stale desired row after an offline change.

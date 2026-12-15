@@ -1202,9 +1202,16 @@ exact literal host or IP references across the retained fleet, not only
 the selected node. It distinguishes managed allocations, local/peer
 addresses, bind/dial destinations, backend locators, TLS identity,
 measurement endpoints, logical service endpoints and saved SSH locators.
-Current verified native intent follows the effective authority fence;
-queued, dispatched and uncertain central operations and uploaded uncertain
-local operations are shown independently. Pending configuration changes
+Current verified native intent follows the effective authority fence.
+While a resource is locally controlled, the last verified intent before
+takeover and positive managed-configuration receipts uploaded at its
+current local fence remain visible as historical evidence: receipt arrival
+order cannot prove the current local specification, and the local owner
+must inspect actual state. A takeover alone is not a configuration receipt.
+After authority is returned, the effective returned/central record replaces
+these local-era candidates. Queued, dispatched and uncertain central
+operations and uploaded uncertain local operations are shown independently.
+Pending configuration changes
 retain both source and target references. Reported management paths are
 qualified historical contact evidence; unresolved management changes show
 both reviewed selections.

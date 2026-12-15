@@ -202,6 +202,99 @@ func TestAddressReviewPostgres(t *testing.T) {
 	if got["native/frp:returned"].State != "returned" || got["operation/frp:uncertain"].State != "uncertain" || len(got["management/management"].References) != 2 {
 		t.Fatal(got)
 	}
+	// Local authority must not erase retained address evidence. An
+	// authenticated takeover only advances the fence: it is NOT proof
+	// of the selected native configuration. Positive local receipts
+	// may arrive out of order, so do not infer a current spec from them.
+	local := func(id, action string, r protocol.Resource, fence int64, observed string) {
+		t.Helper()
+		c := protocol.Command{Version: protocol.Version, ID: id, Node: b, Epoch: s.epoch, Fence: fence, Actor: "local-uid:0", Action: action, Resource: r}
+		receipt := protocol.NewReceipt(c, "verified", "fixture local effect")
+		receipt.LocalAuthority = action != "release"
+		if action == "takeover" || action == "release" {
+			receipt.CurrentFence++
+		}
+		receipt.Observed = observed
+		must(s.AcceptLocal(ctx, b, protocol.LocalEvidence{Command: c, Receipt: receipt}))
+	}
+	prior := resource("present", old)
+	replacement := resource("present", newIP)
+	// Another resource is created exclusively under local authority.
+	only := resource("local-only", old)
+	unobserved := resource("unobserved", old)
+	local("take-present", "takeover", prior, 0, "")
+	// A verified central absence supersedes the older returned present
+	// record even when takeover advances authority afterwards.
+	local("take-gone", "takeover", resource("gone", old), 0, "")
+	local("remove-present-local", "remove", prior, 1, "absent")
+	local("ensure-present-new-local", "ensure", replacement, 1, "present")
+	local("take-only", "takeover", only, 0, "")
+	local("ensure-only", "ensure", only, 1, "present")
+	local("take-unobserved", "takeover", unobserved, 0, "")
+	// Upload a legacy verified but observation-less receipt; it must
+	// not manufacture a qualified configuration.
+	local("ensure-unobserved", "ensure", unobserved, 1, "")
+	records := func() []AddressReferenceRecord {
+		t.Helper()
+		q := AddressReviewQuery{Node: a, Address: old, Replacement: newIP, Limit: 1}
+		var result []AddressReferenceRecord
+		for i := 0; i < 40; i++ {
+			page, e := s.ReviewAddressReferences(ctx, q)
+			must(e)
+			result = append(result, page.Items...)
+			if page.NextCursor == "" {
+				return result
+			}
+			q.Cursor = page.NextCursor
+		}
+		t.Fatal("pagination did not terminate")
+		return nil
+	}
+	checkLocal := func(rows []AddressReferenceRecord, wantLocal bool) {
+		t.Helper()
+		m := map[string]AddressReferenceRecord{}
+		for _, row := range rows {
+			key := row.Kind + "/" + row.Record
+			if _, found := m[key]; found {
+				t.Fatalf("duplicate page record %s", key)
+			}
+			m[key] = row
+		}
+		for key, want := range map[string]bool{
+			"local_prior/ensure-gone":                  false,
+			"local_prior/ensure-present":               wantLocal,
+			"local_evidence/ensure-present-new-local":  wantLocal,
+			"local_evidence/ensure-only":               true,
+			"local_evidence/delayed-present-old-fence": false,
+			"local_evidence/take-present":              false,
+			"local_evidence/take-only":                 false,
+			"local_evidence/remove-present-local":      false,
+			"local_evidence/ensure-unobserved":         false,
+			"native/ensure-present":                    false,
+			"native/release-present-local":             !wantLocal,
+		} {
+			if _, found := m[key]; found != want {
+				t.Errorf("%s: present=%v, want=%v", key, found, want)
+			}
+		}
+		if wantLocal {
+			p, e := m["local_prior/ensure-present"], m["local_evidence/ensure-present-new-local"]
+			if p.State != "prior_intent" || p.Fence == nil || *p.Fence != 0 || p.LocalAuthority == nil || !*p.LocalAuthority ||
+				e.State != "local_present" || e.Fence == nil || *e.Fence != 1 || e.LocalAuthority == nil || !*e.LocalAuthority ||
+				len(e.References) == 0 || e.References[0].Match != "replacement" {
+				t.Errorf("incorrect local evidence qualification: prior=%+v evidence=%+v", p, e)
+			}
+		}
+	}
+	checkLocal(records(), true)
+	// Release publishes the native observed spec at the next fence;
+	// the prior local-era candidates must leave the current review.
+	local("release-present-local", "release", replacement, 1, "present")
+	// Delayed positive evidence must not move authority backwards or
+	// reintroduce an old-fence local configuration into this review.
+	local("delayed-present-old-fence", "ensure", prior, 1, "present")
+	checkLocal(records(), false)
+
 	// Exercise the same owner-local HTTP handler consumed by CLI.
 	w := httptest.NewRecorder()
 	s.Local(time.Second).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/nodes/"+a+"/address-review?address="+old+"&limit=2", nil))

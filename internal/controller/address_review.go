@@ -295,9 +295,13 @@ func (s *Store) addressReviewPosition(q AddressReviewQuery) (addressReviewPositi
 }
 
 // Read the canonical effective record at its current fence, including
-// absence precedence, and retain unresolved operations separately. Only
-// current logical service declarations and saved SSH locator metadata are
-// included. Never copy provider credentials, or historical resolved jobs.
+// absence precedence, and retain unresolved operations separately.
+// During local authority, retain the last verified central/returned
+// intent before takeover and qualified positive local receipts at the
+// current fence as historical evidence, never as current native intent:
+// receipt arrival order does not prove local execution order. Only current
+// logical service declarations and saved SSH locator metadata are included.
+// Never copy provider credentials or unrelated resolved jobs.
 // A page is a consistent read-only snapshot; the continuation is scoped
 // to this selection/writer, not a reservation or an all-fleet lock.
 func (s *Store) ReviewAddressReferences(ctx context.Context, q AddressReviewQuery) (AddressReviewPage, error) {
@@ -326,8 +330,29 @@ func (s *Store) ReviewAddressReferences(ctx context.Context, q AddressReviewQuer
 	}
 	rows, err := tx.Query(ctx, `WITH current_native(node,object,fence,spec,present,source,operation,local_authority) AS (
  SELECT a.node,a.resource,a.fence,`+currentResourceRecordFields+currentResourceRecordTables+`
+), local_prior AS (
+ SELECT a.node,a.resource AS object,p.fence,p.spec,p.operation
+ FROM resource_authority a
+ LEFT JOIN desired d ON d.node=a.node AND d.resource=a.resource
+ LEFT JOIN returned_state r ON r.node=a.node AND r.resource=a.resource
+ CROSS JOIN LATERAL (
+  SELECT v.fence,v.spec,v.present,v.operation
+  FROM (VALUES (d.verified_fence,d.spec,d.present,d.operation_id,1),
+               (r.fence,r.spec,r.present,r.operation_id,0)) AS v(fence,spec,present,operation,priority)
+  WHERE v.fence<a.fence ORDER BY v.fence DESC,v.priority DESC LIMIT 1
+ ) p
+ WHERE a.local_authority AND p.present
 ), records(kind,node,object,record,state,writer,fence,local_authority,data) AS (
  SELECT 'native',node,object,operation,source,'',fence,local_authority,spec FROM current_native WHERE present
+ UNION ALL
+ SELECT 'local_prior',node,object,operation,'prior_intent','',fence,true,spec FROM local_prior
+ UNION ALL
+ SELECT 'local_evidence',le.node,a.resource,le.id,'local_present','',a.fence,true,
+ jsonb_build_object('command',le.command,'receipt',le.receipt)
+ FROM resource_authority a JOIN local_evidence le
+ ON le.node=a.node AND le.receipt->>'resource'=a.resource AND (le.receipt->>'current_fence')::bigint=a.fence
+ WHERE a.local_authority AND le.receipt->>'state'='verified' AND le.receipt->>'local_authority'='true'
+ AND (le.receipt->>'observed'='present' OR le.receipt->>'desired_lifecycle' IN ('active','stopped'))
  UNION ALL
  SELECT 'operation',j.node,j.resource,j.id,j.state,coalesce(j.command->>'writer_generation',''),(j.command->>'fence')::bigint,NULL::boolean,j.command
  FROM jobs j WHERE j.state IN ('queued','dispatched','uncertain')
@@ -365,13 +390,35 @@ SELECT kind,node,object,record,state,writer,fence,local_authority,data FROM reco
 		}
 		c := addressReferenceCollector{address: q.Address, replacement: q.Replacement}
 		switch item.Kind {
-		case "native":
+		case "native", "local_prior":
 			r := currentResourceRecord{spec: raw}
 			v, e := r.resource(item.Object)
 			if e != nil {
 				return out, e
 			}
 			c.resource("", v)
+		case "local_evidence":
+			var v protocol.LocalEvidence
+			if json.Unmarshal(raw, &v) != nil || v.Command.Validate() != nil ||
+				v.Receipt.ValidateFor(v.Command, "local") != nil || v.Command.Node != item.Node ||
+				v.Command.ID != item.Record || v.Receipt.Resource != item.Object ||
+				item.Fence == nil || v.Receipt.CurrentFence != *item.Fence ||
+				!v.Receipt.LocalAuthority || v.Receipt.State != "verified" {
+				return out, diagnostic.Known("address_review.local_evidence", "integrity", errors.New("invalid retained local configuration evidence"))
+			}
+			// Takeover, inspection and other non-configuration records
+			// do not establish a verified managed configuration. Legacy
+			// positive-looking records without qualified presence do not
+			// count either. Decode the receipt's actual committed target,
+			// not the source settings of a successful configuration edit.
+			if !v.Command.UpdatesDesiredResource() || !v.Receipt.ManagedConfigurationPresent(v.Command) {
+				continue
+			}
+			resource, e := v.Receipt.VerifiedResource(v.Command)
+			if e != nil || resource.Validate() != nil || resource.Key() != item.Object {
+				return out, diagnostic.Known("address_review.local_evidence", "integrity", errors.New("invalid verified local configuration"))
+			}
+			c.resource("", resource)
 		case "operation", "local_operation":
 			var v protocol.Command
 			if json.Unmarshal(raw, &v) != nil || v.Validate() != nil || v.Node != item.Node || v.ID != item.Record {

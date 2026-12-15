@@ -2257,7 +2257,9 @@ On a private PostgreSQL instance, create an empty database named
 `NODRIX_TEST_ADDRESS_REVIEW_DSN` to its Unix-socket connection string.
 Run `go test ./internal/controller -run '^TestAddressReview' -count=1 -v`.
 The fixture checks exact typed matching, current-fence and absence
-precedence, unsettled operations, management path reports and requests,
-logical service and SSH locator projection, cursor scope and the
+precedence, retained prior intent and qualified local configuration
+evidence under takeover, absence of unqualified/removed-only receipts,
+return-to-central precedence, unsettled operations, management path reports
+and requests, logical service and SSH locator projection, cursor scope and the
 owner-local HTTP contract. All fixture addresses and credentials are
 synthetic; this is not a live network change qualification.
