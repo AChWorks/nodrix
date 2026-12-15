@@ -82,7 +82,7 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 			}
 		}
 		if errors.Is(err, ErrBrowseQuery) {
-			s.invalid(w, r, "address_review.query", err, "select a host/IP address, optional replacement, and matching continuation")
+			s.failure(w, r, http.StatusBadRequest, diagnostic.Known("address_review.query", "validation", err), errors.New("select a host/IP address, optional replacement, and matching continuation"))
 			return
 		}
 		s.sendError(w, r, err)
