@@ -293,7 +293,14 @@ registration through the actual local CLI and confirms it against
 independent certificate/secret digests and real PostgreSQL/mTLS enrollment.
 Both Agents remain subject to real local grant checks; authenticated
 management, journal/spool preservation, and sibling continuity are
-verified separately from the denied local readiness receipt. Requires
+verified separately from the denied local readiness receipt. Reconnect
+requires a fresh Controller-authenticated observation of the replacement
+PID, Linux start ticks and boot identity, matching independently hashed
+running bytes. The stopped-process frontier, retained journal identity,
+original payload history and a new native sample distinguish reconnection
+from a late predecessor poll. The first-install PASS follows clean exits
+of both Agents and the Controller; the enclosing fixture must also prove
+private PostgreSQL shutdown and removal. Requires
 the native `ip` executable. This is not a host package install, external
 network outage, installed systemd acceptance or SSH qualification.
 
