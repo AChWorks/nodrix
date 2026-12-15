@@ -636,6 +636,11 @@ function enableReadNavigation() {
       !url.pathname.startsWith("/assets/") && url.pathname!=="/login" &&
       url.pathname!=="/logout" && !url.pathname.endsWith("/download") ? url : null;
   }
+  // Named controls (e.g. the SSH retry's hidden action) can shadow
+  // form.action. Resolve the actual native destination attributes instead.
+  function formDestination(form, submitter) {
+    return eligibleURL((submitter?.getAttribute("formaction") ?? form.getAttribute("action")) || location.href);
+  }
   function adoptView(next) {
     // Retain the shell roots. Refresh permission-sensitive and locale
     // dependent children only when the server's markup differs.
@@ -685,7 +690,7 @@ function enableReadNavigation() {
     const region=form.querySelector("[data-ssh-live]");
     if (!region || installation) return;
     if (!canLeave(form)) return;
-    const url=eligibleURL(form.action), statusURL=eligibleURL(region.dataset.statusUrl);
+    const url=formDestination(form,submitter), statusURL=eligibleURL(region.dataset.statusUrl);
     if (!url || !statusURL) return;
     let values;
     try { values=new URLSearchParams(new FormData(form,submitter || undefined)); }
@@ -865,7 +870,7 @@ function enableReadNavigation() {
     const target=submitter?.getAttribute("formtarget") || form.target;
     if(target && target!=="_self") return;
     if(method==="get" && form.closest("[data-panel-navigation]") && !form.hasAttribute("data-native-navigation")) {
-      const url=eligibleURL(submitter?.getAttribute("formaction") || form.action || location.href);
+      const url=formDestination(form,submitter);
       if(url) {
         let data;
         try { data=new FormData(form,submitter || undefined); } catch (_) { return; }

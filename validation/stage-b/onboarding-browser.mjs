@@ -170,14 +170,16 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
     const onError=e=>errors.push(String(e));
     page.on("pageerror",onError);
     const postPattern="**/node-onboarding/ssh?*";
+    const retryPattern="**/node-onboarding/ssh/fixture-install?*";
     const progressPattern="**/node-onboarding/ssh/fixture-install/progress?*";
     const failureHTML=await (await page.request.get(base+"?lang=en&state=independent-ssh-result")).text();
     const fp="SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    let posts=0, polls=0, posted, gate, release;
+    let posts=0, polls=0, posted, postedPath, gate, release;
     let mode="failure";
     const post=async route=>{
         if(route.request().method()!=="POST"){await route.abort();return;}
         posts++;
+        postedPath=new URL(route.request().url()).pathname;
         posted=Object.fromEntries(new URLSearchParams(route.request().postData()||""));
         if(mode==="lost"){await route.abort();return;}
         await gate;
@@ -189,6 +191,7 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
         await route.fulfill({json:{Attempt:1,State:"Started; final result unconfirmed",Stage:"Receiving Agent",Source:"Verified Controller-local release via SSH",UnavailableSource:"Selected HTTPS mirror · Receiving installer (22)",ObservedAt:"2026-12-14T03:00:02Z",Elapsed:"2s",Progress:{Stage:"artifact_acquire",Source:"controller_local",UnavailableSource:"mirror",UnavailableStage:"launcher_acquire",AcquisitionExit:22,LauncherBytes:4096,ExpectedLauncherBytes:4096,ArtifactBytes:524288,ExpectedArtifactBytes:1048576,SSHReadBytes:1500,SSHWrittenBytes:1200}}});
     };
     await page.route(postPattern,post);
+    await page.route(retryPattern,post);
     await page.route(progressPattern,progress);
     async function setup(){
         await page.goto(base+"?lang=en&state=independent-ssh-live");
@@ -214,6 +217,17 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
         if(!await page.getByText("Verified Controller-local release via SSH",{exact:true}).isVisible()||!await page.getByText("Selected HTTPS mirror · Receiving installer (22)",{exact:true}).isVisible())throw Error("retained source evidence missing");
         if(await page.locator('[name=invitation]').inputValue()!=="synthetic-retained-invitation"||await page.locator('[name=action][value=ssh-install]').count()!==1||await page.locator('[name=target_password]').inputValue()!=="")throw Error("retained failure or native retry input differs");
         if(posts!==1)throw Error("failure replayed installation");
+        // A named hidden action must not shadow the native form URL.
+        // Exercise the actual retained Retry button after view adoption.
+        const retry=page.locator('form[data-ssh-install-progress]:has(input[name=invitation])');
+        await retry.locator('[name=target_password]').fill("synthetic-retry-secret");
+        await retry.locator('[name=confirm]').check();
+        const retryResponse=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname==="/node-onboarding/ssh/fixture-install");
+        await retry.locator('button[type=submit]').click();
+        await retryResponse;
+        await page.waitForFunction(()=>{const e=document.querySelector('form[data-ssh-install-progress] input[name=invitation]');return e&&!e.disabled;});
+        if(posts!==2||postedPath!=="/node-onboarding/ssh/fixture-install"||posted.action!=="ssh-install"||posted.invitation!=="synthetic-retained-invitation"||posted.target_password!=="synthetic-retry-secret"||posted.confirm!=="yes")throw Error("retained retry destination or selection differs");
+
         // A failed response must never replay the mutation or discard
         // the exact receipt locator, even when no response HTML arrives.
         mode="lost";posts=0;
@@ -282,10 +296,11 @@ export async function validateSSHInstallationProgressBrowser(page,base) {
         if(errors.length)throw Error(JSON.stringify(errors));
         await page.setViewportSize({width:1024,height:720});
         await page.goto(base+"?lang=fa&state=independent-offline-issued");
-        return {liveBytes:true,exactSinglePOST:true,retainedFailure:true,lostResponseRecovery:true,offlineMatrix:offline.length,offlineClipboard:copied.length,offlineManualCopyFallback:true,offlineNoJSFallback:true,errors};
+        return {liveBytes:true,exactSinglePOST:true,retainedFailure:true,retainedRetryPOST:true,lostResponseRecovery:true,offlineMatrix:offline.length,offlineClipboard:copied.length,offlineManualCopyFallback:true,offlineNoJSFallback:true,errors};
     }finally{
         release?.();
         await page.unroute(postPattern,post);
+        await page.unroute(retryPattern,post);
         await page.unroute(progressPattern,progress);
         await page.context().clearPermissions();
         page.off("pageerror",onError);
