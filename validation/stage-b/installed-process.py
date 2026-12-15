@@ -52,6 +52,38 @@ def wait_for(description, fn, seconds=25, *, check=lambda: None):
     raise RuntimeError(f"{description} did not converge; last transient={last}")
 
 
+def authenticated_runtime(inv, process, artifact, *, after=None):
+    """Require a fresh authenticated observation of this exact owned process.
+
+    A newer last_seen alone can be an in-flight poll from its predecessor.
+    The Controller report is advisory; independently verify its process and
+    executable identity against the fixture's live child and selected bytes.
+    """
+    if process.poll() is not None:
+        raise RuntimeError(f"Agent pid={process.pid} exited unexpectedly: {process.returncode}")
+    report = inv.get("last_runtime")
+    if not inv["enrolled"] or inv["revoked"] or not report:
+        return None
+    ident = report["identity"]
+    if ident["pid"] != process.pid or report["received_at"] != inv["last_seen"]:
+        return None
+    if after is not None and dt.datetime.fromisoformat(report["received_at"]) <= dt.datetime.fromisoformat(after):
+        return None
+    proc = Path(f"/proc/{process.pid}")
+    ticks = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    if ident["start_ticks"] != ticks or ident["boot_id"] != boot:
+        return None
+    with (proc / "exe").open("rb") as f:
+        running = {"bytes": os.fstat(f.fileno()).st_size,
+                   "sha256": hashlib.file_digest(f, "sha256").hexdigest()}
+    assert running == ident["artifact"] == artifact, "authenticated runtime artifact mismatch"
+    assert report["management_path"] == 0, "unexpected non-primary fixture management path"
+    if process.poll() is not None:
+        raise RuntimeError(f"Agent pid={process.pid} exited during runtime observation: {process.returncode}")
+    return inv
+
+
 class FixtureInterrupted(RuntimeError):
     def __init__(self, signum):
         super().__init__(f"fixture interrupted by {signal.Signals(signum).name}")
@@ -634,38 +666,66 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
             wait("native history " + node, lambda: len(history(node)) >= 5)
 
         if first_install_only:
+            def observe(node, after=None):
+                return authenticated_runtime(inventory(node), life.children[node],
+                                             first_install[node].new, after=after)
+
+            def journal_identity(node):
+                path = root / f"{node}.db"
+                st = path.stat()
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    identity = db.execute("SELECT node,epoch FROM identity WHERE singleton=1").fetchone()
+                assert identity == (node, EPOCH)
+                return st.st_dev, st.st_ino, identity
+
+            initial = {}
             for node in NODES:
-                def authenticated():
-                    inv = inventory(node)
-                    report = inv.get("last_runtime")
-                    if not report:
-                        return None
-                    ident = report["identity"]
-                    if ident["pid"] != life.children[node].pid:
-                        return None
-                    assert ident["artifact"] == first_install[node].new
-                    assert report["received_at"] == inv["last_seen"]
-                    return inv
-                wait("authenticated first-installed runtime " + node, authenticated)
+                initial[node] = wait("authenticated first-installed runtime " + node, lambda: observe(node))
+                print("FIRST_INSTALL_AUTHENTICATED_RUNTIME_PASS", node,
+                      json.dumps(initial[node]["last_runtime"]["identity"]), flush=True)
             node, sibling = NODES
-            before = inventory(node)["last_seen"]
-            sibling_pid = life.children[sibling].pid
-            sibling_seen = inventory(sibling)["last_seen"]
-            stream = spool(node)[0]
-            saved = {(r["stream"], r["sequence"]): r["payload_sha256"] for r in history(node)}
+            sibling_process = life.children[sibling]
+            controller_process = life.children["controller"]
+            original = initial[node]["last_runtime"]["identity"]
             stop(node)
+            # Observe the stopped-process frontier and retained state before
+            # starting the replacement. Even a delayed old poll cannot prove
+            # the new process has contacted the Controller.
+            before = inventory(node)["last_seen"]
+            sibling_seen = inventory(sibling)["last_seen"]
+            assert before and sibling_seen
+            journal = journal_identity(node)
+            stream, last, dropped, _ = spool(node)
+            saved = {(r["stream"], r["sequence"]): r["payload_sha256"] for r in history(node)}
             (root / f"{node}.join").unlink()
             life.start(node, first_install[node].argv)
-            wait("first-installed certificate reconnect", lambda: inventory(node)["last_seen"] > before)
-            wait("independent sibling contact", lambda: inventory(sibling)["last_seen"] > sibling_seen)
-            assert life.children[sibling].pid == sibling_pid and spool(node)[0] == stream
+            reconnected = wait("first-installed certificate reconnect", lambda: observe(node, before))
+            replacement = reconnected["last_runtime"]["identity"]
+            assert replacement != original
+            assert not (root / f"{node}.join").exists()
+            assert journal_identity(node) == journal
+            wait("first-installed replacement native sample", lambda:
+                 any(row["sequence"] > last for row in history(node, stream=stream)))
+            current = spool(node)
+            assert current[0] == stream and current[1] > last and current[2] == dropped
             after = {(r["stream"], r["sequence"]): r["payload_sha256"] for r in history(node)}
             assert all(after.get(k) == v for k, v in saved.items())
-            print("FIRST_INSTALL_ENROLLMENT_RECONNECT_PASS", "two actual enrolled Agents, exact runtime,"
-                  " reconnect without join file, retained journal/spool/history and sibling continuity", flush=True)
+            peer = wait("independent sibling authenticated contact", lambda: observe(sibling, sibling_seen))
+            assert peer["last_runtime"]["identity"] == initial[sibling]["last_runtime"]["identity"]
+            assert life.children[sibling] is sibling_process and sibling_process.poll() is None
+            assert life.children["controller"] is controller_process and controller_process.poll() is None
+            print("FIRST_INSTALL_REPLACEMENT_RUNTIME_PASS", json.dumps({
+                "original": original, "replacement": replacement,
+                "stopped_frontier": before, "received_at": reconnected["last_runtime"]["received_at"],
+                "retained_history": len(saved), "sequence_before": last, "sequence_after": current[1],
+                "journal_identity_retained": True, "sibling_pid": sibling_process.pid,
+            }), flush=True)
             for name in NODES:
                 stop(name)
             stop("controller")
+            print("FIRST_INSTALL_ENROLLMENT_RECONNECT_PASS", "two actual enrolled Agents, exact runtime,"
+                  " reconnect without join file, retained journal/spool/history, sibling continuity and clean process exits",
+                  flush=True)
             return
 
         if remote_update_only:
@@ -673,6 +733,7 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
             prior = life.children[node].pid
             peer_pid = life.children[sibling].pid
             before = inventory(sibling)["last_seen"]
+            target_before = inventory(node)["last_seen"]
             arch = remote.profile["sources"]["accepted"]["release"]["arch"]
             selection = {"id": "private-update", "node": node, "release": "fixture-v2",
                          "os": "linux", "arch": arch, "artifact": remote.new, "source": "accepted"}
@@ -697,10 +758,9 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
                 assert remote.calls == ["stop", "restart"], (remote.calls, (root/"remote-update-worker.log").read_text())
                 assert life.children[node].pid != prior and life.children[sibling].pid == peer_pid
                 assert remote.selector.resolve() == remote.store / "versions" / remote.new["sha256"] / "nodrix"
-                def observed():
-                    r = inventory(node).get("last_runtime")
-                    return r and r["identity"]["artifact"] == remote.new
-                wait("actual target reconnect", observed)
+                def observed(after):
+                    return authenticated_runtime(inventory(node), life.children[node], remote.new, after=after)
+                wait("actual target reconnect", lambda: observed(target_before))
                 # The private unprivileged fixture has no root-owned local
                 # inspect grant: running new bytes alone MUST NOT verify.
                 wait("unverified restart retained", lambda: status(selection["id"])["state"] == "restart_requested")
@@ -708,8 +768,9 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
                 assert len(list(remote.backups.iterdir())) == 1
                 remote.companion.unlink()
                 stop(node)
+                target_before = inventory(node)["last_seen"]
                 start(node, "agent")
-                wait("restarted target runtime", observed)
+                wait("restarted target runtime", lambda: observed(target_before))
                 time.sleep(.5)
                 assert status(selection["id"])["state"] == "restart_requested"
                 assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
@@ -734,6 +795,7 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
                 record_digest = digest_file(record)
                 plan_digest = digest_file(remote.plan_path)
                 stop(node)
+                target_before = inventory(node)["last_seen"]
                 stop("controller")
                 unconfirmed = subprocess.run(command, capture_output=True, timeout=10)
                 assert unconfirmed.returncode != 0
@@ -744,6 +806,7 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
                 start("controller", "controller", binary)
                 wait("current Controller socket", lambda: controller_socket.exists())
                 start(node, "agent")
+                wait("locally resolved target runtime", lambda: observed(target_before))
                 def locally_resolved():
                     result=status(selection["id"])
                     return result if result["state"] == "resolved_locally_unverified" else None
@@ -803,26 +866,31 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
                     return not remaining.intersection(pending)
 
             wait("offline payloads acknowledged", acknowledged)
-            before = inventory(node)
-            sibling_before = inventory(sibling)["last_seen"]
-            assert before["last_seen"] and sibling_before
+            expected = {"bytes": binary.stat().st_size, "sha256": digest_file(binary)}
+            def observe(name, after=None):
+                return authenticated_runtime(inventory(name), life.children[name], expected, after=after)
+            original = wait("existing enrolled runtime", lambda: observe(node))["last_runtime"]["identity"]
+            peer = wait("initial sibling runtime", lambda: observe(sibling))["last_runtime"]["identity"]
             # Existing enrolled identity reconnects with its private
             # certificate alone; the test-only one-use file is removed.
             stop(node)
+            before = inventory(node)["last_seen"]
+            sibling_before = inventory(sibling)["last_seen"]
+            assert before and sibling_before
             (root / f"{node}.join").unlink()
             start(node, "agent", binary)
-            wait("existing enrolled node reconnects without join file",
-                 lambda: inventory(node)["last_seen"] > before["last_seen"])
-            wait("independent sibling remains active",
-                 lambda: inventory(sibling)["last_seen"] > sibling_before)
+            reconnected = wait("existing enrolled node reconnects without join file", lambda: observe(node, before))
+            assert reconnected["last_runtime"]["identity"] != original
+            sibling_current = wait("independent sibling remains active", lambda: observe(sibling, sibling_before))
+            assert sibling_current["last_runtime"]["identity"] == peer
             wait("original offline evidence after reconnect", original_history)
             assert spool(node)[0] == stream
-            print("ENROLLMENT_EXISTING_AGENT_PASS actual local-only journal, exact offline history,"
-                  " structured registration replay, authenticated reconnect without join file,"
-                  " independent fresh sibling", flush=True)
             for name in NODES:
                 stop(name)
             stop("controller")
+            print("ENROLLMENT_EXISTING_AGENT_PASS actual local-only journal, exact offline history,"
+                  " structured registration replay, authenticated reconnect without join file,"
+                  " independent fresh sibling and clean process exits", flush=True)
             return
 
         if artifact_lifecycle:

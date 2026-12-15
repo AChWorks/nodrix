@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in lifecycle checks; run from the repository root as the fixture owner."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -29,6 +30,65 @@ def process_identity(pid):
 def read_log(log):
     # pread does not move the shared file offset used by the child writer.
     return os.pread(log.fileno(), os.fstat(log.fileno()).st_size, 0).decode(errors="replace")
+
+
+class AuthenticatedRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        # Use independently observed real local process identity, without
+        # starting or signaling any process in this predicate regression.
+        self.child = Mock(spec=subprocess.Popen)
+        self.child.pid = os.getpid()
+        self.child.poll.return_value = None
+        with Path("/proc/self/exe").open("rb") as executable:
+            self.artifact = {"bytes": os.fstat(executable.fileno()).st_size,
+                             "sha256": hashlib.file_digest(executable, "sha256").hexdigest()}
+        self.frontier = "2026-01-01T00:00:00.1Z"
+        received = "2026-01-01T00:00:00.2Z"
+        self.inv = {"enrolled": True, "revoked": False, "last_seen": received,
+                    "last_runtime": {"received_at": received, "management_path": 0,
+                                     "identity": {"pid": self.child.pid,
+                                                  "start_ticks": process_identity(self.child.pid),
+                                                  "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+                                                  "artifact": dict(self.artifact)}}}
+
+    def test_fresh_exact_process_is_accepted(self):
+        self.assertIs(fixture.authenticated_runtime(self.inv, self.child, self.artifact,
+                                                   after=self.frontier), self.inv)
+
+    def test_predecessor_contact_does_not_prove_reconnect(self):
+        # This timestamp advances past the old process's stopped frontier.
+        # The old predicate would succeed even though the report is from
+        # the original PID, or from an earlier incarnation of the same PID.
+        self.assertGreater(self.inv["last_seen"], self.frontier)
+        ident = self.inv["last_runtime"]["identity"]
+        original = dict(ident)
+        for changed in ({"pid": self.child.pid + 1}, {"start_ticks": "0"}, {"boot_id": "old-boot"}):
+            with self.subTest(changed=changed):
+                ident.update(original, **changed)
+                self.assertIsNone(fixture.authenticated_runtime(self.inv, self.child, self.artifact,
+                                                                after=self.frontier))
+
+    def test_missing_stale_or_unauthenticated_observation_is_rejected(self):
+        self.assertIsNone(fixture.authenticated_runtime(self.inv, self.child, self.artifact,
+                                                        after=self.inv["last_seen"]))
+        for changed in ({"last_seen": self.frontier}, {"last_runtime": None},
+                        {"enrolled": False}, {"revoked": True}):
+            with self.subTest(changed=changed):
+                inv = dict(self.inv, **changed)
+                self.assertIsNone(fixture.authenticated_runtime(inv, self.child, self.artifact,
+                                                                after=self.frontier))
+
+    def test_report_cannot_substitute_for_independent_artifact_evidence(self):
+        wrong = dict(self.artifact, sha256="0" * 64)
+        self.inv["last_runtime"]["identity"]["artifact"] = wrong
+        with self.assertRaisesRegex(AssertionError, "authenticated runtime artifact mismatch"):
+            fixture.authenticated_runtime(self.inv, self.child, wrong, after=self.frontier)
+
+    def test_exited_process_cannot_be_accepted(self):
+        self.child.poll.return_value = 1
+        self.child.returncode = 1
+        with self.assertRaisesRegex(RuntimeError, "exited unexpectedly"):
+            fixture.authenticated_runtime(self.inv, self.child, self.artifact, after=self.frontier)
 
 
 class LifecycleTests(unittest.TestCase):
