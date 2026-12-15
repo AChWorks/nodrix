@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
@@ -57,11 +58,20 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		return inv
 	}
 	inv := seed(node, 70_000_000, 26)
-	seed(other, 11_000_000, 1)
+	otherInv := seed(other, 11_000_000, 1)
+	// A disabled collector can still have retained history, and a
+	// configured collector can report delivery trouble independently.
+	identity := protocol.AgentRuntimeIdentity{Artifact: artifact.Identity{Bytes: 12, SHA256: protocol.Digest([]byte("fixture-runtime"))}, OS: "linux", Arch: "amd64", PID: 3, BootID: "fixture-boot", StartTicks: "1"}
+	collectionReport := monitoringTelemetryFixture()
+	collectionReport.Delivery = "retrying"
+	runtime := &protocol.AgentRuntimeReport{Identity: identity, Telemetry: &collectionReport}
+	disabled := loadedTelemetryRuntime(nil, nil)
+	_, err := store.Poll(ctx, other, protocol.PollRequest{Version: protocol.Version, Node: other, Epoch: epoch, WriterGeneration: otherInv.WriterGeneration, ConfiguredAdapters: []string{}, Runtime: &protocol.AgentRuntimeReport{Identity: identity, Telemetry: &disabled}})
+	must(err)
 	must(store.Enqueue(ctx, protocol.Command{ID: op, Node: node, Action: "ensure", Resource: link}, "fixture-owner"))
 	poll := func() protocol.PollResult {
 		t.Helper()
-		r, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl"}})
+		r, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl"}, Runtime: runtime})
 		must(err)
 		return r
 	}
@@ -112,6 +122,7 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	streamOnly := create("operator-stream", [][3]string{{"streams", node, "*"}})
 	ratesOnly := create("operator-rates-only", [][3]string{{"history", node, protocol.TelemetryNodeResource}, {"history", node, link.Key()}})
 	capacityOnly := create("operator-capacity-only", [][3]string{{"capacity", node, protocol.TelemetryNodeResource}})
+	withInventory := create("operator-monitor-inventory", [][3]string{{"node", node, "*"}, {"history", node, protocol.TelemetryNodeResource}})
 	base := "/human/monitoring?node=" + node + "&resource=" + url.QueryEscape(protocol.TelemetryNodeResource)
 	// Monitoring without an ID uses only the visible catalog page and
 	// independently granted capacity. No new permission prerequisite for
@@ -119,6 +130,9 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	landing := fleet.get("/human/monitoring?q=fixture-monitor&lang=en", 200)
 	requirePanelText(t, landing, "data-monitoring-fleet")
 	requirePanelText(t, landing, "Outside capacity scope")
+	requirePanelText(t, landing, "Delivery issue; retrying")
+	requirePanelText(t, landing, "Collection not configured")
+	requirePanelText(t, landing, "89.0%") // retained gauge independent of disabled collection
 	requirePanelText(t, landing, node)
 	requirePanelText(t, landing, other)
 	// Go's contextual URL escaping may use lower-case hex.
@@ -136,6 +150,17 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	}
 	requirePanelText(t, owner.get("/monitoring?q=fixture-monitor&lang=en", 200), "data-monitoring-fleet")
 	body := monitor.get(base+"&lang=en", 200)
+	if strings.Contains(string(body), "data-telemetry-detail") {
+		t.Fatal("history/capacity grant disclosed runtime settings")
+	}
+	qualified := withInventory.get(base+"&lang=en", 200)
+	requirePanelText(t, qualified, "data-telemetry-detail")
+	requirePanelText(t, qualified, "Delivery issue; retrying")
+	requirePanelText(t, qualified, "1048576 B")
+	if strings.Contains(string(qualified), "30.0%") {
+		t.Fatal("inventory grant implied capacity")
+	}
+	requirePanelText(t, owner.get("/monitoring?node="+other+"&lang=en", 200), "Collection not configured")
 	requirePanelText(t, body, "30.0%")
 	requirePanelText(t, body, "Partial evidence")
 	requirePanelText(t, body, "This action is not authorized for this account.")
@@ -227,6 +252,17 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	monitor.get(base+"&from="+url.QueryEscape(until)+"&until="+url.QueryEscape(from), 422)
 	monitor.get("/human/monitoring?node="+other, 403)
 	monitor.get(base+"&node="+other, 422)
+	invalid := collectionReport.Clone()
+	invalid.Collector = "fixture_invalid_status"
+	_, err = store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, ConfiguredAdapters: []string{"stl"}, Runtime: &protocol.AgentRuntimeReport{Identity: identity, Telemetry: &invalid}})
+	must(err)
+	current, err := store.Inventory(ctx, node)
+	must(err)
+	if current.LastRuntime == nil || current.LastRuntime.Telemetry != nil {
+		t.Fatal("malformed optional evidence discarded independent identity or was retained")
+	}
+	requirePanelText(t, withInventory.get(base+"&lang=en", 200), "No collection report")
+	t.Log("HUMAN_MONITORING_COLLECTION_REPORT_PASS: configured/disabled and retained history independent, scoped inventory, malformed report isolation")
 	requirePanelText(t, monitor.get(base+"&lang=fa", 200), "30.0%")
 	// Exact history grant does not grant all history, and capacity doesn't
 	// depend on independent stream, history or node-inventory permission.

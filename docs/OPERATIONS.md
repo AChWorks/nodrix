@@ -40,7 +40,18 @@ authenticated-contact and observation freshness. Select a node to open
 its observations or disclose the exact Node/resource form. A single
 read-only snapshot uses the existing scoped Node catalog and retained
 resource frontier for the displayed page, not a new collector or
-per-Node history request. The selected history supports an optional
+per-Node history request. The collection report is independent of retained
+observations. Supporting Agents negotiate and return redacted loaded source
+settings and process-local collector and delivery states on existing
+authenticated management polls. The latest accepted report shows its receipt
+time and independent contact freshness; no report, an invalid report or an
+older Agent is unknown, not disabled. Acknowledged delivery can be a
+stream-status acknowledgement, and a running collector is not proof that
+a particular resource was acquired. A stopped sender or a reconciliation
+requirement does not stop management. The selected Node report uses the
+Node inventory grant, not history or capacity authority. Reported settings
+are read-only here and do not imply that a later file change has been loaded.
+The selected history supports an optional
 Controller-receipt time window (UTC, start inclusive and end exclusive)
 for capacity and raw observations; stream metadata remains unfiltered.
 Memory and swap plots show only the verified gauge values on the current

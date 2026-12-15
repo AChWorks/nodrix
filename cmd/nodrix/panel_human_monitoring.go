@@ -3,18 +3,18 @@ package main
 import (
 	"context"
 	"errors"
-	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"log/slog"
 	"net/http"
 	"net/url"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
 // Each observation is independently authorized by the existing typed
 // registry. Failure is not evidence of an empty or healthy node.
 type humanMonitoringReads struct {
-	Capacity, Streams, History *humanCatalogFailure
+	Capacity, Streams, History, Collection *humanCatalogFailure
 }
 
 func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -58,8 +58,18 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 		}
 		return map[string]string{"node": node, "query": q.Encode()}
 	}
+	// This redacted startup/worker report is node inventory evidence.
+	// Do not require inventory scope for an exact telemetry read or
+	// disclose it through history/capacity alone.
 	reads := &humanMonitoringReads{}
 	ops.Monitoring = reads
+	if v.HumanView.Selected != nil && v.HumanView.Selected.Allows("node", node, "*", "") {
+		if n, e := p.humanAccess.ReadMonitoringNode(ctx, *s.Human, node); e == nil {
+			ops.MonitoringNode = &n
+		} else {
+			reads.Collection = monitoringReadFailure(w, e)
+		}
+	}
 	capacity, failure := humanCatalogCall[controller.CapacityPage](p, ctx, s, "capacity", input("capacity_cursor", ""))
 	reads.Capacity = failure
 	if failure == nil {
@@ -80,17 +90,7 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 			history = report.Page
 			failure = nil
 		} else {
-			d := diagnostic.Describe(e)
-			status := http.StatusServiceUnavailable
-			switch {
-			case errors.Is(e, controller.ErrDenied):
-				status = http.StatusForbidden
-			case errors.Is(e, controller.ErrBrowseQuery), d.Class == "validation":
-				status = http.StatusUnprocessableEntity
-			}
-			requestID := w.Header().Get(diagnostic.RequestIDHeader)
-			slog.Warn("panel monitoring rate read failed", "request_id", requestID, "stage", d.Stage, "class", d.Class)
-			failure = &humanCatalogFailure{Status: status, RequestID: requestID, Stage: d.Stage, Class: d.Class, Outcome: "read_failed"}
+			failure = monitoringReadFailure(w, e)
 		}
 	} else {
 		history, failure = humanCatalogCall[controller.TelemetryHistoryPage](p, ctx, s, "history", input("history_cursor", resource))
@@ -101,12 +101,26 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 		ops.HistoryNext = monitoringNext(node, resource, "history_cursor", history.NextCursor, values)
 	}
 	ops.ReadComplete = reads.Capacity == nil && reads.Streams == nil && reads.History == nil
-	if reads.Capacity != nil && reads.Streams != nil && reads.History != nil {
+	if reads.Capacity != nil && reads.Streams != nil && reads.History != nil && ops.MonitoringNode == nil {
 		setHumanCatalogFailure(&v, reads.History)
 		p.render(w, r, v, reads.History.Status)
 		return
 	}
 	p.render(w, r, v, http.StatusOK)
+}
+
+func monitoringReadFailure(w http.ResponseWriter, e error) *humanCatalogFailure {
+	d := diagnostic.Describe(e)
+	status := http.StatusServiceUnavailable
+	switch {
+	case errors.Is(e, controller.ErrDenied):
+		status = http.StatusForbidden
+	case errors.Is(e, controller.ErrBrowseQuery), d.Class == "validation":
+		status = http.StatusUnprocessableEntity
+	}
+	requestID := w.Header().Get(diagnostic.RequestIDHeader)
+	slog.Warn("panel monitoring read failed", "request_id", requestID, "stage", d.Stage, "class", d.Class)
+	return &humanCatalogFailure{Status: status, RequestID: requestID, Stage: d.Stage, Class: d.Class, Outcome: "read_failed"}
 }
 
 // The landing page and exact telemetry forms share the existing Owner

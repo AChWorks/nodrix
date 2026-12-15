@@ -67,6 +67,7 @@ type panelOperations struct {
 	Job                                         *controller.Job
 	Monitoring                                  *humanMonitoringReads
 	MonitoringFleet                             *controller.MonitoringFleetPage
+	MonitoringNode                              *controller.MonitoringNodeSnapshot
 	MonitoringRates                             *controller.MonitoringRates
 	MonitoringRatesEnabled                      bool
 	MonitoringRateAnchor                        string
@@ -530,12 +531,13 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 		p.render(w, r, v, 200)
 		return
 	}
-	inv, err := p.backup.store.Inventory(ctx, node)
+	inv, err := p.backup.store.ReadMonitoringNode(ctx, node)
 	if err != nil {
 		p.fail(w, r, v, "monitoring.node", err)
 		return
 	}
-	v.Ops.Node = &inv
+	v.Ops.Node = &inv.Node
+	v.Ops.MonitoringNode = &inv
 	next := func(k, c string) string { return monitoringNext(node, resource, k, c, values) }
 	q := url.Values{"limit": {"25"}}
 	if cursor := values.Get("streams_cursor"); cursor != "" {

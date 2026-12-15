@@ -279,7 +279,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, TelemetryRuntime: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -762,9 +762,13 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 // Inventory is a historical, authenticated node report, not an admission
 // policy. A missing/stale report must not block authorized operations.
 func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInventory, error) {
+	return s.inventoryFrom(ctx, s.db, node)
+}
+
+func (s *Store) inventoryFrom(ctx context.Context, reader rowReader, node string) (protocol.NodeInventory, error) {
 	out := protocol.NodeInventory{Node: node, ControllerWriterGeneration: s.writerGeneration}
 	var raw, runtimeRaw, metadataRaw []byte
-	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime,"+nodeMetadataJSON+" FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw, &metadataRaw)
+	e := reader.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime,"+nodeMetadataJSON+" FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw, &metadataRaw)
 	if e != nil {
 		return out, diagnostic.Wrap("inventory.read_node", e)
 	}

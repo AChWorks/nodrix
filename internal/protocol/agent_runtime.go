@@ -39,6 +39,7 @@ type AgentRuntimeReport struct {
 	// historical authenticated runtime evidence, not current reachability.
 	ManagementPaths   *ManagementPathSelection `json:"management_paths,omitempty"`
 	ManagementChanges bool                     `json:"management_changes,omitempty"`
+	Telemetry         *TelemetryRuntimeReport  `json:"telemetry,omitempty"`
 }
 
 func (v AgentRuntimeReport) Validate() error {

@@ -316,20 +316,22 @@ func TestTelemetryRemoteSync(t *testing.T) {
 	})
 	polled := make(chan struct{}, 1)
 	published := make(chan protocol.TelemetryPublication, 1)
-	var conflict atomic.Bool
+	var conflict, transient, advertised atomic.Bool
+	var latest atomic.Pointer[protocol.AgentRuntimeReport]
 	var sends atomic.Int32
 	// This is a trusted loopback TLS session/poll fixture, not a test of
 	// deployed PKI, enrollment, or Controller database behavior.
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/session":
-			json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a"})
+			json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", AgentRuntime: true, TelemetryRuntime: advertised.Load()})
 		case "/v1/poll":
 			var req protocol.PollRequest
 			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Validate() != nil || req.Node != "node-a" || req.Epoch != "epoch-a" {
 				http.Error(w, "invalid poll", 400)
 				return
 			}
+			latest.Store(req.Runtime)
 			json.NewEncoder(w).Encode(protocol.PollResult{Version: protocol.Version, Epoch: "epoch-a"})
 			select {
 			case polled <- struct{}{}:
@@ -344,6 +346,8 @@ func TestTelemetryRemoteSync(t *testing.T) {
 			sends.Add(1)
 			if conflict.Load() {
 				http.Error(w, "fixture restore conflict", 409)
+			} else if transient.Load() {
+				http.Error(w, "fixture transient failure", 503)
 			} else {
 				json.NewEncoder(w).Encode(p.TelemetryPosition)
 			}
@@ -373,7 +377,12 @@ func TestTelemetryRemoteSync(t *testing.T) {
 		name, raw string
 		enabled   bool
 	}{
+		{"disabled", `null`, false},
 		{"invalid", `{"sample_timeout":"bad"}`, false},
+		{"legacy", `null`, false},
+		{"spool-retry", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
+		{"delivery-retry", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
+		{"node", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":1048576,"stl_links":"PRIVATE_INVALID_STL","node_resources":{}}`, true},
 		{"valid", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
 		{"conflicted", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
 	} {
@@ -391,6 +400,41 @@ func TestTelemetryRemoteSync(t *testing.T) {
 				"telemetry": json.RawMessage(fixture.raw),
 			})
 			conflict.Store(fixture.name == "conflicted")
+			transient.Store(fixture.name == "delivery-retry")
+			advertised.Store(fixture.name != "legacy")
+			latest.Store(nil)
+			select {
+			case <-polled:
+			default:
+			}
+			select {
+			case <-published:
+			default:
+			}
+			if fixture.name == "spool-retry" {
+				if err := os.Mkdir(journal+".telemetry", 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitReport := func(what string, predicate func(*protocol.AgentRuntimeReport) bool) {
+				t.Helper()
+				deadline := time.Now().Add(8 * time.Second)
+				for {
+					if r := latest.Load(); r != nil && predicate(r) {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("%s: report=%+v", what, latest.Load())
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			waitTelemetry := func(what string, predicate func(*protocol.TelemetryRuntimeReport) bool) {
+				t.Helper()
+				waitReport(what, func(r *protocol.AgentRuntimeReport) bool {
+					return r.Telemetry != nil && r.Telemetry.Validate() == nil && predicate(r.Telemetry)
+				})
+			}
 			stop := startConfigAgent(t, path, socket)
 			defer stop()
 			select {
@@ -398,14 +442,48 @@ func TestTelemetryRemoteSync(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("telemetry blocked remote sync")
 			}
+			switch fixture.name {
+			case "legacy":
+				waitReport("legacy peer", func(r *protocol.AgentRuntimeReport) bool { return r.Telemetry == nil })
+			case "disabled", "invalid":
+				waitTelemetry("explicit disabled or invalid selection", func(r *protocol.TelemetryRuntimeReport) bool {
+					return r.Configuration == fixture.name && r.Collector == "disabled" && r.Delivery == "disabled" && r.Settings == nil
+				})
+			case "spool-retry":
+				waitTelemetry("actual spool error", func(r *protocol.TelemetryRuntimeReport) bool {
+					return r.Collector == "spool_unavailable" && r.Delivery == "not_started"
+				})
+				if err := os.Remove(journal + ".telemetry"); err != nil {
+					t.Fatal(err)
+				}
+			case "delivery-retry":
+				waitTelemetry("actual delivery retry", func(r *protocol.TelemetryRuntimeReport) bool {
+					return r.Delivery == "retrying" && r.Collector == "running"
+				})
+				transient.Store(false)
+			}
 			if fixture.enabled {
 				select {
 				case p := <-published:
-					if p.Sequence != 0 || p.LastSequence != 0 || p.Dropped != 0 || !protocol.ValidID(p.Stream) {
+					if fixture.name != "node" && (p.Sequence != 0 || p.LastSequence != 0 || p.Dropped != 0 || !protocol.ValidID(p.Stream)) {
 						t.Fatal("unexpected initial status", p)
 					}
 				case <-time.After(5 * time.Second):
 					t.Fatal("valid telemetry runtime did not publish")
+				}
+				switch fixture.name {
+				case "conflicted":
+					waitTelemetry("durable conflict reported", func(r *protocol.TelemetryRuntimeReport) bool {
+						return r.Delivery == "reconciliation_required" && r.Collector == "running"
+					})
+				case "node":
+					waitTelemetry("native collection after partial config", func(r *protocol.TelemetryRuntimeReport) bool {
+						return r.Configuration == "partial" && r.Collector == "running" && r.LastCollection == "buffered" && r.Delivery == "acknowledged" && r.Settings.Sources.NodeResources == "enabled" && r.Settings.Sources.STLLinks == "invalid"
+					})
+				default:
+					waitTelemetry("active collector and status acknowledgement without samples", func(r *protocol.TelemetryRuntimeReport) bool {
+						return r.Configuration == "configured" && r.Collector == "running" && r.LastCollection == "none" && r.Delivery == "acknowledged" && r.Settings.Sources.NodeResources == "disabled"
+					})
 				}
 				if fixture.name == "conflicted" {
 					// The handler event alone does not prove the client
@@ -441,7 +519,11 @@ func TestTelemetryRemoteSync(t *testing.T) {
 					prior := slog.Default()
 					slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 					t.Cleanup(func() { slog.SetDefault(prior) })
+					latest.Store(nil)
 					restarted := startConfigAgent(t, path, socket)
+					waitTelemetry("persisted conflict after restart", func(r *protocol.TelemetryRuntimeReport) bool {
+						return r.Delivery == "reconciliation_required" && r.Collector == "running"
+					})
 					for n := 0; n < 3; n++ {
 						select {
 						case <-polled:

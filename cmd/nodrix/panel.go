@@ -223,6 +223,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"monitoringRateURL":        monitoringRateURL,
 		"monitoringRateAnchor":     controller.MonitoringRateAnchor,
 		"monitoringBitrate":        panelMonitoringBitrate,
+		"telemetryRuntime":         panelTelemetryRuntime,
+		"telemetrySourceRows":      panelTelemetrySourceRows,
 		"monitoringRateReason":     panelMonitoringReason,
 		"monitoringCPUSeries":      panelMonitoringCPUSeries,
 		"capacityTrends":           panelCapacityTrends,
@@ -275,7 +277,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_rates.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {

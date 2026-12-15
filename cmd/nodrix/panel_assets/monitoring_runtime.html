@@ -1,0 +1,34 @@
+{{define "monitoring_runtime_summary"}}
+{{with telemetryRuntime .node .at}}
+<div data-telemetry-runtime="{{.Telemetry.Configuration}}">
+<strong>{{t $.lang (printf "telemetry_config_%s" .Telemetry.Configuration)}}</strong>
+{{with .Telemetry.Settings}}<small class="sub">{{t $.lang "telemetry_source_node_short"}}: {{t $.lang (printf "telemetry_source_%s" .Sources.NodeResources)}}</small>{{end}}
+<small class="sub">{{t $.lang (printf "telemetry_collector_%s" .Telemetry.Collector)}}</small>
+{{if .Telemetry.Settings}}<small class="sub">{{t $.lang (printf "telemetry_delivery_%s" .Telemetry.Delivery)}}</small>{{end}}
+<small class="sub">{{t $.lang "telemetry_reported_at"}} <bdi>{{date .ReceivedAt}}</bdi></small>
+</div>
+{{else}}<span data-telemetry-runtime="unknown" class="sub">{{t .lang "telemetry_report_unknown"}}</span>{{end}}
+{{end}}
+
+{{define "monitoring_runtime_detail"}}
+<section class="card" data-telemetry-detail>
+<div class="section-head"><h2>{{t .lang "telemetry_runtime_title"}}</h2><bdi>{{.node.Node}}</bdi></div>
+<p class="sub">{{t .lang "telemetry_runtime_notice"}}</p>
+{{with telemetryRuntime .node .at}}
+{{$r:=.Telemetry}}
+<div class="workspace-grid">
+<div class="record"><strong>{{t $.lang "telemetry_configuration"}}</strong><p>{{t $.lang (printf "telemetry_config_%s" $r.Configuration)}}</p></div>
+<div class="record"><strong>{{t $.lang "telemetry_collector"}}</strong><p>{{t $.lang (printf "telemetry_collector_%s" $r.Collector)}}</p><small class="sub">{{t $.lang "telemetry_last_collection"}}: {{t $.lang (printf "telemetry_collection_%s" $r.LastCollection)}}</small></div>
+<div class="record"><strong>{{t $.lang "telemetry_delivery"}}</strong><p>{{t $.lang (printf "telemetry_delivery_%s" $r.Delivery)}}</p></div>
+</div>
+<p class="sub">{{with nodeContact $.node $.epoch $.at}}{{t $.lang "last_contact"}}: <span class="status s-{{.}}">{{t $.lang (printf "node_contact_%s" .)}}</span> · {{end}}{{t $.lang "telemetry_reported_at"}}: <bdi>{{date .ReceivedAt}}</bdi></p>
+{{with $r.Settings}}
+<h3>{{t $.lang "telemetry_loaded_settings"}}</h3>
+<dl><dt>{{t $.lang "telemetry_sample_delay"}}</dt><dd><bdi>{{.SampleDelay}}</bdi></dd><dt>{{t $.lang "telemetry_sample_timeout"}}</dt><dd><bdi>{{.SampleTimeout}}</bdi></dd><dt>{{t $.lang "telemetry_buffer_budget"}}</dt><dd><bdi>{{.BufferBytes}} B</bdi></dd>{{if .CapabilityInterval}}<dt>{{t $.lang "telemetry_capability_interval"}}</dt><dd><bdi>{{.CapabilityInterval}}</bdi></dd>{{end}}</dl>
+<p class="sub">{{t $.lang "telemetry_settings_notice"}}</p>
+<h3>{{t $.lang "telemetry_selected_sources"}}</h3>
+<dl>{{range telemetrySourceRows .Sources}}<dt>{{t $.lang .Label}}</dt><dd>{{t $.lang (printf "telemetry_source_%s" .State)}}</dd>{{end}}</dl>
+{{end}}
+{{else}}<p data-telemetry-runtime="unknown" class="empty">{{t .lang "telemetry_report_unknown"}}</p>{{end}}
+</section>
+{{end}}

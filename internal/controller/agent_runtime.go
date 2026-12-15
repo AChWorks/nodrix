@@ -11,7 +11,8 @@ func encodeAgentRuntime(r *protocol.AgentRuntimeReport) []byte {
 	if r == nil || r.Validate() != nil {
 		return nil
 	}
-	raw, err := json.Marshal(r)
+	sanitized := sanitizeTelemetryRuntime(*r)
+	raw, err := json.Marshal(sanitized)
 	if err != nil {
 		return nil
 	}
@@ -36,5 +37,14 @@ func decodeAgentRuntime(n protocol.NodeInventory, raw []byte) *protocol.AgentRun
 		!saved.ReceivedAt.Equal(*n.LastSeen) || saved.WriterGeneration != n.WriterGeneration || saved.WriterGeneration != n.ControllerWriterGeneration {
 		return nil
 	}
-	return &protocol.AgentRuntimeObservation{AgentRuntimeReport: saved.Report, ReceivedAt: saved.ReceivedAt, WriterGeneration: saved.WriterGeneration}
+	return &protocol.AgentRuntimeObservation{AgentRuntimeReport: sanitizeTelemetryRuntime(saved.Report), ReceivedAt: saved.ReceivedAt, WriterGeneration: saved.WriterGeneration}
+}
+
+// Invalid optional monitoring evidence never discards independent process
+// identity or route evidence, and never becomes a management rejection.
+func sanitizeTelemetryRuntime(r protocol.AgentRuntimeReport) protocol.AgentRuntimeReport {
+	if r.Telemetry != nil && r.Telemetry.Validate() != nil {
+		r.Telemetry = nil
+	}
+	return r
 }

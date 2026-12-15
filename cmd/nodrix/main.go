@@ -517,6 +517,10 @@ func runAgent(ctx context.Context, path string) error {
 		j.ConfigureHandoffPreview(managed.previewHandoff)
 		defer managed.closeSTLInput()
 	}
+	// Decode once before constructing workers. The loaded report describes
+	// precisely this process's selection, even if a later file edit occurs.
+	tc, telemetryErr := parseTelemetry(c.Telemetry)
+	telemetryStatus := agent.NewTelemetryStatus(loadedTelemetryRuntime(tc, telemetryErr))
 	var syncWorker func(context.Context)
 	var telemetrySync *agent.Syncer
 	if c.ControllerURL == "" {
@@ -534,7 +538,7 @@ func runAgent(ctx context.Context, path string) error {
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, ManagementChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, Telemetry: telemetryStatus, ManagementChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer
@@ -546,16 +550,16 @@ func runAgent(ctx context.Context, path string) error {
 		}
 	}
 	var probes *agent.ReachabilitySelection
-	if tc, err := parseTelemetry(c.Telemetry); err != nil {
+	if telemetryErr != nil {
 		j.ConfigureProbeControl(nil, false, false)
-		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", err.Error())
+		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", telemetryErr.Error())
 	} else if tc != nil {
 		j.ConfigureProbeControl(tc.Reachability, tc.ReachabilityKnown, tc.ReachabilityKnown)
 		for _, issue := range tc.SourceIssues {
 			slog.Warn("optional telemetry configuration partially unavailable", "node", c.Node, "source", issue.Source, "reason", issue.Detail)
 		}
 		probes = tc.Reachability
-		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync) }
+		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync, telemetryStatus) }
 		if syncWorker == nil {
 			syncWorker = monitor
 		} else {
@@ -583,7 +587,7 @@ func runAgent(ctx context.Context, path string) error {
 // Opening or trimming the optional spool must not delay the local
 // management listener or the first remote receipt exchange. Retry a
 // transient open failure on the configured sampling delay.
-func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig, syncer *agent.Syncer) {
+func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig, syncer *agent.Syncer, status *agent.TelemetryStatus) {
 	reported := false
 	for ctx.Err() == nil {
 		spool, err := agent.OpenTelemetrySpool(ctx, c.Journal, c.Node, c.Epoch, tc.BufferBytes)
@@ -591,6 +595,7 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 			defer spool.Close()
 			collector, err := agent.NewTelemetryCollector(j, spool, time.Duration(tc.SampleDelay), time.Duration(tc.SampleTimeout), tc.TelemetrySources)
 			if err != nil {
+				status.Collector("collector_unavailable")
 				slog.Warn("telemetry collector unavailable; local authority remains active", "node", c.Node, "error", err.Error())
 				return
 			}
@@ -600,12 +605,25 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 			if conflict != nil {
 				slog.Warn("telemetry delivery state", "node", c.Node, "error", conflict.Error())
 			}
-			if syncer != nil && !errors.Is(conflict, agent.ErrTelemetryReconciliation) {
+			switch {
+			case syncer == nil:
+				status.Delivery("not_applicable")
+			case errors.Is(conflict, agent.ErrTelemetryReconciliation):
+				status.Delivery("reconciliation_required")
+			default:
+				if conflict != nil {
+					status.Delivery("retrying")
+				} else {
+					status.Delivery("waiting")
+				}
 				wg.Go(func() { syncer.RunTelemetry(ctx, spool) })
 			}
-			collector.Run(ctx)
+			collector.RunObserved(ctx, status)
 			wg.Wait()
 			return
+		}
+		if ctx.Err() == nil {
+			status.Collector("spool_unavailable")
 		}
 		if !reported && ctx.Err() == nil {
 			slog.Warn("telemetry spool unavailable; local authority remains active; retrying", "node", c.Node, "error", err.Error())

@@ -142,6 +142,11 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 func (s *Syncer) RunTelemetry(ctx context.Context, spool *TelemetrySpool) {
 	var previous protocol.TelemetryPosition
 	var lastError string
+	defer func() {
+		if ctx.Err() != nil {
+			s.c.Telemetry.Delivery("stopped")
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -163,6 +168,13 @@ func (s *Syncer) RunTelemetry(ctx context.Context, spool *TelemetrySpool) {
 						slog.WarnContext(ctx, "telemetry delivery unavailable; management independent", append(attrs, syncFailureAttrs(err)...)...)
 					}
 					lastError = key
+					if ctx.Err() == nil {
+						if errors.Is(err, ErrTelemetryReconciliation) {
+							s.c.Telemetry.Delivery("reconciliation_required")
+						} else {
+							s.c.Telemetry.Delivery("retrying")
+						}
+					}
 					if errors.Is(err, ErrTelemetryReconciliation) && !spool.conflictPending {
 						// No further network attempts until explicit operator
 						// recovery. Collection and management continue.
@@ -176,6 +188,9 @@ func (s *Syncer) RunTelemetry(ctx context.Context, spool *TelemetrySpool) {
 				}
 				// No changed snapshot or just a status-only report: wait
 				// for another management opportunity instead of spinning.
+				if next != previous && next.Stream != "" {
+					s.c.Telemetry.Delivery("acknowledged")
+				}
 				idle := next == previous || next.Sequence == 0
 				previous = next
 				if idle {

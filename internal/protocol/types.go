@@ -727,6 +727,7 @@ type JoinResult struct {
 	TypedRouteAttachment  bool     `json:"typed_route_attachment,omitempty"`
 	ResourceFeatures      []string `json:"resource_features,omitempty"`
 	AgentRuntime          bool     `json:"agent_runtime,omitempty"`
+	TelemetryRuntime      bool     `json:"telemetry_runtime,omitempty"`
 	ManagementPaths       bool     `json:"management_paths,omitempty"`
 	ManagementChanges     bool     `json:"management_changes,omitempty"`
 	AgentUpdate           bool     `json:"agent_update,omitempty"`

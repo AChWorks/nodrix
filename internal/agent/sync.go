@@ -27,6 +27,7 @@ type SyncConfig struct {
 	URL, JoinFile, PrimaryAddress               string
 	AlternateAddresses                          []string
 	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
+	Telemetry                                   *TelemetryStatus
 	ManagementChanges                           bool
 	HandleUpdate                                func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error)
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
@@ -54,6 +55,7 @@ type Syncer struct {
 	// advertisement is not a new admission rule or a version lock.
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
 	peerAgentRuntime               bool
+	peerTelemetryRuntime           bool
 	peerManagementPaths            bool
 	peerManagementChanges          bool
 	managementPaths                protocol.ManagementPathSelection
@@ -280,6 +282,7 @@ func (s *Syncer) session(ctx context.Context) error {
 
 	s.peerProtectedHandoff = v.ProtectedHandoff
 	s.peerAgentRuntime = v.AgentRuntime
+	s.peerTelemetryRuntime = v.AgentRuntime && v.TelemetryRuntime
 	s.peerManagementPaths = v.AgentRuntime && v.ManagementPaths
 	s.peerManagementChanges = v.AgentUpdate && v.ManagementChanges
 	s.peerAgentUpdate = v.AgentUpdate
