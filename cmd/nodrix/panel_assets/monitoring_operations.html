@@ -12,7 +12,7 @@
 <td data-label="{{t $p.Lang "state"}}">{{t $p.Lang .RecordState}}<small class="sub">{{t $p.Lang "fence"}} <bdi>{{.Fence}}</bdi></small></td>
 <td data-label="{{t $p.Lang "connection_runtime"}}">{{if eq .LocalState "not_read"}}{{t $p.Lang "monitoring_diagnosis_scope"}}{{else}}<strong>{{t $p.Lang (printf "doctor_state_%s" .LocalState)}}</strong><small class="sub"><bdi>{{t $p.Lang .LocalReason}}</bdi></small>{{with .Runtime}}{{with .Candidate}}<small class="sub">{{t $p.Lang "capability_source"}}: {{t $p.Lang (printf "cap_state_%s" .Source.State)}} · {{t $p.Lang "capability_receipt"}}: {{t $p.Lang (printf "cap_state_%s" .Receipt.State)}} · <bdi>{{date .Reference.ReceivedAt}}</bdi></small>{{end}}{{end}}{{end}}</td>
 <td data-label="{{t $p.Lang "monitoring_view_evidence"}}">{{with .Runtime}}{{with .Candidate}}<details><summary>{{t $p.Lang "doctor_native_runtime"}}</summary>{{template "runtime_components" (dict "lang" $p.Lang "components" .Local.Components)}}</details>{{end}}{{end}}<div class="context-actions">{{if .CanDiagnose}}{{with .Selection}}<a class="button" href="{{connectionMemberDiagnosisURL $p.Human .}}">{{t $p.Lang "diagnosis"}}</a>{{end}}{{end}}{{if .CanPaths}}{{with monitoringMemberPathURL $p.Human .Runtime}}<a class="button" href="{{.}}">{{t $p.Lang "monitoring_current_record_paths"}}</a>{{end}}{{end}}{{if .CanHistory}}<a class="button" href="{{monitoringResourceURL $p.Human .Node .Resource}}">{{t $p.Lang "observation_history"}}</a>{{end}}</div></td></tr>{{end}}
-</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}{{end}}{{end}}
+</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}{{end}}
 {{template "ops_pagination" .}}</section>
 {{end}}
 

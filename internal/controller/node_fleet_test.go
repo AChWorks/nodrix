@@ -145,7 +145,8 @@ func TestNodeFleetPostgres(t *testing.T) {
 	publish := func(node, stream string, sample evidence.TelemetrySample) {
 		raw, e := json.Marshal(sample)
 		must(e)
-		_, e = s.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: s.epoch, Stream: stream, Sequence: 1, LastSequence: 1, PayloadSHA256: protocol.Digest(raw)}, Observation: raw})
+		typedRoute, feature := protocol.ObservationCompatibility(raw)
+		_, e = s.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: s.epoch, Stream: stream, Sequence: 1, LastSequence: 1, PayloadSHA256: protocol.Digest(raw)}, Observation: raw, TypedRouteAttachment: typedRoute, ResourceFeature: feature})
 		must(e)
 	}
 	anchor := poll(a).SourceAnchor
