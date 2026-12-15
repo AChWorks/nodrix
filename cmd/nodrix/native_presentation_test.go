@@ -89,6 +89,9 @@ func TestConnectionReviewProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	review.Plan.Stages[0].Commands[0].ID = "fixture-retained-verified"
+	review.Plan.Stages[0].Commands[1].ID = "fixture-retained-pending"
+	review.RetainedJobs = map[string]string{"fixture-retained-verified": "verified", "fixture-retained-pending": "pending"}
 	raw, err := json.Marshal(review)
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +124,11 @@ func TestConnectionReviewProjection(t *testing.T) {
 			} {
 				if !strings.Contains(s, expected) {
 					t.Errorf("%s/human=%t: missing %q", lang, human, expected)
+				}
+			}
+			for _, state := range []string{"verified", "pending"} {
+				if label := connectionReviewDisposition(lang, state); strings.Count(s, label) != 1 {
+					t.Errorf("%s/human=%t: expected exactly one retained label for %s", lang, human, state)
 				}
 			}
 			if !strings.Contains(s, html.EscapeString(string(raw))) {

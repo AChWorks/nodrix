@@ -177,6 +177,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionCarrierFields":      connectionCarrierFields,
 		"connectionCommandJSON":        connectionCommandJSON,
 		"connectionReviewMember":       connectionReviewMember,
+		"connectionReviewDisposition":  connectionReviewDisposition,
 		"nativeEngineLabel":            nativeEngineLabel,
 		"nativeEngineModeLabel":        nativeEngineModeLabel,
 		"nativeTransferLabel":          nativeTransferLabel,

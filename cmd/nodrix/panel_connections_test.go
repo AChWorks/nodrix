@@ -280,6 +280,10 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	page, _ = p.post("/connectivity/connections/correction", correction, 200)
 	var fixed controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, page, "prepared")), &fixed))
+	if len(fixed.RetainedJobs) != 1 || fixed.RetainedJobs[good.ID] != "verified" {
+		t.Fatal("review did not distinguish the exact retained member", fixed.RetainedJobs)
+	}
+	requirePanelText(t, page, panelText("en", "connection_review_retained_verified"))
 	if len(fixed.Plan.Stages) != 1 || len(fixed.Plan.Stages[0].Commands) != 2 {
 		t.Fatal("unexpected correction plan")
 	}
@@ -461,6 +465,9 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	// Only the rejected endpoint is retried; successful sibling identity
 	// and the original exact resources remain retained.
 	must(console(strings.Join([]string{id, "/edit", "192.0.2.43", "", "", "", "", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionCorrection))
+	if !strings.Contains(out.String(), panelText("en", "connection_review_retained_verified")) {
+		t.Fatal("TUI correction review missing retained member label", out.String())
+	}
 	corrected, err := s.ReadCreationPlan(ctx, id)
 	must(err)
 	if corrected.Plan.Revision != 2 || len(corrected.Plan.Stages[0].Commands) != 2 {

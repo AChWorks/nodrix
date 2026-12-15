@@ -77,6 +77,18 @@ type connectionReviewMemberView struct {
 	Fields []connectionReviewField
 }
 
+// Distinguish an already admitted exact operation from a proposed new one.
+func connectionReviewDisposition(lang, state string) string {
+	switch state {
+	case "":
+		return ""
+	case "verified":
+		return panelText(lang, "connection_review_retained_verified")
+	default:
+		return panelText(lang, "connection_review_retained") + " · " + panelStatus(lang, state)
+	}
+}
+
 // Project the exact reviewed command into operator-readable inputs. The
 // original signed selection remains the only source of admission. In a
 // native pairing, Reservation exposes planned public inputs, not committed

@@ -516,6 +516,9 @@ func (c *operatorConsole) reviewConnection(action string, draft any, id string) 
 		for _, command := range stage.Commands {
 			member := connectionReviewMember(c.lang, command)
 			fmt.Fprintf(c.out, "  %s · %s · %s\n", strconv.Quote(member.Node), strconv.Quote(member.Title), member.Action)
+			if disposition := connectionReviewDisposition(c.lang, review.RetainedJobs[command.ID]); disposition != "" {
+				fmt.Fprintln(c.out, "   ", disposition)
+			}
 			for _, field := range member.Fields {
 				fmt.Fprintf(c.out, "    %s: %s\n", field.Label, strconv.Quote(field.Value))
 			}

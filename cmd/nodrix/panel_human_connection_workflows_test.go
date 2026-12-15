@@ -331,6 +331,10 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	raw, _ = p.post(base+"/correction?lang=en", correction, 200)
 	var retry controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &retry))
+	if len(retry.RetainedJobs) != 1 || retry.RetainedJobs[good.ID] != "verified" {
+		t.Fatal("review did not distinguish the exact retained member", retry.RetainedJobs)
+	}
+	requirePanelText(t, raw, panelText("en", "connection_review_retained_verified"))
 	if len(retry.Plan.Stages) != 1 || len(retry.Plan.Stages[0].Commands) != 2 {
 		t.Fatal("unexpected retry plan")
 	}

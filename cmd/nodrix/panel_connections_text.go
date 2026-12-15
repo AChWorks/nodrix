@@ -252,4 +252,7 @@ var panelConnectionMessages = map[string][2]string{
 	"connection_review_mapping":         {"Mapping", "نگاشت"},
 	"connection_review_dynamic_port":    {"Dynamic (0)", "پویا (0)"},
 	"connection_review_planned_notice":  {"Review the selected inputs below. Actual installation, availability and traffic are verified separately.", "ورودی‌های انتخاب‌شده را بررسی کنید. نصب واقعی، دسترس‌پذیری و عبور ترافیک جداگانه بررسی می‌شوند."},
+
+	"connection_review_retained_verified": {"Previously verified · retained, not queued again", "قبلاً تأیید شده · حفظ می‌شود، دوباره صف‌بندی نمی‌شود"},
+	"connection_review_retained":          {"Previously admitted · same operation retained", "قبلاً پذیرفته شده · همان عملیات حفظ می‌شود"},
 }
