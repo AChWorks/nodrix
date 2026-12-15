@@ -24,7 +24,6 @@ type panelManagementPaths struct {
 	Primary, Alternates, Expected, Raw, Signature, AttemptID string
 	Review                                                   *protocol.AgentUpdateSelection
 	CanEdit, CanCancel, Uncertain                            bool
-	RecoveryCommand, RequestJSON                             string
 	Address, Replacement, AddressNext                        string
 	AddressReview                                            *controller.AddressReviewPage
 }
@@ -58,15 +57,43 @@ func managementPathsView(n protocol.NodeInventory, op *controller.AgentUpdateSta
 		p := *r.ManagementPaths
 		v.Primary, v.Alternates, v.Expected = p.Primary, strings.Join(p.Alternates, "\n"), p.Fingerprint()
 		v.CanEdit = r.ManagementChanges && n.Enrolled && !n.Revoked && n.WriterGeneration == n.ControllerWriterGeneration
-		v.RecoveryCommand = managementRecoveryCommand(p)
 	}
 	if op != nil && op.Request.ManagementChange != nil {
 		v.CanCancel = op.State == "queued" && n.Enrolled && !n.Revoked && op.Request.WriterGeneration == n.ControllerWriterGeneration
-		v.RecoveryCommand = managementRecoveryCommand(op.Request.ManagementChange.Previous)
-		raw, _ := json.MarshalIndent(op.Request, "", "  ")
-		v.RequestJSON = string(raw)
 	}
 	return v
+}
+
+// Derive recovery from the selection being presented, not from a cached
+// previous operation. The retained operation remains separately visible.
+func (v *panelManagementPaths) RecoveryCommand() string {
+	if v.Review != nil && v.Review.ManagementChange != nil {
+		return managementRecoveryCommand(v.Review.ManagementChange.Previous)
+	}
+	if op := v.Operation; op != nil && op.Request.ManagementChange != nil {
+		return managementRecoveryCommand(op.Request.ManagementChange.Previous)
+	}
+	if r := v.Runtime; r != nil && r.ManagementPaths != nil {
+		return managementRecoveryCommand(*r.ManagementPaths)
+	}
+	return ""
+}
+
+// A review or an uncertain submission is not itself a retained request.
+// Use the existing exact-operation lookup to recover its actual request.
+func maintenanceRecoveryRequest(review *protocol.AgentUpdateSelection, op *controller.AgentUpdateStatus) string {
+	if review != nil || op == nil {
+		return ""
+	}
+	raw, err := json.MarshalIndent(op.Request, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func (v *panelManagementPaths) RequestJSON() string {
+	return maintenanceRecoveryRequest(v.Review, v.Operation)
 }
 
 func (p *panel) loadManagementPaths(ctx context.Context, node, id string) (*protocol.NodeInventory, *panelManagementPaths, error) {

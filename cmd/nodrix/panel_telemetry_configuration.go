@@ -21,7 +21,6 @@ type panelTelemetryConfiguration struct {
 	Review                                    *protocol.AgentUpdateSelection
 	Fields                                    map[string]string
 	CanEdit, CanCancel, Uncertain             bool
-	RecoverySelection, RequestJSON            string
 }
 
 var telemetrySourceFields = []struct{ Key, Label string }{
@@ -134,21 +133,36 @@ func telemetryConfigurationView(snapshot controller.MonitoringNodeSnapshot, op *
 		v.Fields = telemetryConfigurationFields(*s, r.Telemetry)
 		v.CanEdit = r.TelemetryChanges && s.Validate() == nil && s.Node == n.Node && s.Epoch == snapshot.Epoch
 	}
-	var recover *protocol.TelemetryConfiguration
-	if v.Runtime != nil {
-		recover = v.Runtime.Telemetry.Selection
-	}
 	if op != nil && op.Request.TelemetryChange != nil {
 		v.CanCancel = op.State == "queued" && n.Enrolled && !n.Revoked && op.Request.WriterGeneration == n.ControllerWriterGeneration
-		recover = &op.Request.TelemetryChange.Previous
-		raw, _ := json.MarshalIndent(op.Request, "", "  ")
-		v.RequestJSON = string(raw)
-	}
-	if recover != nil {
-		raw, _ := json.MarshalIndent(recover, "", "  ")
-		v.RecoverySelection = string(raw)
 	}
 	return v
+}
+
+// Recovery belongs to the exact review or retained operation being
+// inspected; an older operation's selection is not this review's input.
+func (v *panelTelemetryConfiguration) RecoverySelection() string {
+	var recover *protocol.TelemetryConfiguration
+	switch {
+	case v.Review != nil && v.Review.TelemetryChange != nil:
+		recover = &v.Review.TelemetryChange.Previous
+	case v.Operation != nil && v.Operation.Request.TelemetryChange != nil:
+		recover = &v.Operation.Request.TelemetryChange.Previous
+	case v.Runtime != nil && v.Runtime.Telemetry != nil:
+		recover = v.Runtime.Telemetry.Selection
+	}
+	if recover == nil {
+		return ""
+	}
+	raw, err := json.MarshalIndent(recover, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func (v *panelTelemetryConfiguration) RequestJSON() string {
+	return maintenanceRecoveryRequest(v.Review, v.Operation)
 }
 func (p *panel) loadTelemetryConfiguration(ctx context.Context, node, id string) (*panelTelemetryConfiguration, error) {
 	snapshot, err := p.backup.store.ReadMonitoringNode(ctx, node)
