@@ -50,7 +50,40 @@ stream-status acknowledgement, and a running collector is not proof that
 a particular resource was acquired. A stopped sender or a reconciliation
 requirement does not stop management. The selected Node report uses the
 Node inventory grant, not history or capacity authority. Reported settings
-are read-only here and do not imply that a later file change has been loaded.
+do not imply that a later file change has been loaded.
+
+For a supporting Agent, Owner Monitoring offers **Collection settings** on
+its selected Node. Choose Inherit, Enabled or Disabled; Enabled selects
+positive common timing/buffer values and explicit or inherited passive
+sources. Inherit restores the original local configuration. Disabled stops
+periodic collection and delivery, preserving the existing spool, retained
+history and local probe definitions. Local filesystem paths and probe targets
+are never part of the remote request. Scheduled probes use the existing
+collector; direct measurement and local definitions remain separate.
+Review the exact previous and desired typed selections and explicitly apply.
+This uses the existing authenticated maintenance queue and one same-version
+native Agent activation, not a second collector or a download. Management
+may briefly disconnect. A reduced buffer budget can evict queued observations
+under the existing loss policy. The protected optional companion
+`agent.json.telemetry.json` binds the original telemetry section digest;
+the original configuration, identity and journal are not rewritten. A
+separately saved selection or changed local base is a conflict, not authority
+to overwrite it. Refresh reads the actual retained operation and latest
+authenticated runtime report. Verified activation requires the native
+receipt and matching reported loaded selection/effective values; this is not
+proof that measurements or delivery succeeded. Cancel only before dispatch.
+An uncertain restart is not automatically replayed. For local recovery
+independent of Controller contact, use `nodrix recovery node telemetry show`,
+`set -selection FILE` (save the exact typed previous selection as protected
+JSON), or `inherit`; then explicitly `activate` using the existing service
+selection. The CLI reports local readiness separately from central reconnect.
+Keep the protected companion with the original Agent configuration when
+backing up/moving configuration material; the journal/spool snapshot alone
+does not capture it. A corrupt or mismatched companion is reported as invalid
+optional collection configuration; ordinary management and valid local probe
+definitions remain independent. Recover explicitly rather than silently
+falling back to collection.
+
 Owner Monitoring also offers **Telemetry retention**, using the existing
 protected Controller configuration generation. No deletion policy is
 enabled by default. The operator selects receipt age, sweep cadence and

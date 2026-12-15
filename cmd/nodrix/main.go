@@ -513,8 +513,21 @@ func runAgent(ctx context.Context, path string) error {
 	}
 	// Decode once before constructing workers. The loaded report describes
 	// precisely this process's selection, even if a later file edit occurs.
-	tc, telemetryErr := parseTelemetry(c.Telemetry)
-	telemetryStatus := agent.NewTelemetryStatus(loadedTelemetryRuntime(tc, telemetryErr))
+	selection, telemetryErr := readTelemetryConfiguration(path, c)
+	var tc *telemetryConfig
+	var collectionEnabled bool
+	selectionKnown := telemetryErr == nil
+	if selectionKnown {
+		tc, collectionEnabled, telemetryErr = selectedTelemetry(c, selection)
+	}
+	loadedReport := loadedTelemetryRuntime(tc, telemetryErr)
+	if !collectionEnabled && telemetryErr == nil {
+		loadedReport = loadedTelemetryRuntime(nil, nil)
+	}
+	if selectionKnown {
+		loadedReport.Selection = &selection
+	}
+	telemetryStatus := agent.NewTelemetryStatus(loadedReport)
 	var syncWorker func(context.Context)
 	var telemetrySync *agent.Syncer
 	if c.ControllerURL == "" {
@@ -532,7 +545,7 @@ func runAgent(ctx context.Context, path string) error {
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, Telemetry: telemetryStatus, ManagementChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, Telemetry: telemetryStatus, ManagementChanges: true, TelemetryChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer
@@ -544,15 +557,29 @@ func runAgent(ctx context.Context, path string) error {
 		}
 	}
 	var probes *agent.ReachabilitySelection
-	if telemetryErr != nil {
+	// A damaged optional override stops periodic collection, not the
+	// independently configured local probe ownership/measurement catalog.
+	probeConfig, probeErr := tc, telemetryErr
+	if !selectionKnown {
+		probeConfig, probeErr = parseTelemetry(c.Telemetry)
+	}
+	if probeErr != nil {
 		j.ConfigureProbeControl(nil, false, false)
+	} else if probeConfig != nil {
+		j.ConfigureProbeControl(probeConfig.Reachability, probeConfig.ReachabilityKnown, collectionEnabled && probeConfig.ReachabilityKnown)
+		probes = probeConfig.Reachability
+	} else {
+		j.ConfigureProbeControl(nil, true, false)
+	}
+	if telemetryErr != nil {
 		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", telemetryErr.Error())
-	} else if tc != nil {
-		j.ConfigureProbeControl(tc.Reachability, tc.ReachabilityKnown, tc.ReachabilityKnown)
+	}
+	if tc != nil {
 		for _, issue := range tc.SourceIssues {
 			slog.Warn("optional telemetry configuration partially unavailable", "node", c.Node, "source", issue.Source, "reason", issue.Detail)
 		}
-		probes = tc.Reachability
+	}
+	if collectionEnabled {
 		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync, telemetryStatus) }
 		if syncWorker == nil {
 			syncWorker = monitor
@@ -566,8 +593,6 @@ func runAgent(ctx context.Context, path string) error {
 				wg.Wait()
 			}
 		}
-	} else {
-		j.ConfigureProbeControl(nil, true, false)
 	}
 	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout), probes), c.RequestBytes), func(uint32) bool { return true })
 	if e != nil {

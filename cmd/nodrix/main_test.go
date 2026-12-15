@@ -324,7 +324,7 @@ func TestTelemetryRemoteSync(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/session":
-			json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", AgentRuntime: true, TelemetryRuntime: advertised.Load()})
+			json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", AgentRuntime: true, TelemetryRuntime: advertised.Load(), AgentUpdate: advertised.Load(), TelemetryChanges: advertised.Load()})
 		case "/v1/poll":
 			var req protocol.PollRequest
 			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Validate() != nil || req.Node != "node-a" || req.Epoch != "epoch-a" {
@@ -435,12 +435,22 @@ func TestTelemetryRemoteSync(t *testing.T) {
 					return r.Telemetry != nil && r.Telemetry.Validate() == nil && predicate(r.Telemetry)
 				})
 			}
+			var c agentConfig
+			if err := config(path, &c); err != nil {
+				t.Fatal(err)
+			}
+			base := baseTelemetryConfiguration(c)
 			stop := startConfigAgent(t, path, socket)
 			defer stop()
 			select {
 			case <-polled:
 			case <-time.After(5 * time.Second):
 				t.Fatal("telemetry blocked remote sync")
+			}
+			if fixture.name != "legacy" {
+				waitReport("negotiated exact selection", func(r *protocol.AgentRuntimeReport) bool {
+					return r.TelemetryChanges && r.Telemetry != nil && r.Telemetry.MatchesSelection(base)
+				})
 			}
 			switch fixture.name {
 			case "legacy":
@@ -555,6 +565,77 @@ func TestTelemetryRemoteSync(t *testing.T) {
 			}
 		})
 	}
+	t.Run("override-lifecycle", func(t *testing.T) {
+		sub := filepath.Join(dir, "override")
+		if err := os.Mkdir(sub, 0700); err != nil {
+			t.Fatal(err)
+		}
+		journal, socket, path := filepath.Join(sub, "j"), filepath.Join(sub, "s"), filepath.Join(sub, "c")
+		writeConfig(t, path, map[string]any{"node": "node-a", "epoch": "epoch-a", "journal": journal, "socket": socket, "request_bytes": 65536, "effect_timeout": "1s", "request_timeout": "1s", "poll_interval": "20ms", "parallelism": 1, "controller_url": server.URL, "tls": tlsFiles{Cert: cert, Key: key, CA: cert}})
+		var c agentConfig
+		if err := config(path, &c); err != nil {
+			t.Fatal(err)
+		}
+		base := baseTelemetryConfiguration(c)
+		conflict.Store(false)
+		transient.Store(false)
+		advertised.Store(true)
+		wait := func(what string, p func(*protocol.TelemetryRuntimeReport) bool) {
+			t.Helper()
+			end := time.Now().Add(8 * time.Second)
+			for time.Now().Before(end) {
+				if r := latest.Load(); r != nil && r.TelemetryChanges && r.Telemetry != nil && p(r.Telemetry) {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Fatal(what)
+		}
+		save := func(selection protocol.TelemetryConfiguration) {
+			t.Helper()
+			file := filepath.Join(sub, "selection.json")
+			writeConfig(t, file, selection)
+			var out bytes.Buffer
+			if e := runLocalTelemetryConfiguration(context.Background(), []string{"set", "-config", path, "-selection", file}, &out, &out); e != nil {
+				t.Fatal(e, out.String())
+			}
+		}
+		latest.Store(nil)
+		stop := startConfigAgent(t, path, socket)
+		wait("initial inherited disabled selection", func(r *protocol.TelemetryRuntimeReport) bool {
+			return r.Configuration == "disabled" && r.MatchesSelection(base)
+		})
+		stop()
+		desired := base.Clone()
+		on := true
+		off := false
+		desired.Override = &protocol.TelemetryOverride{Enabled: true, SampleDelay: "20ms", SampleTimeout: "1s", BufferBytes: 1048576, NodeResources: &on, STLLinks: &off}
+		save(desired)
+		latest.Store(nil)
+		stop = startConfigAgent(t, path, socket)
+		wait("loaded enabled override with native acquisition", func(r *protocol.TelemetryRuntimeReport) bool {
+			return r.MatchesSelection(desired) && r.LastCollection == "buffered" && r.Delivery == "acknowledged"
+		})
+		stop()
+		before, e := os.Stat(journal + ".telemetry")
+		if e != nil {
+			t.Fatal(e)
+		}
+		desired.Override.Enabled = false
+		save(desired)
+		latest.Store(nil)
+		count := sends.Load()
+		stop = startConfigAgent(t, path, socket)
+		wait("loaded disabled override", func(r *protocol.TelemetryRuntimeReport) bool {
+			return r.MatchesSelection(desired) && r.Configuration == "disabled"
+		})
+		time.Sleep(100 * time.Millisecond)
+		stop()
+		after, e := os.Stat(journal + ".telemetry")
+		if e != nil || !os.SameFile(before, after) || sends.Load() != count {
+			t.Fatal("disable changed spool identity or sent telemetry", e)
+		}
+	})
 }
 
 func TestOptionalRetentionConfig(t *testing.T) {

@@ -40,6 +40,7 @@ type AgentRuntimeReport struct {
 	ManagementPaths   *ManagementPathSelection `json:"management_paths,omitempty"`
 	ManagementChanges bool                     `json:"management_changes,omitempty"`
 	Telemetry         *TelemetryRuntimeReport  `json:"telemetry,omitempty"`
+	TelemetryChanges  bool                     `json:"telemetry_changes,omitempty"`
 }
 
 func (v AgentRuntimeReport) Validate() error {

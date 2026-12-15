@@ -155,6 +155,14 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	}
 	qualified := withInventory.get(base+"&lang=en", 200)
 	requirePanelText(t, qualified, "data-telemetry-detail")
+	collection := telemetryConfigurationURL(node, "")
+	withInventory.get(collection, 403)
+	withInventory.post(collection, url.Values{"action": {"review"}, "mode": {"enabled"}}, 403)
+	requirePanelText(t, owner.get(collection, 200), "Collection settings")
+	if strings.Contains(string(qualified), collection) {
+		t.Fatal("human read view linked to Owner-only collection change")
+	}
+
 	requirePanelText(t, qualified, "Delivery issue; retrying")
 	requirePanelText(t, qualified, "1048576 B")
 	if strings.Contains(string(qualified), "30.0%") {

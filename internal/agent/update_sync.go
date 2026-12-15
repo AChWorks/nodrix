@@ -13,6 +13,7 @@ type agentUpdateTicket struct {
 	Request             protocol.AgentUpdateRequest
 	Runtime             *protocol.AgentRuntimeIdentity
 	ManagementPaths     *protocol.ManagementPathSelection
+	Telemetry           *protocol.TelemetryConfiguration
 	Route               int
 	ResolutionSupported bool
 }
@@ -57,6 +58,18 @@ func (s *Syncer) syncAgentUpdate(ctx context.Context, ticket agentUpdateTicket) 
 					return e
 				}
 				report = protocol.AgentUpdateReport{Operation: req.ID, Fingerprint: req.Fingerprint(), Phase: protocol.UpdateRejected, Failure: "management_selection_changed"}
+			}
+		}
+		if change := req.TelemetryChange; change != nil {
+			_, admitted, e := s.j.UpdateAdmission(ctx, req)
+			if e != nil {
+				return e
+			}
+			if !admitted && (ticket.Telemetry == nil || ticket.Telemetry.Fingerprint() != change.Previous.Fingerprint()) {
+				if e = s.j.RejectUpdate(ctx, req, "telemetry_selection_changed"); e != nil {
+					return e
+				}
+				report = protocol.AgentUpdateReport{Operation: req.ID, Fingerprint: req.Fingerprint(), Phase: protocol.UpdateRejected, Failure: "telemetry_selection_changed"}
 			}
 		}
 		if report.Phase == "" {

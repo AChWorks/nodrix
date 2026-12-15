@@ -19,13 +19,42 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable":
+		v.Page = "monitoring_collection"
+		at, nodes := inventoryPresentationFixture()
+		n := nodes[0]
+		r := monitoringTelemetryFixture()
+		prior := protocol.TelemetryConfiguration{Node: n.Node, Epoch: "fixture-epoch", BaseSHA256: protocol.Digest([]byte("base"))}
+		desired := prior.Clone()
+		enable := true
+		desired.Override = &protocol.TelemetryOverride{Enabled: true, SampleDelay: "5s", SampleTimeout: "3s", BufferBytes: 1048576, NodeResources: &enable}
+		r.Selection = &prior
+		n.LastRuntime.Telemetry = &r
+		n.LastRuntime.TelemetryChanges = true
+		if page == "monitoring_collection_unavailable" {
+			n.LastRuntime.Telemetry.Selection = nil
+		}
+		identity := n.LastRuntime.Identity
+		sel := protocol.AgentUpdateSelection{ID: "fixture-collection-change", Node: n.Node, OS: identity.OS, Arch: identity.Arch, Artifact: identity.Artifact, TelemetryChange: &protocol.TelemetryConfigurationChange{Previous: prior, Desired: desired}}
+		var op *controller.AgentUpdateStatus
+		if page == "monitoring_collection_pending" {
+			op = &controller.AgentUpdateStatus{Request: protocol.AgentUpdateRequest{AgentUpdateSelection: sel, Epoch: prior.Epoch, Version: protocol.Version, WriterGeneration: n.WriterGeneration, Actor: "fixture"}, State: "queued", CreatedAt: at}
+		}
+		d := telemetryConfigurationView(controller.MonitoringNodeSnapshot{Node: n, Epoch: prior.Epoch, AsOf: at}, op)
+		if page == "monitoring_collection_review" {
+			d.Review = &sel
+			raw, _ := json.Marshal(sel)
+			d.Raw = string(raw)
+			d.Signature = "fixture-signed-review"
+		}
+		v.Ops.TelemetryConfiguration = d
 	case "monitoring_retention":
 		v.Ops = nil
 		v.TelemetryRetention = &panelTelemetryRetentionView{State: "configured", MaxAge: "720h0m0s", SweepInterval: "1h0m0s", BatchRows: "1000", BatchTimeout: "5s"}

@@ -15,23 +15,37 @@ import (
 // The standard installed service is already locally owned. A custom
 // installation may select its actual service/store using the existing
 // local maintenance companion, never a Controller-provided locator.
-func prepareRemoteManagementChange(ctx context.Context, configPath string, req protocol.AgentUpdateRequest, current protocol.AgentRuntimeIdentity) (store deployment.VersionStore, p localDeploymentPlan, err error) {
+func prepareRemoteConfigurationChange(ctx context.Context, configPath string, req protocol.AgentUpdateRequest, current protocol.AgentRuntimeIdentity) (store deployment.VersionStore, p localDeploymentPlan, err error) {
 	change := req.ManagementChange
-	if change == nil || req.Validate() != nil || current.Validate() != nil ||
+	if (change == nil && req.TelemetryChange == nil) || req.Validate() != nil || current.Validate() != nil ||
 		current.PID != os.Getpid() || current.Artifact != req.Artifact || current.OS != req.OS || current.Arch != req.Arch ||
 		req.OS != runtime.GOOS || req.Arch != runtime.GOARCH {
-		return store, p, remoteUpdateError("management_paths", "select this Agent's current executable and typed routes")
+		return store, p, remoteUpdateError("configuration", "select this Agent's current executable and typed settings")
 	}
 	var cfg agentConfig
 	if err = config(configPath, &cfg); err != nil {
 		return
 	}
-	saved, err := readLocalManagementPaths(configPath, cfg)
-	if err != nil {
-		return store, p, err
-	}
-	if !saved.ManagementPathSelection.SameAuthority(change.Desired) || saved.Fingerprint() != change.ExpectedSHA256() {
-		return store, p, remoteUpdateError("management_paths", "saved route selection differs from the reviewed authenticated selection")
+	if change != nil {
+		saved, e := readLocalManagementPaths(configPath, cfg)
+		if e != nil {
+			return store, p, e
+		}
+		if !saved.ManagementPathSelection.SameAuthority(change.Desired) || saved.Fingerprint() != change.ExpectedSHA256() {
+			return store, p, remoteUpdateError("management_paths", "saved route selection differs from the reviewed authenticated selection")
+		}
+	} else {
+		c := req.TelemetryChange
+		saved, e := readTelemetryConfiguration(configPath, cfg)
+		if e != nil {
+			return store, p, e
+		}
+		if saved.Fingerprint() != c.Previous.Fingerprint() {
+			return store, p, remoteUpdateError("telemetry_configuration", "saved collection selection differs from the reviewed authenticated selection")
+		}
+		if e = checkTelemetrySelection(cfg, c.Desired); e != nil {
+			return store, p, e
+		}
 	}
 	local, localDigest, err := readRemoteUpdateLocal(configPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -63,7 +77,14 @@ func prepareRemoteManagementChange(ctx context.Context, configPath string, req p
 	}
 	p = localDeploymentPlan{Store: local.Store, Operation: req.NativeOperation(), Binding: local.Binding, OwnedUnit: local.OwnedUnit,
 		Previous: current.Artifact, Target: current.Artifact, ExpectedRunning: current.Artifact, Restart: true, Preparation: preparation,
-		ManagementChange: change, ManagementPathsSHA256: change.Desired.Fingerprint(), RemoteRequestSHA256: req.Fingerprint()}
+		RemoteRequestSHA256: req.Fingerprint()}
+	if change != nil {
+		p.ManagementChange = change
+		p.ManagementPathsSHA256 = change.Desired.Fingerprint()
+	} else {
+		p.TelemetryChange = req.TelemetryChange
+		p.TelemetryConfigurationSHA256 = req.TelemetryChange.Desired.Fingerprint()
+	}
 	store, native, request, err := bindLocalDeployment(ctx, p)
 	if err != nil {
 		return store, p, err

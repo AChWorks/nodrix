@@ -12,7 +12,7 @@
 
 {{define "monitoring_runtime_detail"}}
 <section class="card" data-telemetry-detail>
-<div class="section-head"><h2>{{t .lang "telemetry_runtime_title"}}</h2><bdi>{{.node.Node}}</bdi></div>
+<div class="section-head"><div><h2>{{t .lang "telemetry_runtime_title"}}</h2><bdi>{{.node.Node}}</bdi></div>{{if .owner}}<a class="button" href="/monitoring/nodes/{{.node.Node}}/collection">{{t .lang "monitoring_collection"}}</a>{{end}}</div>
 <p class="sub">{{t .lang "telemetry_runtime_notice"}}</p>
 {{with telemetryRuntime .node .at}}
 {{$r:=.Telemetry}}

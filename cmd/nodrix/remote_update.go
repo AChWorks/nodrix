@@ -50,7 +50,7 @@ func remoteUpdateError(stage, detail string) error {
 // it cannot change URL authority or become a local filesystem traversal.
 // Exact fixed metadata and local retained release selections also work.
 func remoteUpdateSelection(profile remoteUpdateSource, req protocol.AgentUpdateRequest) (p localLifecyclePlan, err error) {
-	if req.ManagementChange != nil || req.Validate() != nil || req.OS != runtime.GOOS || req.Arch != runtime.GOARCH {
+	if req.ManagementChange != nil || req.TelemetryChange != nil || req.Validate() != nil || req.OS != runtime.GOOS || req.Arch != runtime.GOARCH {
 		return p, remoteUpdateError("platform", "selected release does not match this Agent platform")
 	}
 	if (profile.Release == nil) == (profile.ReleaseInstall == nil) || profile.SourceTimeout < 0 {
@@ -160,6 +160,16 @@ func observeRemoteUpdate(ctx context.Context, req protocol.AgentUpdateRequest, a
 		out.Failure = "plan_conflict"
 		return out, nil
 	}
+	if req.TelemetryChange != nil {
+		c := req.TelemetryChange
+		if plan.TelemetryChange == nil || !plan.Restart || plan.TelemetryChange.Previous.Fingerprint() != c.Previous.Fingerprint() || plan.TelemetryChange.Desired.Fingerprint() != c.Desired.Fingerprint() || plan.TelemetryConfigurationSHA256 != c.Desired.Fingerprint() {
+			out.Failure = "plan_conflict"
+			return out, nil
+		}
+	} else if plan.TelemetryChange != nil {
+		out.Failure = "plan_conflict"
+		return out, nil
+	}
 	record, err := store.ActivationStatus(ctx, a.Operation)
 	if errors.Is(err, os.ErrNotExist) {
 		return out, nil
@@ -206,10 +216,14 @@ func makeRemoteUpdateHandler(j *agent.Journal, configPath string) func(context.C
 			}
 			return updateReport(req, protocol.UpdateRejected, code), nil
 		}
-		if req.ManagementChange != nil {
-			store, plan, err := prepareRemoteManagementChange(ctx, configPath, req, current)
+		if req.ManagementChange != nil || req.TelemetryChange != nil {
+			store, plan, err := prepareRemoteConfigurationChange(ctx, configPath, req, current)
 			if err != nil {
-				return reject("management_selection", err)
+				reason := "management_selection"
+				if req.TelemetryChange != nil {
+					reason = "telemetry_selection"
+				}
+				return reject(reason, err)
 			}
 			return admitRemoteDeployment(ctx, j, req, store, plan, current.Artifact, reject)
 		}

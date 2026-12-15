@@ -23,14 +23,15 @@ type AgentUpdateStatus struct {
 	Reconnect                 *protocol.AgentRuntimeIdentity  `json:"reconnect,omitempty"`
 	ReconnectKind             string                          `json:"reconnect_kind,omitempty"`
 	ReconnectManagementSHA256 string                          `json:"reconnect_management_sha256,omitempty"`
+	ReconnectTelemetrySHA256  string                          `json:"reconnect_telemetry_sha256,omitempty"`
 	Resolution                *protocol.AgentUpdateResolution `json:"resolution,omitempty"`
 }
 
-const agentUpdateColumns = "id,node,writer_generation,fingerprint,request,created_at,dispatched_at,finished_at,report,reconnect,coalesce(reconnect_kind,''),resolution,coalesce(reconnect_management_sha256,''),cancelled_at"
+const agentUpdateColumns = "id,node,writer_generation,fingerprint,request,created_at,dispatched_at,finished_at,report,reconnect,coalesce(reconnect_kind,''),resolution,coalesce(reconnect_management_sha256,''),coalesce(reconnect_telemetry_sha256,''),cancelled_at"
 
 func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 	var id, node, generation, fingerprint string
-	if err = row.Scan(&id, &node, &generation, &fingerprint, &out.Request, &out.CreatedAt, &out.DispatchedAt, &out.FinishedAt, &out.Report, &out.Reconnect, &out.ReconnectKind, &out.Resolution, &out.ReconnectManagementSHA256, &out.CancelledAt); err != nil {
+	if err = row.Scan(&id, &node, &generation, &fingerprint, &out.Request, &out.CreatedAt, &out.DispatchedAt, &out.FinishedAt, &out.Report, &out.Reconnect, &out.ReconnectKind, &out.Resolution, &out.ReconnectManagementSHA256, &out.ReconnectTelemetrySHA256, &out.CancelledAt); err != nil {
 		return out, err
 	}
 	if out.Request.Validate() != nil || out.Request.ID != id || out.Request.Node != node || out.Request.WriterGeneration != generation || out.Request.Fingerprint() != fingerprint || (out.Report != nil && out.Report.ValidateFor(out.Request) != nil) {
@@ -38,10 +39,10 @@ func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 	}
 	out.NativeOperation = out.Request.NativeOperation()
 	if out.CancelledAt != nil {
-		if out.Request.ManagementChange == nil || out.FinishedAt == nil || !out.FinishedAt.Equal(*out.CancelledAt) ||
+		if (out.Request.ManagementChange == nil && out.Request.TelemetryChange == nil) || out.FinishedAt == nil || !out.FinishedAt.Equal(*out.CancelledAt) ||
 			out.DispatchedAt != nil || out.Report != nil || out.Resolution != nil || out.Reconnect != nil ||
-			out.ReconnectKind != "" || out.ReconnectManagementSHA256 != "" {
-			return out, diagnostic.Known("management_paths.cancelled", "integrity", errors.New("invalid pre-dispatch cancellation evidence"))
+			out.ReconnectKind != "" || out.ReconnectManagementSHA256 != "" || out.ReconnectTelemetrySHA256 != "" {
+			return out, diagnostic.Known("agent_update.cancelled", "integrity", errors.New("invalid pre-dispatch cancellation evidence"))
 		}
 		out.State = "cancelled_before_dispatch"
 		return out, nil
@@ -68,7 +69,7 @@ func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 		switch {
 		case out.Report != nil && out.Report.Phase == protocol.UpdateRejected && out.Reconnect == nil && out.ReconnectKind == "":
 			out.State = "rejected"
-		case out.Report != nil && out.ReconnectKind != "" && out.Report.Reconnect(out.Request, out.Reconnect, out.ReconnectManagementSHA256) == out.ReconnectKind:
+		case out.Report != nil && out.ReconnectKind != "" && out.Report.Reconnect(out.Request, out.Reconnect, out.ReconnectManagementSHA256, out.ReconnectTelemetrySHA256) == out.ReconnectKind:
 			out.State = "verified"
 		default:
 			return out, diagnostic.Known("agent_update.read", "integrity", errors.New("invalid terminal Agent update evidence"))
@@ -86,8 +87,8 @@ func (s *Store) AgentUpdate(ctx context.Context, id string) (AgentUpdateStatus, 
 }
 
 func (s *Store) EnqueueAgentUpdate(ctx context.Context, selection protocol.AgentUpdateSelection, actor string) (AgentUpdateStatus, error) {
-	if selection.ManagementChange != nil {
-		return AgentUpdateStatus{}, diagnostic.Known("agent_update.selection", "validation", errors.New("select management path changes through the Controller owner workflow"))
+	if selection.ManagementChange != nil || selection.TelemetryChange != nil {
+		return AgentUpdateStatus{}, diagnostic.Known("agent_update.selection", "validation", errors.New("select configuration changes through the Controller owner workflow"))
 	}
 	return s.enqueueAgentMaintenance(ctx, selection, actor)
 }
@@ -97,6 +98,13 @@ func (s *Store) EnqueueAgentUpdate(ctx context.Context, selection protocol.Agent
 func (s *Store) EnqueueManagementPathChange(ctx context.Context, selection protocol.AgentUpdateSelection, actor string) (AgentUpdateStatus, error) {
 	if selection.ManagementChange == nil {
 		return AgentUpdateStatus{}, diagnostic.Known("management_paths.selection", "validation", errors.New("select a management path change"))
+	}
+	return s.enqueueAgentMaintenance(ctx, selection, actor)
+}
+
+func (s *Store) EnqueueTelemetryChange(ctx context.Context, selection protocol.AgentUpdateSelection, actor string) (AgentUpdateStatus, error) {
+	if selection.TelemetryChange == nil {
+		return AgentUpdateStatus{}, diagnostic.Known("telemetry.configuration.selection", "validation", ErrBrowseQuery)
 	}
 	return s.enqueueAgentMaintenance(ctx, selection, actor)
 }
@@ -146,6 +154,18 @@ func (s *Store) enqueueAgentMaintenance(ctx context.Context, selection protocol.
 			r.ManagementPaths.Fingerprint() != c.ExpectedSHA256() || !r.ManagementPaths.SameAuthority(c.Desired) ||
 			r.Identity.Artifact != req.Artifact || r.Identity.OS != req.OS || r.Identity.Arch != req.Arch {
 			return AgentUpdateStatus{}, diagnostic.Known("management_paths.review", "conflict", ErrConflict)
+		}
+	}
+	if tag.RowsAffected() == 1 && req.TelemetryChange != nil {
+		r, e := s.maintenanceRuntime(ctx, tx, req.Node)
+		if e != nil {
+			return AgentUpdateStatus{}, e
+		}
+		c := req.TelemetryChange
+		if r == nil || !r.TelemetryChanges || r.Telemetry == nil || r.Telemetry.Selection == nil ||
+			r.Telemetry.Selection.Fingerprint() != c.Previous.Fingerprint() ||
+			r.Identity.Artifact != req.Artifact || r.Identity.OS != req.OS || r.Identity.Arch != req.Arch {
+			return AgentUpdateStatus{}, diagnostic.Known("telemetry.configuration.review", "conflict", ErrConflict)
 		}
 	}
 	if err = s.checkHumanRequest(ctx, tx); err != nil {
@@ -229,19 +249,24 @@ func (s *Store) ExchangeAgentUpdate(ctx context.Context, node string, x protocol
 				}
 			}
 			raw, _ := json.Marshal(x.Report)
-			managementSHA := ""
-			if saved.Request.ManagementChange != nil {
+			managementSHA, telemetrySHA := "", ""
+			if saved.Request.ManagementChange != nil || saved.Request.TelemetryChange != nil {
 				r, e := s.maintenanceRuntime(ctx, tx, node)
 				if e != nil {
 					return out, e
 				}
-				if r != nil && x.Runtime != nil && r.Identity == *x.Runtime && r.ManagementPaths != nil {
-					managementSHA = r.ManagementPaths.Fingerprint()
+				if r != nil && x.Runtime != nil && r.Identity == *x.Runtime {
+					if saved.Request.ManagementChange != nil && r.ManagementPaths != nil {
+						managementSHA = r.ManagementPaths.Fingerprint()
+					}
+					if c := saved.Request.TelemetryChange; c != nil && r.Telemetry != nil && r.Telemetry.MatchesSelection(c.Desired) {
+						telemetrySHA = r.Telemetry.Selection.Fingerprint()
+					}
 				}
 			}
-			kind := x.Report.Reconnect(saved.Request, x.Runtime, managementSHA)
+			kind := x.Report.Reconnect(saved.Request, x.Runtime, managementSHA, telemetrySHA)
 			if kind == "" {
-				managementSHA = ""
+				managementSHA, telemetrySHA = "", ""
 			}
 			var reconnect []byte
 			if kind != "" {
@@ -249,7 +274,7 @@ func (s *Store) ExchangeAgentUpdate(ctx context.Context, node string, x protocol
 			}
 			terminal := kind != "" || x.Report.Phase == protocol.UpdateRejected
 			if _, err = tx.Exec(ctx, `UPDATE agent_updates SET report=$2,reconnect=$3,reconnect_kind=NULLIF($4,''),
- finished_at=CASE WHEN $5 THEN now() END,reconnect_management_sha256=NULLIF($6,'') WHERE id=$1`, saved.Request.ID, raw, reconnect, kind, terminal, managementSHA); err != nil {
+ finished_at=CASE WHEN $5 THEN now() END,reconnect_management_sha256=NULLIF($6,''),reconnect_telemetry_sha256=NULLIF($7,'') WHERE id=$1`, saved.Request.ID, raw, reconnect, kind, terminal, managementSHA, telemetrySHA); err != nil {
 				return out, diagnostic.Wrap("agent_update.accept_report", err)
 			}
 		}
@@ -262,7 +287,7 @@ func (s *Store) ExchangeAgentUpdate(ctx context.Context, node string, x protocol
 
 // Called inside the ordinary authenticated poll's existing node writer
 // transaction. Idle Agents use only the indexed pending-head lookup.
-func (s *Store) pollAgentUpdate(ctx context.Context, tx pgx.Tx, node string, managementChanges bool) (*protocol.AgentUpdateRequest, error) {
+func (s *Store) pollAgentUpdate(ctx context.Context, tx pgx.Tx, node string, managementChanges, telemetryChanges bool) (*protocol.AgentUpdateRequest, error) {
 	var request protocol.AgentUpdateRequest
 	var fingerprint, id string
 	var dispatched *time.Time
@@ -275,7 +300,7 @@ func (s *Store) pollAgentUpdate(ctx context.Context, tx pgx.Tx, node string, man
 		if request.Validate() != nil || request.ID != id || request.Fingerprint() != fingerprint || request.Node != node || request.Epoch != s.epoch || request.WriterGeneration != s.writerGeneration {
 			return nil, diagnostic.Known("agent_update.next", "integrity", errors.New("invalid retained update scope"))
 		}
-		if request.ManagementChange != nil && !managementChanges {
+		if (request.ManagementChange != nil && !managementChanges) || (request.TelemetryChange != nil && !telemetryChanges) {
 			return nil, nil
 		}
 		if _, err = tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
@@ -305,12 +330,22 @@ func (s *Store) maintenanceRuntime(ctx context.Context, tx pgx.Tx, node string) 
 }
 
 func (s *Store) LatestManagementPathChange(ctx context.Context, node string) (*AgentUpdateStatus, error) {
-	out, err := scanAgentUpdate(s.db.QueryRow(ctx, "SELECT "+agentUpdateColumns+" FROM agent_updates WHERE node=$1 AND request ? 'management_change' ORDER BY seq DESC LIMIT 1", node))
+	return s.latestConfigurationChange(ctx, node, "management_change")
+}
+func (s *Store) LatestTelemetryChange(ctx context.Context, node string) (*AgentUpdateStatus, error) {
+	return s.latestConfigurationChange(ctx, node, "telemetry_change")
+}
+func (s *Store) latestConfigurationChange(ctx context.Context, node, key string) (*AgentUpdateStatus, error) {
+	predicate := "request ? 'management_change'"
+	if key == "telemetry_change" {
+		predicate = "request ? 'telemetry_change'"
+	}
+	out, err := scanAgentUpdate(s.db.QueryRow(ctx, "SELECT "+agentUpdateColumns+" FROM agent_updates WHERE node=$1 AND "+predicate+" ORDER BY seq DESC LIMIT 1", node))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, diagnostic.Wrap("management_paths.latest", err)
+		return nil, diagnostic.Wrap("agent_update.configuration_latest", err)
 	}
 	if out.FinishedAt == nil && out.Request.WriterGeneration != s.writerGeneration {
 		out.State = "retired_writer"
@@ -321,7 +356,13 @@ func (s *Store) LatestManagementPathChange(ctx context.Context, node string) (*A
 // The owner may cancel an exact queued route change before any dispatch.
 // After dispatch the local journal/worker is authoritative; cancellation
 // cannot pretend to retract an effect that may already have occurred.
-func (s *Store) CancelManagementPathChange(ctx context.Context, node, id string) (out AgentUpdateStatus, err error) {
+func (s *Store) CancelManagementPathChange(ctx context.Context, node, id string) (AgentUpdateStatus, error) {
+	return s.cancelConfigurationChange(ctx, node, id, false)
+}
+func (s *Store) CancelTelemetryChange(ctx context.Context, node, id string) (AgentUpdateStatus, error) {
+	return s.cancelConfigurationChange(ctx, node, id, true)
+}
+func (s *Store) cancelConfigurationChange(ctx context.Context, node, id string, telemetry bool) (out AgentUpdateStatus, err error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return out, err
@@ -337,8 +378,8 @@ func (s *Store) CancelManagementPathChange(ctx context.Context, node, id string)
 	if err != nil {
 		return out, err
 	}
-	if out.Request.ManagementChange == nil || out.DispatchedAt != nil || (out.FinishedAt != nil && out.CancelledAt == nil) {
-		return out, diagnostic.Known("management_paths.cancel", "conflict", ErrConflict)
+	if (telemetry && out.Request.TelemetryChange == nil) || (!telemetry && out.Request.ManagementChange == nil) || out.DispatchedAt != nil || (out.FinishedAt != nil && out.CancelledAt == nil) {
+		return out, diagnostic.Known("agent_update.configuration_cancel", "conflict", ErrConflict)
 	}
 	if out.CancelledAt == nil {
 		out, err = scanAgentUpdate(tx.QueryRow(ctx, "UPDATE agent_updates SET cancelled_at=now(),finished_at=now() WHERE id=$1 RETURNING "+agentUpdateColumns, id))
@@ -349,5 +390,5 @@ func (s *Store) CancelManagementPathChange(ctx context.Context, node, id string)
 	if err = s.checkHumanRequest(ctx, tx); err != nil {
 		return out, err
 	}
-	return out, diagnostic.Wrap("management_paths.cancel_commit", tx.Commit(ctx))
+	return out, diagnostic.Wrap("agent_update.configuration_cancel_commit", tx.Commit(ctx))
 }

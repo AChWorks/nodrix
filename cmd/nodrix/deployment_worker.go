@@ -31,14 +31,16 @@ type localDeploymentPlan struct {
 	ExpectedRunning artifact.Identity                 `json:"expected_running,omitzero"`
 	Preparation     deployment.ApplicationPreparation `json:"preparation"`
 	// Optional exact effective Agent route selection for an ordinary restart.
-	ManagementChange      *protocol.ManagementPathChange `json:"management_change,omitempty"`
-	ManagementPathsSHA256 string                         `json:"management_paths_sha256,omitempty"`
-	Restart               bool                           `json:"restart,omitempty"`
-	Quiesce               bool                           `json:"quiesce,omitempty"`
-	EnableOnBoot          bool                           `json:"enable_on_boot,omitempty"`
-	ExpectedRequest       *deployment.ActivationRequest  `json:"expected_request,omitempty"`
-	OwnedUnit             *deployment.NativeUnitPlan     `json:"owned_unit,omitempty"`
-	RemoteRequestSHA256   string                         `json:"remote_request_sha256,omitempty"`
+	ManagementChange             *protocol.ManagementPathChange         `json:"management_change,omitempty"`
+	ManagementPathsSHA256        string                                 `json:"management_paths_sha256,omitempty"`
+	TelemetryChange              *protocol.TelemetryConfigurationChange `json:"telemetry_change,omitempty"`
+	TelemetryConfigurationSHA256 string                                 `json:"telemetry_configuration_sha256,omitempty"`
+	Restart                      bool                                   `json:"restart,omitempty"`
+	Quiesce                      bool                                   `json:"quiesce,omitempty"`
+	EnableOnBoot                 bool                                   `json:"enable_on_boot,omitempty"`
+	ExpectedRequest              *deployment.ActivationRequest          `json:"expected_request,omitempty"`
+	OwnedUnit                    *deployment.NativeUnitPlan             `json:"owned_unit,omitempty"`
+	RemoteRequestSHA256          string                                 `json:"remote_request_sha256,omitempty"`
 }
 
 func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.VersionStore, deployment.ActivationRuntime, deployment.ActivationRequest, error) {
@@ -106,6 +108,15 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 			return store, runtime, deployment.ActivationRequest{}, err
 		}
 	}
+	if p.TelemetryConfigurationSHA256 != "" || p.TelemetryChange != nil {
+		if p.ManagementChange != nil || p.ManagementPathsSHA256 != "" {
+			return store, runtime, deployment.ActivationRequest{}, lifecycleArgument("select one Agent configuration transition")
+		}
+		runtime, err = bindTelemetryConfigurationActivation(ctx, p, runtime)
+		if err != nil {
+			return store, runtime, deployment.ActivationRequest{}, err
+		}
+	}
 	if p.EnableOnBoot {
 		if p.OwnedUnit == nil {
 			return store, runtime, deployment.ActivationRequest{}, lifecycleArgument("boot enablement requires the selected owned application unit")
@@ -128,7 +139,7 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 
 func executeLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.ActivationRecord, error) {
 	var lock *managementPathsLock
-	if p.ManagementChange != nil {
+	if p.ManagementChange != nil || p.TelemetryChange != nil {
 		var err error
 		lock, err = lockManagementPaths(ctx, p.Binding.Config, syscall.LOCK_EX)
 		if err != nil {
@@ -151,6 +162,15 @@ func executeLocalDeployment(ctx context.Context, p localDeploymentPlan) (deploym
 			// boundary and the role + local settings locks. A lost worker
 			// reply is reconciled, never an implicit second publication.
 			if _, err := saveLocalManagementPathsLocked(ctx, p.Binding.Config, c, &p.ManagementChange.Desired, p.ManagementChange.ExpectedSHA256(), lock); err != nil {
+				return err
+			}
+			return restart(ctx, expected)
+		}
+	}
+	if p.TelemetryChange != nil {
+		restart := runtime.Restart
+		runtime.Restart = func(ctx context.Context, expected *deployment.ProcessEvidence) error {
+			if err := saveTelemetryConfigurationLocked(ctx, p.Binding.Config, p.TelemetryChange.Desired, p.TelemetryChange.Previous.Fingerprint(), lock); err != nil {
 				return err
 			}
 			return restart(ctx, expected)

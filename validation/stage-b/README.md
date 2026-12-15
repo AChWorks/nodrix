@@ -2177,6 +2177,23 @@ saved route selection. This is not installed systemd or WAN acceptance.
 The shared presentation fixture covers populated, review, pending and
 unavailable states in EN/FA.
 
+### Connected Agent collection settings (R1)
+
+`TestLocalTelemetrySelection` checks exact typed selection, stale local
+conflict, private source preservation, redaction, local recovery and loaded
+value matching. `TestTelemetryRemoteSync/override-lifecycle` uses the actual
+Agent runtime and loopback TLS, enabling and disabling collection across
+starts with native node acquisition and the retained spool. The connected
+private native-manager fixture above additionally exercises the actual Owner
+review/queue, same-version worker, authenticated reconnect, collection
+activation and disablement, native capacity history and local conflict.
+A refused restart retains saved versus loaded settings separately, does not
+replay the restart, and is resolved explicitly offline without marking it
+verified. The Human panel independently checks the Owner-only route.
+The shared presentation contract includes editable, review, queued and
+unavailable collection views in EN/FA. These are fixture checks rather than
+installed production-service or WAN acceptance.
+
 ### Integrated connection display names (R1)
 
 Use a dedicated empty private PostgreSQL socket database named

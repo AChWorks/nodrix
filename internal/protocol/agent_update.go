@@ -13,14 +13,15 @@ import (
 // selects only dial locators for the same Controller authority. Neither
 // carries native commands, credentials, service/config paths or worker input.
 type AgentUpdateSelection struct {
-	ID               string                `json:"id"`
-	Node             string                `json:"node"`
-	Release          string                `json:"release"`
-	OS               string                `json:"os"`
-	Arch             string                `json:"arch"`
-	Artifact         artifact.Identity     `json:"artifact"`
-	Source           string                `json:"source"`
-	ManagementChange *ManagementPathChange `json:"management_change,omitempty"`
+	ID               string                        `json:"id"`
+	Node             string                        `json:"node"`
+	Release          string                        `json:"release"`
+	OS               string                        `json:"os"`
+	Arch             string                        `json:"arch"`
+	Artifact         artifact.Identity             `json:"artifact"`
+	Source           string                        `json:"source"`
+	ManagementChange *ManagementPathChange         `json:"management_change,omitempty"`
+	TelemetryChange  *TelemetryConfigurationChange `json:"telemetry_change,omitempty"`
 }
 
 func (s AgentUpdateSelection) Validate() error {
@@ -28,6 +29,12 @@ func (s AgentUpdateSelection) Validate() error {
 		!ValidID(s.OS) || !ValidID(s.Arch) ||
 		s.Artifact.Bytes <= 0 || !ValidDigest(s.Artifact.SHA256) {
 		return errors.New("exact Agent operation, node, platform and artifact required")
+	}
+	if s.TelemetryChange != nil {
+		if s.Release != "" || s.Source != "" || s.ManagementChange != nil || s.TelemetryChange.Desired.Node != s.Node {
+			return errors.New("select only a telemetry configuration change for the same node")
+		}
+		return s.TelemetryChange.Validate()
 	}
 	if s.ManagementChange != nil {
 		if s.Release != "" || s.Source != "" || s.ManagementChange.Desired.Node != s.Node {
@@ -55,6 +62,9 @@ func (r AgentUpdateRequest) Validate() error {
 	}
 	if r.ManagementChange != nil && r.ManagementChange.Desired.Epoch != r.Epoch {
 		return errors.New("management path change belongs to another epoch")
+	}
+	if r.TelemetryChange != nil && r.TelemetryChange.Desired.Epoch != r.Epoch {
+		return errors.New("telemetry configuration change belongs to another epoch")
 	}
 	return r.AgentUpdateSelection.Validate()
 }
@@ -167,13 +177,16 @@ func (x AgentUpdateExchange) Validate() error {
 // Reconnect classification is historical activation plus current matching
 // bytes on an authenticated request. A later process (including after a
 // reboot) is distinguished from the exact originally verified incarnation.
-func (r AgentUpdateReport) Reconnect(req AgentUpdateRequest, runtime *AgentRuntimeIdentity, managementSHA256 string) string {
+func (r AgentUpdateReport) Reconnect(req AgentUpdateRequest, runtime *AgentRuntimeIdentity, managementSHA256, telemetrySHA256 string) string {
 	if r.Phase != UpdateActivated || r.ValidateFor(req) != nil || runtime == nil ||
 		runtime.Validate() != nil || runtime.Artifact != req.Artifact ||
 		runtime.OS != req.OS || runtime.Arch != req.Arch {
 		return ""
 	}
 	if req.ManagementChange != nil && managementSHA256 != req.ManagementChange.Desired.Fingerprint() {
+		return ""
+	}
+	if req.TelemetryChange != nil && telemetrySHA256 != req.TelemetryChange.Desired.Fingerprint() {
 		return ""
 	}
 	if *runtime == *r.Activated {

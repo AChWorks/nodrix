@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -199,5 +200,136 @@ func TestConnectedManagementPathsPostgres(t *testing.T) {
 	if restartCount != 1 || workerCount != 1 || still.Fingerprint() != newer.Fingerprint() || !os.SameFile(before, after) || !bytes.Equal(raw, retained) {
 		t.Fatal("unexpected effect or identity replacement", restartCount, workerCount)
 	}
+	// Qualify the new typed collection transition with the same actual
+	// installed fixture, authenticated session, queue and worker.
+	collection := telemetryConfigurationURL(c.Node, "")
+	collectionReview := func(mode string) (url.Values, protocol.AgentUpdateSelection) {
+		t.Helper()
+		page := owner.get(collection, 200)
+		data, _ := owner.post(collection, url.Values{"action": {"review"}, "expected": {opsValue(t, page, "expected")}, "mode": {mode}, "sample_delay": {"30ms"}, "sample_timeout": {"1s"}, "buffer_bytes": {"1048576"}, "node_resources": {"enabled"}, "stl_links": {"disabled"}, "backhaul_runtime": {"inherit"}, "frp_runtime": {"inherit"}, "route_selection": {"inherit"}, "capability_mode": {"inherit"}}, 200)
+		raw := opsValue(t, data, "selection")
+		var sel protocol.AgentUpdateSelection
+		must(json.Unmarshal([]byte(raw), &sel))
+		if sel.TelemetryChange == nil {
+			t.Fatal("missing typed collection review")
+		}
+		return url.Values{"action": {"apply"}, "selection": {raw}, "signature": {opsValue(t, data, "signature")}}, sel
+	}
+	form, enableCollection := collectionReview("enabled")
+	owner.post(collection, url.Values{"action": {"apply"}, "selection": {form.Get("selection") + " "}, "signature": {form.Get("signature")}}, 422)
+	owner.post(collection, form, 303)
+	owner.post(collection, form, 303)
+	wait("verified collection activation", func() bool {
+		st, e := store.AgentUpdate(ctx, enableCollection.ID)
+		return e == nil && st.State == "verified" && st.ReconnectTelemetrySHA256 == enableCollection.TelemetryChange.Desired.Fingerprint()
+	})
+	wait("actual native observations admitted", func() bool {
+		p, e := store.ListCapacityObservations(ctx, c.Node, "limit=2")
+		return e == nil && len(p.Observations) > 0
+	})
+	n, err = store.Inventory(ctx, c.Node)
+	must(err)
+	if n.LastRuntime == nil || n.LastRuntime.Telemetry == nil || !n.LastRuntime.Telemetry.MatchesSelection(enableCollection.TelemetryChange.Desired) {
+		t.Fatal("missing loaded collection proof")
+	}
+	enabledProcess := n.LastRuntime.Identity
+	form, disableCollection := collectionReview("disabled")
+	owner.post(collection, form, 303)
+	wait("verified disabled collection", func() bool {
+		st, e := store.AgentUpdate(ctx, disableCollection.ID)
+		return e == nil && st.State == "verified" && st.ReconnectTelemetrySHA256 == disableCollection.TelemetryChange.Desired.Fingerprint()
+	})
+	n, err = store.Inventory(ctx, c.Node)
+	must(err)
+	if n.LastRuntime == nil || n.LastRuntime.Identity == enabledProcess || n.LastRuntime.Telemetry == nil || !n.LastRuntime.Telemetry.MatchesSelection(disableCollection.TelemetryChange.Desired) {
+		t.Fatal("disabled configuration not loaded")
+	}
+	capacity, err := store.ListCapacityObservations(ctx, c.Node, "limit=2")
+	must(err)
+	if len(capacity.Observations) == 0 {
+		t.Fatal("disabled collection removed history")
+	}
+	// A local save newer than the loaded report must not be overwritten.
+	var output bytes.Buffer
+	must(runLocalTelemetryConfiguration(ctx, []string{"inherit", "-config", f.config}, &output, &output))
+	form, staleCollection := collectionReview("enabled")
+	owner.post(collection, form, 303)
+	wait("stale collection rejected", func() bool {
+		st, e := store.AgentUpdate(ctx, staleCollection.ID)
+		return e == nil && st.State == "rejected"
+	})
+	stored, err := readTelemetryConfiguration(f.config, c)
+	must(err)
+	if stored.Override != nil {
+		t.Fatal("stale selection replaced local save")
+	}
+	after, err = os.Stat(c.Journal)
+	must(err)
+	retained, err = os.ReadFile(f.config)
+	must(err)
+	restartCount, workerCount = fixture.counts()
+	if restartCount != 3 || workerCount != 3 || !os.SameFile(before, after) || !bytes.Equal(raw, retained) {
+		t.Fatal("unexpected collection effect", restartCount, workerCount)
+	}
+	// Restore the selected disabled setting locally without a restart.
+	// Refuse the next native restart after the desired file was saved:
+	// saved bytes must not be mistaken for active settings or replayed.
+	selectionFile := filepath.Join(f.dir, "telemetry-previous.json")
+	writeConfig(t, selectionFile, disableCollection.TelemetryChange.Desired)
+	must(runLocalTelemetryConfiguration(ctx, []string{"set", "-config", f.config, "-selection", selectionFile}, &output, &output))
+	fixture.refuse()
+	form, uncertainCollection := collectionReview("enabled")
+	owner.post(collection, form, 303)
+	wait("uncertain collection restart", func() bool {
+		st, e := store.AgentUpdate(ctx, uncertainCollection.ID)
+		return e == nil && st.State == protocol.UpdateRestartRequested
+	})
+	owner.post(collection, form, 303)
+	time.Sleep(500 * time.Millisecond)
+	restartCount, workerCount = fixture.counts()
+	if restartCount != 4 || workerCount != 4 {
+		t.Fatal("uncertain restart replayed", restartCount, workerCount)
+	}
+	stored, err = readTelemetryConfiguration(f.config, c)
+	must(err)
+	n, err = store.Inventory(ctx, c.Node)
+	must(err)
+	if stored.Fingerprint() != uncertainCollection.TelemetryChange.Desired.Fingerprint() || n.LastRuntime == nil || n.LastRuntime.Telemetry == nil || !n.LastRuntime.Telemetry.MatchesSelection(disableCollection.TelemetryChange.Desired) {
+		t.Fatal("saved and loaded selections conflated")
+	}
+	st, err := store.AgentUpdate(ctx, uncertainCollection.ID)
+	must(err)
+	if st.State != protocol.UpdateRestartRequested || st.FinishedAt != nil || st.ReconnectTelemetrySHA256 != "" {
+		t.Fatal("uncertain native effect verified", st.State)
+	}
+	// The exact local owner resolves the stopped Agent independently of
+	// contact, after inspection of the durable worker record.
+	fixture.stop()
+	record, err := native.ActivationStatus(ctx, st.NativeOperation)
+	must(err)
+	if record.Phase != "restart_requested" {
+		t.Fatal("unexpected worker phase", record.Phase)
+	}
+	must(runLocalTelemetryConfiguration(ctx, []string{"set", "-config", f.config, "-selection", selectionFile}, &output, &output))
+	requestFile := filepath.Join(f.dir, "telemetry-request.json")
+	writeConfig(t, requestFile, st.Request)
+	// Use the real CLI command and exact retained request; do not invent
+	// a successful activation from the operator's reconciliation.
+	cmd := exec.CommandContext(ctx, binary, "recovery", "node", "resolve-update", "-config", f.config, "-request", requestFile, "-note", "fixture restored previous selection", "-confirm")
+	if result, e := cmd.CombinedOutput(); e != nil {
+		t.Fatal(e, string(result))
+	}
+	must(fixture.start())
+	wait("explicit local reconciliation", func() bool {
+		st, e := store.AgentUpdate(ctx, uncertainCollection.ID)
+		return e == nil && st.State == "resolved_locally_unverified"
+	})
+	n, err = store.Inventory(ctx, c.Node)
+	must(err)
+	if n.LastRuntime == nil || n.LastRuntime.Telemetry == nil || !n.LastRuntime.Telemetry.MatchesSelection(disableCollection.TelemetryChange.Desired) {
+		t.Fatal("recovery did not load previous settings")
+	}
+	t.Log("TELEMETRY_UNCERTAIN_RESTART_RECOVERY_PASS: saved desired but unchanged loaded selection, no automatic replay, explicit stopped-Agent local recovery and unverified resolution")
+	t.Log("CONNECTED_TELEMETRY_CONFIGURATION_PASS: native Agent and worker, signed review and replay, exact loaded enable/disable and reconnect, real capacity history, stale local save rejected, original configuration and journal retained")
 	t.Log("CONNECTED_MANAGEMENT_PATHS_PASS: actual owner review and queue, cancellation and signature, one native worker and restart, authenticated alternate reconnect, stale saved selection rejected, same journal and base config")
 }

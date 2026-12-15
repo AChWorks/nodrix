@@ -46,5 +46,10 @@ func sanitizeTelemetryRuntime(r protocol.AgentRuntimeReport) protocol.AgentRunti
 	if r.Telemetry != nil && r.Telemetry.Validate() != nil {
 		r.Telemetry = nil
 	}
+	if r.Telemetry != nil && r.Telemetry.Selection != nil && (!r.TelemetryChanges || r.Telemetry.Selection.Validate() != nil) {
+		t := r.Telemetry.Clone()
+		t.Selection = nil
+		r.Telemetry = &t
+	}
 	return r
 }

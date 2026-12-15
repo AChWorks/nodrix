@@ -16,6 +16,7 @@ type TelemetryRuntimeReport struct {
 	Collector      string                    `json:"collector"`
 	LastCollection string                    `json:"last_collection"`
 	Delivery       string                    `json:"delivery"`
+	Selection      *TelemetryConfiguration   `json:"selection,omitempty"`
 }
 
 type TelemetryRuntimeSettings struct {
@@ -94,5 +95,57 @@ func (r TelemetryRuntimeReport) Clone() TelemetryRuntimeReport {
 		s := *r.Settings
 		r.Settings = &s
 	}
+	if r.Selection != nil {
+		s := r.Selection.Clone()
+		r.Selection = &s
+	}
 	return r
+}
+
+// MatchesSelection qualifies loaded settings, never worker success or
+// measurement coverage. An inherited selection binds private local input;
+// explicit overrides additionally bind the actual effective settings.
+func (r TelemetryRuntimeReport) MatchesSelection(want TelemetryConfiguration) bool {
+	if r.Validate() != nil || r.Selection == nil || r.Selection.Validate() != nil || r.Selection.Fingerprint() != want.Fingerprint() {
+		return false
+	}
+	o := want.Override
+	if o == nil {
+		return true
+	}
+	if !o.Enabled {
+		return r.Configuration == "disabled" || r.Configuration == "invalid"
+	}
+	if r.Settings == nil || (r.Configuration != "configured" && r.Configuration != "partial") {
+		return false
+	}
+	s := r.Settings
+	sameDuration := func(a, b string) bool {
+		x, e := time.ParseDuration(a)
+		y, f := time.ParseDuration(b)
+		return e == nil && f == nil && x == y
+	}
+	if !sameDuration(s.SampleDelay, o.SampleDelay) || !sameDuration(s.SampleTimeout, o.SampleTimeout) || s.BufferBytes != o.BufferBytes {
+		return false
+	}
+	for _, x := range []struct {
+		wanted *bool
+		actual string
+	}{
+		{o.NodeResources, s.Sources.NodeResources}, {o.STLLinks, s.Sources.STLLinks}, {o.BackhaulRuntime, s.Sources.BackhaulRuntime}, {o.FRPRuntime, s.Sources.FRPRuntime}, {o.RouteSelection, s.Sources.RouteSelection},
+	} {
+		if x.wanted == nil {
+			continue
+		}
+		if *x.wanted && x.actual != "enabled" || !*x.wanted && x.actual != "disabled" {
+			return false
+		}
+	}
+	if o.CapabilityInterval != nil {
+		if *o.CapabilityInterval == "" {
+			return s.Sources.EngineCapabilities == "disabled"
+		}
+		return s.Sources.EngineCapabilities == "enabled" && sameDuration(s.CapabilityInterval, *o.CapabilityInterval)
+	}
+	return true
 }

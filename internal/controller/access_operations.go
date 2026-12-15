@@ -640,7 +640,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		if e != nil {
 			return AgentUpdateStatus{}, p.recordError("agent_update_status", e)
 		}
-		if r.Request.ManagementChange != nil {
+		if r.Request.ManagementChange != nil || r.Request.TelemetryChange != nil {
 			return AgentUpdateStatus{}, diagnostic.Known("agent_update_status", "denied", ErrDenied)
 		}
 		return r, p.require("agent_update_status", r.Request.Node, "*", "")

@@ -116,43 +116,56 @@ func activateLocalManagementPaths(ctx context.Context, s managementPathsActivati
 	if s.ReadinessTimeout == 0 {
 		s.ReadinessTimeout = time.Duration(cfg.EffectTimeout)
 	}
+	out.Activation, out.Process, out.State, err = activateLocalAgentSettings(ctx, s, localDeploymentPlan{ManagementPathsSHA256: out.SelectionSHA256})
+	return out, err
+}
+
+// Caller holds the common protected Agent configuration directory lock.
+func activateLocalAgentSettings(ctx context.Context, s managementPathsActivationSelection, p localDeploymentPlan) (record *deployment.ActivationRecord, process *deployment.ProcessEvidence, state string, err error) {
+	state = "not_activated"
 	store, err := deployment.OpenVersionStore(ctx, s.Store)
 	if err != nil {
-		return out, err
+		return
 	}
 	unit, binding, selected, err := store.ObserveOwnedApplicationBinding(ctx, s.UnitPath, deployment.SystemdBinding{
 		Role: deployment.AgentRole, Unit: filepath.Base(s.UnitPath), Config: s.Config, Systemctl: s.Systemctl, Busctl: s.Busctl,
 	})
 	if err != nil {
-		return out, err
+		return
 	}
-	p := localDeploymentPlan{Store: s.Store, Operation: s.Operation, Binding: binding,
-		Previous: selected, Target: selected, OwnedUnit: &unit, Restart: true,
-		ManagementPathsSHA256: out.SelectionSHA256, Preparation: deployment.ApplicationPreparation{ReadinessTimeout: s.ReadinessTimeout}}
+	p.Store, p.Operation, p.Binding = s.Store, s.Operation, binding
+	p.Previous, p.Target, p.OwnedUnit, p.Restart = selected, selected, &unit, true
+	p.Preparation = deployment.ApplicationPreparation{ReadinessTimeout: s.ReadinessTimeout}
 	store, runtime, request, err := bindLocalDeployment(ctx, p)
 	if err != nil {
-		return out, err
+		return
 	}
-	record, err := store.Activate(ctx, request, runtime)
-	if record.Request.ID != "" {
-		out.Activation, out.State = &record, record.Phase
+	r, e := store.Activate(ctx, request, runtime)
+	if r.Request.ID != "" {
+		record, state = &r, r.Phase
 	}
-	if err != nil {
-		return out, err
+	if e != nil {
+		err = e
+		return
 	}
-	process, err := store.VerifyActivationReadiness(ctx, request, runtime)
-	if err != nil {
-		out.State = "readiness_unconfirmed"
-		return out, err
+	observed, e := store.VerifyActivationReadiness(ctx, request, runtime)
+	if e != nil {
+		state, err = "readiness_unconfirmed", e
+		return
 	}
-	out.Process, out.State = &process, "local_ready"
-	// Only an authenticated Controller poll can establish contact with
-	// this selected route fingerprint and process incarnation.
-	return out, nil
+	process, state = &observed, "local_ready"
+	return
 }
 
 func runManagementPathsActivation(ctx context.Context, args []string, out, prompts io.Writer) error {
-	f := flag.NewFlagSet("management-paths activate", flag.ContinueOnError)
+	return runLocalAgentSettingsActivation(ctx, args, out, prompts, false)
+}
+func runLocalAgentSettingsActivation(ctx context.Context, args []string, out, prompts io.Writer, telemetry bool) error {
+	kind := "management-paths"
+	if telemetry {
+		kind = "telemetry"
+	}
+	f := flag.NewFlagSet(kind+" activate", flag.ContinueOnError)
 	f.SetOutput(prompts)
 	var s managementPathsActivationSelection
 	f.StringVar(&s.Config, "config", filepath.Join(native.DefaultAgentIdentityDirectory, nodeIdentityConfig), "existing Agent configuration")
@@ -171,9 +184,13 @@ func runManagementPathsActivation(ctx context.Context, args []string, out, promp
 		return lifecycleArgument("select one existing Agent activation")
 	}
 	if s.Operation == "" {
-		s.Operation = "management-paths-" + diagnostic.NewRequestID()
+		s.Operation = kind + "-" + diagnostic.NewRequestID()
 	}
 	fmt.Fprintln(prompts, "Activation operation:", s.Operation)
+	if telemetry {
+		result, err := activateLocalTelemetryConfiguration(ctx, s)
+		return errors.Join(err, emitRecovery(out, result))
+	}
 	result, err := activateLocalManagementPaths(ctx, s)
 	return errors.Join(err, emitRecovery(out, result))
 }

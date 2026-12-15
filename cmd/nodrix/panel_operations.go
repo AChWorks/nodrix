@@ -22,6 +22,7 @@ import (
 
 type panelOperations struct {
 	ManagementPaths                                    *panelManagementPaths
+	TelemetryConfiguration                             *panelTelemetryConfiguration
 	NativeEdit                                         *nativeEditDraft
 	TargetResourceJSON                                 string
 	Connections                                        []controller.ConnectionSummary
@@ -149,6 +150,8 @@ func (p *panel) operationalRoutes() {
 		{"POST /connectivity/inspect", p.operationalInspect},
 		{"GET /monitoring", p.operationalMonitoring},
 		{"GET /monitoring/retention", p.telemetryRetentionPage},
+		{"GET /monitoring/nodes/{node}/collection", p.telemetryConfigurationPage},
+		{"POST /monitoring/nodes/{node}/collection", p.telemetryConfigurationAction},
 		{"POST /monitoring/retention", p.telemetryRetentionAction},
 		{"GET /monitoring/reachability", p.operationalProbes},
 		{"GET /monitoring/reachability/definitions", p.operationalProbeDefinitions},

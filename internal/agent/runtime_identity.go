@@ -34,6 +34,10 @@ func (s *Syncer) runtimeReport(ctx context.Context) *protocol.AgentRuntimeReport
 	r := &protocol.AgentRuntimeReport{Identity: *s.runtimeIdentity, ManagementPath: int(s.activeRoute.Load())}
 	if s.peerTelemetryRuntime {
 		r.Telemetry = s.c.Telemetry.Snapshot()
+		r.TelemetryChanges = s.peerTelemetryChanges && s.c.TelemetryChanges && s.c.HandleUpdate != nil
+		if r.Telemetry != nil && !r.TelemetryChanges {
+			r.Telemetry.Selection = nil
+		}
 	}
 	if s.peerManagementPaths && s.managementPaths.Validate() == nil {
 		paths := s.managementPaths

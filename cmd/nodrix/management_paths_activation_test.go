@@ -220,7 +220,7 @@ func newRouteNativeFixture(t *testing.T, ctx context.Context, f *installFixture,
 				return
 			}
 			var p localDeploymentPlan
-			if json.Unmarshal(planRaw, &p) != nil || p.Store != f.input.Store || p.Binding.Config != f.config || p.ManagementChange == nil {
+			if json.Unmarshal(planRaw, &p) != nil || p.Store != f.input.Store || p.Binding.Config != f.config || (p.ManagementChange == nil) == (p.TelemetryChange == nil) {
 				http.Error(w, "invalid selected worker", 400)
 				return
 			}
