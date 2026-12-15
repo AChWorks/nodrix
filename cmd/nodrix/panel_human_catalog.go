@@ -65,6 +65,10 @@ func setHumanCatalogFailure(v *panelPage, f *humanCatalogFailure) {
 		}
 	}
 	v.Error, v.ErrorGuidance = panelText(v.Lang, key), panelText(v.Lang, guidance)
+	if connectionExistingEndpointMissing(f.Stage, f.Class) {
+		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
+		v.ErrorGuidance = panelText(v.Lang, "connection_endpoint_help_existing")
+	}
 	if f.SelectionMessage != "" {
 		if controller.IsCreationCleanupConflictDiagnostic(f.SelectionMessage) {
 			v.Error = panelText(v.Lang, "connection_cleanup_conflict") + ": " + f.SelectionMessage

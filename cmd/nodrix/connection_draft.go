@@ -17,6 +17,22 @@ var connectionSuggestionFields = []string{
 }
 var connectionSelectionFields = []string{"node_a", "node_b", "connectivity", "mode", "transfer"}
 
+// Existing connectivity has no automatically derived host. Keep the
+// shared Web and TUI prompts truthful without constraining manual overrides.
+func connectionFieldLabelKey(v url.Values, key string) string {
+	if key == "server_host" && v.Get("connectivity") == "existing" {
+		return "server_host_existing"
+	}
+	return key
+}
+
+func connectionEndpointHelpKey(v url.Values) string {
+	if v.Get("connectivity") == "existing" {
+		return "connection_endpoint_help_existing"
+	}
+	return "connection_endpoint_help"
+}
+
 func connectionSuggestionField(key string) bool {
 	return slices.Contains(connectionSuggestionFields, key)
 }

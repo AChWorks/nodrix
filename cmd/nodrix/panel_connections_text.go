@@ -255,4 +255,8 @@ var panelConnectionMessages = map[string][2]string{
 
 	"connection_review_retained_verified": {"Previously verified · retained, not queued again", "قبلاً تأیید شده · حفظ می‌شود، دوباره صف‌بندی نمی‌شود"},
 	"connection_review_retained":          {"Previously admitted · same operation retained", "قبلاً پذیرفته شده · همان عملیات حفظ می‌شود"},
+
+	"server_host_existing":                 {"Server host for the existing path", "آدرس Server در مسیر موجود"},
+	"connection_endpoint_help_existing":    {"Select or enter a reachable server host and control port, or set both bind and dial endpoints in Details. Selecting existing resources does not derive a host automatically.", "آدرس قابل‌دسترسی Server و پورت کنترل را انتخاب یا وارد کنید، یا هر دو مقصد Bind و Dial را در جزئیات تعیین کنید. انتخاب منابع موجود به‌تنهایی آدرس Host را تعیین نمی‌کند."},
+	"connection_existing_endpoint_missing": {"The existing path needs a server endpoint.", "مسیر موجود به تعیین مقصد Server نیاز دارد."},
 }

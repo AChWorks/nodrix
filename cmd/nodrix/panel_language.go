@@ -103,6 +103,9 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		p.fillAccessContext(v.Access)
 	}
 	v.Error, v.FailureStage, v.FailureClass, v.RequestID = view.Error, view.Stage, view.Class, view.RequestID
+	if connectionExistingEndpointMissing(v.FailureStage, v.FailureClass) {
+		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
+	}
 	if v.PolicyAttempt != nil {
 		if v.Page == "monitoring_retention" {
 			p.fillTelemetryRetention(&v)
@@ -129,6 +132,9 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 }
 
 func viewFailureGuidance(v panelPage) string {
+	if connectionExistingEndpointMissing(v.FailureStage, v.FailureClass) {
+		return panelText(v.Lang, "connection_endpoint_help_existing")
+	}
 	if v.Access != nil && v.Access.Outcome != "" {
 		if v.Access.Outcome == "submission_rejected" {
 			return panelText(v.Lang, "ops_guidance_rejected")

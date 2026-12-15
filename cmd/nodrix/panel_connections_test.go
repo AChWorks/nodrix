@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
@@ -54,12 +55,72 @@ func TestConnectionFormAndTemplate(t *testing.T) {
 				if err = tpl.ExecuteTemplate(&out, "panel.html", p); err != nil {
 					t.Fatalf("%s/%s/%s: %v", lang, method, transfer, err)
 				}
+				if transfer != "none" {
+					requirePanelText(t, out.Bytes(), panelText(lang, connectionFieldLabelKey(v, "server_host")))
+					requirePanelText(t, out.Bytes(), panelText(lang, connectionEndpointHelpKey(v)))
+					if method == "existing" {
+						excludeConnectionText(t, out.Bytes(), panelText(lang, "server_host"))
+					}
+				}
 			}
 		}
 		p := panelPage{Page: "connection_detail", Lang: lang, CSRF: "fixture", Ops: &panelOperations{Connection: &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "fixture", Revision: 1}, CurrentRevision: 1, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "fixture", Members: []controller.InspectSelection{}}}}}}
 		var out bytes.Buffer
 		if err = tpl.ExecuteTemplate(&out, "panel.html", p); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestExistingConnectionEndpointGuidance(t *testing.T) {
+	for _, transfer := range []string{"backhaul:tcp", "frp"} {
+		t.Run(transfer, func(t *testing.T) {
+			v := connectionFixtureForm()
+			v.Set("connectivity", "existing")
+			v.Set("transfer", transfer)
+			v.Set("reuse", selectionJSON(controller.InspectSelection{Node: v.Get("node_a"), Resource: "stl:fixture", Source: "central", OperationID: "fixture-link"}))
+			checkMissing := func() {
+				t.Helper()
+				_, err := connectionFormDraft(v)
+				d := diagnostic.Describe(err)
+				if err == nil || !connectionExistingEndpointMissing(d.Stage, d.Class) {
+					t.Fatal("missing existing-path endpoint not explained", err)
+				}
+			}
+			checkMissing()
+			v.Set("control_bind", "192.0.2.11:19941")
+			checkMissing()
+			v.Set("control_dial", "192.0.2.11:19941")
+			d, err := connectionFormDraft(v)
+			if err != nil || len(d.Transfer) != 2 || len(d.Reuse) != 1 {
+				t.Fatal("advanced endpoint pair was constrained", err)
+			}
+			v.Del("control_bind")
+			v.Del("control_dial")
+			v.Set("server_host", "192.0.2.11")
+			v.Del("control_port")
+			checkMissing()
+			v.Set("control_port", "19941")
+			if d, err = connectionFormDraft(v); err != nil || len(d.Transfer) != 2 {
+				t.Fatal("ordinary explicit endpoint rejected", err)
+			}
+			v.Set("transfer", "none")
+			v.Del("server_host")
+			v.Del("control_port")
+			if d, err = connectionFormDraft(v); err != nil || connectionHasEffects(d) || len(d.Reuse) != 1 {
+				t.Fatal("metadata-only reuse became constrained", err)
+			}
+		})
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPage{Lang: lang, Page: "connection_new", Ops: &panelOperations{}, FailureStage: "panel.connections.preview/" + connectionExistingEndpointStage, FailureClass: "validation"}
+		want := panelText(lang, "connection_endpoint_help_existing")
+		if got := viewFailureGuidance(v); got != want {
+			t.Fatal("owner guidance not localized", lang, got)
+		}
+		setHumanCatalogFailure(&v, &humanCatalogFailure{Status: 422, Stage: connectionExistingEndpointStage, Class: "validation"})
+		if v.ErrorGuidance != want || v.Error != panelText(lang, "connection_existing_endpoint_missing") {
+			t.Fatal("human guidance not localized", lang, v.Error, v.ErrorGuidance)
 		}
 	}
 }

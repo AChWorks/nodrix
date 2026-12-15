@@ -17,6 +17,12 @@ func connectionFormError(detail string) error {
 	return diagnostic.Known("connection.form", "validation", errors.New(detail))
 }
 
+const connectionExistingEndpointStage = "connection.form.existing_endpoint"
+
+func connectionExistingEndpointMissing(stage, class string) bool {
+	return class == "validation" && strings.HasSuffix(stage, connectionExistingEndpointStage)
+}
+
 func pairPrefixAddress(raw string) string {
 	if p, err := netip.ParsePrefix(raw); err == nil {
 		return p.Addr().String()
@@ -90,6 +96,11 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 	serverSide, clientSide := endpoints.ServerSide, endpoints.ClientSide
 	serverNode, clientNode := endpoints.ServerNode, endpoints.ClientNode
 	bind, dial := endpoints.Bind, endpoints.Dial
+	// This is an actionable explanation of an already invalid missing
+	// endpoint, not a new constraint on explicitly selected bind/dial values.
+	if v.Get("connectivity") == "existing" && (bind == "" || dial == "") {
+		return d, diagnostic.Known(connectionExistingEndpointStage, "validation", errors.New("Select a reachable server host and control port for the existing path, or provide both bind and dial endpoints."))
+	}
 	serverCredential, clientCredential := v.Get("credential_"+serverSide), v.Get("credential_"+clientSide)
 	if serverCredential == "" {
 		serverCredential = clientCredential

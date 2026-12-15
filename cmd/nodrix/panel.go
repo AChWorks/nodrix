@@ -148,6 +148,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionAddressList":        connectionAddressList,
 		"connectionSuggestionField":    connectionSuggestionField,
 		"connectionOrigin":             connectionOrigin,
+		"connectionFieldLabelKey":      connectionFieldLabelKey,
+		"connectionEndpointHelpKey":    connectionEndpointHelpKey,
 		"connectionTransferEndpoints":  connectionTransferEndpoints,
 		"connectionHasTransfer":        connectionHasTransfer,
 		"connectionOptions":            func(v ...string) []string { return v },
@@ -500,6 +502,9 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	}
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
+	if connectionExistingEndpointMissing(d.Stage, d.Class) {
+		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
+	}
 	if strings.HasSuffix(d.Stage, "creation.preview.bind_conflict") && d.Class == "validation" {
 		v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + d.Cause
 	}

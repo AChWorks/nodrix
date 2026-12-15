@@ -44,7 +44,8 @@ func (c *operatorConsole) connectionRequestRaw(action string, args []string, raw
 
 func (c *operatorConsole) connectionFields(v url.Values, keys ...string) error {
 	for _, key := range keys {
-		value, err := c.ask(panelText("en", key), panelText("fa", key), v.Get(key))
+		label := connectionFieldLabelKey(v, key)
+		value, err := c.ask(panelText("en", label), panelText("fa", label), v.Get(key))
 		if err != nil {
 			return err
 		}
@@ -413,6 +414,10 @@ func (c *operatorConsole) guidedConnection() error {
 	}
 	d, err := connectionFormDraft(v)
 	if err != nil {
+		desc := diagnostic.Describe(err)
+		if connectionExistingEndpointMissing(desc.Stage, desc.Class) {
+			c.line(panelText("en", "connection_endpoint_help_existing"), panelText("fa", "connection_endpoint_help_existing"))
+		}
 		return err
 	}
 	if !connectionHasEffects(d) {
