@@ -225,13 +225,15 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         // Check the native select's visual wrapper, end inset and keyboard
         // semantics without replacing or intercepting the native control.
         const suggestions = await page.locator("[data-node-picker] input[name]").evaluateAll(es=>es.map(el=>({
+            name:el.name,
             editable:!el.readOnly&&!el.disabled,
             disclosure:!!el.closest("[data-node-picker]").querySelector("details:not([hidden]) summary"),
             described:!!document.getElementById(el.getAttribute("aria-describedby")),
             labelled:!!el.labels?.length
         })));
-        if(suggestions.length!==2||suggestions.some(x=>!x.editable||!x.disclosure||!x.described||!x.labelled))
-            failures.push({lang,issue:"searchable node selection semantics",suggestions});
+        if(JSON.stringify(suggestions.map(x=>x.name).sort())!==JSON.stringify(["credential_a","credential_b","node_a","node_b"])||
+            suggestions.some(x=>!x.editable||!x.disclosure||!x.described||!x.labelled))
+            failures.push({lang,issue:"searchable node and credential selection semantics",suggestions});
         const picker = page.locator("[data-node-picker]").first();
         const selected = picker.locator("input[name]");
         const search = picker.locator("[data-node-search]");

@@ -25,7 +25,7 @@
 
 {{define "monitoring_link_plot"}}
 {{with monitoringLinkSeries .rates}}{{if .Max}}<div class="record capacity-trend monitoring-rate-trend" data-link-rate-chart>
-<strong>{{t $.lang "monitoring_link_rate_chart"}}</strong>
+{{if not $.values}}<strong>{{t $.lang "monitoring_link_rate_chart"}}</strong>{{end}}
 <div class="rate-legend"><span><span class="rate-key ingress"></span>{{t $.lang "monitoring_rate_ingress"}}</span><span><span class="rate-key egress"></span>{{t $.lang "monitoring_rate_egress"}}</span></div>
 <svg viewBox="0 0 360 134" dir="ltr" aria-hidden="true" focusable="false">
 <g class="capacity-trend-grid"><path d="M60 12H348 M60 62H348 M60 112H348"/><path d="M60 12V112"/></g>
@@ -33,5 +33,5 @@
 {{range .Ingress}}<circle class="rate-point-ingress" cx="{{.X}}" cy="{{.Y}}" r="4"><title>{{monitoringBitrate .Rate}} · {{date .At}}</title></circle>{{end}}
 {{range .Egress}}<path class="rate-point-egress" d="M{{.X}} {{.Y}} h-3 v-3 h6 v6 h-6 v-3"><title>{{monitoringBitrate .Rate}} · {{date .At}}</title></path>{{end}}
 </svg><div class="capacity-trend-times"><bdi>{{date .From}}</bdi>{{if not (.Until.Equal .From)}}<bdi>{{date .Until}}</bdi>{{end}}</div>
-<p class="sub">{{t $.lang "monitoring_link_rate_chart_notice"}}</p>{{if $.values}}<details class="chart-values"><summary>{{t $.lang "ui_chart_values"}}</summary><div class="table-wrap"><table><thead><tr><th>{{t $.lang "received_at"}}</th><th>{{t $.lang "network"}}</th><th>{{t $.lang "monitoring_link_rate_chart"}}</th></tr></thead><tbody>{{range .Ingress}}<tr><td><bdi>{{date .At}}</bdi></td><td>{{t $.lang "monitoring_rate_ingress"}}</td><td><bdi>{{monitoringBitrate .Rate}}</bdi></td></tr>{{end}}{{range .Egress}}<tr><td><bdi>{{date .At}}</bdi></td><td>{{t $.lang "monitoring_rate_egress"}}</td><td><bdi>{{monitoringBitrate .Rate}}</bdi></td></tr>{{end}}</tbody></table></div></details>{{end}}</div>{{end}}{{end}}
+<p class="sub">{{t $.lang "monitoring_link_rate_chart_notice"}}</p>{{if $.values}}<details class="chart-values"><summary>{{t $.lang "ui_chart_values"}}</summary><div class="table-wrap"><table><thead><tr><th>{{t $.lang "received_at"}}</th><th>{{t $.lang "network"}}</th><th>{{t $.lang "monitoring_link_rate_chart"}}</th></tr></thead><tbody>{{range .Ingress}}<tr><td data-label="{{t $.lang "received_at"}}"><bdi>{{date .At}}</bdi></td><td data-label="{{t $.lang "network"}}">{{t $.lang "monitoring_rate_ingress"}}</td><td data-label="{{t $.lang "monitoring_link_rate_chart"}}"><bdi>{{monitoringBitrate .Rate}}</bdi></td></tr>{{end}}{{range .Egress}}<tr><td data-label="{{t $.lang "received_at"}}"><bdi>{{date .At}}</bdi></td><td data-label="{{t $.lang "network"}}">{{t $.lang "monitoring_rate_egress"}}</td><td data-label="{{t $.lang "monitoring_link_rate_chart"}}"><bdi>{{monitoringBitrate .Rate}}</bdi></td></tr>{{end}}</tbody></table></div></details>{{end}}</div>{{end}}{{end}}
 {{end}}

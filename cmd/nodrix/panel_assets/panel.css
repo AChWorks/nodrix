@@ -222,7 +222,7 @@ main.login-main { grid-column: 1/-1; align-items: center; justify-content: cente
 .workspace-grid,.metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: var(--s4); }
 .metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); }
 .metric { display: flex; flex-direction: column; gap: var(--s2); }
-.metric > span,.metric small { color: var(--muted); font-size: .88rem; }
+.metric > span:not(.status),.metric small { color: var(--muted); font-size: .88rem; }
 .metric strong,.summary-row strong { font-size: 1.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .summary-card { display: flex; flex-direction: column; gap: var(--s3); }
 .option-card { display: flex; flex-direction: column; }
@@ -343,9 +343,9 @@ details.record[open]:not([data-repeat-row]) { padding-block-end: var(--s3); }
 
 table { width: 100%; border-collapse: collapse; text-align: start; font-size: .9rem; }
 th,td { text-align: start; padding: var(--s3); border-block-end: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
-th { color: var(--muted); background: var(--sub); font-weight: 650; }
+th { color: var(--muted); background: var(--sub); font-weight: 650; overflow-wrap: normal; }
 tr:last-child td { border: 0; }
-.status { display: inline-block; font-weight: 600; color: var(--muted); font-size: .86rem; background: var(--sub); padding: 2px var(--s2); border-radius: 6px; max-inline-size: 100%; overflow-wrap: anywhere; }
+.status { display: inline-block; font-weight: 600; color: var(--muted); font-size: .86rem; background: var(--sub); padding: 2px var(--s2); border-radius: 6px; max-inline-size: 100%; overflow-wrap: break-word; }
 .s-completed,.s-delivered,.s-verified,.s-prepared,.s-restored_identity_verified,.s-enrolled,.s-present,.s-recent { color: var(--success); background: var(--success-surface); }
 .s-failed,.s-rejected,.s-record_invalid,.s-invalid_archive,.s-revoked { color: var(--danger); background: var(--danger-surface); }
 .s-outcome_unknown,.s-publication_uncertain,.s-restored_unverified,.s-preparing,.s-uncertain,.s-historical_writer,.s-stale { color: var(--warning); background: var(--warning-surface); }
@@ -365,6 +365,17 @@ dt { color: var(--muted); }
 @media (min-width: 801px) {
   [data-node-inventory]:has(.node-counts) { min-width: 70rem; }
   [data-node-inventory] .node-counts { min-width: 11rem; }
+  :is([data-node-inventory],[data-monitoring-fleet]) th,
+  :is([data-node-inventory],[data-monitoring-fleet]) td { padding: var(--s2); }
+  :is([data-node-inventory],[data-monitoring-fleet]) th:nth-child(1) { min-inline-size: 8rem; }
+  :is([data-node-inventory],[data-monitoring-fleet]) th:nth-child(2) { min-inline-size: 9rem; }
+  [data-node-inventory] th:nth-child(3) { min-inline-size: 8rem; }
+  [data-node-inventory] th:nth-child(5) { min-inline-size: 10rem; }
+  [data-monitoring-fleet] th:nth-child(3) { min-inline-size: 10rem; }
+  [data-monitoring-fleet] th:nth-child(4) { min-inline-size: 9rem; }
+  [data-monitoring-fleet] th:nth-child(5),[data-monitoring-fleet] th:nth-child(6) { min-inline-size: 7rem; }
+  [data-monitoring-fleet] th:nth-child(7) { min-inline-size: 12rem; }
+  [data-monitoring-fleet] { min-inline-size: 70rem; }
 }
 [data-node-inventory] td { vertical-align: top; }
 dd { margin: 0; overflow-wrap: anywhere; }
@@ -383,7 +394,7 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 [data-monitoring-fleet] .capacity-reading { min-width: min(100%, 8rem); padding: var(--s2); background: transparent; }
 .capacity-trend svg { width: 100%; height: auto; display: block; overflow: visible; }
 .capacity-trend-grid { fill: none; stroke: var(--line); stroke-width: 1; }
-.capacity-trend-axis { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.capacity-trend-axis { direction: ltr; unicode-bidi: isolate; fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
 .capacity-trend-point { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
 .capacity-trend-times { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--s1); font-size: .8rem; color: var(--muted); direction: ltr; }
 .preview-card { border-inline-start: 3px solid var(--accent); }
@@ -512,8 +523,20 @@ main[aria-busy=true] { cursor: progress; }
 .overview-contact-list,.overview-catalog-list { display: grid; gap: var(--s2); min-width: 0; }
 .overview-contact-list .record { padding-block: var(--s2); }
 .overview-primary-grid .monitoring-rate-trend { max-inline-size: none; }
+.overview-primary-grid .monitoring-rate-trend svg { max-block-size: 14rem; }
 [data-overview-node-capacity] td { vertical-align: top; }
 [data-overview-node-capacity] .capacity-reading { padding: 0; background: transparent; min-width: min(100%,8rem); }
 [data-overview-node-capacity] .capacity-reading > span { display: none; }
 .compact-metrics .metric { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--radius-small); align-items: start; }
 .storage-meter { display: block; inline-size: min(100%,14rem); min-inline-size: 5rem; block-size: .8rem; margin-block-start: var(--s1); accent-color: var(--series-ingress); }
+
+/* A meter is a quantitative reading, not a health indicator. Native
+   default green/yellow/red thresholds do not express our evidence states. */
+meter { appearance: none; -webkit-appearance: none; color: var(--accent); }
+meter::-webkit-meter-bar { background: var(--sub); border: 1px solid var(--line); border-radius: 4px; }
+meter::-webkit-meter-optimum-value { background: currentColor; border-radius: 3px; }
+meter::-webkit-meter-suboptimum-value { background: currentColor; border-radius: 3px; }
+meter::-webkit-meter-even-less-good-value { background: currentColor; border-radius: 3px; }
+meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
+.storage-meter { color: var(--series-ingress); }
+@media (forced-colors: active) { meter { appearance: auto; -webkit-appearance: auto; } }
