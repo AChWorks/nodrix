@@ -143,7 +143,7 @@
 {{end}}
 {{template "evidence" .}}
 {{else if eq .Page "settings"}}
-<h1>{{t .Lang "settings"}}</h1>{{if not .Offline}}<section class="card"><h2>{{t .Lang "human_users"}}</h2><p>{{t .Lang "human_access_help"}}</p><a class="button" href="/settings/users">{{t .Lang "human_users"}}</a></section><section class="card"><h2>{{t .Lang "settings_access"}}</h2><p>{{t .Lang "access_desc"}}</p><div class="context-actions"><a class="button" href="/settings/access">{{t .Lang "access_manage"}}</a></div></section>{{end}}<section class="card"><h2>{{t .Lang "endpoint"}}</h2><dl><dt>{{t .Lang "listen"}}</dt><dd><bdi class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "public_url"}}</dt><dd><bdi>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl><p>{{t .Lang "endpoint_help"}}</p>{{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
+<h1>{{t .Lang "settings"}}</h1>{{template "settings_tabs" .}}<section class="card"><h2>{{t .Lang "endpoint"}}</h2><dl><dt>{{t .Lang "listen"}}</dt><dd><bdi class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "public_url"}}</dt><dd><bdi>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl><p>{{t .Lang "endpoint_help"}}</p>{{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
 {{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/settings">{{t .Lang "settings"}}</a></section>{{end}}
 <p>{{t .Lang "recovery_mode_help"}}</p></section>
 {{end}}
@@ -168,3 +168,6 @@
 {{define "storage_scale"}}{{if gt .max 0}}<p class="sub" id="{{.id}}" data-storage-scale>{{t .lang "storage_scale"}} <bdi>{{.max}} B</bdi>.</p>{{end}}{{end}}
 {{define "storage_meter"}}{{if gt .max 0}}<meter class="storage-meter" min="0" max="{{.max}}" value="{{.value}}" aria-hidden="true"></meter>{{end}}{{end}}
 {{define "backup_storage_reading"}}<div class="storage-reading">{{if and .partial (eq .files 0)}}{{t .lang "unknown"}}{{else}}<bdi>{{bytes .value}}</bdi>{{if ge .value 1000}}<small class="sub"><bdi>{{.value}} B</bdi></small>{{end}}{{if gt .files 0}}{{template "storage_meter" .}}{{end}}{{end}}</div>{{end}}
+
+
+{{define "settings_tabs"}}{{if and (not .Human) (not .Offline)}}<nav class="tabs" data-settings-navigation aria-label="{{t .Lang "settings"}}"><a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{t .Lang "ui_settings_general"}}</a><a href="/settings/users"{{if eq .Page "human_settings"}} aria-current="page"{{end}}>{{t .Lang "human_users"}}</a><a href="/settings/access"{{if eq .Page "settings_access"}} aria-current="page"{{end}}>{{t .Lang "settings_access"}}</a></nav>{{end}}{{end}}

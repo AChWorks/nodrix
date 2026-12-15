@@ -183,20 +183,22 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }));
         if (language.controls!==2 || language.selected!==1 || !language.label)
             failures.push({lang,issue:"language switch semantics",language});
-        // The reported Settings defect was the same semantic CTA
-        // receiving different spacing depending on its HTML wrapper.
+        // Settings now uses the same canonical route navigation instead of
+        // duplicate, full-width links to the same administrative tasks.
         for (const width of [390,1440,2400]) {
             await page.setViewportSize({width,height:900});
-            await page.goto(url("settings",lang));
-            const settings = await page.locator("main > .card").evaluateAll(cards => cards.slice(0,2).map(card => {
-                const title=card.querySelector("h2").getBoundingClientRect(), description=card.querySelector("p").getBoundingClientRect();
-                const action=card.querySelector(".button").getBoundingClientRect();
-                return {titleGap:description.top-title.bottom,actionGap:action.top-description.bottom};
-            }));
-            if (settings.length!==2 || settings.some(c=>c.titleGap<4 || c.actionGap<12 || c.actionGap<=c.titleGap) ||
-                Math.abs(settings[0].titleGap-settings[1].titleGap)>1 ||
-                Math.abs(settings[0].actionGap-settings[1].actionGap)>1)
-                failures.push({lang,width,issue:"settings semantic card spacing",settings});
+            for (const [name,active] of [["settings","/settings"],["owner_users","/settings/users"],["settings_access","/settings/access"]]) {
+                await page.goto(url(name,lang));
+                const settings=await page.locator("[data-settings-navigation]").evaluateAll(es=>es.map(nav=>({
+                    paths:[...nav.querySelectorAll("a")].map(a=>a.getAttribute("href")),
+                    current:[...nav.querySelectorAll('[aria-current="page"]')].map(a=>a.getAttribute("href")),
+                    gap:nav.nextElementSibling.getBoundingClientRect().top-nav.getBoundingClientRect().bottom,
+                    scroll:document.documentElement.scrollWidth
+                })));
+                if(settings.length!==1||JSON.stringify(settings[0].paths)!==JSON.stringify(["/settings","/settings/users","/settings/access"])||
+                    JSON.stringify(settings[0].current)!==JSON.stringify([active])||settings[0].gap<8||settings[0].scroll>width+1)
+                    failures.push({name,lang,width,issue:"settings navigation and spacing",settings});
+            }
         }
         await page.setViewportSize({width:2400,height:1000});
         await page.goto(url("node_add",lang));
@@ -400,6 +402,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     }
     if (!selection.part && !selection.names) {
         await validateStorageComparisonBrowser(page, base);
+        await validateDetailOrganizationBrowser(page, base);
         await validateNativeEngineFormsBrowser(page, base);
     }
     if (failures.length || errors.length)
@@ -522,6 +525,106 @@ export async function validateStorageComparisonBrowser(page, base) {
     }finally{page.off("pageerror",errorListener);}
     if(failures.length||errors.length)throw Error(JSON.stringify({checks,paintChecks,failures:failures.slice(0,8),failureCount:failures.length,errors,paintedRatios}));
     return {checks,paintChecks,maxTrackDelta,paintedRatios,errors:0,failures:0};
+}
+
+// The local view switches must preserve actual DOM, input, authorization
+// scope and exact deep links. Failure/review views keep their content visible.
+export async function validateDetailOrganizationBrowser(page, base) {
+    const failures=[],errors=[],requests=[];
+    const onError=e=>errors.push(String(e)),onRequest=r=>requests.push(r.url());
+    page.on("pageerror",onError);page.on("request",onRequest);
+    let views=0,checks=0;
+    const cases=["node","node_detail_error","human_node","human_node_limited","connection_detail","connection_detail_error","human_connection_detail","connection_retirement_review","connection_delete_review","connection_delete_pending"];
+    const assert=(condition,message)=>{if(!condition)throw Error(message);};
+    try {
+        for(const name of cases)for(const lang of ["en","fa"]){
+            await page.goto(base+"?case="+name+"&lang="+lang);
+            await page.evaluate(()=>document.fonts.ready);
+            const nav=page.locator("[data-detail-navigation]"),links=nav.locator("a");
+            const ids=await links.evaluateAll(es=>es.map(e=>e.hash.slice(1)));
+            const root=page.locator("[data-detail-views]");
+            const all=await root.getAttribute("data-detail-initial")==="all";
+            const expected=await root.locator("[data-detail-panel]").count();
+            if(ids.length!==expected||new Set(ids).size!==ids.length||ids.length<1)failures.push({name,lang,issue:"section identity",ids,expected});
+            if(await root.locator("[data-detail-panel]:visible").count()!==(all?expected:1))failures.push({name,lang,issue:"initial review visibility",all});
+            if(name==="human_node_limited"&&(ids.join(",")!=="node-view-overview"||await root.locator("form").count()))failures.push({name,lang,issue:"ungranted views or actions"});
+            for(const theme of ["light","dark"]){
+                await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+                for(const width of [320,390,800,801,1024,1440]){
+                    await page.setViewportSize({width,height:900});
+                    for(const id of ids){
+                        const count=requests.length;
+                        await nav.locator('a[href="#'+id+'"]').click();
+                        const view=await root.evaluate((el,id)=>{
+                            const panel=document.getElementById(id);
+                            const rect=panel.getBoundingClientRect();
+                            return {visible:el.querySelectorAll("[data-detail-panel]:not([hidden])").length,
+                                current:el.querySelector("[data-detail-navigation] [aria-current=location]")?.hash,
+                                scroll:document.documentElement.scrollWidth, width:rect.width, height:rect.height,
+                                unnamed:[...panel.querySelectorAll("a,button,input:not([type=hidden]),select,textarea")].filter(e=>e.getBoundingClientRect().width>0&&!e.textContent.trim()&&!e.getAttribute("aria-label")&&!e.title&&![...(e.labels||[])].some(l=>l.textContent.trim())).map(e=>e.name||e.tagName)};
+                        },id);
+                        if(requests.length!==count||view.visible!==1||view.current!=="#"+id||view.scroll>width+1||view.width<=0||view.height<=0||view.unnamed.length)failures.push({name,lang,theme,width,id,view,requests:requests.length-count});
+                        views++;
+                    }
+                }
+            }
+        }
+        for(const lang of ["en","fa"]){
+            await page.setViewportSize({width:1440,height:900});
+            await page.goto(base+"/nodes/fixture-node?lang="+lang);
+            const nav=page.locator("[data-detail-navigation]");
+            const draft=page.locator("#node-metadata input[name=group_id]").first();
+            await draft.fill("retained-local-draft");
+            const count=requests.length;
+            await nav.locator('a[href="#node-view-resources"]').focus();
+            await nav.locator('a[href="#node-view-resources"]').press("Enter");
+            assert(await page.locator("#node-view-resources").isVisible(),"keyboard local section");
+            await nav.locator('a[href="#node-view-overview"]').click();
+            assert(await draft.inputValue()==="retained-local-draft"&&requests.length===count,"local view lost draft or refetched");
+            await draft.evaluate(e=>e.value=e.defaultValue);
+            await nav.locator('a[href="#node-view-network"]').click();
+            await page.locator('#navigation a[href="/settings"]').click();
+            await page.waitForURL(u=>u.pathname==="/settings");
+            await page.goBack();
+            await page.waitForURL(u=>u.pathname==="/nodes/fixture-node"&&u.hash==="#node-view-network");
+            await page.locator("#node-view-network").waitFor({state:"visible"});
+            await page.reload();
+            await page.locator("#node-view-network").waitFor({state:"visible"});
+            for(const [anchor,panel] of [["node-metadata","node-view-overview"],["node-connection-evidence","node-view-connections"],["node-path-evidence","node-view-network"]]){
+                await page.goto(base+"?case=node&lang="+lang+"#"+anchor);
+                assert(await page.locator("#"+panel).isVisible()&&await page.locator("#"+anchor).isVisible(),"deep evidence anchor "+anchor);
+                checks++;
+            }
+            await page.goto(base+"/settings?lang="+lang);
+            const documentToken=await page.evaluate(()=>{window.detailDocumentToken="fixture";return window.detailDocumentToken;});
+            for(const path of ["/settings/users","/settings/access","/settings"]){
+                await page.locator('[data-settings-navigation] a[href="'+path+'"]').click();
+                await page.waitForURL(u=>u.pathname===path);
+                await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
+                assert(await page.locator('[data-settings-navigation] a[aria-current=page]').getAttribute("href")===path,"settings current view");
+                assert(await page.evaluate(()=>window.detailDocumentToken)===documentToken,"settings full reload");
+                checks++;
+            }
+            await page.goto(base+"?case=human_settings&lang="+lang);
+            assert(await page.locator("[data-settings-navigation]").count()===0,"restricted account admin navigation");
+        }
+        // Same exact server-rendered content with JavaScript unavailable.
+        const fallback=await page.context().browser().newContext({javaScriptEnabled:false});
+        try{
+            const p=await fallback.newPage();
+            for(const name of ["node","human_node","connection_detail","connection_delete_review"]){
+                await p.goto(base+"?case="+name+"&lang=fa");
+                const sections=p.locator("[data-detail-panel]");
+                assert(await sections.count()===await p.locator("[data-detail-panel]:visible").count(),"SSR section fallback "+name);
+                const a=p.locator("[data-detail-navigation] a").last();
+                await a.click();
+                assert(new URL(p.url()).hash===await a.getAttribute("href"),"native anchor fallback");
+                checks++;
+            }
+        }finally{await fallback.close();}
+    }finally{page.off("pageerror",onError);page.off("request",onRequest);}
+    if(failures.length||errors.length)throw Error(JSON.stringify({views,checks,failures:failures.slice(0,12),failureCount:failures.length,errors}));
+    return {views,checks,failures:0,errors:0};
 }
 
 // Exercise the actual shared native controls against the native protocol's

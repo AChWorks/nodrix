@@ -249,12 +249,79 @@ function bindNodePickers(listen, signal) {
   }
 }
 
+// Progressive resource-local views. Links remain ordinary anchors without
+// JS. Switching never reads data, submits a form, or replaces draft DOM.
+function bindDetailViews(listen) {
+  for (const root of document.querySelectorAll("[data-detail-views]")) {
+    const nav=root.querySelector(":scope > [data-detail-navigation]");
+    const panels=[...root.querySelectorAll(":scope > [data-detail-panel]")];
+    if(!nav || !panels.length) continue;
+    const links=[...nav.querySelectorAll("a[href^='#']")];
+    const panelFor=hash=>{
+      let id;
+      try { id=decodeURIComponent(hash.slice(1)); } catch (_) { return null; }
+      const target=document.getElementById(id);
+      return panels.find(panel=>target && (panel===target || panel.contains(target))) || null;
+    };
+    const activate=panel=>{
+      if(panel && !panels.includes(panel)) return;
+      for(const p of panels) p.hidden=!!panel && p!==panel;
+      for(const a of links) {
+        if(panel && panelFor(a.hash)===panel) a.setAttribute("aria-current","location");
+        else a.removeAttribute("aria-current");
+      }
+    };
+    const fromLocation=()=>{
+      const selected=panelFor(location.hash);
+      if(selected) {
+        const hidden=selected.hidden;
+        activate(selected);
+        if(hidden) {
+          const target=document.getElementById(decodeURIComponent(location.hash.slice(1)));
+          target?.scrollIntoView({block:"start"});
+        }
+      } else {
+        activate(root.dataset.detailInitial==="all" ? null :
+          panels.find(p=>p.id===root.dataset.detailInitial) || panels[0]);
+      }
+    };
+    fromLocation();
+    listen(window,"hashchange",fromLocation);
+    listen(nav,"click",event=>{
+      if(event.defaultPrevented || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const a=event.target.closest("a[href^='#']");
+      const panel=a && panelFor(a.hash);
+      if(!panel) return;
+      activate(panel);
+      // This is a local view of the same resource, not a new page.
+      // Retain the canonical deep link and the current history entry.
+      if(history.replaceState) {
+        try {
+          history.replaceState(history.state,"",a.href);
+          event.preventDefault();
+        } catch (_) { /* Native anchor fallback. */ }
+      }
+    });
+    // Existing nested anchors (edit, exact selected evidence, correction)
+    // must remain reachable, including when another view is visible.
+    listen(root,"click",event=>{
+      const a=event.target.closest("a[href^='#']");
+      if(a && !nav.contains(a) && !event.defaultPrevented && event.button===0 &&
+         !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        const panel=panelFor(a.hash);
+        if(panel) activate(panel);
+      }
+    });
+  }
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
   bindFieldDescriptions(document);
   bindNodePickers(listen, viewBindings.signal);
+  bindDetailViews(listen);
   listen(document.getElementById("theme"),"click", () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -798,6 +865,9 @@ function enableReadNavigation() {
       const response=await fetch(url,{signal:job.controller.signal,credentials:"same-origin",cache:"no-store",headers:{Accept:"text/html"}});
       if(pending!==job) return;
       const finalURL=new URL(response.url);
+      const requestedURL=new URL(url,location.href);
+      if(pop && requestedURL.hash && samePage(requestedURL,finalURL))
+        finalURL.hash=requestedURL.hash;
       const type=response.headers.get("Content-Type") || "";
       // Do not buffer binary responses or replace auth/error documents
       // with an old authenticated shell.

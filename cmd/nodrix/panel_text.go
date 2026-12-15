@@ -3,6 +3,14 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"ui_visible_members":       {"Visible member records", "سوابق اعضای قابل مشاهده"},
+	"ui_node_sections":         {"Node details", "جزئیات نود"},
+	"ui_resources":             {"Resources", "منابع"},
+	"ui_system":                {"System", "سامانه"},
+	"ui_connection_sections":   {"Connection details", "جزئیات اتصال"},
+	"ui_traffic_tests":         {"Traffic & tests", "ترافیک و آزمون‌ها"},
+	"ui_history":               {"History", "تاریخچه"},
+	"ui_settings_general":      {"General & management", "عمومی و مدیریت"},
 	"ui_chart_values":          {"Chart values", "مقادیر نمودار"},
 	"ui_administration":        {"Administration", "مدیریت سامانه"},
 	"human_username":           {"Username", "نام کاربری"},
