@@ -64,7 +64,7 @@
 {{range monitoringServiceBindings .}}{{$b := .Record}}{{$state := .State}}
 <div class="record" data-service-monitoring-binding><div class="section-head"><strong><bdi>{{$state.Node}} · {{$state.Resource}}</bdi></strong><span class="status s-{{$state.State}}">{{t $p.Lang $state.State}}</span></div>
 <p class="sub">{{if $b.Endpoints}}{{t $p.Lang "monitoring_binding_endpoints"}}: {{range $b.Endpoints}}<bdi>{{.}}</bdi> {{end}}{{else}}{{t $p.Lang "monitoring_binding_all_endpoints"}}{{end}}</p>
-{{if $state.RuntimeState}}{{if eq $state.RuntimeState "not_read"}}<p class="sub">{{t $p.Lang "monitoring_diagnosis_scope"}}</p>{{else}}<p>{{t $p.Lang "connection_runtime"}}: {{t $p.Lang $state.RuntimeState}} · <bdi>{{t $p.Lang $state.RuntimeReason}}</bdi></p>{{end}}{{end}}
+{{if $state.RuntimeState}}{{if eq $state.RuntimeState "not_read"}}<p class="sub">{{t $p.Lang "monitoring_diagnosis_scope"}}</p>{{else}}<p>{{t $p.Lang "connection_runtime"}}: {{t $p.Lang (printf "doctor_state_%s" $state.RuntimeState)}} · <bdi>{{t $p.Lang $state.RuntimeReason}}</bdi></p>{{end}}{{end}}
 {{with $state.Runtime}}{{template "monitoring_runtime_evidence" (dict "lang" $p.Lang "runtime" .)}}{{end}}
 <div class="context-actions">
 {{if and (eq $state.State "retained_match") (monitoringDiagnosable $b.Selection) (or (not $p.Human) ($p.HumanView.Selected.Allows "diagnosis" $b.Selection.Node $b.Selection.Resource ""))}}<a class="button" href="{{connectionMemberDiagnosisURL $p.Human $b.Selection}}">{{t $p.Lang "diagnosis"}}</a>{{end}}

@@ -132,7 +132,9 @@ func monitoringServiceBindings(v *controller.ServiceView) []panelServiceMonitori
 func monitoringDiagnosable(sel controller.InspectSelection) bool {
 	switch protocol.TelemetryKind(sel.Resource) {
 	case protocol.TelemetrySTL, protocol.TelemetryBackhaul, protocol.TelemetryFRP:
-		return sel.Node != "" && sel.OperationID != "" && sel.Epoch != "" && sel.WriterGeneration != ""
+		// The initial writer generation may legitimately be empty.
+		// The existing exact diagnosis reader verifies epoch and writer together.
+		return protocol.ValidID(sel.Node) && protocol.ValidID(sel.OperationID) && sel.Epoch != "" && sel.Fence >= 0 && (sel.Source == "central" || sel.Source == "returned")
 	}
 	return false
 }

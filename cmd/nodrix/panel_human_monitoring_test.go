@@ -437,6 +437,13 @@ func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *
 			requirePanelText(t, connection, "data-runtime-components")
 			requirePanelText(t, connection, "UNKNOWN")
 			requirePanelText(t, connection, panelText(lang, "monitoring_component_interface_admin"))
+			requirePanelText(t, connection, panelText(lang, "doctor_state_unknown"))
+			diagnosisBase := "/human/diagnosis"
+			if client == owner {
+				diagnosisBase = "/connectivity/diagnosis"
+			}
+			requirePanelText(t, connection, `href="`+diagnosisBase+`?`)
+
 			m := regexp.MustCompile(`href="([^"]*dependency=[^"]*view=paths[^"]*)"`).FindSubmatch(connection)
 			if len(m) != 2 {
 				t.Fatal("missing contextual path link")
@@ -482,6 +489,8 @@ func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *
 			requirePanelText(t, service, "data-runtime-components")
 			requirePanelText(t, service, "fixture-assoc-forward")
 			requirePanelText(t, service, "UNKNOWN")
+			requirePanelText(t, service, panelText(lang, "doctor_state_unknown"))
+			requirePanelText(t, service, `href="`+diagnosisBase+`?`)
 			excludeConnectionText(t, service, "fixture-assoc-wrong")
 		}
 		denied := serviceOnly.get("/human/monitoring?view=services&id="+id+"&lang="+lang, 200)
