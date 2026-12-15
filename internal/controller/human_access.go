@@ -95,9 +95,6 @@ func (s *Store) humanTransaction(ctx context.Context, id string, fn func(pgx.Tx)
 		return diagnostic.Wrap("human.begin", err)
 	}
 	defer tx.Rollback(ctx)
-	if err = s.requireHumanAccessSchema(ctx, tx); err != nil {
-		return err
-	}
 	if err = s.humanWriter(ctx, tx, true); err != nil {
 		return err
 	}
@@ -113,7 +110,6 @@ func (s *Store) humanTransaction(ctx context.Context, id string, fn func(pgx.Tx)
 	if err = tx.Commit(ctx); err != nil {
 		return diagnostic.Wrap("human.commit", err)
 	}
-	s.humanAccessSchema.Store(true)
 	return nil
 }
 

@@ -135,9 +135,21 @@ func TestSourceClockStoreLifecycle(t *testing.T) {
 	if _, err = localSourceClockDomain(); err != nil {
 		t.Fatalf("native clock domain prerequisite for this qualification: %v", err)
 	}
-	// Legacy identity table, then two independent concurrent Store opens.
+	// A superseded Preview is not upgraded, modified, or silently adopted.
 	if _, err = db.Exec(ctx, `CREATE TABLE controller_identity(singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),epoch text NOT NULL,schema_version integer NOT NULL CHECK(schema_version=1));
 INSERT INTO controller_identity(epoch,schema_version) VALUES('epoch-a',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if legacy, err := Open(ctx, dsn, "epoch-a"); err == nil {
+		legacy.Close()
+		t.Fatal("superseded Preview schema accepted")
+	}
+	var priorVersion, tableCount int
+	if err = db.QueryRow(ctx, "SELECT schema_version,(SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public') FROM controller_identity WHERE singleton").Scan(&priorVersion, &tableCount); err != nil || priorVersion != 1 || tableCount != 1 {
+		t.Fatal("unsupported source was modified", priorVersion, tableCount, err)
+	}
+	// This table exists only in the explicitly empty disposable fixture.
+	if _, err = db.Exec(ctx, "DROP TABLE controller_identity"); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {
@@ -191,5 +203,5 @@ INSERT INTO controller_identity(epoch,schema_version) VALUES('epoch-a',1)`); err
 	if err = fallback.Register(ctx, protocol.NodeRegistration{Node: "source-clock-fallback", CertificateSHA256: protocol.Digest([]byte("fixture-cert")), JoinSHA256: protocol.Digest([]byte("fixture-join")), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}); err != nil {
 		t.Fatal("management did not survive optional failure", err)
 	}
-	t.Log("populated additive migration, concurrent durable seed, same-domain cross-Store proof, corrupt-seed preservation and local management fallback PASS")
+	t.Log("non-mutating unsupported schema rejection, concurrent fresh initialization, durable seed, same-domain cross-Store proof, corrupt-seed preservation and local management fallback PASS")
 }

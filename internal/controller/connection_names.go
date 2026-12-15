@@ -60,9 +60,6 @@ func (s *Store) saveWorkflowConnectionName(ctx context.Context, v ConnectionChan
 			return out, err
 		}
 	}
-	if err = s.requireConnectionNameSchema(ctx, tx); err != nil {
-		return out, err
-	}
 	var active bool
 	if err = tx.QueryRow(ctx, "SELECT writer_generation=$1 FROM controller_identity WHERE singleton FOR SHARE", v.WriterGeneration).Scan(&active); err != nil {
 		return out, err
@@ -98,35 +95,5 @@ func (s *Store) saveWorkflowConnectionName(ctx context.Context, v ConnectionChan
 	if err = tx.Commit(ctx); err != nil {
 		return ConnectionRecord{}, err
 	}
-	s.connectionNameSchema.Store(true)
 	return out, nil
-}
-
-func (s *Store) requireConnectionNameSchema(ctx context.Context, tx pgx.Tx) error {
-	if s.connectionNameSchema.Load() {
-		return nil
-	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); err != nil {
-		return err
-	}
-	var active bool
-	var version int
-	if err := tx.QueryRow(ctx, "SELECT writer_generation=$1,schema_version FROM controller_identity WHERE singleton FOR UPDATE", s.writerGeneration).Scan(&active, &version); err != nil {
-		return err
-	}
-	if !active || !SupportsControllerSchema(version) {
-		return catalogConflict("connection")
-	}
-	if version >= 29 {
-		return nil
-	}
-	if _, err := tx.Exec(ctx, "ALTER TABLE public.controller_identity DROP CONSTRAINT IF EXISTS controller_identity_schema_version_check; ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema_version_check CHECK(schema_version BETWEEN 1 AND 30)"); err != nil {
-		return err
-	}
-	target := 29
-	if controllerSchemaBound(version) {
-		target = 30
-	}
-	_, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target)
-	return err
 }

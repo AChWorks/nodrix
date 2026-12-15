@@ -409,7 +409,7 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
                 env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"] = str(profile)
             run_recovery_tests(source, lives, env, ["TestRestoredManagementCapture"], ["./internal/agent"])
             if operator_only and mode == "socket":
-                run_recovery_tests(source, lives, env, ["TestNativeRecoveryOperatorLegacyCapture"], ["./cmd/nodrix"])
+                run_recovery_tests(source, lives, env, ["TestNativeRecoveryOperatorUnsupportedCapture"], ["./cmd/nodrix"])
             source.close()
             lives.remove(source)
             if source.root.exists() or source.postgres.poll() != 0:

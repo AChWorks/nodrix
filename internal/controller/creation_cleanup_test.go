@@ -240,7 +240,7 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	t.Log("R1_TERMINAL_CAUSE_STABILITY_PASS")
 	var version int
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version))
-	if version != 19 {
+	if version != ControllerSchemaCurrent {
 		t.Fatal("incorrect durable reader marker", version)
 	}
 	s.Close()
@@ -364,7 +364,7 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 					defer bound.Close()
 					var schemaVersion int
 					must(bound.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schemaVersion))
-					if schemaVersion != 20 {
+					if schemaVersion != ControllerSchemaRecovered {
 						t.Fatal("bound cleanup schema not retained", schemaVersion)
 					}
 					boundPlan, err := bound.ReadCreationPlan(ctx, p.WorkflowID)

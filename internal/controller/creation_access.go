@@ -128,15 +128,8 @@ func (p accessPrincipal) creationStages(op string, stages []CreationPlannedStage
 	return nil
 }
 
-// Acquire any required native schema activation lock before the writer
-// and access-row locks, as normal queue admission does. Authorization
-// failure rolls back even a provisional schema activation.
-func (s *Store) checkDelegatedCreationAdmission(ctx context.Context, tx pgx.Tx, plan CreationPlanRecord, stages []CreationPlannedStage, commands []protocol.Command, caller *accessPrincipal) error {
-	for _, c := range commands {
-		if err := s.requireCommandSchema(ctx, tx, c); err != nil {
-			return err
-		}
-	}
+// Revalidate delegated authority in the admission transaction.
+func (s *Store) checkDelegatedCreationAdmission(ctx context.Context, tx pgx.Tx, plan CreationPlanRecord, stages []CreationPlannedStage, caller *accessPrincipal) error {
 	p, err := s.delegatedCreationPrincipal(ctx, tx, plan, true, caller)
 	if err != nil {
 		return err

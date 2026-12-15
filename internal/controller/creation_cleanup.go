@@ -312,9 +312,6 @@ func (s *Store) admitCleanupWorkflow(ctx context.Context, node, id string, featu
 		if exists {
 			continue
 		}
-		if err = s.requireCommandSchema(ctx, tx, c); err != nil {
-			return err
-		}
 		candidates = append(candidates, c)
 	}
 	if len(candidates) == 0 {
@@ -372,10 +369,7 @@ func (s *Store) admitCleanupWorkflow(ctx context.Context, node, id string, featu
 	if len(admitted) == 0 {
 		return nil
 	}
-	if err = tx.Commit(ctx); err == nil {
-		s.recordEnqueuedSchemas(admitted)
-	}
-	return err
+	return tx.Commit(ctx)
 }
 
 // Retained status is evidence, not a claim about an unobserved live

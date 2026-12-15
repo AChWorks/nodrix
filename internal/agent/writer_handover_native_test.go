@@ -182,21 +182,23 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("handover changed native spool")
 	}
 	instance, nativeBackhaul := writerLifecycleResource()
-	wantJournal, wantBound := journalInstanceLifecycleBound, 4
+	postSnapshotLifecycle := original.Intent.Source.DatabaseScope == string(recovery.WithoutTelemetryHistory)
+	wantJournal := journalInstanceLifecycleBound
+	wantBound := controller.ControllerSchemaRecovered
 	if nativeBackhaul {
-		wantJournal, wantBound = journalNativeBackhaulBound, 6
+		wantJournal = journalNativeBackhaulBound
 	}
 	if writerCertificateMode() {
-		wantJournal, wantBound = journalCertificateApplicationBound, 8
+		wantJournal = journalCertificateApplicationBound
 	}
 	if writerPlainMode() {
-		wantJournal, wantBound = journalSTLPlainBound, 10
+		wantJournal = journalSTLPlainBound
 	}
 	if writerTuningMode() {
-		wantJournal, wantBound = journalSTLTuningBound, 12
+		wantJournal = journalSTLTuningBound
 	}
 	if writerProtectedMode() {
-		wantJournal, wantBound = journalSTLProtectedBound, 14
+		wantJournal = journalSTLProtectedBound
 	}
 	if h.Manifest.Components[0].SchemaVersion != wantJournal {
 		t.Fatal("selected lifecycle journal did not retain bound schema", h.Manifest.Components[0].SchemaVersion, wantJournal)
@@ -206,9 +208,6 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal(err)
 	}
 	wantBefore := wantBound
-	if original.Intent.Source.Snapshot.SchemaVersion == 1 {
-		wantBefore = 2
-	}
 	if boundVersion != wantBefore {
 		t.Fatalf("restored writer schema=%d want=%d", boundVersion, wantBefore)
 	}
@@ -367,13 +366,13 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 		t.Fatal("initial sync replayed history", err)
 	}
 	if writerCertificateMode() {
-		testRestoredWriterCertificate(t, ctx, dir, s, j, syncer, certFixture, original.Intent.Source.Snapshot.SchemaVersion == 1)
+		testRestoredWriterCertificate(t, ctx, dir, s, j, syncer, certFixture, postSnapshotLifecycle)
 	}
 	if writerPlainMode() {
-		testRestoredWriterPlain(t, ctx, dir, s, j, syncer, a, original.Intent.Source.Snapshot.SchemaVersion == 1)
+		testRestoredWriterPlain(t, ctx, dir, s, j, syncer, a, postSnapshotLifecycle)
 	}
 	if writerTuningMode() {
-		testRestoredWriterTuning(t, ctx, dir, s, j, syncer, tuneFixture, original.Intent.Source.Snapshot.SchemaVersion == 1)
+		testRestoredWriterTuning(t, ctx, dir, s, j, syncer, tuneFixture, postSnapshotLifecycle)
 	}
 	spool := openSpool(t, path, 1<<20)
 	defer spool.Close()
@@ -443,7 +442,7 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 		return start
 	}
 	start := prepareStart("new-writer-lifecycle", 0)
-	if nativeBackhaul && original.Intent.Source.Snapshot.SchemaVersion == 1 {
+	if nativeBackhaul && postSnapshotLifecycle {
 		// The native instance was first created after the source snapshot.
 		// Handover imports historical receipts, not new central intent.
 		// Explicit exact local authority return supplies current evidence

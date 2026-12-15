@@ -214,7 +214,6 @@ func (s *Store) SubmitCreationStage(ctx context.Context, p CreationStageSubmissi
 	if err = tx.Commit(ctx); err != nil {
 		return CreationStageRecord{}, diagnostic.Wrap("creation.commit", err)
 	}
-	s.recordEnqueuedSchemas(commands)
 	return r, nil
 }
 

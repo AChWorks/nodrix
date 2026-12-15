@@ -58,6 +58,9 @@ func readRestoredManagement(ctx context.Context, tx pgx.Tx, epoch string, agents
 	if err := tx.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&version); err != nil {
 		return nil, diagnostic.Wrap("recovery.management.schema_version", err)
 	}
+	if !SupportsControllerSchema(version) {
+		return nil, writerConflict("management_schema", "unsupported restored Controller schema")
+	}
 	var writerGeneration string
 	query := "SELECT id,enrolled,revoked,''::text FROM public.nodes ORDER BY id"
 	if controllerSchemaBound(version) {

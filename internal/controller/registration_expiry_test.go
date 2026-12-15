@@ -166,7 +166,7 @@ func TestNativeNodeRegistrationExpiry(t *testing.T) {
 	must(err)
 	result, err := RestoreRecoveryDatabase(ctx, archive, RestoreDatabaseInput{Expected: preview, Target: configs[1], ScratchParent: dir})
 	must(err)
-	if result.State != RestoreIdentityVerified || result.RestoredSchemaVersion != 1 {
+	if result.State != RestoreIdentityVerified || result.RestoredSchemaVersion != ControllerSchemaCurrent {
 		t.Fatal("unexpected restore identity/schema", result)
 	}
 	restore, err := Open(ctx, dest, epoch)

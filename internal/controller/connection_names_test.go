@@ -65,7 +65,7 @@ func TestWorkflowConnectionNamesPostgres(t *testing.T) {
 	must(err)
 	var schema, jobs int
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schema))
-	if schema != 29 {
+	if schema != ControllerSchemaCurrent {
 		t.Fatalf("expected name-aware schema, got %d", schema)
 	}
 	must(s.db.QueryRow(ctx, "SELECT count(*) FROM jobs").Scan(&jobs))

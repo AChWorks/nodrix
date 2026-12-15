@@ -460,7 +460,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	}
 	if plan.Revision <= int64(len(plans)) {
 		if scopedCreationOrigin(plan.Origin) {
-			if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, nil, principal); err != nil {
+			if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, principal); err != nil {
 				return empty, err
 			}
 		}
@@ -473,6 +473,9 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	}
 	if plan.Revision != int64(len(plans))+1 || plan.BaseStageRevision != history.Revision {
 		return empty, creationConflict("plan_revision")
+	}
+	if err = s.lockCurrentWriter(ctx, tx); err != nil {
+		return empty, err
 	}
 	if err = validateCreationPairContinuation(plan, plans, history); err != nil {
 		return empty, err
@@ -489,21 +492,6 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err = validateCreationBindSelections(plan); err != nil {
 		return empty, err
 	}
-	if plan.Name != "" {
-		if err = s.requireConnectionNameSchema(ctx, tx); err != nil {
-			return empty, err
-		}
-	}
-	if plan.hasCreationMaterial() {
-		if err = s.requireCreationMaterialSchema(ctx, tx); err != nil {
-			return empty, err
-		}
-	}
-	if plan.hasQuickPairing() {
-		if err = s.requireSTLQuickPairingSchema(ctx, tx); err != nil {
-			return empty, err
-		}
-	}
 	record, commands, waiting, err := s.resolveCreationStage(ctx, tx, plan, 0, history)
 	if err != nil {
 		return empty, err
@@ -512,17 +500,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 		return empty, errPairingWaiting
 	}
 	if scopedCreationOrigin(plan.Origin) {
-		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, commands, principal); err != nil {
-			return empty, err
-		}
-	}
-	for _, c := range commands {
-		if err = s.requireCommandSchema(ctx, tx, c); err != nil {
-			return empty, err
-		}
-	}
-	if plan.hasQuickPairing() {
-		if err = s.lockHandoffWriter(ctx, tx); err != nil {
+		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, principal); err != nil {
 			return empty, err
 		}
 	}
@@ -580,16 +558,6 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return empty, diagnostic.Wrap("creation.plan.commit", err)
-	}
-	s.recordEnqueuedSchemas(commands)
-	if plan.Name != "" {
-		s.connectionNameSchema.Store(true)
-	}
-	if plan.hasCreationMaterial() {
-		s.recordCommandSchema(protocol.Command{Version: protocol.CommandCreationMaterialVersion})
-	}
-	if plan.hasQuickPairing() {
-		s.recordCommandSchema(protocol.Command{Version: protocol.CommandSTLQuickPairingVersion})
 	}
 	return plan, nil
 }
@@ -730,7 +698,7 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 		return out, nil
 	}
 	if scopedCreationOrigin(plan.Origin) {
-		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages[i:i+1], commands, nil); err != nil {
+		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages[i:i+1], nil); err != nil {
 			return out, err
 		}
 	} else if err = authorizeCreationStage(ctx, authorize, plan.Stages[i]); err != nil {
@@ -766,7 +734,6 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	if err = tx.Commit(ctx); err != nil {
 		return out, diagnostic.Wrap("creation.plan.advance_commit", err)
 	}
-	s.recordEnqueuedSchemas(commands)
 	out.State, out.StageRevision, out.NextStageID = "admitted", record.Revision, ""
 	return out, nil
 }

@@ -321,7 +321,7 @@ func (s *Store) preparePairingRecoveryTransfers(ctx context.Context, tx pgx.Tx, 
 	if len(nodes) == 0 {
 		return nil
 	}
-	if err := s.lockHandoffWriter(ctx, tx); err != nil {
+	if err := s.lockCurrentWriter(ctx, tx); err != nil {
 		return err
 	}
 	ordered := make([]string, 0, len(nodes))

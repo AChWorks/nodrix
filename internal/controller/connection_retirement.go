@@ -256,11 +256,7 @@ func (s *Store) confirmConnectionRetirement(ctx context.Context, review Connecti
 	if err = lockCreationWorkflow(ctx, tx, sel.WorkflowID); err != nil {
 		return out, err
 	}
-	// Same lock order as creation admission and writer recovery. A reader
-	// that does not understand retirement must not reopen a closed plan.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); err != nil {
-		return out, err
-	}
+	// Fence the selected writer throughout retirement.
 	var active bool
 	var version int
 	if err = tx.QueryRow(ctx, "SELECT writer_generation=$1,schema_version FROM controller_identity WHERE singleton FOR UPDATE", s.writerGeneration).Scan(&active, &version); err != nil {
@@ -268,19 +264,6 @@ func (s *Store) confirmConnectionRetirement(ctx context.Context, review Connecti
 	}
 	if !active || !SupportsControllerSchema(version) {
 		return out, creationConflict("retirement_writer")
-	}
-	if version < 23 {
-		if _, err = tx.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT IF EXISTS controller_identity_schema_version_check;
-ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema_version_check CHECK(schema_version BETWEEN 1 AND 24)`); err != nil {
-			return out, err
-		}
-		target := 23
-		if controllerSchemaBound(version) {
-			target = 24
-		}
-		if _, err = tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target); err != nil {
-			return out, err
-		}
 	}
 	if err = requireDurableCommit(ctx, tx); err != nil {
 		return out, err

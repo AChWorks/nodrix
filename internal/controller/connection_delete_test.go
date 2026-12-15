@@ -361,7 +361,7 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	}
 	var schema int
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schema))
-	if schema != 27 {
+	if schema != ControllerSchemaCurrent {
 		t.Fatalf("unbound retry reader schema=%d", schema)
 	}
 	s.Close()

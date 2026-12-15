@@ -32,7 +32,7 @@ The Controller and Agent are distributed in the same NODRIX executable with diff
 
 ### 1. Choose a test server
 
-The current Preview is distributed for Linux AMD64 with systemd and a compatible libc runtime (GLIBC_2.34 or newer required by the published binary). Debian 13 was used for representative installed testing. Start with a fresh or isolated server that you administer.
+The current Preview is distributed for Linux AMD64 with systemd and a compatible libc runtime (GLIBC_2.34 or newer required by the published binary). Debian 13 was used for representative installed testing. Use a fresh or isolated server that you administer. Until Stable, install each Preview afresh; migration from a previous NODRIX Preview and compatibility with its data, profiles and launchers are not supported. A current-release restart and its ordinary backup/recovery are distinct from cross-Preview upgrades.
 
 ### 2. Install the Controller
 

@@ -330,9 +330,6 @@ func (s *Store) confirmConnectionDelete(ctx context.Context, review ConnectionDe
 	if err = lockCreationWorkflow(ctx, tx, sel.WorkflowID); err != nil {
 		return out, err
 	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); err != nil {
-		return out, err
-	}
 	var active bool
 	var version int
 	if err = tx.QueryRow(ctx, "SELECT writer_generation=$1,schema_version FROM controller_identity WHERE singleton FOR UPDATE", s.writerGeneration).Scan(&active, &version); err != nil {
@@ -370,7 +367,7 @@ func (s *Store) confirmConnectionDelete(ctx context.Context, review ConnectionDe
 		return out, err
 	}
 	if history.Deletion != nil {
-		return s.confirmDeleteRetry(ctx, tx, review, actor, version, plans, history)
+		return s.confirmDeleteRetry(ctx, tx, review, actor, plans, history)
 	}
 	current, err := s.reviewConnectionDelete(ctx, tx, sel, actor, plans, history)
 	if err != nil {
@@ -382,19 +379,6 @@ func (s *Store) confirmConnectionDelete(ctx context.Context, review ConnectionDe
 	}
 	if err = s.checkHumanRequest(ctx, tx); err != nil {
 		return out, err
-	}
-	if version < 25 {
-		if _, err = tx.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT IF EXISTS controller_identity_schema_version_check;
-ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema_version_check CHECK(schema_version BETWEEN 1 AND 26)`); err != nil {
-			return out, err
-		}
-		target := 25
-		if controllerSchemaBound(version) {
-			target = 26
-		}
-		if _, err = tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target); err != nil {
-			return out, err
-		}
 	}
 	out = ConnectionDeleteRecord{Review: current, Steps: []ConnectionDeleteStep{}}
 	for _, t := range current.Targets {
@@ -512,7 +496,7 @@ func (s *Store) advanceConnectionDelete(ctx context.Context, node, id string, fe
 		return err
 	}
 	var active bool
-	if err = tx.QueryRow(ctx, `SELECT writer_generation=$1 AND schema_version>=25 FROM controller_identity WHERE singleton FOR SHARE`, s.writerGeneration).Scan(&active); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT writer_generation=$1 FROM controller_identity WHERE singleton FOR SHARE`, s.writerGeneration).Scan(&active); err != nil {
 		return err
 	}
 	if !active {

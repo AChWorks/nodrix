@@ -793,7 +793,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	}
 	var schema int
 	must(conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schema))
-	if schema != 3 {
+	if schema != ControllerSchemaCurrent {
 		t.Fatal("lifecycle schema activation", schema)
 	}
 	t.Log("INSTANCE_LIFECYCLE_CONTROLLER_PASS exact HTTPS/MCP scopes, legacy dispatch ordering, stop/detach desired/native separation, Doctor and durable schema marker; synthetic native receipts")

@@ -158,7 +158,7 @@ func TestConnectionRetirementPostgres(t *testing.T) {
 	retired, e := s.ConfirmPanelConnectionRetirement(ctx, clean, ConnectionRetirementCleanup, owner)
 	must(e)
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&newSchema))
-	if newSchema != 23 {
+	if newSchema != ControllerSchemaCurrent {
 		t.Fatal("missing retirement schema activation", newSchema)
 	}
 	replay, e := s.ConfirmPanelConnectionRetirement(ctx, clean, ConnectionRetirementCleanup, owner)

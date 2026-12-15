@@ -430,7 +430,7 @@ func TestRestoredManagementCapture(t *testing.T) {
 	if os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1" {
 		options.HistoryScope = recovery.WithoutTelemetryHistory
 	}
-	// Exercise a real later unbound Controller schema through the ordinary
+	// Exercise current account state through the ordinary
 	// account operation in the operator TLS fixture, not a fabricated marker.
 	advancedOperator := os.Getenv("NODRIX_TEST_RECOVERY_OPERATOR_ADVANCED") == "1"
 	if advancedOperator {
@@ -452,32 +452,10 @@ func TestRestoredManagementCapture(t *testing.T) {
 		t.Fatal("native backup", err)
 	}
 	writeManagementFixture(t, dir, "controller-accepted.json", m)
-	if advancedOperator && m.Snapshot.SchemaVersion != 15 {
-		t.Fatalf("advanced operator source schema %d want 15", m.Snapshot.SchemaVersion)
+	if m.Snapshot.SchemaVersion != controller.ControllerSchemaCurrent {
+		t.Fatalf("unexpected current source schema %d", m.Snapshot.SchemaVersion)
 	}
 	if writer {
-		want := 3
-		if nativeBackhaul {
-			want = 5
-		}
-		if writerCertificateMode() {
-			want = 7
-		}
-		if writerPlainMode() {
-			want = 9
-		}
-		if writerTuningMode() {
-			want = 11
-		}
-		if writerProtectedMode() {
-			want = 13
-		}
-		if postSnapshotLifecycle {
-			want = 1
-		}
-		if m.Snapshot.SchemaVersion != want {
-			t.Fatalf("source lifecycle snapshot schema %d want %d", m.Snapshot.SchemaVersion, want)
-		}
 		if postSnapshotLifecycle {
 			if nativeBackhaul {
 				createInstance()

@@ -320,7 +320,7 @@ func (s *Store) prepareDeleteRetry(ctx context.Context, tx pgx.Tx, sel Connectio
 	return out, next, nil
 }
 
-func (s *Store) confirmDeleteRetry(ctx context.Context, tx pgx.Tx, review ConnectionDeleteReview, actor string, version int, plans []retainedCreationPlan, history CreationWorkflowView) (ConnectionDeleteRecord, error) {
+func (s *Store) confirmDeleteRetry(ctx context.Context, tx pgx.Tx, review ConnectionDeleteReview, actor string, plans []retainedCreationPlan, history CreationWorkflowView) (ConnectionDeleteRecord, error) {
 	var zero ConnectionDeleteRecord
 	current, next, err := s.prepareDeleteRetry(ctx, tx, review.Selection, actor, plans, history)
 	if err != nil {
@@ -333,21 +333,6 @@ func (s *Store) confirmDeleteRetry(ctx context.Context, tx pgx.Tx, review Connec
 	}
 	if err = s.checkHumanRequest(ctx, tx); err != nil {
 		return zero, err
-	}
-	// Only the first retained retry needs the extended reader. Preserve
-	// existing 25/26 data and the bound-writer parity.
-	if version < 27 {
-		if _, err = tx.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT IF EXISTS controller_identity_schema_version_check;
-ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema_version_check CHECK(schema_version BETWEEN 1 AND 28)`); err != nil {
-			return zero, err
-		}
-		target := 27
-		if controllerSchemaBound(version) {
-			target = 28
-		}
-		if _, err = tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", target); err != nil {
-			return zero, err
-		}
 	}
 	d := *history.Deletion
 	attempt := ConnectionDeleteRetry{Review: current, Previous: []ConnectionDeleteStep{}}

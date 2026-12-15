@@ -12,8 +12,9 @@ import (
 	"github.com/AChWorks/nodrix/internal/artifact"
 )
 
-// The public release builder and the Controller generate the same exact
-// launcher from the shared template; the command pins those bytes.
+// The current release builder and Controller share this exact template.
+// It describes the current source release, not immutable launchers from
+// superseded Preview releases. Every current fresh installation pins bytes.
 //
 //go:embed install-release.sh.in
 var releaseLauncherTemplate string
@@ -31,9 +32,9 @@ func releaseSegment(s string) string {
 	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
 
-// AgentReleaseLauncher returns the exact generated release launcher and
-// its source URL. The matching release must actually be published before
-// using public acquisition; private/offline bundles use the same script.
+// AgentReleaseLauncher renders a launcher for a release built from this
+// source/template. It does not reconstruct a historical published asset.
+// Publish matching bytes before public acquisition; local bundles use the same script.
 func AgentReleaseLauncher(version, osName, arch string, selected artifact.Identity) ([]byte, string) {
 	asset := "nodrix-" + osName + "-" + arch
 	base := "https://github.com/AChWorks/nodrix/releases/download/" + releaseSegment(version) + "/"
