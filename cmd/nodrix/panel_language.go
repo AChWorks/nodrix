@@ -103,6 +103,9 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		p.fillAccessContext(v.Access)
 	}
 	v.Error, v.FailureStage, v.FailureClass, v.RequestID = view.Error, view.Stage, view.Class, view.RequestID
+	if key := serviceValidationKey(v.FailureStage, v.FailureClass); key != "" {
+		v.Error = panelText(v.Lang, key)
+	}
 	if connectionExistingEndpointMissing(v.FailureStage, v.FailureClass) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
 	}
@@ -152,6 +155,9 @@ func viewFailureGuidance(v panelPage) string {
 		}
 	} else if v.FailureClass == "denied" || v.FailureClass == "conflict" {
 		key = "ops_guidance_authority"
+	} else if v.Page == "service_edit" && v.Ops.ServiceDraft != nil && strings.HasPrefix(v.FailureStage, "panel.service.save") &&
+		(v.FailureClass == "validation" || v.FailureClass == "invalid_json" || v.FailureClass == "configuration") {
+		key = "catalog_input_help"
 	} else if (strings.Contains(v.FailureStage, "preview") || v.Page == "register" || v.Page == "node" || v.Page == "probe_definition_form") &&
 		(v.FailureClass == "validation" || v.FailureClass == "invalid_json" || v.FailureClass == "configuration") {
 		key = "ops_guidance_spec"

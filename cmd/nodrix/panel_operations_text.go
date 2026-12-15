@@ -313,4 +313,17 @@ var panelOperationMessages = map[string][2]string{
 	"policy_saved":               {"Settings saved and applied.", "تنظیمات ذخیره و اعمال شد."},
 	"caption_language":           {"Telegram backup caption language", "زبان توضیحات پشتیبان تلگرام"},
 	"caption_help":               {"Includes snapshot time (UTC), scope, original size, backup ID and part number if split.", "شامل زمان پشتیبان (UTC)، دامنه داده، حجم اصلی، شناسه پشتیبان و شماره بخش در صورت تقسیم فایل است."},
+
+	"catalog_input_help":                {"Correct the indicated fields and submit the same draft again. Validation rejected this edit before saving it.", "فیلدهای مشخص‌شده را اصلاح و همان پیش‌نویس را دوباره ذخیره کنید؛ اعتبارسنجی پیش از ذخیره، این ویرایش را رد کرد."},
+	"service_invalid_revision":          {"Select a valid service revision and writer.", "نسخهٔ معتبر سرویس و نسل کنترلر را انتخاب کنید."},
+	"service_invalid_id":                {"Enter a valid service ID.", "شناسهٔ معتبر سرویس را وارد کنید."},
+	"service_invalid_name":              {"Enter a valid service name.", "نام معتبر سرویس را وارد کنید."},
+	"service_invalid_collections":       {"Select endpoints, resource bindings and path runs. Empty lists are allowed.", "نقاط پایانی، اتصال منابع و اندازه‌گیری‌های مسیر را مشخص کنید؛ فهرست خالی مجاز است."},
+	"service_invalid_endpoint_id":       {"Each endpoint needs a valid, unique ID.", "هر نقطهٔ پایانی باید شناسه‌ای معتبر و یکتا داشته باشد."},
+	"service_invalid_endpoint_address":  {"Enter a valid address for each endpoint.", "برای هر نقطهٔ پایانی، آدرس معتبر وارد کنید."},
+	"service_invalid_endpoint_protocol": {"Enter a valid protocol for each endpoint.", "برای هر نقطهٔ پایانی، پروتکل معتبر وارد کنید."},
+	"service_invalid_endpoint_port":     {"TCP and UDP endpoints need a nonzero port.", "نقاط پایانی TCP و UDP به شماره پورت غیرصفر نیاز دارند."},
+	"service_invalid_binding":           {"Select each resource once using its exact retained record and an explicit endpoint list.", "هر منبع را فقط یک‌بار با سابقهٔ دقیق و فهرست نقاط پایانی مشخص انتخاب کنید."},
+	"service_invalid_binding_endpoint":  {"A resource binding refers to an endpoint ID not defined in this service. Correct the binding endpoint IDs or add the missing endpoint.", "اتصال یک منبع به شناسهٔ نقطهٔ پایانی تعریف‌نشده در این سرویس اشاره می‌کند؛ شناسه‌های نقاط پایانی اتصال را اصلاح یا نقطهٔ پایانی لازم را اضافه کنید."},
+	"service_invalid_path":              {"Each associated path run needs a valid, unique ID.", "هر اندازه‌گیری مسیر مرتبط باید شناسه‌ای معتبر و یکتا داشته باشد."},
 }

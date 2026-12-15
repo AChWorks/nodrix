@@ -65,6 +65,9 @@ func setHumanCatalogFailure(v *panelPage, f *humanCatalogFailure) {
 		}
 	}
 	v.Error, v.ErrorGuidance = panelText(v.Lang, key), panelText(v.Lang, guidance)
+	if key := serviceValidationKey(f.Stage, f.Class); key != "" {
+		v.Error, v.ErrorGuidance = panelText(v.Lang, key), panelText(v.Lang, "catalog_input_help")
+	}
 	if connectionExistingEndpointMissing(f.Stage, f.Class) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
 		v.ErrorGuidance = panelText(v.Lang, "connection_endpoint_help_existing")

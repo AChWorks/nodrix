@@ -502,6 +502,9 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	}
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
+	if key := serviceValidationKey(d.Stage, d.Class); key != "" {
+		v.Error = panelText(v.Lang, key)
+	}
 	if connectionExistingEndpointMissing(d.Stage, d.Class) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
 	}

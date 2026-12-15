@@ -99,16 +99,37 @@ type ServiceView struct {
 	Bindings                   []ServiceBindingState `json:"binding_states"`
 }
 
+// Service validation reports the affected field, without reflecting caller data.
+func serviceValidation(field, detail string) error {
+	return diagnostic.Known("service.validation."+field, "validation", errors.New(detail))
+}
+
 func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
-	if !v.CatalogEdit.valid() || !protocol.ValidID(v.ID) || strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) ||
-		v.Endpoints == nil || v.Bindings == nil || v.PathRunIDs == nil {
-		return v, catalogInvalid("service")
+	if !v.CatalogEdit.valid() {
+		return v, serviceValidation("revision", "select a valid service revision and writer")
+	}
+	if !protocol.ValidID(v.ID) {
+		return v, serviceValidation("id", "enter a valid service ID")
+	}
+	if strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) {
+		return v, serviceValidation("name", "enter a valid service name")
+	}
+	if v.Endpoints == nil || v.Bindings == nil || v.PathRunIDs == nil {
+		return v, serviceValidation("collections", "select endpoints, bindings and path runs; empty lists are allowed")
 	}
 	ids := map[string]bool{}
 	for _, e := range v.Endpoints {
-		if !protocol.ValidID(e.ID) || ids[e.ID] || strings.TrimSpace(e.Address) == "" || strings.ContainsRune(e.Address, 0) || !protocol.ValidID(e.Protocol) ||
-			((e.Protocol == "tcp" || e.Protocol == "udp") && e.Port == 0) {
-			return v, catalogInvalid("service")
+		if !protocol.ValidID(e.ID) || ids[e.ID] {
+			return v, serviceValidation("endpoint_id", "each endpoint needs a valid, unique ID")
+		}
+		if strings.TrimSpace(e.Address) == "" || strings.ContainsRune(e.Address, 0) {
+			return v, serviceValidation("endpoint_address", "enter a valid address for each endpoint")
+		}
+		if !protocol.ValidID(e.Protocol) {
+			return v, serviceValidation("endpoint_protocol", "enter a valid protocol for each endpoint")
+		}
+		if (e.Protocol == "tcp" || e.Protocol == "udp") && e.Port == 0 {
+			return v, serviceValidation("endpoint_port", "TCP and UDP endpoints need a nonzero port")
 		}
 		ids[e.ID] = true
 	}
@@ -121,13 +142,13 @@ func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
 		key := accessPair{sel.Node, sel.Resource}
 		if sel.ID != "" || !protocol.ValidID(sel.Node) || !accessResource(sel.Resource) || !protocol.ValidID(sel.OperationID) || sel.Fence < 0 ||
 			(sel.Source != "central" && sel.Source != "returned") || b.Endpoints == nil || seen[key] {
-			return v, catalogInvalid("service")
+			return v, serviceValidation("binding", "select each resource once using its exact retained record and an explicit endpoint list")
 		}
 		seen[key] = true
 		b.Endpoints = append([]string{}, b.Endpoints...)
 		for _, id := range b.Endpoints {
 			if !ids[id] {
-				return v, catalogInvalid("service")
+				return v, serviceValidation("binding_endpoint", "a resource binding references an endpoint ID not defined in this service")
 			}
 		}
 		slices.Sort(b.Endpoints)
@@ -137,7 +158,7 @@ func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
 	paths := map[string]bool{}
 	for _, id := range v.PathRunIDs {
 		if !protocol.ValidID(id) || paths[id] {
-			return v, catalogInvalid("service")
+			return v, serviceValidation("path", "each associated path run needs a valid, unique ID")
 		}
 		paths[id] = true
 	}
@@ -196,7 +217,10 @@ func (s *Store) SaveService(ctx context.Context, v ServiceChange, actor string) 
 }
 func (s *Store) saveService(ctx context.Context, v ServiceChange, actor string, allow serviceAuthorize) (out ServiceRecord, err error) {
 	v, err = normalizeServiceChange(v)
-	if err != nil || actor == "" {
+	if err != nil {
+		return out, err
+	}
+	if actor == "" {
 		return out, catalogInvalid("service")
 	}
 	if err = serviceAllowed(allow, []accessPair{{"*", "service:" + v.ID}}); err != nil {

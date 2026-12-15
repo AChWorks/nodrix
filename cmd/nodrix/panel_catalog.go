@@ -301,6 +301,24 @@ func (p *panel) operationalServiceEdit(w http.ResponseWriter, r *http.Request, s
 	p.render(w, r, v, 200)
 }
 
+// Translate the safe, field-specific Controller validation stages for
+// Owner and Human views alike. Do not reflect arbitrary input or errors.
+func serviceValidationKey(stage, class string) string {
+	if class != "validation" {
+		return ""
+	}
+	field := stage[strings.LastIndex(stage, "/")+1:]
+	const prefix = "service.validation."
+	if !strings.HasPrefix(field, prefix) {
+		return ""
+	}
+	switch field = strings.TrimPrefix(field, prefix); field {
+	case "revision", "id", "name", "collections", "endpoint_id", "endpoint_address", "endpoint_protocol", "endpoint_port", "binding", "binding_endpoint", "path":
+		return "service_invalid_" + field
+	}
+	return ""
+}
+
 func readServiceForm(form url.Values) (*serviceDraft, error) {
 	d := &serviceDraft{ID: form.Get("service_id"), Name: form.Get("service_name"), Writer: form.Get("writer_generation"), Revision: form.Get("expected_revision"), Retired: form.Get("retired") == "yes", Existing: form.Get("existing") == "yes", Paths: form["path_run_id"]}
 	ids, addresses, protocols, ports := form["endpoint_id"], form["endpoint_address"], form["endpoint_protocol"], form["endpoint_port"]
