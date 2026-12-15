@@ -84,6 +84,21 @@ does exact-detail permission require list permission. The historical
 evidence page does not trigger a new probe, edit a service or create a
 connection.
 
+Native runtime details reuse the Doctor component assessment: interface
+administrative and kernel operational states, process, socket and unit
+evidence remain individually visible, with independent source and receipt
+freshness. Unknown kernel operstate is not a confirmed failure. Service
+Monitoring resolves evidence only for an exact, still-current retained
+binding; it never substitutes a replacement revision, and Human service
+access alone does not grant native diagnosis. Open Doctor for separately
+authorized diagnosis/probe evidence. The declared path-test link filters
+retained runs by the exact node, epoch, resource, fence and specification
+digest in either endpoint of any direction, before pagination. The detail
+identifies matching directions (or an explicit mismatch). A declaration
+does not establish packet traversal or continuous availability; actual
+payload results remain separate receiver-qualified evidence. The path
+catalog keeps its aggregate list and independent exact-run access checks.
+
 For a supporting Agent, Owner Monitoring offers **Collection settings** on
 its selected Node. Choose Inherit, Enabled or Disabled; Enabled selects
 positive common timing/buffer values and explicit or inherited passive

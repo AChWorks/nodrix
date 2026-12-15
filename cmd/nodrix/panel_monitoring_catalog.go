@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -17,6 +19,8 @@ import (
 type panelMonitoringCatalog struct {
 	View, ID, Kind string
 	CanList        bool
+	Dependency     *protocol.ProbeDependency
+	PathMatches    []string
 }
 
 func monitoringBase(human bool) string {
@@ -62,6 +66,13 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	u.RawQuery = values.Encode()
 	cp.URL = &u
 	ops.Query, err = opQuery(cp, kind)
+	if err == nil && ops.Query.Dependency != "" {
+		d, e := controller.ParsePathDependency(ops.Query.Dependency)
+		if e != nil {
+			return true, e
+		}
+		c.Dependency = &d
+	}
 	if view == "connections" && ops.Query.State == "" {
 		ops.Query.State = "active"
 	}
@@ -79,6 +90,59 @@ func monitoringCatalogURL(v panelPage, kind, id string) string {
 		}
 	}
 	return monitoringBase(v.Human) + "?" + q.Encode()
+}
+
+// Exact declared native revision; no automatic measurement or new read grant.
+func monitoringDependencyURL(human bool, d protocol.ProbeDependency) string {
+	if d.Validate() != nil {
+		return ""
+	}
+	raw, _ := json.Marshal(d)
+	return monitoringBase(human) + "?" + url.Values{"view": {"paths"}, "dependency": {string(raw)}}.Encode()
+}
+
+func monitoringMemberPathURL(human bool, v *controller.RuntimeSelection) string {
+	if v == nil {
+		return ""
+	}
+	return monitoringDependencyURL(human, evidence.DependencyFor(v.Expectation))
+}
+
+func monitoringServicePathURL(human bool, b controller.ServiceBinding) string {
+	return monitoringDependencyURL(human, protocol.ProbeDependency{Node: b.Selection.Node, Epoch: b.Selection.Epoch, Resource: b.Selection.Resource, Fence: b.RecordedFence, SpecSHA256: b.SpecSHA256})
+}
+
+type panelServiceMonitoringBinding struct {
+	Record controller.ServiceBinding
+	State  controller.ServiceBindingState
+}
+
+func monitoringServiceBindings(v *controller.ServiceView) []panelServiceMonitoringBinding {
+	out := make([]panelServiceMonitoringBinding, 0, len(v.Record.Bindings))
+	for i, b := range v.Record.Bindings {
+		row := controller.ServiceBindingState{Node: b.Selection.Node, Resource: b.Selection.Resource, State: "unknown"}
+		if i < len(v.Bindings) && v.Bindings[i].Node == row.Node && v.Bindings[i].Resource == row.Resource {
+			row = v.Bindings[i]
+		}
+		out = append(out, panelServiceMonitoringBinding{b, row})
+	}
+	return out
+}
+
+func monitoringDiagnosable(sel controller.InspectSelection) bool {
+	switch protocol.TelemetryKind(sel.Resource) {
+	case protocol.TelemetrySTL, protocol.TelemetryBackhaul, protocol.TelemetryFRP:
+		return sel.Node != "" && sel.OperationID != "" && sel.Epoch != "" && sel.WriterGeneration != ""
+	}
+	return false
+}
+
+func monitoringComponentName(lang, name string) string {
+	key := "monitoring_component_" + name
+	if label := panelText(lang, key); label != key {
+		return label
+	}
+	return name
 }
 
 func monitoringResourceURL(human bool, node, resource string) string {
@@ -142,13 +206,13 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 	case "services":
 		c.CanList = !v.Human || v.HumanView.CanServices
 		if c.ID != "" {
-			sel := controller.ServiceSelection{ID: c.ID}
+			sel := controller.ServiceSelection{ID: c.ID, Monitoring: true}
 			var detail controller.ServiceView
 			detail, failure = monitoringCatalogRead(p, ctx, s, w, "service", sel, func() (controller.ServiceView, error) {
-				return store.ReadService(ctx, sel.ID, sel.Revision)
+				return store.ReadServiceMonitoring(ctx, sel.ID, sel.Revision)
 			})
 			if failure == nil {
-				ops.Service = &detail
+				ops.Service, ops.AsOf = &detail, detail.AsOf
 			}
 		} else if c.CanList {
 			var page controller.BrowsePage[controller.ServiceSummary]
@@ -166,6 +230,9 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 			})
 			if failure == nil {
 				ops.PathRun, ops.AsOf = &detail, detail.AsOf
+				if c.Dependency != nil {
+					c.PathMatches = controller.PathRunDependencyDirections(detail.Intent, *c.Dependency)
+				}
 			}
 		} else if c.CanList {
 			var page controller.BrowsePage[controller.PathRunSummary]

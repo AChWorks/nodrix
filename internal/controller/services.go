@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -79,12 +80,19 @@ type ServiceBindingState struct {
 	Node     string `json:"node"`
 	Resource string `json:"resource"`
 	State    string `json:"state"`
+	// Supplemental local evidence only for explicit Monitoring reads and
+	// independently authorized native diagnostic scope.
+	Runtime       *RuntimeSelection `json:"runtime,omitempty"`
+	RuntimeState  string            `json:"runtime_state,omitempty"`
+	RuntimeReason string            `json:"runtime_reason,omitempty"`
 }
 type ServiceSelection struct {
-	ID       string `json:"id"`
-	Revision int64  `json:"revision,omitempty"`
+	ID         string `json:"id"`
+	Revision   int64  `json:"revision,omitempty"`
+	Monitoring bool   `json:"monitoring,omitempty"`
 }
 type ServiceView struct {
+	AsOf                       time.Time             `json:"as_of"`
 	Record                     ServiceRecord         `json:"record"`
 	ControllerWriterGeneration string                `json:"controller_writer_generation"`
 	CurrentRevision            int64                 `json:"current_revision"`
@@ -327,16 +335,20 @@ func (s *Store) saveService(ctx context.Context, v ServiceChange, actor string, 
 }
 
 func (s *Store) ReadService(ctx context.Context, id string, revision int64) (ServiceView, error) {
-	return s.readServiceView(ctx, id, revision, nil)
+	return s.readServiceView(ctx, id, revision, nil, nil)
 }
-func (s *Store) readServiceView(ctx context.Context, id string, revision int64, allow serviceAuthorize) (out ServiceView, err error) {
+
+func (s *Store) ReadServiceMonitoring(ctx context.Context, id string, revision int64) (ServiceView, error) {
+	return s.readServiceView(ctx, id, revision, nil, func(InspectSelection) bool { return true })
+}
+func (s *Store) readServiceView(ctx context.Context, id string, revision int64, allow serviceAuthorize, monitor func(InspectSelection) bool) (out ServiceView, err error) {
 	if !protocol.ValidID(id) || revision < 0 {
 		return out, catalogInvalid("service")
 	}
 	if err = serviceAllowed(allow, []accessPair{{"*", "service:" + id}}); err != nil {
 		return out, err
 	}
-	tx, _, err := beginBrowse(ctx, s)
+	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
 	}
@@ -349,13 +361,17 @@ func (s *Store) readServiceView(ctx context.Context, id string, revision int64, 
 		return ServiceView{}, err
 	}
 	out.ControllerWriterGeneration = s.writerGeneration
+	out.AsOf = at
 	if err = tx.QueryRow(ctx, "SELECT revision FROM services WHERE id=$1", id).Scan(&out.CurrentRevision); err != nil {
 		return out, err
 	}
 	out.Bindings = []ServiceBindingState{}
+	var expectations []evidence.RuntimeExpectation
+	var indices []int
 	for _, b := range out.Record.Bindings {
 		sel := b.Selection
 		state := "historical_writer"
+		var current inspectionRecord
 		if sel.Epoch == s.epoch && sel.WriterGeneration == s.writerGeneration {
 			record, e := s.readInspectionRecordFrom(ctx, tx, sel)
 			if errors.Is(e, ErrConflict) {
@@ -363,6 +379,7 @@ func (s *Store) readServiceView(ctx context.Context, id string, revision int64, 
 			} else if e != nil {
 				return ServiceView{}, e
 			} else {
+				current = record
 				raw, e := json.Marshal(record.Spec)
 				if e != nil {
 					return ServiceView{}, e
@@ -373,7 +390,57 @@ func (s *Store) readServiceView(ctx context.Context, id string, revision int64, 
 				}
 			}
 		}
-		out.Bindings = append(out.Bindings, ServiceBindingState{sel.Node, sel.Resource, state})
+		row := ServiceBindingState{Node: sel.Node, Resource: sel.Resource, State: state}
+		if monitor != nil {
+			row.RuntimeState, row.RuntimeReason = "unknown", state
+			switch {
+			case !monitor(sel):
+				row.RuntimeState, row.RuntimeReason = "not_read", "monitoring_diagnosis_scope"
+			case state != "retained_match":
+			case current.RecordedFence != sel.Fence:
+				row.RuntimeReason = "selection_changed"
+			case current.DesiredLifecycle == protocol.InstanceStopped:
+				row.RuntimeReason = "intentionally_stopped"
+			case current.DesiredLifecycle == protocol.InstanceDetached:
+				row.RuntimeReason = "detached"
+			case !current.Present:
+				row.RuntimeReason = "managed_configuration_absent"
+			default:
+				switch protocol.TelemetryKind(sel.Resource) {
+				case protocol.TelemetrySTL, protocol.TelemetryBackhaul, protocol.TelemetryFRP:
+					// Reuse exact current-record selection, including writer
+					// and central/returned precedence. A service reference
+					// must never silently adopt a later native revision.
+					member := CreationPairMember{Selection: sel}
+					if e := s.readPairMemberRecord(ctx, tx, &member); e != nil {
+						return ServiceView{}, e
+					}
+					row.RuntimeReason = member.RecordState
+					if member.RecordState == "retained_match" && member.Current != nil && member.Current.Present {
+						expectation, e := runtimeExpectationForRecord(sel, current)
+						if e != nil {
+							return ServiceView{}, e
+						}
+						expectations = append(expectations, expectation)
+						indices = append(indices, len(out.Bindings))
+					}
+				default:
+					row.RuntimeReason = "native_runtime_observation_not_applicable"
+				}
+			}
+		}
+		out.Bindings = append(out.Bindings, row)
+	}
+	if monitor != nil {
+		runtime, e := s.readNativeRuntimeBatch(ctx, tx, at, DefaultDiscoveryPolicy(), expectations)
+		if e != nil {
+			return ServiceView{}, e
+		}
+		for i, selection := range runtime {
+			row := &out.Bindings[indices[i]]
+			row.Runtime = &selection
+			row.RuntimeState, row.RuntimeReason = selectedLocalRuntime(selection)
+		}
 	}
 	return out, diagnostic.Wrap("service.read.commit", tx.Commit(ctx))
 }

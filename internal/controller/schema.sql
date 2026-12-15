@@ -167,6 +167,10 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_process text NOT NULL DEFAU
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS path_ready_until timestamptz;
 CREATE INDEX IF NOT EXISTS jobs_path_run ON jobs ((command->'path_workload'->>'run_id'),seq) WHERE command->>'action' IN ('path_measure','path_service_measure');
 CREATE INDEX IF NOT EXISTS jobs_path_schedule ON jobs ((command->>'actor'),seq DESC) WHERE command->>'action' IN ('path_measure','path_service_measure');
+-- Exact declared path dependency lookup uses only one command per
+-- direction; the existing run index supplies the anchor/child history.
+CREATE INDEX IF NOT EXISTS jobs_path_direction_dependency ON jobs USING gin ((command->'path_workload'->'direction') jsonb_path_ops)
+ WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'role'='receiver';
 
 -- Notification admission is an independent external-effect obligation,
 -- not a second incident/measurement history. New selected transitions

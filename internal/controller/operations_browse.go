@@ -19,7 +19,9 @@ import (
 // payloads and native configuration. An absent snapshot is not "absent".
 type BrowseQuery struct {
 	Node, Engine, State, Search, Cursor, Group string
-	Limit                                      int64
+	// Exact declared PathRun dependency (canonical JSON); path_runs only.
+	Dependency string
+	Limit      int64
 	// Private authorization projection; never accepted from query/JSON input.
 	accessScope   []accessPair
 	accessBinding string
@@ -79,6 +81,7 @@ type browsePosition struct {
 	LastNode, LastResource                                  string
 	LastSequence                                            int64
 	AccessBinding                                           string `json:",omitempty"`
+	Dependency                                              string `json:",omitempty"`
 }
 
 var ErrBrowseQuery = errors.New("invalid operational list query")
@@ -92,7 +95,9 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 		names = append(names, "node")
 	case "connections":
 		names = append(names, "node", "state")
-	case "probe_definitions", "path_runs", "creation_pairs":
+	case "path_runs":
+		names = append(names, "node", "dependency")
+	case "probe_definitions", "creation_pairs":
 		names = append(names, "node")
 	case "resources":
 		names = append(names, "node", "engine")
@@ -110,13 +115,21 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
 	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit}
+	if v.Has("dependency") {
+		d, err := ParsePathDependency(v.Get("dependency"))
+		if err != nil {
+			return BrowseQuery{}, err
+		}
+		raw, _ := json.Marshal(d)
+		q.Dependency = string(raw)
+	}
 	return q, nil
 }
 
 // BrowseValues provides a common query contract to local API, CLI and panel.
 func (q BrowseQuery) Values() url.Values {
 	v := url.Values{}
-	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor} {
+	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor, "dependency": q.Dependency} {
 		if x != "" {
 			v.Set(k, x)
 		}
@@ -134,7 +147,7 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
-	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding}
+	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency}
 	if q.Cursor != "" {
 		var c browsePosition
 		if err := cursorDecode(q.Cursor, &c); err != nil {

@@ -93,8 +93,8 @@ func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out C
 	p, at := out.Policy, out.AsOf
 	var err error
 	management := map[string]evidence.ManagementHealth{}
-	expectations := map[string][]evidence.RuntimeExpectation{}
-	indices := map[string][]int{}
+	var expectations []evidence.RuntimeExpectation
+	var indices []int
 	for _, m := range members {
 		if err = s.readPairMemberRecord(ctx, tx, &m); err != nil {
 			return out, err
@@ -136,8 +136,8 @@ func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out C
 					if err != nil {
 						return out, err
 					}
-					expectations[kind] = append(expectations[kind], e)
-					indices[kind] = append(indices[kind], len(out.Members))
+					expectations = append(expectations, e)
+					indices = append(indices, len(out.Members))
 				default:
 					member.RuntimeReason = "native_runtime_observation_not_applicable"
 				}
@@ -147,21 +147,47 @@ func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out C
 	}
 	// One coherent snapshot and one batched causal read per applicable
 	// native telemetry kind; no per-member history page or extra probe.
-	if err = qualifyCreationEvidence[evidence.ManagedLinkEvidence](ctx, s, tx, at, p, expectations[protocol.TelemetrySTL], indices[protocol.TelemetrySTL], out.Members); err != nil {
+	runtime, err := s.readNativeRuntimeBatch(ctx, tx, at, p, expectations)
+	if err != nil {
 		return out, err
 	}
-	if err = qualifyCreationEvidence[evidence.ManagedBackhaulEvidence](ctx, s, tx, at, p, expectations[protocol.TelemetryBackhaul], indices[protocol.TelemetryBackhaul], out.Members); err != nil {
-		return out, err
-	}
-	if err = qualifyCreationEvidence[evidence.ManagedFRPEvidence](ctx, s, tx, at, p, expectations[protocol.TelemetryFRP], indices[protocol.TelemetryFRP], out.Members); err != nil {
-		return out, err
+	for i, v := range runtime {
+		m := &out.Members[indices[i]]
+		m.Runtime = &v
+		m.RuntimeState, m.RuntimeReason = selectedLocalRuntime(v)
 	}
 	return out, nil
 }
 
-func qualifyCreationEvidence[T evidence.TelemetrySample](ctx context.Context, s *Store, tx pgx.Tx, at time.Time, p DiscoveryPolicy, expected []evidence.RuntimeExpectation, indices []int, members []CreationEvidenceMember) error {
-	scopes := make([]retainedScope, len(expected))
+// Share the existing causal local-runtime projection with other exact
+// native catalog consumers. The caller has already selected and authorized
+// each expectation in this snapshot. No new health vote or collector.
+func (s *Store) readNativeRuntimeBatch(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, expected []evidence.RuntimeExpectation) ([]RuntimeSelection, error) {
+	out := make([]RuntimeSelection, len(expected))
+	kinds := map[string][]int{}
 	for i, e := range expected {
+		kind := protocol.TelemetryKind(e.Resource)
+		if e.Validate() != nil || (kind != protocol.TelemetrySTL && kind != protocol.TelemetryBackhaul && kind != protocol.TelemetryFRP) {
+			return nil, diagnostic.Known("runtime_selection.batch_expectation", "integrity", errors.New("invalid native runtime expectation"))
+		}
+		kinds[kind] = append(kinds[kind], i)
+	}
+	if err := qualifyRuntimeBatch[evidence.ManagedLinkEvidence](ctx, s, tx, at, p, expected, kinds[protocol.TelemetrySTL], out); err != nil {
+		return nil, err
+	}
+	if err := qualifyRuntimeBatch[evidence.ManagedBackhaulEvidence](ctx, s, tx, at, p, expected, kinds[protocol.TelemetryBackhaul], out); err != nil {
+		return nil, err
+	}
+	if err := qualifyRuntimeBatch[evidence.ManagedFRPEvidence](ctx, s, tx, at, p, expected, kinds[protocol.TelemetryFRP], out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func qualifyRuntimeBatch[T evidence.TelemetrySample](ctx context.Context, s *Store, tx pgx.Tx, at time.Time, p DiscoveryPolicy, expected []evidence.RuntimeExpectation, indices []int, out []RuntimeSelection) error {
+	scopes := make([]retainedScope, len(indices))
+	for i, index := range indices {
+		e := expected[index]
 		scopes[i] = retainedScope{e.Node, e.Epoch, e.Resource}
 	}
 	results, err := readRetainedSelections[T](ctx, s, tx, at, scopes, p.SourceMaxAge, p.ReceiptMaxAge)
@@ -169,23 +195,25 @@ func qualifyCreationEvidence[T evidence.TelemetrySample](ctx context.Context, s 
 		return err
 	}
 	for i, r := range results {
-		v, err := qualifyRuntimeSelection(ctx, expected[i], r.selection, r.candidate)
+		index := indices[i]
+		v, err := qualifyRuntimeSelection(ctx, expected[index], r.selection, r.candidate)
 		if err != nil {
 			return err
 		}
-		m := &members[indices[i]]
-		m.Runtime = &v
-		m.RuntimeState, m.RuntimeReason = "unknown", v.Reason
-		switch {
-		case v.SelectionStateUnqualified():
-		case v.Candidate == nil:
-		case v.Candidate.Receipt.State != "recent":
-			m.RuntimeReason = "receipt_freshness_unqualified"
-		default:
-			m.RuntimeState, m.RuntimeReason = v.SelectedRecentLocalState, v.SelectedRecentLocalReason
-		}
+		out[index] = v
 	}
 	return nil
+}
+
+func selectedLocalRuntime(v RuntimeSelection) (string, string) {
+	switch {
+	case v.SelectionStateUnqualified(), v.Candidate == nil:
+		return "unknown", v.Reason
+	case v.Candidate.Receipt.State != "recent":
+		return "unknown", "receipt_freshness_unqualified"
+	default:
+		return v.SelectedRecentLocalState, v.SelectedRecentLocalReason
+	}
 }
 
 func (s *Store) registerCreationEvidence(m *http.ServeMux, timeout time.Duration, owner func(uint32) bool) {

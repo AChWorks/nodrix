@@ -4,12 +4,45 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
+
+// ParsePathDependency selects the immutable declared dependency of an
+// endpoint. It does not resolve a new native revision or prove traversal.
+func ParsePathDependency(raw string) (protocol.ProbeDependency, error) {
+	var d protocol.ProbeDependency
+	// Fence zero is a valid explicit revision; a missing/null fence is
+	// not an exact selection.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal([]byte(raw), &fields) != nil || len(fields) != 5 || len(fields["fence"]) == 0 || string(fields["fence"]) == "null" {
+		return d, ErrBrowseQuery
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil || d.Validate() != nil || dec.Decode(new(any)) != io.EOF {
+		return protocol.ProbeDependency{}, ErrBrowseQuery
+	}
+	return d, nil
+}
+
+// PathRunDependencyDirections identifies the exact declarations, not the
+// observed route. Both endpoint roles and all retained directions count.
+func PathRunDependencyDirections(run protocol.PathRun, d protocol.ProbeDependency) []string {
+	var matches []string
+	for _, direction := range run.Directions {
+		if slices.Contains(direction.Sender.Dependencies, d) || slices.Contains(direction.Receiver.Dependencies, d) {
+			matches = append(matches, direction.Direction)
+		}
+	}
+	return matches
+}
 
 type PathRunSummary struct {
 	ID, PlanID                          string
@@ -39,6 +72,19 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 		return out, err
 	}
 	out.AsOf = at
+	var sender, receiver any
+	if p.Dependency != "" {
+		d, err := ParsePathDependency(p.Dependency)
+		if err != nil {
+			return out, err
+		}
+		// JSON containment includes node, epoch, resource, fence and spec.
+		// Filter all receiver anchors (one per direction) before pagination;
+		// the earliest run anchor need not itself declare this dependency.
+		s, _ := json.Marshal(map[string]any{"sender": map[string]any{"dependencies": []protocol.ProbeDependency{d}}})
+		r, _ := json.Marshal(map[string]any{"receiver": map[string]any{"dependencies": []protocol.ProbeDependency{d}}})
+		sender, receiver = string(s), string(r)
+	}
 	rows, err := tx.Query(ctx, `SELECT j.seq,j.command,j.created_at,
  (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'),
  (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.state IN ('verified','rejected','uncertain')),
@@ -48,7 +94,11 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
  AND ($1=0 OR j.seq<$1)
  AND ($2='' OR j.command->'path_workload'->'direction'->'sender'->>'node'=$2 OR j.command->'path_workload'->'direction'->'receiver'->>'node'=$2)
  AND ($3='' OR strpos(lower(j.command->'path_workload'->>'run_id'),lower($3))>0 OR strpos(lower(j.command->'path_workload'->>'plan_id'),lower($3))>0)
- ORDER BY j.seq DESC LIMIT $4`, p.LastSequence, q.Node, q.Search, limit+1)
+ AND ($5::jsonb IS NULL OR j.command->'path_workload'->>'run_id' IN (
+ SELECT k.command->'path_workload'->>'run_id' FROM jobs k
+ WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'role'='receiver'
+ AND ((k.command->'path_workload'->'direction') @> $5::jsonb OR (k.command->'path_workload'->'direction') @> $6::jsonb)))
+ ORDER BY j.seq DESC LIMIT $4`, p.LastSequence, q.Node, q.Search, limit+1, sender, receiver)
 	if err != nil {
 		return out, err
 	}

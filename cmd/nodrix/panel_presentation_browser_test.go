@@ -16,10 +16,27 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+
+// Synthetic component states for bilingual responsive rendering only.
+func monitoringRuntimePresentationFixture(sel controller.InspectSelection, at time.Time) *controller.RuntimeSelection {
+	return &controller.RuntimeSelection{
+		Expectation:       evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: sel.Fence, SpecSHA256: protocol.Digest([]byte("fixture-revision"))},
+		RetainedSelection: controller.RetainedSelection{SnapshotAt: at, State: "unique_retained", Reason: "serial_acquisition_order"},
+		Candidate: &controller.RuntimeObservationHealth{
+			SourceObservationAssessment: controller.SourceObservationAssessment{Reference: controller.CounterObservationRef{ReceivedAt: at}, Source: evidence.SourceFreshness{State: "recent"}, Receipt: evidence.ReceiptFreshness{State: "recent", ReceivedAt: at}},
+			Local: evidence.LocalRuntimeAssessment{State: "unknown", Reason: "local_readiness_unverified", Components: []evidence.RuntimeComponent{
+				{Name: "interface_presence", Observed: "verified", State: "satisfied", Reason: "local_requirement_observed"},
+				{Name: "interface_admin", Observed: "up", State: "satisfied", Reason: "local_requirement_observed"},
+				{Name: "interface_oper", Observed: "UNKNOWN", State: "unknown", Reason: "local_component_unverified"},
+			}},
+		},
+	}
+}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
@@ -50,17 +67,31 @@ func panelPresentationFixture(lang, page string) panelPage {
 			c.View = "services"
 		case "monitoring_paths":
 			c.View = "paths"
+			c.Dependency = &protocol.ProbeDependency{Node: "fixture-node", Epoch: "fixture-epoch", Resource: "stl:lnk_11111111111111111111111111111111", Fence: 1, SpecSHA256: protocol.Digest([]byte("fixture-revision"))}
+			raw, _ := json.Marshal(c.Dependency)
+			v.Ops.Query.Dependency = string(raw)
 			v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
 		case "monitoring_connection_detail":
 			c.View, c.Kind, c.ID = "connections", "group", "fixture-connection"
 			d := panelPresentationFixture(lang, "connection_detail")
 			v.Ops.Connection = d.Ops.Connection
+			member := &v.Ops.Connection.Evidence.Members[0]
+			member.RuntimeState, member.RuntimeReason = "unknown", "local_readiness_unverified"
+			member.Runtime = monitoringRuntimePresentationFixture(member.Current.Selection, v.Ops.Connection.Evidence.AsOf)
+			member.Runtime.Candidate.Local.Components = []evidence.RuntimeComponent{{Name: "configuration", Observed: "verified", State: "satisfied", Reason: "local_requirement_observed"}, {Name: "unit_active", Observed: "active", State: "satisfied", Reason: "local_requirement_observed"}, {Name: "process", State: "unknown", Reason: "local_component_unverified"}}
 		case "monitoring_service_detail":
 			c.View, c.ID = "services", "svc"
+			at := v.Ops.Overview.AsOf
+			sel := controller.InspectSelection{Node: "fixture-node", Resource: "stl:lnk_11111111111111111111111111111111", OperationID: "fixture-ensure", Source: "central", Epoch: "fixture-epoch", WriterGeneration: "fixture-writer", Fence: 1}
+			runtime := monitoringRuntimePresentationFixture(sel, at)
+			binding := controller.ServiceBinding{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: sel, Endpoints: []string{"fixture-entry"}}, RecordedFence: sel.Fence, SpecSHA256: runtime.Expectation.SpecSHA256, Present: true}
+			v.Ops.Service = &controller.ServiceView{AsOf: at, Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "fixture-entry", Address: "192.0.2.1", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{binding}, Paths: []controller.ServicePathEvidence{{RunID: "fixture-path", PlanID: "fixture-plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: sel.Node, Resource: sel.Resource, State: "retained_match", Runtime: runtime, RuntimeState: "unknown", RuntimeReason: "local_readiness_unverified"}}}
 		case "monitoring_path_detail":
 			c.View, c.ID = "paths", "fixture-path"
 			d := panelPresentationFixture(lang, "path_detail")
 			v.Ops.PathRun = d.Ops.PathRun
+			c.Dependency = &protocol.ProbeDependency{Node: "fixture-node", Epoch: "fixture-epoch", Resource: "stl:lnk_11111111111111111111111111111111", Fence: 1, SpecSHA256: protocol.Digest([]byte("fixture-revision"))}
+			c.PathMatches = []string{"a_to_b"}
 		}
 	case "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable":
 		v.Page = "monitoring_collection"

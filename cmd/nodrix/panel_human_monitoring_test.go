@@ -337,4 +337,162 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	}
 	t.Log("HUMAN_MONITORING_NATIVE_RATES_PASS: exact history grant, CPU and native interface/link rates, scope denial, pagination, domain selection, empty time window and no native jobs")
 	t.Log("HUMAN_MONITORING_PASS: independently scoped capacity, streams, exact history and contextual Doctor; partial evidence, pagination, denied dependency, bilingual readback, Owner regression and no native jobs")
+	testMonitoringAssociatedEvidence(t, ctx, store, owner, create, node, other, epoch, inv.WriterGeneration)
+}
+
+// A separate retained native resource with a known admin state and unknown
+// Linux operstate exercises the component projection and scoped associations.
+// No actual workload runs in this PostgreSQL fixture.
+func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *controller.Store, owner *panelTestClient, create func(string, [][3]string) *panelTestClient, node, other, epoch, writer string) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const id = "fixture-monitor-association"
+	link := protocol.Resource{Engine: "stl", Instance: "lnk_33333333333333333333333333333333", Link: &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "198.18.11.1/30", Peer: "198.18.11.2/30"}}
+	poll := func() protocol.PollResult {
+		r, err := store.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: writer, ConfiguredAdapters: []string{"stl"}})
+		must(err)
+		return r
+	}
+	ensure := func(op string, spec protocol.Resource) {
+		must(store.Enqueue(ctx, protocol.Command{ID: op, Node: node, Action: "ensure", Resource: spec}, "fixture-owner"))
+		for _, c := range poll().Commands {
+			if c.ID == op {
+				r := protocol.NewReceipt(c, "verified", "synthetic fixture")
+				r.Observed = "present"
+				must(store.AcceptReceipt(ctx, node, r))
+				return
+			}
+		}
+		t.Fatal("fixture native operation not dispatched", op)
+	}
+	ensure(id, link)
+	dep, err := store.ResolvePathDependency(ctx, node, link.Key())
+	must(err)
+	page, err := store.ListResources(ctx, controller.BrowseQuery{Node: node, Search: link.Key()})
+	must(err)
+	selections := controller.ConnectionSelectableMembers(page)
+	if len(selections) != 1 {
+		t.Fatal(selections)
+	}
+	sel := selections[0]
+	anchor := poll().SourceAnchor
+	now := time.Now().UTC()
+	sample := evidence.ManagedLinkEvidence{Node: node, Epoch: epoch, Resource: link.Key(), Fence: opsPtr(dep.Fence), SpecSHA256: dep.SpecSHA256, LocalState: "verified", Backend: "gre", Local: link.Link.Local, Peer: link.Link.Peer, PeerState: "unmeasured", SourceAnchor: anchor, RuntimeOrder: protocol.RuntimeOrder{Series: id, Sequence: 1}, StartedAt: now, ObservedAt: now, Reading: &engine.NativeLinkReading{Source: engine.LinuxStats64Source, ArtifactSHA256: protocol.Digest([]byte("fixture-stl")), Interface: "stl-assoc", IfIndex: 7, AdminUp: opsPtr(true), OperState: "UNKNOWN"}}
+	raw, err := json.Marshal(sample)
+	must(err)
+	_, err = store.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: epoch, Stream: id, Sequence: 1, LastSequence: 1, PayloadSHA256: protocol.Digest(raw)}, Observation: raw})
+	must(err)
+	_, err = store.SaveConnection(ctx, controller.ConnectionChange{ID: id, CatalogEdit: controller.CatalogEdit{WriterGeneration: writer}, ConnectionDocument: controller.ConnectionDocument{Name: "Fixture monitored connection", Members: selections}}, "fixture-owner")
+	must(err)
+	one := protocol.PathEndpoint{Node: node, Address: "198.18.11.1"}
+	two := protocol.PathEndpoint{Node: other, Address: "198.18.11.2"}
+	forward := protocol.PathDirection{Direction: "a_to_b", Sender: one, Receiver: two, Port: 12345, Protocol: "tcp", DurationSeconds: 1, Streams: 1}
+	reverse := protocol.PathDirection{Direction: "b_to_a", Sender: two, Receiver: one, Port: 12346, Protocol: "tcp", DurationSeconds: 1, Streams: 1}
+	exactForward, exactReverse := forward, reverse
+	exactForward.Sender.Dependencies = []protocol.ProbeDependency{dep}
+	exactReverse.Receiver.Dependencies = []protocol.ProbeDependency{dep}
+	wrong := forward
+	different := dep
+	different.SpecSHA256 = protocol.Digest([]byte("different exact revision"))
+	wrong.Sender.Dependencies = []protocol.ProbeDependency{different}
+	enqueue := func(name string, directions ...protocol.PathDirection) {
+		must(store.EnqueuePathRun(ctx, protocol.PathRun{ID: name, PlanID: "fixture-assoc-plan", Revision: 1, WindowSeconds: 15, Directions: directions}, "fixture-owner"))
+	}
+	enqueue("fixture-assoc-forward", exactForward)
+	enqueue("fixture-assoc-reverse", forward, exactReverse)
+	enqueue("fixture-assoc-wrong", wrong)
+	enqueue("fixture-assoc-unbound", forward)
+	_, err = store.SaveService(ctx, controller.ServiceChange{ID: id, Name: "Fixture monitored service", CatalogEdit: controller.CatalogEdit{WriterGeneration: writer}, Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "198.18.11.1", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBindingSelection{{Selection: sel, Endpoints: []string{"entry"}}}, PathRunIDs: []string{"fixture-assoc-forward"}}, "fixture-owner")
+	must(err)
+	plain, err := store.ReadService(ctx, id, 0)
+	must(err)
+	if len(plain.Bindings) != 1 || plain.Bindings[0].Runtime != nil || plain.Bindings[0].RuntimeState != "" {
+		t.Fatal("ordinary catalog unexpectedly read runtime", plain)
+	}
+	qualified, err := store.ReadServiceMonitoring(ctx, id, 0)
+	must(err)
+	if len(qualified.Bindings) != 1 || qualified.Bindings[0].State != "retained_match" || qualified.Bindings[0].RuntimeState != "unknown" || qualified.Bindings[0].Runtime == nil || qualified.Bindings[0].Runtime.Candidate == nil || qualified.Bindings[0].Runtime.Candidate.Local.State != "unknown" {
+		t.Fatal("expected historical component evidence, not false readiness", qualified.Bindings)
+	}
+	components := qualified.Bindings[0].Runtime.Candidate.Local.Components
+	if len(components) != 3 || components[1].State != "satisfied" || components[2].Observed != "UNKNOWN" || components[2].State != "unknown" {
+		t.Fatal("wrong native component assessment", components)
+	}
+	serviceGrants := [][3]string{{"service", "*", "service:" + id}, {"service", node, "*"}, {"service", other, "*"}, {"connection_detail", node, link.Key()}}
+	// Path-linked services retain their full host/dependency scope.
+	serviceOnly := create("operator-associated-service", serviceGrants)
+	full := create("operator-associated-full", append(append([][3]string{}, serviceGrants...), [3]string{"diagnosis", node, link.Key()}, [3]string{"path_runs", "*", "*"}, [3]string{"path_run", "*", "*"}))
+	for _, lang := range []string{"en", "fa"} {
+		for _, client := range []*panelTestClient{owner, full} {
+			prefix := "/human/monitoring"
+			if client == owner {
+				prefix = "/monitoring"
+			}
+			connection := client.get(prefix+"?view=connections&kind=group&id="+id+"&lang="+lang, 200)
+			requirePanelText(t, connection, "data-runtime-components")
+			requirePanelText(t, connection, "UNKNOWN")
+			requirePanelText(t, connection, panelText(lang, "monitoring_component_interface_admin"))
+			m := regexp.MustCompile(`href="([^"]*dependency=[^"]*view=paths[^"]*)"`).FindSubmatch(connection)
+			if len(m) != 2 {
+				t.Fatal("missing contextual path link")
+			}
+			href := html.UnescapeString(string(m[1]))
+			pathURL, err := url.Parse(href)
+			must(err)
+			q := pathURL.Query()
+			q.Set("limit", "1")
+			q.Set("lang", lang)
+			first := client.get(prefix+"?"+q.Encode(), 200)
+			requirePanelText(t, first, "data-path-dependency")
+			requirePanelText(t, first, "fixture-assoc-reverse")
+			excludeConnectionText(t, first, "fixture-assoc-forward", "fixture-assoc-wrong", "fixture-assoc-unbound")
+			next := regexp.MustCompile(`href="(\?[^"]*cursor=[^"]*)"`).FindSubmatch(first)
+			if len(next) != 2 {
+				t.Fatal("missing exact dependency continuation")
+			}
+			nextURL := html.UnescapeString(string(next[1]))
+			second := client.get(prefix+nextURL, 200)
+			requirePanelText(t, second, "fixture-assoc-forward")
+			excludeConnectionText(t, second, "fixture-assoc-reverse", "fixture-assoc-wrong", "fixture-assoc-unbound")
+			bad, err := url.Parse(nextURL)
+			must(err)
+			wrongQuery := bad.Query()
+			wrongRaw, _ := json.Marshal(different)
+			wrongQuery.Set("dependency", string(wrongRaw))
+			client.get(prefix+"?"+wrongQuery.Encode(), 400)
+			q.Del("limit")
+			q.Set("id", "fixture-assoc-reverse")
+			detail := client.get(prefix+"?"+q.Encode(), 200)
+			requirePanelText(t, detail, panelText(lang, "monitoring_dependency_match"))
+			q.Set("id", "fixture-assoc-wrong")
+			requirePanelText(t, client.get(prefix+"?"+q.Encode(), 200), panelText(lang, "monitoring_dependency_no_match"))
+			service := client.get(prefix+"?view=services&id="+id+"&lang="+lang, 200)
+			requirePanelText(t, service, "data-service-monitoring-binding")
+			requirePanelText(t, service, "data-runtime-components")
+			requirePanelText(t, service, "fixture-assoc-forward")
+			requirePanelText(t, service, "UNKNOWN")
+			excludeConnectionText(t, service, "fixture-assoc-wrong")
+		}
+		denied := serviceOnly.get("/human/monitoring?view=services&id="+id+"&lang="+lang, 200)
+		requirePanelText(t, denied, panelText(lang, "monitoring_diagnosis_scope"))
+		excludeConnectionText(t, denied, "data-runtime-components", "UNKNOWN", `href="/human/diagnosis`)
+	}
+	serviceOnly.get("/human/monitoring?view=paths&id=fixture-assoc-forward", 403)
+	// A later native revision must not silently become the old service binding.
+	replacement := link
+	changed := *link.Link
+	changed.UnderlayPeer = "192.0.2.3"
+	replacement.Link = &changed
+	ensure("fixture-monitor-association-change", replacement)
+	drift, err := store.ReadServiceMonitoring(ctx, id, 0)
+	must(err)
+	if drift.Bindings[0].State != "selection_changed" || drift.Bindings[0].Runtime != nil {
+		t.Fatal("historical binding silently promoted", drift.Bindings)
+	}
+	t.Log("MONITORING_ASSOCIATED_EVIDENCE_PASS: exact path dependency before pagination, reverse direction, mismatched revision, no implicit runtime grant, shared component evidence and changed binding")
 }
