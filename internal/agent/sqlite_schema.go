@@ -62,11 +62,11 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),
 		if err := rows.Scan(&id, &source, &fp, &raw, &state, &receipt); err != nil {
 			return err
 		}
-		if json.Unmarshal(raw, &c) != nil || (c.Version != protocol.CommandFRPRegistrationVersion && c.Version != protocol.CommandInstanceLifecycleVersion && c.Version != protocol.CommandNativeBackhaulVersion && c.Version != protocol.CommandCertificateApplicationVersion && c.Version != protocol.CommandSTLPlainVersion && c.Version != protocol.CommandSTLTuningVersion && c.Version != protocol.CommandSTLProtectedVersion && c.Version != protocol.CommandSTLQuickPairingVersion && c.Version != protocol.CommandNativeConfigurationVersion && c.Version != protocol.CommandCreationCleanupVersion && c.Version != protocol.CommandCreationMaterialVersion) ||
+		if json.Unmarshal(raw, &c) != nil || c.Version == protocol.Version ||
 			c.Validate() != nil || c.ValidateSource(source) != nil || id != operationKey(source, c.ID) || fp != c.Fingerprint() {
 			return errors.New("invalid retained versioned command")
 		}
-		if c.Version == protocol.CommandNativeBackhaulVersion || c.Version == protocol.CommandInstanceLifecycleVersion || c.Version == protocol.CommandCertificateApplicationVersion || c.Version == protocol.CommandSTLPlainVersion || c.Version == protocol.CommandSTLTuningVersion || c.Version == protocol.CommandSTLProtectedVersion || c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion || c.Version == protocol.CommandCreationCleanupVersion || c.Version == protocol.CommandCreationMaterialVersion {
+		if c.Version != protocol.CommandFRPRegistrationVersion {
 			if state == "pending" {
 				if len(receipt) != 0 {
 					return errors.New("pending lifecycle command has terminal receipt")
@@ -81,6 +81,12 @@ OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.backhaul.transport'),
 
 	}
 	return rows.Err()
+}
+
+// SQLite PRAGMA does not support bound parameters. The marker comes only
+// from the current compile-time schema constants.
+func schemaVersionStatement(version int) string {
+	return fmt.Sprintf("PRAGMA user_version=%d;", version)
 }
 
 func unsupportedSQLiteSchema(stage string, v int) error {

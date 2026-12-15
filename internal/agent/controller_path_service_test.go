@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -123,7 +122,7 @@ func pathBackhaulFixture(t *testing.T, ctx context.Context) (entry string, backe
 	return
 }
 
-func testCoordinatedServiceMTLS(t *testing.T, ctx context.Context, s *controller.Store, a, b *fixtureNode, serverCert tls.Certificate, caDER []byte) {
+func testCoordinatedServiceMTLS(t *testing.T, ctx context.Context, s *controller.Store, a, b *fixtureNode) {
 	t.Helper()
 	defer a.sync.stopMeasurements()
 	defer b.sync.stopMeasurements()
@@ -245,65 +244,7 @@ func testCoordinatedServiceMTLS(t *testing.T, ctx context.Context, s *controller
 	if len(before) != 2 {
 		t.Fatal("missing exact outbox", len(before))
 	}
-	if bin := os.Getenv("NODRIX_TEST_PATH_DIRECT_CONTROLLER"); bin != "" {
-		// A real direct-only Controller decodes unknown service fields away.
-		// The new wire action must still prevent accidental direct traffic.
-		current := a.sync.c.URL
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), bin, os.Getenv("NODRIX_TEST_PATH_DIRECT_CONTROLLER_SHA256"), serverCert, caDER)
-		defer stop()
-		bPending, err := b.j.Outbox(ctx)
-		must(err)
-		if len(bPending) != 2 {
-			t.Fatal("missing backend receipts", len(bPending))
-		}
-		deferred := run
-		deferred.ID = "translated-service-deferred-on-direct-controller"
-		must(s.EnqueuePathRun(ctx, deferred, "fixture-owner"))
-		ordinary := a.command("service-downgrade-independent-inspect", "inspect", 0)
-		must(s.Enqueue(ctx, ordinary, ordinary.Actor))
-		for _, n := range []*fixtureNode{a, b} {
-			n.sync.client.CloseIdleConnections()
-			n.sync.c.URL = url
-			cycle(n)
-			if !n.sync.peerPathWorkload || n.sync.peerPathService {
-				t.Fatal("incorrect direct-only capabilities")
-			}
-			n.sync.measureMu.Lock()
-			active := len(n.sync.measurements)
-			n.sync.measureMu.Unlock()
-			if active != 0 {
-				t.Fatal("legacy Controller launched service traffic", active)
-			}
-		}
-		after, err := a.j.Outbox(ctx)
-		must(err)
-		if !reflect.DeepEqual(before, after) {
-			t.Fatal("legacy Controller changed retained origin evidence")
-		}
-		after, err = b.j.Outbox(ctx)
-		must(err)
-		if !reflect.DeepEqual(bPending, after) {
-			t.Fatal("legacy Controller changed retained backend evidence")
-		}
-		j, err := s.Job(ctx, ordinary.ID)
-		must(err)
-		if j.State != "verified" {
-			t.Fatal("ordinary management did not complete", j.State)
-		}
-		if raw, err := exec.Command("ss", "-H", "-lnt", "sport", "=", fmt.Sprintf(":%d", port)).Output(); err != nil || len(raw) > 0 {
-			t.Fatal("legacy Controller started backend listener", string(raw), err)
-		}
-		stop()
-		for _, n := range []*fixtureNode{a, b} {
-			n.sync.client.CloseIdleConnections()
-			n.sync.c.URL = current
-		}
-		// Cancel the unadmitted intent on the compatible writer without
-		// disturbing the completed exact reports awaiting lost-ACK replay.
-		_, err = s.CancelPathRun(ctx, deferred.ID)
-		must(err)
-		t.Log("COORDINATED_SERVICE_DIRECT_ONLY_DEFERRAL_PASS retained exact reports and no downgraded traffic; independent management")
-	}
+
 	a.fault.loseReceipt = true
 	if err = a.sync.cycle(ctx); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal("expected lost ACK", err)

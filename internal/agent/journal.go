@@ -21,18 +21,6 @@ import (
 //go:embed schema.sql
 var schema string
 
-//go:embed probe_schema.sql
-var probeSchema string
-
-//go:embed update_schema.sql
-var updateSchema string
-
-//go:embed update_resolution_schema.sql
-var updateResolutionSchema string
-
-//go:embed native_migration_schema.sql
-var nativeMigrationSchema string
-
 type held struct {
 	mu   sync.RWMutex
 	refs int
@@ -108,7 +96,7 @@ func (j *Journal) init(ctx context.Context) error {
 		if count != 0 {
 			return errors.New("unowned existing database schema")
 		}
-		if _, e = tx.ExecContext(ctx, journalDefinition(journalCurrent)+"PRAGMA user_version=28;"); e != nil {
+		if _, e = tx.ExecContext(ctx, journalDefinition(journalCurrent)+schemaVersionStatement(journalCurrent)); e != nil {
 			return e
 		}
 		if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?)", j.node, j.epoch); e != nil {

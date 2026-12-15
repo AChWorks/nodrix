@@ -1483,11 +1483,9 @@ failure can leave the selected service stopped with its prior selector intact;
 inspect the durable operation and explicitly recover or retry as appropriate.
 The preparation and activation paths do not delete previous recovery material.
 
-The first retained instance-lifecycle command or local evidence changes the
-Controller schema to 3/4; an Agent that retains the typed command changes its
-Journal to 10/11. Merely starting the newer runtime on compatible state does
-not activate those markers. When a selected older target rejects retained
-state, inspect the recorded operation using
+The complete current Controller and Agent schemas include lifecycle
+state from fresh installation. If a selected target rejects retained state,
+inspect the recorded operation using
 `nodrix deployment-worker -store STORE -status OPERATION_ID`. For an
 offline Agent capture, verify the actual stopped state and unchanged
 selector; use a fresh explicitly selected same-version activation to
@@ -1498,7 +1496,7 @@ of restarting it unnecessarily. Preserve both current state and any
 published recovery archive. Reconcile the operation, configuration and
 running identity before trying a different compatible version. Do not
 edit compatibility markers or restore an older snapshot as an automatic
-binary rollback. See [Recovery](RECOVERY.md#persisted-state-compatibility-and-binary-rollback).
+binary rollback. See [Recovery](RECOVERY.md#current-format-state-and-binary-recovery).
 
 Readiness uses the existing role-local management interface with the selected
 node/epoch and actual Unix socket peer PID/UID/GID. A denied request remains
@@ -4641,7 +4639,7 @@ In **Connectivity**, use **Inspect lifecycle** on the exact retained resource, t
 
 Controller and Agent interactive consoles provide the **Instance lifecycle** workflow. For machine consumers use the existing typed inspect, job, preview and submit operations; set the inspection selection's `lifecycle` boolean to true. A verified lifecycle inspection returns `desired_lifecycle`, `native_lifecycle`, `lifecycle_revision`, `native_instance_identity` and `native_instance_revision`. Construct the exact action with `instance_lifecycle` containing `revision`, `native_identity`, `native_revision` (and `native_state` for adopt), using the inspection command's resource, node, epoch, writer and fence. Use a fresh operation ID for a deliberate new action; retain the same prepared document for exact retry. Owner CLI and delegated HTTPS/MCP use the existing operation/action/node/resource grants; local Agent actions use its exact local authority/takeover and typed release. Do not interpret a stopped instance as an absent configuration or automatically repair an intentional stop. A restart with uncertain execution cannot be certified solely by observing that the instance is active.
 
-These operations require the selected installed adapter's compatible native activation contract. STL uses conditional pause/resume/restart; Backhaul and FRP use the verified owned unit lifecycle. No automatic activation of a dependent instance, forced upgrade, or new OS permission is implied. Command v3 and negotiated feature `native_instance_lifecycle` protect mixed-version execution. The Controller and Agent retain incompatible lifecycle records with data-dependent schema markers (Controller 3/4; Agent journal 10/11); use compatible readers when restoring such records. Restored-writer handover accepts compatible bound Agent journals, including schema 11; if lifecycle records arrived after the Controller backup, their admission advances the restored Controller schema in the same transaction as history and authority. The selected Writer, epoch and fence remain part of lifecycle inspection and review. Restoring or transferring authority does not resume an intentionally stopped instance. A verified local effect does not prove peer or application traffic; installed-native qualification remains separate.
+These operations require the selected installed adapter's compatible native activation contract. STL uses conditional pause/resume/restart; Backhaul and FRP use the verified owned unit lifecycle. No automatic activation of a dependent instance, forced upgrade, or new OS permission is implied. Command v3 and negotiated feature `native_instance_lifecycle` preserve exact typed admission. The current Controller and Agent schemas contain lifecycle state from initialization. Restored-writer handover admits exact post-snapshot records atomically with history and authority, without feature-driven schema changes. The selected Writer, epoch and fence remain part of lifecycle inspection and review. Restoring or transferring authority does not resume an intentionally stopped instance. A verified local effect does not prove peer or application traffic; installed-native qualification remains separate.
 
 ## Actual coverage boundary
 
@@ -4663,7 +4661,7 @@ representation in the console and Web. Catalog round-trip and browser
 regressions detect presentation drift. Protected STL handoff remains a
 separate pairing workflow rather than a substitute plain-link operation.
 
-Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Historical ordinary TCP and its v1/v3 operations retain their representations. Data-dependent Controller 5/6 and Agent journal 12/13 distinguish incompatible retained native records, including restored-writer handover. Use compatible readers for retained advanced state. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; complete operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
+Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Ordinary TCP and its v1/v3 operations use their exact representations. The current schemas include native records and restored-writer handover state from initialization. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; complete operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
 
 #### Automatic material for reviewed pair creation
 
@@ -5837,8 +5835,7 @@ selected operation.
 
 Commands with tuning and retained queue/WireGuard tuning configuration
 use v7 and negotiated `stl_native_tuning_v1`; retained plain MTU-only
-configuration keeps its v6 shape. Controller schema 11/12 and Agent
-journal 18/19 distinguish unbound/bound retained tuning history.
+configuration keeps its v6 shape. The current schemas include retained tuning history for both ordinary and bound writers.
 
 ### Reviewed native Backhaul/FRP configuration edits
 

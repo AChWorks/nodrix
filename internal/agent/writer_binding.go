@@ -119,7 +119,7 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 		return out, writerBindingConflict("selected predecessor differs from durable writer binding")
 	}
 	if !journalSchemaBound(version) {
-		if _, err := tx.ExecContext(ctx, writerBindingSchema+"PRAGMA user_version=29;"); err != nil {
+		if _, err := tx.ExecContext(ctx, writerBindingSchema+schemaVersionStatement(journalRecovered)); err != nil {
 			return out, sqliteFailure("agent.writer_binding.create", err)
 		}
 	}

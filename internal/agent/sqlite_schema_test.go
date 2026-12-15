@@ -41,10 +41,6 @@ func assertSQLiteVersion(t *testing.T, db *sql.DB, want int) {
 	}
 }
 
-// The optional reader is built against the actual pre-feature Agent
-// source, not a test reimplementation of its decoder/schema checks.
-// Normal regression tests still exercise durable behavior without it.
-
 type typedCrashRoute struct{ crashAdapter }
 
 func (a typedCrashRoute) Claims(v protocol.Resource) []string {
@@ -148,7 +144,7 @@ func TestTypedSQLiteJournalCurrentSchema(t *testing.T) {
 				t.Fatalf("atomic admission lost identity: %+v", before)
 			}
 			if after := readTypedIntent(t, path); after != before {
-				t.Fatalf("old reader mutated durable intent: %+v", after)
+				t.Fatalf("reopen changed durable intent: %+v", after)
 			}
 			backup := filepath.Join(root, "backup")
 			m, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", backup)
@@ -252,7 +248,7 @@ func TestTypedSQLiteTelemetryCurrentSchema(t *testing.T) {
 	s = openSpool(t, path, budget)
 	if got, err := s.publication(ctx); err != nil || !reflect.DeepEqual(got, p) {
 		s.Close()
-		t.Fatal("old reader changed queue", got, err)
+		t.Fatal("reopen changed queue", got, err)
 	}
 	pending, fresh, send, err := s.prepareDelivery(ctx, protocol.TelemetryPosition{})
 	if err != nil || !fresh || !send || !reflect.DeepEqual(pending, p) {

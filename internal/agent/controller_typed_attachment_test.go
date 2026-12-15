@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"crypto/tls"
-	"os"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -13,7 +11,7 @@ import (
 // Use the real Controller/SQLite/mTLS fixture, not mock HTTP admission.
 // The native effect adapter is intentionally a fixture: this does not
 // qualify kernel or peer traffic behavior.
-func testTypedRouteNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, serverCert tls.Certificate, caDER []byte) {
+func testTypedRouteNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
 	t.Helper()
 	r := &routeFixtureEngine{state: map[string]bool{}}
 	n.registry["route"] = r
@@ -51,25 +49,6 @@ func testTypedRouteNegotiation(t *testing.T, ctx context.Context, s *controller.
 		if err != nil || j.State != "queued" || j.Command.Fingerprint() != c.Fingerprint() {
 			t.Fatal("deferred job altered", j, err)
 		}
-	}
-	// Optional exact prior Controller executable over the same disposable
-	// DB. It can read the old SQL schema but cannot interpret a typed route.
-	if binary := os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER"); binary != "" {
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), binary, os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER_SHA256"), serverCert, caDER)
-		currentURL := n.sync.c.URL
-		n.sync.c.URL = url
-		if err = n.sync.cycle(ctx); err != nil {
-			t.Fatal("legacy Controller cycle", err)
-		}
-		if r.count != 0 || n.adapter.count != 1 {
-			t.Fatal("legacy Controller applied typed route or blocked independent work", r.count, n.adapter.count)
-		}
-		j, err := s.Job(ctx, first.ID)
-		if err != nil || j.Receipt != nil || j.Command.Fingerprint() != first.Fingerprint() {
-			t.Fatal("legacy Controller altered typed identity", j, err)
-		}
-		n.sync.c.URL = currentURL
-		stop()
 	}
 	if err = n.sync.cycle(ctx); err != nil {
 		t.Fatal(err)

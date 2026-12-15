@@ -115,7 +115,7 @@ func (s *TelemetrySpool) init(ctx context.Context) error {
 		if count != 0 {
 			return errors.New("unowned existing telemetry database")
 		}
-		if _, err = tx.ExecContext(ctx, telemetrySchema+"PRAGMA user_version=5;"); err != nil {
+		if _, err = tx.ExecContext(ctx, telemetrySchema+schemaVersionStatement(telemetryCurrent)); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_identity VALUES(1,?,?,?,0,0,0)", s.node, s.epoch, rand.Text()); err != nil {
@@ -142,7 +142,7 @@ func (s *TelemetrySpool) init(ctx context.Context) error {
 }
 
 // The read-only recovery preconditions are shared by ordinary startup and
-// offline capture/staging. Migration, trimming and ACKs stay in runtime.
+// offline capture/staging. Trimming and ACKs stay in runtime.
 func validateTelemetryApplication(ctx context.Context, q telemetryQuery) error {
 	// NODRIX has not assigned an SQLite application_id to this spool
 	// schema. A nonzero ID independently identifies another application;

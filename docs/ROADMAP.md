@@ -69,7 +69,7 @@ Preserve the existing application and authorization contracts and approved opera
 
 ### Architecture readiness before stable release
 
-Use existing stable identities, typed provider configs/capabilities, claims/fences, exact receipts, application logic and authority. Preserve engine-neutral native attachments and historical/wire compatibility. Resolve only concrete essential seams exposed by representative core operations; avoid a new plugin framework, duplicate manager/executor/store, mandatory upstream manager, Foundation extraction or wholesale rewrite. [PROJECT-SPEC](PROJECT-SPEC.md) and [ARCHITECTURE](ARCHITECTURE.md) govern long-term design, not extra R1 scope.
+Use existing stable identities, typed provider configs/capabilities, claims/fences, exact receipts, application logic and authority. Preserve engine-neutral native attachments, exact current history and negotiated capabilities. Before Stable, previous NODRIX Previews are fresh-install evaluations, not migration or compatibility targets. Resolve only concrete essential seams exposed by representative core operations; avoid a new plugin framework, duplicate manager/executor/store, mandatory upstream manager, Foundation extraction or wholesale rewrite. [PROJECT-SPEC](PROJECT-SPEC.md) and [ARCHITECTURE](ARCHITECTURE.md) govern long-term design, not extra R1 scope.
 
 ### R1 acceptance
 

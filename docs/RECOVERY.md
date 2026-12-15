@@ -118,18 +118,13 @@ requirements.
   nodrix recovery backup -config "$SOURCE_CONFIG" -archive "$NEW_BACKUP"
   ```
 
-  Full database export is the default. An initialized ordinary version-1
-  source that predates writer binding can also be captured read-only;
-  starting an upgraded Controller on the source is not a backup prerequisite.
-  The destination uses the existing native schema and writer preparation
-  contracts. Older sources without the independent compact-history proof
-  fields should use a full backup, which does not require those fields.
-  An ordinary same-epoch Controller rollback to a compatible older binary
-  may leave newer compact-history proof fields out of date when that older
-  binary accepts telemetry. If a compact backup reports inconsistent head
-  proof, use a full backup; it preserves the actual source state. On
-  re-upgrade, subsequent accepted observations renew proof for their own
-  streams. An idle or unavailable stream may still need reconciliation.
+  Full database export is the default. Capture the selected current database
+  read-only; starting another Controller on the source is not a backup
+  prerequisite. The destination uses the current native schema and writer
+  preparation contracts. If a compact backup reports inconsistent head
+  proof, use a full backup; it preserves the actual source state. Subsequent
+  accepted observations renew proof for their own streams. An idle or
+  unavailable stream may still need reconciliation.
   Do not rewrite proof metadata to silence the diagnostic. This is not
   permission to reactivate a retired writer or a stale restored database.
   The optional

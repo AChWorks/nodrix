@@ -10,11 +10,11 @@ import (
 )
 
 // Validate required native table structure against the runtime's actual
-// version-specific DDL, using a transient empty in-memory reference. Do
+// current DDL, using a transient empty in-memory reference. Do
 // not duplicate schema definitions or compare formatting of CREATE SQL.
 // Column order matters for existing positional INSERTs. Require canonical
 // column/PK layout, unique keys and foreign keys; additional indexes need
-// not match. Ordinary runtime startup and schema migration are unchanged.
+// not match. Ordinary runtime startup uses the same canonical definition.
 // This is structural compatibility, not replay of historical operations.
 func validateOfflineStructure(ctx context.Context, actual *sql.Tx, definition string) (err error) {
 	ref, err := sql.Open("sqlite", ":memory:")
@@ -99,7 +99,7 @@ func schemaFacts(ctx context.Context, q schemaFactQuery, query string, args ...a
 
 // Fresh initialization and offline verification use one complete definition.
 func journalDefinition(version int) string {
-	definition := schema + probeSchema + updateSchema + updateResolutionSchema + nativeMigrationSchema
+	definition := schema
 	if journalSchemaBound(version) {
 		definition += writerBindingSchema
 	}

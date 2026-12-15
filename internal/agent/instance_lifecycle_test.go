@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -252,44 +249,6 @@ func testInstanceLifecycleJournal(t *testing.T, native bool) {
 	if e != nil || se != nil || schema != boundVersion || status["desired_lifecycle"] != protocol.InstanceStopped {
 		t.Fatal("bound staged intent", schema, status, e, se)
 	}
-	predecessor := selectedLifecyclePredecessor(t)
-	if native {
-		predecessor = selectedNativeBackhaulPredecessor(t)
-	}
-	if predecessor != "" {
-		// Real bound V11 journal retaining paused intent, not a fabricated marker.
-		before := fileDigest(t, restored)
-		starts := a.calls["start:"+v.Key()]
-		config, socket := registrationAgentConfig(t, restored, false)
-		waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		raw, err := exec.CommandContext(waitCtx, predecessor, "agent", "-config", config).CombinedOutput()
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), fmt.Sprintf("unsupported SQLite schema %d", boundVersion)) {
-			t.Fatalf("actual predecessor did not refuse bound lifecycle journal: %v %s", err, raw)
-		}
-		if _, err = os.Stat(socket); !os.IsNotExist(err) {
-			t.Fatal("incompatible journal admitted local executor", err)
-		}
-		bad := filepath.Join(root, "incompatible-bound-backup")
-		raw, err = exec.CommandContext(waitCtx, predecessor, "recovery", "node", "backup", "-config", config, "-artifact", bad).CombinedOutput()
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), "unsupported saved Agent SQLite schema") {
-			t.Fatalf("actual predecessor accepted bound offline recovery: %v %s", err, raw)
-		}
-		if _, err = os.Stat(bad); !os.IsNotExist(err) || fileDigest(t, restored) != before {
-			t.Fatal("incompatible reader modified state or published backup", err)
-		}
-		again, err := Open(ctx, restored, "node-a", "epoch-a", engine.Registry{"backhaul": a})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := again.Status(ctx, v.Key())
-		again.Close()
-		if err != nil || got["desired_lifecycle"] != protocol.InstanceStopped || a.calls["start:"+v.Key()] != starts {
-			t.Fatal("compatible reader did not preserve paused intent without an effect", got, err)
-		}
-		t.Logf("INSTANCE_LIFECYCLE_BOUND_JOURNAL_PREDECESSOR_PASS schema=%d actual startup and backup refusal, compatible paused readback", boundVersion)
-	}
 	j = reopen()
 	d = prepare("detach-stopped", "detach", "remote", 0)
 	r = run(d, "remote", "verified")
@@ -331,33 +290,6 @@ func testInstanceLifecycleJournal(t *testing.T, native bool) {
 	j = reopen()
 	check(protocol.InstanceAbsent, false)
 	t.Log("verified stop/start/restart/detach/adopt, scoped claims, durable pause, replay, reconciliation, local return, stale native selection and removal")
-}
-
-// The opt-in process tests share the same independently selected real binary.
-func selectedLifecyclePredecessor(t *testing.T) string {
-	t.Helper()
-	path := os.Getenv("NODRIX_TEST_PRE_LIFECYCLE_BINARY")
-	digest := os.Getenv("NODRIX_TEST_PRE_LIFECYCLE_SHA256")
-	if path == "" && digest == "" {
-		return ""
-	}
-	if !filepath.IsAbs(path) || !protocol.ValidDigest(digest) || fileDigest(t, path) != digest {
-		t.Fatal("select the exact independently verified pre-lifecycle executable")
-	}
-	return path
-}
-
-func selectedNativeBackhaulPredecessor(t *testing.T) string {
-	t.Helper()
-	path := os.Getenv("NODRIX_TEST_PRE_BACKHAUL_BINARY")
-	digest := os.Getenv("NODRIX_TEST_PRE_BACKHAUL_SHA256")
-	if path == "" && digest == "" {
-		return ""
-	}
-	if !filepath.IsAbs(path) || !protocol.ValidDigest(digest) || fileDigest(t, path) != digest {
-		t.Fatal("select the exact independently verified pre-Backhaul executable")
-	}
-	return path
 }
 
 func TestSelectedInstanceRemovalRejection(t *testing.T) {

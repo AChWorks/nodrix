@@ -388,14 +388,6 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
                     env["NODRIX_TEST_RECOVERY_WRITER_STL_TUNING"] = "1"
                 if writer_stl_protected:
                     env["NODRIX_TEST_RECOVERY_WRITER_STL_PROTECTED"] = "1"
-                # Preserve only the explicitly opted-in, independently
-                # verified executable selection for this writer scenario.
-                for key in ("NODRIX_TEST_PRE_LIFECYCLE_BINARY",
-                            "NODRIX_TEST_PRE_LIFECYCLE_SHA256",
-                            "NODRIX_TEST_PRE_BACKHAUL_BINARY",
-                            "NODRIX_TEST_PRE_BACKHAUL_SHA256"):
-                    if key in os.environ:
-                        env[key] = os.environ[key]
             env["NODRIX_TEST_RECOVERY_MANAGEMENT_SOURCE_DSN"] = source_dsn
             # Full native socket image and compact native TLS image
             # exercise raw bytes and independently retained head proof.

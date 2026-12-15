@@ -26,12 +26,9 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 	defer a.sync.stopMeasurements()
 	defer b.sync.stopMeasurements()
 	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
-	start := func(legacy bool, options ...fixtureControllerOptions) func() {
+	start := func(options ...fixtureControllerOptions) func() {
 		t.Helper()
 		key := "NODRIX_TEST_PATH_CONTROLLER"
-		if legacy {
-			key = "NODRIX_TEST_PATH_LEGACY_CONTROLLER"
-		}
 		url, stop := startFixtureController(t, ctx, dsn, os.Getenv(key), os.Getenv(key+"_SHA256"), serverCert, caDER, options...)
 		for _, n := range []*fixtureNode{a, b} {
 			n.sync.client.CloseIdleConnections()
@@ -92,7 +89,7 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 		cycle(b)
 		cycle(a)
 	}
-	stop := start(false)
+	stop := start()
 	cycle(a)
 	cycle(b)
 	if !a.sync.peerPathWorkload || !b.sync.peerPathWorkload {
@@ -122,41 +119,14 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 		n.reopen(t, ctx)
 		n.fault.offline = false
 	}
-	// Queue another attempt before actual downgrade. Legacy Controller
-	// may dispatch an unfamiliar job, but the new Agent must defer it
-	// and retain the exact completed receipt while ordinary jobs progress.
-	second := run("path-recovery-downgrade")
+	// A new attempt and independent operation must survive Controller restart.
+	second := run("path-recovery-restart")
 	enqueue(second)
 	inspect := a.command("path-recovery-independent-inspect", "inspect", 0)
 	if err := s.Enqueue(ctx, inspect, inspect.Actor); err != nil {
 		t.Fatal(err)
 	}
-	stop = start(true)
-	cycle(a)
-	cycle(b)
-	for _, n := range []*fixtureNode{a, b} {
-		if n.sync.peerPathWorkload || !n.sync.measurementReceiptDeferred {
-			t.Fatal("legacy Controller capability not recognized")
-		}
-		pending := outbox(n)
-		saved := before[n.id]
-		if len(pending) != 1 || !bytes.Equal(saved.raw, pending[0].raw) || !saved.Receipt.Equal(pending[0].Receipt) {
-			t.Fatal("legacy peer changed exact retained result")
-		}
-		var admitted int
-		role := "sender"
-		if n == b {
-			role = "receiver"
-		}
-		if err := n.j.db.QueryRowContext(ctx, "SELECT count(*) FROM operations WHERE id=?", operationKey("remote", protocol.PathOperationID(second.ID, "a_to_b", role))).Scan(&admitted); err != nil || admitted != 0 {
-			t.Fatal("legacy peer caused workload admission", admitted, err)
-		}
-	}
-	if j, err := s.Job(ctx, inspect.ID); err != nil || j.State != "verified" {
-		t.Fatal("legacy management blocked by path operations", j, err)
-	}
-	stop()
-	stop = start(false)
+	stop = start()
 	defer stop()
 	a.fault.loseReceipt = true
 	if err := a.sync.cycle(ctx); !errors.Is(err, io.ErrUnexpectedEOF) {
@@ -167,6 +137,9 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 	}
 	cycle(a)
 	prepare()
+	if j, err := s.Job(ctx, inspect.ID); err != nil || j.State != "verified" {
+		t.Fatal("independent management did not recover", j, err)
+	}
 	if v := read(first.ID); v.State != "complete" || v.Directions[0].Receiver == nil {
 		t.Fatal("controller restart failed to correlate retained results", v.Directions)
 	}
@@ -181,7 +154,7 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 	cycle(b)
 	v := read(second.ID)
 	if v.State != "complete" || v.Directions[0].Receiver == nil {
-		t.Fatal("compatible return failed to qualify deferred run", v.Directions)
+		t.Fatal("current restart failed to qualify queued run", v.Directions)
 	}
 	if err := s.EnqueuePathRun(ctx, second, "fixture-owner"); err != nil {
 		t.Fatal("exact run replay", err)
@@ -215,7 +188,7 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 		t.Fatal("native fixture report unexpectedly small", limit)
 	}
 	stop()
-	stop = start(false, fixtureControllerOptions{RequestBytes: limit})
+	stop = start(fixtureControllerOptions{RequestBytes: limit})
 	independent := a.command("path-recovery-envelope-inspect", "inspect", 0)
 	if err := s.Enqueue(ctx, independent, independent.Actor); err != nil {
 		t.Fatal(err)
@@ -236,7 +209,7 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 		t.Fatal("oversized receipt fabricated completion")
 	}
 	stop()
-	stop = start(false)
+	stop = start()
 	defer stop()
 	cycle(a)
 	cycle(b)

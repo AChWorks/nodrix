@@ -419,10 +419,10 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		testRepairMTLS(t, ctx, s, newNode("repair-node", "192.0.2.54", 23, true))
 	})
 	t.Run("typed_route_attachment_negotiation", func(t *testing.T) {
-		testTypedRouteNegotiation(t, ctx, s, newNode("typed-route-node", "192.0.2.84", 28, true), serverCert, caDER)
+		testTypedRouteNegotiation(t, ctx, s, newNode("typed-route-node", "192.0.2.84", 28, true))
 	})
 	t.Run("gre_fou_resource_negotiation", func(t *testing.T) {
-		testGREFouNegotiation(t, ctx, s, newNode("gre-fou-node", "192.0.2.85", 29, true), serverCert, caDER)
+		testGREFouNegotiation(t, ctx, s, newNode("gre-fou-node", "192.0.2.85", 29, true))
 	})
 	t.Run("wireguard_resource_negotiation", func(t *testing.T) {
 		testSTLWireGuardNegotiation(t, ctx, s, newNode("wg-node", "192.0.2.87", 31, true))
@@ -431,13 +431,13 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		testBackhaulTransportNegotiation(t, ctx, s, newNode("backhaul-mode-node", "192.0.2.91", 145, true))
 	})
 	t.Run("frp_resource_negotiation", func(t *testing.T) {
-		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true), serverCert, caDER)
+		testFRPNegotiation(t, ctx, s, newNode("frp-node", "192.0.2.86", 30, true))
 	})
 	t.Run("frp_registration_negotiation", func(t *testing.T) {
-		testFRPRegistrationMTLS(t, ctx, s, newNode("frp-registration-node", "192.0.2.89", 33, true), newNode("frp-registration-client", "192.0.2.90", 34, true), serverCert, caDER)
+		testFRPRegistrationMTLS(t, ctx, s, newNode("frp-registration-node", "192.0.2.89", 33, true), newNode("frp-registration-client", "192.0.2.90", 34, true))
 	})
 	t.Run("native_engine_migration_negotiation", func(t *testing.T) {
-		testNativeEngineMigrationMTLS(t, ctx, s, newNode("engine-migration-node", "192.0.2.88", 32, true), serverCert, caDER)
+		testNativeEngineMigrationMTLS(t, ctx, s, newNode("engine-migration-node", "192.0.2.88", 32, true))
 	})
 	t.Run("native_configuration", func(t *testing.T) {
 		testNativeConfigurationMTLS(t, ctx, s, newNode("configuration-node", "192.0.2.121", 191, true))
@@ -479,14 +479,14 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 			testPathScheduleMTLS(t, ctx, s, newNode("path-schedule-a", "192.0.2.45", 16, true), newNode("path-schedule-b", "192.0.2.46", 17, true))
 		})
 	}
-	if os.Getenv("NODRIX_TEST_PATH_CONTROLLER") != "" && os.Getenv("NODRIX_TEST_PATH_LEGACY_CONTROLLER") != "" {
+	if os.Getenv("NODRIX_TEST_PATH_CONTROLLER") != "" {
 		t.Run("coordinated_path_recovery", func(t *testing.T) {
 			testCoordinatedPathRecoveryMTLS(t, ctx, s, newNode("path-recovery-a", "192.0.2.43", 14, true), newNode("path-recovery-b", "192.0.2.44", 15, true), serverCert, caDER)
 		})
 	}
 	if os.Getenv("NODRIX_TEST_PATH_BACKHAUL") != "" {
 		t.Run("coordinated_path_service", func(t *testing.T) {
-			testCoordinatedServiceMTLS(t, ctx, s, newNode("path-service-a", "192.0.2.47", 18, true), newNode("path-service-b", "192.0.2.48", 19, true), serverCert, caDER)
+			testCoordinatedServiceMTLS(t, ctx, s, newNode("path-service-a", "192.0.2.47", 18, true), newNode("path-service-b", "192.0.2.48", 19, true))
 		})
 	}
 	t.Run("configured_probe_health_set", func(t *testing.T) {

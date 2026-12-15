@@ -168,7 +168,7 @@ func (j *Journal) nativeSelectionStatus(ctx context.Context, tx *sql.Tx, s resou
 }
 
 // Validate the new private records on both normal reopen and offline
-// capture/staging. Legacy journals without metadata remain restorable.
+// capture/staging. Current journals preserve native migration metadata.
 // Do not derive a missing plan from a visible owner marker or rewrite
 // pending/terminal evidence while checking structural integrity.
 func validateNativeMigrationState(ctx context.Context, tx *sql.Tx) error {
