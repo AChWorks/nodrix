@@ -68,6 +68,25 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		localapi.JSON(w, http.StatusOK, v)
 	})
 
+	// Owner-local advisory inventory, not a delegated or native change API.
+	m.HandleFunc("GET /v1/nodes/{node}/address-review", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q, err := ParseAddressReviewQuery(r.PathValue("node"), r.URL.RawQuery)
+		if err == nil {
+			var page AddressReviewPage
+			page, err = s.ReviewAddressReferences(ctx, q)
+			if err == nil {
+				localapi.JSON(w, http.StatusOK, page)
+				return
+			}
+		}
+		if errors.Is(err, ErrBrowseQuery) {
+			s.invalid(w, r, "address_review.query", err, "select a host/IP address, optional replacement, and matching continuation")
+			return
+		}
+		s.sendError(w, r, err)
+	})
 	for _, x := range []struct {
 		path, kind string
 		read       func(context.Context, BrowseQuery) (any, error)

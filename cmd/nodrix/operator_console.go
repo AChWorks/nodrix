@@ -261,6 +261,7 @@ func consoleActions(role string) []consoleAction {
 		{action: "overview", en: "Overview", fa: "نمای کلی"},
 		{action: "nodes", en: "Nodes", fa: "نودها", fields: []consoleField{fieldSearch, {"group", "Group ID (optional)", "شناسه گروه (اختیاری)", false}, fieldCursor, fieldLimit}},
 		{action: "node", en: "Node inventory / management contact", fa: "موجودی نود و ارتباط مدیریتی", fields: []consoleField{fieldNode}},
+		{action: "address-review", en: "Review address / DNS references", fa: "بررسی وابستگی‌های آدرس و DNS", fields: []consoleField{fieldNode, {"address", "Current host or IP", "نشانی یا IP فعلی", true}, {"replacement", "Proposed host or IP (optional)", "نشانی یا IP پیشنهادی (اختیاری)", false}, fieldCursor, fieldLimit}},
 		{action: "node-metadata-save", en: "Edit selected node labels and groups (prepared document)", fa: "ویرایش برچسب‌ها و گروه‌های نود (سند آماده)", body: true, confirm: true},
 		{action: "connections", en: "Connections", fa: "اتصالات", fields: []consoleField{fieldNodeOptional, fieldSearch, {"state", "Association state (active/retired/all; optional)", "وضعیت ارتباط (active/retired/all؛ اختیاری)", false}, fieldCursor, fieldLimit}},
 		{action: "creation-status", en: "Exact reviewed workflow status", fa: "وضعیت دقیق گردش کار", fields: []consoleField{fieldID}},
@@ -593,7 +594,7 @@ func consoleGroups(role string) []consoleGroup {
 		}
 	}
 	return []consoleGroup{
-		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke", "node-metadata-save"}},
+		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke", "node-metadata-save", "address-review"}},
 		{"Connectivity — connections and resources", "اتصالات و منابع شبکه", []string{"connections", "guided-connection", "guided-connection-detail", "guided-connection-correction", "creation-status", "creation-confirm", "connection-save", "resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},

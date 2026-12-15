@@ -18,6 +18,7 @@ import (
 )
 
 type opsOptions struct {
+	address, replacement                                                                       string
 	group, serviceRevision                                                                     string
 	runID                                                                                      string
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
@@ -91,6 +92,16 @@ func (o opsOptions) request(action string) (string, string, error) {
 	case "node":
 		if required(o.node) {
 			return get("/v1/nodes/" + node + "/inventory")
+		}
+	case "address-review":
+		if required(o.node) && required(o.address) {
+			add("address", o.address)
+			add("replacement", o.replacement)
+			add("cursor", o.cursor)
+			if o.limit > 0 {
+				q.Set("limit", fmt.Sprint(o.limit))
+			}
+			return get("/v1/nodes/" + node + "/address-review")
 		}
 	case "node-metadata-save":
 		return http.MethodPost, "/v1/nodes/metadata", nil
@@ -362,6 +373,8 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	var o opsOptions
 	f.StringVar(&o.socket, "socket", "", "absolute Controller or Agent owner socket")
 	f.StringVar(&o.node, "node", "", "node ID")
+	f.StringVar(&o.address, "address", "", "literal host or IP to review")
+	f.StringVar(&o.replacement, "replacement", "", "optional proposed host or IP")
 	f.StringVar(&o.resource, "resource", "", "exact resource key")
 	f.StringVar(&o.engine, "engine", "", "native engine")
 	f.StringVar(&o.state, "state", "", "job state or connection filter (active/retired/all)")
@@ -395,7 +408,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: handoff-status handoff-local-status connections creation-pairs creation-status access-list access-client human-accounts human-account human-connections agent-update-status overview nodes node services service resources connection-credential-references jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: handoff-prepare handoff-source connection-suggest connection-detail connection-save connection-retirement-preview connection-retirement-confirm connection-delete-preview connection-delete-confirm instance-lifecycle-preview configuration-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke human-account-save human-connection-save agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central transfer/measurement/run: handoff-cancel cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: handoff-status handoff-local-status connections creation-pairs creation-status access-list access-client human-accounts human-account human-connections agent-update-status overview nodes node address-review services service resources connection-credential-references jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: handoff-prepare handoff-source connection-suggest connection-detail connection-save connection-retirement-preview connection-retirement-confirm connection-delete-preview connection-delete-confirm instance-lifecycle-preview configuration-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke human-account-save human-connection-save agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central transfer/measurement/run: handoff-cancel cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {

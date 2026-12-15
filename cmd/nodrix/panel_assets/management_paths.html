@@ -7,6 +7,33 @@
 {{define "node_management_paths"}}
 {{with .Ops.ManagementPaths}}{{$v := .}}
 <div class="page-head section-head"><div><a class="back-link" href="/nodes/{{.Node}}">{{template "panel_icon" "chevron-right"}}<bdi>{{.Node}}</bdi></a><h1>{{t $.Lang "node_management"}}</h1><p>{{t $.Lang "management_intro"}}</p></div><a class="button" href="/nodes/{{.Node}}/management{{with .Operation}}?operation={{.Request.ID}}{{end}}">{{t $.Lang "refresh"}}</a></div>
+<section class="card fields" id="address-review">
+<h2>{{t $.Lang "address_review_title"}}</h2>
+<p class="sub">{{t $.Lang "address_review_help"}}</p>
+<form method="get" action="/nodes/{{.Node}}/management#address-review" class="fields">
+{{with .Operation}}<input type="hidden" name="operation" value="{{.Request.ID}}">{{end}}
+<div class="two-col">
+<div class="field"><label for="address-review-old">{{t $.Lang "address_review_old"}}</label><input id="address-review-old" name="address" value="{{.Address}}" dir="ltr" spellcheck="false" required></div>
+<div class="field"><label for="address-review-new">{{t $.Lang "address_review_new"}}</label><input id="address-review-new" name="replacement" value="{{.Replacement}}" dir="ltr" spellcheck="false"></div>
+</div>
+<div class="context-actions"><button>{{t $.Lang "address_review_submit"}}</button></div>
+</form>
+{{with .AddressReview}}
+<p class="sub">{{t $.Lang "address_review_snapshot"}} <bdi>{{date .AsOf}}</bdi></p>
+{{if .Items}}
+<div class="table-wrap"><table>
+<thead><tr><th>{{t $.Lang "address_review_node"}}</th><th>{{t $.Lang "address_review_object"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "address_review_references"}}</th></tr></thead>
+<tbody>{{range .Items}}<tr>
+<td data-label="{{t $.Lang "address_review_node"}}">{{if .Node}}<a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a>{{else}}—{{end}}</td>
+<td data-label="{{t $.Lang "address_review_object"}}">{{t $.Lang (printf "address_review_kind_%s" .Kind)}}<div><bdi>{{.Object}}</bdi></div>{{if .Record}}<div class="sub"><bdi>{{.Record}}</bdi></div>{{end}}</td>
+<td data-label="{{t $.Lang "state"}}">{{t $.Lang (printf "address_review_state_%s" .State)}}{{if .PriorWriter}}<div class="sub">{{t $.Lang "address_review_prior_writer"}}</div>{{end}}{{with .ObservedAt}}<div class="sub"><bdi>{{date .}}</bdi></div>{{end}}</td>
+<td data-label="{{t $.Lang "address_review_references"}}">{{range .References}}<div><bdi>{{.Field}}</bdi> · {{t $.Lang (printf "address_review_role_%s" .Role)}} · {{t $.Lang (printf "address_review_match_%s" .Match)}}</div>{{end}}</td>
+</tr>{{end}}</tbody>
+</table></div>
+{{if $v.AddressNext}}<div class="context-actions"><a class="button" href="{{$v.AddressNext}}">{{t $.Lang "address_review_more"}}</a></div>{{end}}
+{{else}}<p class="empty">{{t $.Lang "address_review_empty"}}</p>{{end}}
+{{end}}
+</section>
 <div class="workspace-grid two-col">
 <section class="card">
 <h2>{{t $.Lang "management_reported"}}</h2>

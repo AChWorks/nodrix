@@ -20,7 +20,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 // Synthetic component states for bilingual responsive rendering only.
 func monitoringRuntimePresentationFixture(sel controller.InspectSelection, at time.Time) *controller.RuntimeSelection {
@@ -200,7 +200,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Ops.Node = &v.Ops.Nodes[0]
 		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
 		v.NodeFleet = nodeFleetPresentationFixture(false, page == "node")
-	case "node_management", "node_management_review", "node_management_pending", "node_management_unavailable":
+	case "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review":
 		v.Page = "node_management"
 		n := v.Ops.Node
 		n.WriterGeneration, n.ControllerWriterGeneration = "fixture-writer", "fixture-writer"
@@ -222,6 +222,14 @@ func panelPresentationFixture(lang, page string) panelPage {
 			raw, _ := json.Marshal(sel)
 			view.Raw = string(raw)
 			view.Signature = "fixture-signed-review"
+		}
+		if page == "node_management_address_review" {
+			view.Address, view.Replacement = "192.0.2.18", "192.0.2.19"
+			view.AddressReview = &controller.AddressReviewPage{Node: n.Node, Address: view.Address, Replacement: view.Replacement, AsOf: time.Now().UTC(), Scope: "retained_literal_references", Items: []controller.AddressReferenceRecord{
+				{Kind: "native", Node: n.Node, Object: "frp:fixture-native-instance", Record: "fixture-exact-operation", State: "central", References: []controller.AddressReference{{Field: "frp.server.control", Role: "bind", Match: "current"}}},
+				{Kind: "operation", Node: "fixture-peer", Object: "frp:fixture-peer-instance", Record: "fixture-uncertain-operation", State: "uncertain", References: []controller.AddressReference{{Field: "resource.frp.client.server", Role: "dial", Match: "current"}, {Field: "target.frp.client.server", Role: "dial", Match: "replacement"}}},
+			}}
+			view.AddressNext = managementPathsURL(n.Node, "") + "?address=192.0.2.18&replacement=192.0.2.19&address_cursor=fixture#address-review"
 		}
 		v.Ops.ManagementPaths = view
 	case "login":

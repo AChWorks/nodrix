@@ -69,6 +69,9 @@ CREATE TABLE IF NOT EXISTS local_evidence (
  received_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(node,id)
 );
 
+-- Address review reads only still-uncertain local receipts.
+CREATE INDEX IF NOT EXISTS local_evidence_uncertain ON local_evidence(node,id) WHERE receipt->>'state'='uncertain';
+
 -- Observed authority return is independent from historical central desired intent.
 -- Do not silently replay a stale desired row after an offline change.
 CREATE TABLE IF NOT EXISTS returned_state (

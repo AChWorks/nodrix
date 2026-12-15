@@ -40,7 +40,7 @@ func TestOperatorMenusCoverOnlyExistingRoutes(t *testing.T) {
 			if a.en == "" || a.fa == "" {
 				t.Fatal("missing localization", a.action)
 			}
-			o := opsOptions{node: "fixture", resource: "address:fixture", id: "fixture"}
+			o := opsOptions{node: "fixture", resource: "address:fixture", id: "fixture", address: "192.0.2.1"}
 			if _, _, err := o.request(a.action); err != nil {
 				t.Fatal(a.action, err)
 			}

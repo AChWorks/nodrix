@@ -1194,6 +1194,38 @@ another canonical authority, remote synchronization stays unavailable
 with a diagnostic while local authority remains active; correct it with
 `set` or `inherit`.
 
+### Review address and DNS dependencies before a change
+
+In **Nodes / selected node / Management routes**, enter the address to
+review and, optionally, its proposed replacement. The review matches
+exact literal host or IP references across the retained fleet, not only
+the selected node. It distinguishes managed allocations, local/peer
+addresses, bind/dial destinations, backend locators, TLS identity,
+measurement endpoints, logical service endpoints and saved SSH locators.
+Current verified native intent follows the effective authority fence;
+queued, dispatched and uncertain central operations and uploaded uncertain
+local operations are shown independently. Pending configuration changes
+retain both source and target references. Reported management paths are
+qualified historical contact evidence; unresolved management changes show
+both reviewed selections.
+
+The corresponding owner-local CLI is:
+
+```sh
+nodrix ops -socket /path/to/controller.sock -node NODE -address OLD -replacement NEW address-review
+```
+
+Omit `-replacement` for a single-address review. Use `-limit` and the
+returned `-cursor` for continuation. A page is a read-only database
+snapshot; review again after intervening changes. The review does not
+resolve DNS, infer ownership from IP equality, inspect external or
+unreported configuration, or reserve any resource. Matches can be
+unrelated to the selected node. No match is not evidence that a change
+is safe. It does not rewrite addresses, certificates, identities or
+native resources, and does not gate ordinary operations. Use the existing
+exact configuration, route, service or local recovery workflows for each
+selected change; reconcile uncertain effects before choosing new actions.
+
 ### Change a connected Agent from the Controller
 
 Open **Nodes / selected node / Management routes** as the Controller owner.

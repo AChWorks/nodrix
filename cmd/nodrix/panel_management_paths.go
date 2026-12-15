@@ -25,6 +25,8 @@ type panelManagementPaths struct {
 	Review                                                   *protocol.AgentUpdateSelection
 	CanEdit, CanCancel, Uncertain                            bool
 	RecoveryCommand, RequestJSON                             string
+	Address, Replacement, AddressNext                        string
+	AddressReview                                            *controller.AddressReviewPage
 }
 
 func managementPathsURL(node, operation string) string {
@@ -103,6 +105,45 @@ func (p *panel) operationalManagementPaths(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		p.fail(w, r, v, "management_paths", err)
 		return
+	}
+	d := v.Ops.ManagementPaths
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		p.fail(w, r, v, "address_review", controller.ErrBrowseQuery)
+		return
+	}
+	if values.Has("address") || values.Has("replacement") || values.Has("address_cursor") {
+		d.Address, d.Replacement = values.Get("address"), values.Get("replacement")
+		query := url.Values{"limit": {"25"}}
+		for _, key := range []string{"address", "replacement"} {
+			if values.Has(key) {
+				query[key] = values[key]
+			}
+		}
+		if values.Has("address_cursor") {
+			query["cursor"] = values["address_cursor"]
+		}
+		selection, e := controller.ParseAddressReviewQuery(d.Node, query.Encode())
+		if e != nil {
+			p.fail(w, r, v, "address_review", e)
+			return
+		}
+		review, e := p.backup.store.ReviewAddressReferences(ctx, selection)
+		if e != nil {
+			p.fail(w, r, v, "address_review", e)
+			return
+		}
+		d.AddressReview = &review
+		if review.NextCursor != "" {
+			next := url.Values{"address": {review.Address}, "address_cursor": {review.NextCursor}}
+			if review.Replacement != "" {
+				next.Set("replacement", review.Replacement)
+			}
+			if op := values.Get("operation"); op != "" {
+				next.Set("operation", op)
+			}
+			d.AddressNext = managementPathsURL(d.Node, "") + "?" + next.Encode() + "#address-review"
+		}
 	}
 	p.render(w, r, v, http.StatusOK)
 }
