@@ -75,12 +75,20 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     for (const help of document.querySelectorAll("main .field-help")) {
                         if (!visible(help)) continue;
                         const group=help.closest(".field,.field-group");
+                        if (!group) {
+                            fieldHelp.push({id:help.id,text:help.textContent.trim(),issue:"missing field group"});
+                            continue;
+                        }
                         const previous=[...group.children].filter(e=>e!==help&&visible(e)).at(-1);
                         const controls=[...group.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible);
                         const gap=previous ? help.getBoundingClientRect().top-previous.getBoundingClientRect().bottom : -1;
                         if (!help.id || !controls.some(c=>(c.getAttribute("aria-describedby")||"").split(/\s+/).includes(help.id)) || gap<0 || gap>8)
                             fieldHelp.push({id:help.id,gap,controls:controls.length});
                     }
+                    const duplicateIDs=[...document.querySelectorAll("[id]")].map(e=>e.id).filter((id,i,ids)=>id && ids.indexOf(id)!==i);
+                    const plot=document.querySelector("[data-link-rate-chart]");
+                    const ingress=plot?.querySelector(".rate-key.ingress"), egress=plot?.querySelector(".rate-key.egress");
+                    const indistinctSeries=!!(ingress&&egress&&getComputedStyle(ingress).backgroundColor===getComputedStyle(egress).borderTopColor);
                     const backLinks=[...document.querySelectorAll("main .back-link")].filter(visible).filter(a=>{
                         const icon=a.querySelector("svg.panel-icon");
                         return !icon || getComputedStyle(a).textDecorationLine.includes("underline") ||
@@ -91,12 +99,12 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                         theme: document.documentElement.dataset.theme, title: document.title,
                         font: document.fonts.check("14px Vazirmatn"),
                         headings: [...document.querySelectorAll("main h1")].filter(visible).length,
-                        unnamed, geometry, contentFlow, fieldHelp, backLinks};
+                        unnamed, geometry, contentFlow, fieldHelp, backLinks, duplicateIDs, indistinctSeries};
                 });
                 views++;
                 if (actual.scroll > width + 1 || actual.dir !== (lang === "fa" ? "rtl" : "ltr") ||
                     actual.lang !== lang || actual.theme !== theme || actual.headings !== 1 ||
-                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length || actual.fieldHelp.length || actual.backLinks.length ||
+                    actual.unnamed.length || actual.geometry.length || actual.contentFlow.length || actual.fieldHelp.length || actual.backLinks.length || actual.duplicateIDs.length || actual.indistinctSeries ||
                     (lang === "fa" && !actual.font))
                     failures.push({name,lang,theme,width,actual});
             }
@@ -111,6 +119,49 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     }
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
+        await page.setViewportSize({width:1024,height:720});
+        await page.goto(url("overview",lang));
+        // The overview prioritizes the observed chart and contact evidence, not
+        // a made-up fleet aggregate. The compact capacity table follows.
+        await page.setViewportSize({width:1440,height:900});
+        const overview = await page.evaluate(() => {
+            const chart = document.querySelector("[data-overview-traffic]");
+            const contact = document.querySelector("[data-overview-contact]");
+            const capacity = document.querySelector("[data-overview-node-capacity]");
+            const rect = el => el.getBoundingClientRect();
+            return {weighted: rect(chart).width > rect(contact).width && Math.abs(rect(chart).top-rect(contact).top) < 2,
+                capacityBelow: rect(capacity).top >= Math.max(rect(chart).bottom,rect(contact).bottom),
+                chartValues: !!chart.querySelector(".chart-values summary"),
+                navGroups: document.querySelectorAll("#navigation .nav-group").length,
+                memoryMeters:capacity.querySelectorAll("meter").length};
+        });
+        if (!overview.weighted || !overview.capacityBelow || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1)
+            failures.push({lang,issue:"overview evidence hierarchy",overview});
+        await page.locator(".chart-values summary").click();
+        if (!await page.locator(".chart-values tbody tr").first().isVisible())
+            failures.push({lang,issue:"chart keyboard-readable data equivalent"});
+        await page.setViewportSize({width:390,height:844});
+        const stacked = await page.evaluate(() => {
+            const c=document.querySelector("[data-overview-traffic]").getBoundingClientRect();
+            const d=document.querySelector("[data-overview-contact]").getBoundingClientRect();
+            return d.top>=c.bottom && Math.abs(c.width-d.width)<2;
+        });
+        if(!stacked) failures.push({lang,issue:"narrow overview layout"});
+        await page.goto(url("overview_empty",lang));
+        if(await page.locator("[data-link-rate-chart], [data-overview-node-capacity], .overview-distribution").count())
+            failures.push({lang,issue:"empty overview fabricated chart or measurements"});
+        await page.goto(url("storage",lang));
+        const storage=await page.locator("meter.storage-meter").evaluateAll(es=>es.map(e=>[e.value,e.max]));
+        if(JSON.stringify(storage)!==JSON.stringify([[9172659,9172659],[3000000,4000000],[4000000,4000000],[0,4000000],[0,4000000]]))
+            failures.push({lang,issue:"storage observations and comparable scales",storage});
+        await page.goto(url("storage_empty",lang));
+        if(await page.locator("meter.storage-meter").count()) failures.push({lang,issue:"unknown storage rendered as measured value"});
+        await page.goto(url("operations",lang));
+        const counts=await page.locator("[data-page-operation-summary] .metric strong").allTextContents();
+        if(JSON.stringify(counts)!==JSON.stringify(["2","1"]) || !await page.locator("[data-page-operation-summary]").isVisible())
+            failures.push({lang,issue:"current filtered page counts",counts});
+        await page.goto(url("operations_empty",lang));
+        if(await page.locator("[data-page-operation-summary]").count()) failures.push({lang,issue:"empty operations summary"});
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         const summaryHeaders = await page.locator(".overview-grid .summary-card>.section-head").evaluateAll(xs => xs.map(x => ({

@@ -33,5 +33,5 @@
 {{range .Ingress}}<circle class="rate-point-ingress" cx="{{.X}}" cy="{{.Y}}" r="4"><title>{{monitoringBitrate .Rate}} · {{date .At}}</title></circle>{{end}}
 {{range .Egress}}<path class="rate-point-egress" d="M{{.X}} {{.Y}} h-3 v-3 h6 v6 h-6 v-3"><title>{{monitoringBitrate .Rate}} · {{date .At}}</title></path>{{end}}
 </svg><div class="capacity-trend-times"><bdi>{{date .From}}</bdi>{{if not (.Until.Equal .From)}}<bdi>{{date .Until}}</bdi>{{end}}</div>
-<p class="sub">{{t $.lang "monitoring_link_rate_chart_notice"}}</p></div>{{end}}{{end}}
+<p class="sub">{{t $.lang "monitoring_link_rate_chart_notice"}}</p>{{if $.values}}<details class="chart-values"><summary>{{t $.lang "ui_chart_values"}}</summary><div class="table-wrap"><table><thead><tr><th>{{t $.lang "received_at"}}</th><th>{{t $.lang "network"}}</th><th>{{t $.lang "monitoring_link_rate_chart"}}</th></tr></thead><tbody>{{range .Ingress}}<tr><td><bdi>{{date .At}}</bdi></td><td>{{t $.lang "monitoring_rate_ingress"}}</td><td><bdi>{{monitoringBitrate .Rate}}</bdi></td></tr>{{end}}{{range .Egress}}<tr><td><bdi>{{date .At}}</bdi></td><td>{{t $.lang "monitoring_rate_egress"}}</td><td><bdi>{{monitoringBitrate .Rate}}</bdi></td></tr>{{end}}</tbody></table></div></details>{{end}}</div>{{end}}{{end}}
 {{end}}

@@ -3,6 +3,8 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"ui_chart_values":          {"Chart values", "مقادیر نمودار"},
+	"ui_administration":        {"Administration", "مدیریت سامانه"},
 	"human_username":           {"Username", "نام کاربری"},
 	"human_settings":           {"Users & Permissions / API & MCP Access", "کاربران و مجوزها / دسترسی API و MCP"},
 	"human_users":              {"Users & Permissions", "کاربران و مجوزها"},

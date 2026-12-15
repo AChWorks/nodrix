@@ -246,6 +246,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"monitoringLinkSeries":         panelMonitoringLinkSeries,
 		"overviewLinkChoices":          panelOverviewLinkChoices,
 		"countTotal":                   panelCountTotal,
+		"displayedJobCounts":           panelDisplayedJobCounts,
 		"capacityTrends":               panelCapacityTrends,
 		"nodeFleetEntry":               panelNodeFleetEntry,
 		"nodeConnectionURL":            panelNodeConnectionURL,
