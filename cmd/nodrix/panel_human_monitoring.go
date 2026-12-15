@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/url"
 
@@ -27,12 +29,20 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	node, resource := ops.Query.Node, ops.Resource
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
 	if node == "" {
+		// No inventory grant is needed to retain the exact telemetry
+		// form. The fleet itself uses the current session's list scope.
+		if v.HumanView.CanNodes {
+			if err := p.loadMonitoringFleet(ctx, &v, s); err != nil && !errors.Is(err, controller.ErrDenied) {
+				p.humanFailure(w, r, v, err)
+				return
+			}
+		}
 		p.render(w, r, v, http.StatusOK)
 		return
 	}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
 	input := func(key string, resource string) map[string]string {
 		q := url.Values{"limit": {"25"}}
 		if cursor := values.Get(key); cursor != "" {
@@ -40,6 +50,9 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 		}
 		if resource != "" {
 			q.Set("resource", resource)
+		}
+		if key != "streams_cursor" {
+			monitoringTimeValues(q, values)
 		}
 		return map[string]string{"node": node, "query": q.Encode()}
 	}
@@ -49,19 +62,19 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 	reads.Capacity = failure
 	if failure == nil {
 		ops.Capacity = capacity.Observations
-		ops.CapacityNext = monitoringNext(node, resource, "capacity_cursor", capacity.NextCursor)
+		ops.CapacityNext = monitoringNext(node, resource, "capacity_cursor", capacity.NextCursor, values)
 	}
 	streams, failure := humanCatalogCall[controller.TelemetryStreamPage](p, ctx, s, "streams", input("streams_cursor", ""))
 	reads.Streams = failure
 	if failure == nil {
 		ops.Streams = streams.Streams
-		ops.StreamNext = monitoringNext(node, resource, "streams_cursor", streams.NextCursor)
+		ops.StreamNext = monitoringNext(node, resource, "streams_cursor", streams.NextCursor, values)
 	}
 	history, failure := humanCatalogCall[controller.TelemetryHistoryPage](p, ctx, s, "history", input("history_cursor", resource))
 	reads.History = failure
 	if failure == nil {
 		ops.History = history.Observations
-		ops.HistoryNext = monitoringNext(node, resource, "history_cursor", history.NextCursor)
+		ops.HistoryNext = monitoringNext(node, resource, "history_cursor", history.NextCursor, values)
 	}
 	ops.ReadComplete = reads.Capacity == nil && reads.Streams == nil && reads.History == nil
 	if reads.Capacity != nil && reads.Streams != nil && reads.History != nil {
@@ -70,6 +83,25 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	p.render(w, r, v, http.StatusOK)
+}
+
+// The landing page and exact telemetry forms share the existing Owner
+// and Human read paths. Fleet failure never synthesizes an empty page.
+func (p *panel) loadMonitoringFleet(ctx context.Context, v *panelPage, s panelSession) error {
+	var page controller.MonitoringFleetPage
+	var err error
+	if s.Human != nil {
+		page, err = p.humanAccess.ReadMonitoringFleet(ctx, *s.Human, v.Ops.Query)
+	} else {
+		page, err = p.backup.store.ReadMonitoringFleet(ctx, v.Ops.Query)
+	}
+	if err != nil {
+		return err
+	}
+	v.Ops.MonitoringFleet = &page
+	v.Ops.AsOf = page.Nodes.AsOf
+	v.Ops.Next = nextBrowse(v.Ops.Query, page.Nodes.NextCursor)
+	return nil
 }
 
 func (p *panel) humanDoctor(w http.ResponseWriter, r *http.Request, s panelSession) {

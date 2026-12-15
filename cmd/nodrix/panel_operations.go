@@ -66,6 +66,8 @@ type panelOperations struct {
 	Jobs                                        []controller.OperationSummary
 	Job                                         *controller.Job
 	Monitoring                                  *humanMonitoringReads
+	MonitoringFleet                             *controller.MonitoringFleetPage
+	MonitoringFrom, MonitoringUntil             string
 	Streams                                     []controller.TelemetryStreamState
 	Capacity                                    []controller.CapacityObservation
 	History                                     []controller.TelemetryHistoryRow
@@ -397,18 +399,81 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 			if len(v) != 1 || v[0] == "" {
 				queryErr = controller.ErrBrowseQuery
 			}
+		case "from", "until":
+			if len(v) != 1 || (node == "" && v[0] != "") {
+				queryErr = controller.ErrBrowseQuery
+			}
+		case "q", "group", "cursor", "limit":
+			if node != "" || len(v) != 1 || (k == "cursor" || k == "limit") && v[0] == "" {
+				queryErr = controller.ErrBrowseQuery
+			}
 		default:
 			queryErr = controller.ErrBrowseQuery
 		}
 	}
+	// Native datetime-local form values are explicitly UTC. Exact links
+	// also accept RFC3339 offsets and normalize to the same received-time
+	// query consumed by the existing history and capacity endpoints.
+	ops.MonitoringFrom, ops.MonitoringUntil = values.Get("from"), values.Get("until")
+	if queryErr == nil {
+		from, e := monitoringTime(ops.MonitoringFrom)
+		until, e2 := monitoringTime(ops.MonitoringUntil)
+		if e != nil || e2 != nil || (!from.IsZero() && !until.IsZero() && !from.Before(until)) {
+			queryErr = controller.ErrBrowseQuery
+		} else {
+			for key, t := range map[string]time.Time{"from": from, "until": until} {
+				if t.IsZero() {
+					values.Del(key)
+					continue
+				}
+				values.Set(key, t.UTC().Format(time.RFC3339Nano))
+			}
+			if !from.IsZero() {
+				ops.MonitoringFrom = from.UTC().Format("2006-01-02T15:04:05.999999999")
+			}
+			if !until.IsZero() {
+				ops.MonitoringUntil = until.UTC().Format("2006-01-02T15:04:05.999999999")
+			}
+		}
+	}
+	if node == "" && queryErr == nil {
+		q := url.Values{"limit": {"25"}}
+		for _, key := range []string{"q", "group", "cursor", "limit"} {
+			if value := values.Get(key); value != "" {
+				q.Set(key, value)
+			}
+		}
+		ops.Query, queryErr = controller.ParseBrowseQuery("nodes", q.Encode())
+	}
 	return values, queryErr
 }
 
-func monitoringNext(node, resource, key, cursor string) string {
+func monitoringTime(raw string) (time.Time, error) {
+	if raw == "" {
+		return time.Time{}, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02T15:04"} {
+		if t, err := time.Parse(layout, raw); err == nil && !t.IsZero() {
+			return t.UTC(), nil
+		}
+	}
+	return time.Time{}, controller.ErrBrowseQuery
+}
+
+func monitoringTimeValues(q, values url.Values) {
+	for _, key := range []string{"from", "until"} {
+		if t := values.Get(key); t != "" {
+			q.Set(key, t)
+		}
+	}
+}
+
+func monitoringNext(node, resource, key, cursor string, values url.Values) string {
 	if cursor == "" {
 		return ""
 	}
 	q := url.Values{"node": {node}, key: {cursor}}
+	monitoringTimeValues(q, values)
 	if resource != "" {
 		q.Set("resource", resource)
 	}
@@ -426,19 +491,23 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 		p.fail(w, r, v, "monitoring.query", controller.ErrBrowseQuery)
 		return
 	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
 	if node == "" {
+		if err := p.loadMonitoringFleet(ctx, &v, s); err != nil {
+			p.fail(w, r, v, "monitoring.fleet", err)
+			return
+		}
 		p.render(w, r, v, 200)
 		return
 	}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
 	inv, err := p.backup.store.Inventory(ctx, node)
 	if err != nil {
 		p.fail(w, r, v, "monitoring.node", err)
 		return
 	}
 	v.Ops.Node = &inv
-	next := func(k, c string) string { return monitoringNext(node, resource, k, c) }
+	next := func(k, c string) string { return monitoringNext(node, resource, k, c, values) }
 	q := url.Values{"limit": {"25"}}
 	if cursor := values.Get("streams_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
@@ -451,6 +520,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	v.Ops.Streams = streams.Streams
 	v.Ops.StreamNext = next("streams_cursor", streams.NextCursor)
 	q.Del("cursor")
+	monitoringTimeValues(q, values)
 	if cursor := values.Get("capacity_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 	}

@@ -368,6 +368,13 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 .capacity-reading { display: flex; flex-direction: column; gap: var(--s2); background: var(--sub); padding: var(--s4); border-radius: var(--radius-small); }
 .capacity-reading strong { font-size: 1.3rem; }
 .capacity-reading meter { width: 100%; height: .85rem; accent-color: var(--accent); }
+[data-monitoring-fleet] td { vertical-align: top; }
+[data-monitoring-fleet] .capacity-reading { min-width: min(100%, 8rem); padding: var(--s2); background: transparent; }
+.capacity-trend svg { width: 100%; height: auto; display: block; overflow: visible; }
+.capacity-trend-grid { fill: none; stroke: var(--line); stroke-width: 1; }
+.capacity-trend-axis { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.capacity-trend-point { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
+.capacity-trend-times { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--s1); font-size: .8rem; color: var(--muted); direction: ltr; }
 .preview-card { border-inline-start: 3px solid var(--accent); }
 .working-msg { color: var(--muted); font-size: .9rem; }
 

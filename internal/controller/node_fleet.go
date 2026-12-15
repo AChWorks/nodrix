@@ -109,6 +109,38 @@ func fleetResources(r retainedResult, capacity, history bool) *NodeFleetResource
 	return out
 }
 
+// Select the same unique retained resource evidence for a page of Nodes.
+// The monitoring landing page requests gauges only; Node detail additionally
+// projects independently authorized history fields. Neither path reads a
+// separate history page per Node or changes collection policy.
+func (s *Store) readFleetResources(ctx context.Context, tx pgx.Tx, at time.Time, nodes []string, principal *accessPrincipal, includeHistory bool) (map[string]*NodeFleetResources, error) {
+	out := make(map[string]*NodeFleetResources, len(nodes))
+	var scopes []retainedScope
+	type permission struct{ capacity, history bool }
+	permissions := make([]permission, 0, len(nodes))
+	for _, id := range nodes {
+		capacity := principal == nil || principal.allows("capacity", id, protocol.TelemetryNodeResource, "")
+		history := includeHistory && (principal == nil || principal.allows("history", id, protocol.TelemetryNodeResource, ""))
+		if capacity || history {
+			scopes = append(scopes, retainedScope{id, s.epoch, protocol.TelemetryNodeResource})
+			permissions = append(permissions, permission{capacity, history})
+		}
+	}
+	if len(scopes) == 0 {
+		return out, nil
+	}
+	policy := DefaultDiscoveryPolicy()
+	rr, err := readRetainedSelections[evidence.NodeResourceEvidence](ctx, s, tx, at, scopes, policy.SourceMaxAge, policy.ReceiptMaxAge)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range rr {
+		p := permissions[i]
+		out[scopes[i].Node] = fleetResources(r, p.capacity, p.history)
+	}
+	return out, nil
+}
+
 // Existing node selection controls the page. Additional evidence follows
 // existing capabilities/capacity/connections/resources grants. Revalidate
 // the human session in the same read-only snapshot as the supplement.
@@ -163,7 +195,7 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 		p := a.principal(b, nil)
 		principal = &p
 	}
-	var capabilityScopes, resourceScopes []retainedScope
+	var capabilityScopes []retainedScope
 	var connectionNodes, instanceNodes []string
 	var resourceAccess []accessPair
 	for _, id := range nodes {
@@ -180,9 +212,6 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 		out.Nodes[id] = row
 		if principal == nil || principal.allows("capabilities", id, "*", "") {
 			capabilityScopes = append(capabilityScopes, retainedScope{id, s.epoch, protocol.TelemetryCapabilityResource})
-		}
-		if detail && (principal == nil || principal.allows("capacity", id, protocol.TelemetryNodeResource, "") || principal.allows("history", id, protocol.TelemetryNodeResource, "")) {
-			resourceScopes = append(resourceScopes, retainedScope{id, s.epoch, protocol.TelemetryNodeResource})
 		}
 		if principal == nil {
 			row.Connections = &NodeConnectionCounts{}
@@ -225,14 +254,13 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 			out.Nodes[capabilityScopes[i].Node].Discovery = fleetDiscovery(r)
 		}
 	}
-	if len(resourceScopes) > 0 {
-		rr, e := readRetainedSelections[evidence.NodeResourceEvidence](ctx, s, tx, at, resourceScopes, policy.SourceMaxAge, policy.ReceiptMaxAge)
+	if detail {
+		resources, e := s.readFleetResources(ctx, tx, at, nodes, principal, true)
 		if e != nil {
 			return NodeFleetSnapshot{}, e
 		}
-		for i, r := range rr {
-			id := resourceScopes[i].Node
-			out.Nodes[id].Resources = fleetResources(r, principal == nil || principal.allows("capacity", id, protocol.TelemetryNodeResource, ""), principal == nil || principal.allows("history", id, protocol.TelemetryNodeResource, ""))
+		for id, resource := range resources {
+			out.Nodes[id].Resources = resource
 		}
 	}
 	if len(instanceNodes) > 0 {

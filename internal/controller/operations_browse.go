@@ -167,16 +167,20 @@ func beginBrowse(ctx context.Context, s *Store) (pgx.Tx, time.Time, error) {
 
 func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
 	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []protocol.NodeInventory{}}
-	p, limit, err := s.browsePosition("nodes", q)
-	if err != nil {
-		return out, err
-	}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	out.AsOf = at
+	return s.listNodesFrom(ctx, tx, at, q)
+}
+
+func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
+	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, AsOf: at, Items: []protocol.NodeInventory{}}
+	p, limit, err := s.browsePosition("nodes", q)
+	if err != nil {
+		return out, err
+	}
 	rows, err := tx.Query(ctx, `SELECT id,enrolled,revoked,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN last_seen END,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime, `+nodeMetadataJSON+`

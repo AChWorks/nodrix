@@ -81,9 +81,32 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	before, err := store.ListJobs(ctx, controller.BrowseQuery{Node: node})
 	must(err)
 	monitor := create("operator-monitor", [][3]string{{"capacity", node, protocol.TelemetryNodeResource}, {"history", node, protocol.TelemetryNodeResource}, {"resources", node, link.Key()}, {"diagnosis", node, link.Key()}, {"diagnosis", node, probe.Resource()}})
+	fleet := create("operator-monitor-fleet", [][3]string{{"nodes", node, "*"}, {"nodes", other, "*"}, {"capacity", other, protocol.TelemetryNodeResource}, {"history", node, protocol.TelemetryNodeResource}})
 	limited := create("operator-doctor-limited", [][3]string{{"diagnosis", node, link.Key()}})
 	streamOnly := create("operator-stream", [][3]string{{"streams", node, "*"}})
 	base := "/human/monitoring?node=" + node + "&resource=" + url.QueryEscape(protocol.TelemetryNodeResource)
+	// Monitoring without an ID uses only the visible catalog page and
+	// independently granted capacity. No new permission prerequisite for
+	// direct history reads by a user without node inventory permission.
+	landing := fleet.get("/human/monitoring?q=fixture-monitor&lang=en", 200)
+	requirePanelText(t, landing, "data-monitoring-fleet")
+	requirePanelText(t, landing, "Outside capacity scope")
+	requirePanelText(t, landing, node)
+	requirePanelText(t, landing, other)
+	// Go's contextual URL escaping may use lower-case hex.
+	requirePanelText(t, []byte(strings.ToLower(string(landing))), strings.ToLower("/human/monitoring?node="+node+"&amp;resource="+url.QueryEscape(protocol.TelemetryNodeResource)))
+	if strings.Contains(string(landing), "30.0%") {
+		t.Fatal("history grant implied fleet capacity")
+	}
+	filtered := fleet.get("/human/monitoring?q="+other, 200)
+	if strings.Contains(string(filtered), "node="+node) || strings.Count(string(filtered), "data-monitoring-row") != 1 {
+		t.Fatal("fleet search or scope not applied")
+	}
+	manual := monitor.get("/human/monitoring?lang=en", 200)
+	if strings.Contains(string(manual), "data-monitoring-fleet") {
+		t.Fatal("telemetry-only account got node inventory")
+	}
+	requirePanelText(t, owner.get("/monitoring?q=fixture-monitor&lang=en", 200), "data-monitoring-fleet")
 	body := monitor.get(base+"&lang=en", 200)
 	requirePanelText(t, body, "30.0%")
 	requirePanelText(t, body, "Partial evidence")
@@ -101,6 +124,30 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		requirePanelText(t, monitor.get(next, 200), "30.0%")
 		streamOnly.get(next, 200)
 	}
+	from := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	until := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	window := "&from=" + url.QueryEscape(from) + "&until=" + url.QueryEscape(until)
+	timed := monitor.get(base+window, 200)
+	requirePanelText(t, timed, "30.0%")
+	requirePanelText(t, timed, "capacity-trend-point")
+	for _, field := range []string{"capacity_cursor", "history_cursor"} {
+		match := regexp.MustCompile("href=\"([^\" ]*" + field + "=[^\" ]*)\"").FindSubmatch(timed)
+		if len(match) != 2 {
+			t.Fatal("missing timed pagination", field)
+		}
+		link := html.UnescapeString(string(match[1]))
+		next, err := url.Parse(link)
+		must(err)
+		if next.Query().Get("from") != from || next.Query().Get("until") != until {
+			t.Fatal("time window lost", link)
+		}
+		requirePanelText(t, monitor.get("/human/monitoring"+link, 200), "30.0%")
+	}
+	emptyWindow := monitor.get(base+"&from="+url.QueryEscape(until), 200)
+	if strings.Contains(string(emptyWindow), "30.0%") || strings.Contains(string(emptyWindow), "capacity-trend-point") {
+		t.Fatal("empty time window showed old measurements")
+	}
+	monitor.get(base+"&from="+url.QueryEscape(until)+"&until="+url.QueryEscape(from), 422)
 	monitor.get("/human/monitoring?node="+other, 403)
 	monitor.get(base+"&node="+other, 422)
 	requirePanelText(t, monitor.get(base+"&lang=fa", 200), "30.0%")

@@ -66,7 +66,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 		return protocol.Resource{Engine: "frp", Instance: id, FRP: &protocol.FRP{Credential: "fixture-ref", Server: &protocol.FRPServer{Control: fmt.Sprintf("127.0.0.1:%d", port)}}}
 	}
 	actor := creationPanelActor("fixture-owner")
-	_, e := s.SaveNodeMetadata(ctx, NodeMetadataChange{CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, Node: b, Labels: map[string]string{"name": "Private peer label"}, Groups: []string{}}, actor)
+	_, e := s.SaveNodeMetadata(ctx, NodeMetadataChange{CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, Node: b, Labels: map[string]string{"name": "Private peer label"}, Groups: []string{"fleet-region"}}, actor)
 	must(e)
 	ab := CreationPair{a, b}
 	draft := PairCreationDraft{WorkflowID: "pair", Name: "Paired workflow", Pair: ab, Transfer: []PairEndpoint{{Node: a, Resource: resource("workflow", 24001)}}}
@@ -262,6 +262,30 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if len(ha.ConnectionPreview) != nodeConnectionPreviewSize || ha.ConnectionPreview[0].CanDetail || ha.ConnectionPreview[0].Peers[0].Name != b || ha.ConnectionPreview[0].Peers[0].CanDetail || !ha.ConnectionUnavailable || !ha.PathUnavailable || ha.Paths != nil || ha.Services != nil {
 		t.Fatal("independent grant bypass", ha)
 	}
+	// Monitoring uses the same current grants and resource frontier on a
+	// bounded catalog page. The list grant alone does not reveal gauges.
+	ownerMonitor, e := s.ReadMonitoringFleet(ctx, BrowseQuery{Search: "Private peer label", Group: "fleet-region"})
+	must(e)
+	if len(ownerMonitor.Nodes.Items) != 1 || ownerMonitor.Nodes.Items[0].Node != b || ownerMonitor.Resources[b] == nil || ownerMonitor.Resources[b].Capacity != nil || ownerMonitor.Links[b] == nil {
+		t.Fatal("wrong filtered owner monitoring", ownerMonitor)
+	}
+	ownerMonitor, e = s.ReadMonitoringFleet(ctx, BrowseQuery{Search: n})
+	must(e)
+	if len(ownerMonitor.Nodes.Items) != 1 || ownerMonitor.Resources[n].Capacity == nil || ownerMonitor.Resources[n].HistoryAllowed || ownerMonitor.Resources[n].Interfaces != nil || !ownerMonitor.Resources[n].Selection.SnapshotAt.Equal(ownerMonitor.Nodes.AsOf) {
+		t.Fatal("monitoring did not reuse exact gauge snapshot", ownerMonitor)
+	}
+	monitorQ := BrowseQuery{Limit: 1}
+	monitor, e := h.ReadMonitoringFleet(ctx, session, monitorQ)
+	must(e)
+	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != a || monitor.Resources[a] != nil || monitor.Links[a] != nil || monitor.Nodes.NextCursor == "" {
+		t.Fatal("ungranted monitoring data or bad cursor", monitor)
+	}
+	monitorQ.Cursor = monitor.Nodes.NextCursor
+	monitor, e = h.ReadMonitoringFleet(ctx, session, monitorQ)
+	must(e)
+	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != n || monitor.Resources[n] == nil || monitor.Resources[n].Capacity == nil || monitor.Links[n] == nil || monitor.Nodes.NextCursor != "" {
+		t.Fatal("monitoring scoped page mismatch", monitor)
+	}
 	// Re-read current grants without requiring a new login.
 	updated := account
 	updated.Revision = diagnostic.NewRequestID()
@@ -272,6 +296,9 @@ func TestNodeFleetPostgres(t *testing.T) {
 		AccessGrant{Operation: "path_run", Node: a, Resource: "*"}, AccessGrant{Operation: "path_run", Node: b, Resource: "*"})
 	account, e = s.SaveHumanAccount(ctx, HumanAccountChange{HumanAccount: updated, ExpectedRevision: account.Revision}, actor)
 	must(e)
+	if _, e = h.ReadMonitoringFleet(ctx, session, monitorQ); !errors.Is(e, ErrBrowseQuery) {
+		t.Fatal("monitoring cursor survived grant revision", e)
+	}
 	scoped, e = h.ReadNodeFleet(ctx, session, []string{a}, false)
 	must(e)
 	if scoped.Nodes[a].Discovery.Network() == nil {

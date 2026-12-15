@@ -34,8 +34,19 @@ Native local authority takeover/release stays on the Agent's authorized local
 interface. Registration requires an independently provisioned certificate and
 join digest; revocation does not uninstall the Agent or tear down native links.
 
-Monitoring currently displays retained node resource gauges and typed history,
-with sample scope/timestamps and stream collection coverage. Memory unavailable
+Monitoring opens a searchable, group-filtered and paginated fleet view
+with retained memory/swap gauges, filesystem detail, and independent
+authenticated-contact and observation freshness. Select a node to open
+its observations or disclose the exact Node/resource form. A single
+read-only snapshot uses the existing scoped Node catalog and retained
+resource frontier for the displayed page, not a new collector or
+per-Node history request. The selected history supports an optional
+Controller-receipt time window (UTC, start inclusive and end exclusive)
+for capacity and raw observations; stream metadata remains unfiltered.
+Memory and swap plots show only the verified gauge values on the current
+capacity page at their receipt times, without interpolation or treating
+missing values as zero. The underlying exact observation details remain
+available. Memory unavailable
 is Total minus MemAvailable, not process/cgroup consumption. Filesystem gauges
 are scoped to each observation path, not aggregated devices. Unknown/partial
 states and historical evidence are not live reachability, a traffic-rate
@@ -3745,8 +3756,11 @@ impose an extra admission restriction. Locale changes retain submitted
 values or the exact review, never old advisory observations.
 
 Human **Monitoring** uses the existing typed capacity, streams and history
-reads. Enter a node and optionally its resource identity; a resource-scoped
-history grant requires that resource rather than an all-resource query.
+reads. The fleet page follows the current inventory grant before pagination;
+each retained capacity gauge additionally requires the existing capacity
+grant. Exact-only telemetry accounts may still enter a Node and resource
+directly without an inventory grant. An exact history-only link selects
+the granted resource rather than issuing an all-resource history query.
 The three sections are independently authorized: a denied or unavailable
 section is identified explicitly and does not suppress successful evidence.
 Select **Diagnosis** on an authorized central or returned resource record
