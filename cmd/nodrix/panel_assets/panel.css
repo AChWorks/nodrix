@@ -528,7 +528,15 @@ main[aria-busy=true] { cursor: progress; }
 [data-overview-node-capacity] .capacity-reading { padding: 0; background: transparent; min-width: min(100%,8rem); }
 [data-overview-node-capacity] .capacity-reading > span { display: none; }
 .compact-metrics .metric { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--radius-small); align-items: start; }
-.storage-meter { display: block; inline-size: min(100%,14rem); min-inline-size: 5rem; block-size: .8rem; margin-block-start: var(--s1); accent-color: var(--series-ingress); }
+/* Comparable backup measurements share both a numeric scale and equal
+   physical tracks. At narrow widths each reading owns a full-width block. */
+.storage-reading { min-inline-size: 0; inline-size: 100%; }
+.storage-meter { display: block; inline-size: min(100%,14rem); min-inline-size: 0; block-size: .8rem; margin-block-start: var(--s1); accent-color: var(--series-ingress); }
+@media (min-width: 801px) {
+  .storage-backup-comparison { table-layout: fixed; }
+  .storage-backup-comparison th:first-child { inline-size: 34%; }
+  .storage-backup-comparison th:nth-child(2),.storage-backup-comparison th:nth-child(3) { inline-size: 33%; }
+}
 
 /* A meter is a quantitative reading, not a health indicator. Native
    default green/yellow/red thresholds do not express our evidence states. */

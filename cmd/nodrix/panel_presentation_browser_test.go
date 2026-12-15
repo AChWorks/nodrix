@@ -20,7 +20,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "overview_empty", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "operations_empty", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "overview_empty", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "operations_empty", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "storage_zero", "storage_comparison", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 // Synthetic component states for bilingual responsive rendering only.
 func monitoringRuntimePresentationFixture(sel controller.InspectSelection, at time.Time) *controller.RuntimeSelection {
@@ -246,17 +246,30 @@ func panelPresentationFixture(lang, page string) panelPage {
 	case "login":
 		v.CSRF = ""
 		v.Ops = nil
-	case "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "settings":
+	case "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "storage_zero", "storage_comparison", "settings":
 		v = panelReviewFixture(lang, page)
 		v.Ops = nil
 		v.ConfigWritable = true
 		v.CatalogObserved = true
 		v.Catalog = "fixture"
 		v.Overview.Catalog.Entries = []controller.BackupEntry{{ID: strings.Repeat("b", 32), State: controller.BackupFailed, ArtifactState: controller.BackupArtifactMissing}}
-		if page == "storage_empty" {
+		switch page {
+		case "storage_empty":
 			v.Page = "storage"
 			v.DatabaseStorage = &controller.ControllerStorageUsage{Categories: []controller.ControllerStorageCategory{{Category: "operational_data", UnobservedRelations: 1}}}
-		} else if page == "storage" {
+			v.BackupStorage = &controller.BackupStorageUsage{Partial: true, Categories: []controller.BackupStorageCategory{{Kind: "archives"}}}
+		case "storage_zero":
+			v.Page = "storage"
+			v.DatabaseStorage = &controller.ControllerStorageUsage{DatabaseBytes: new(int64), Categories: []controller.ControllerStorageCategory{
+				{Category: "operational_data", ObservedRelations: 1},
+				{Category: "telemetry_history", UnobservedRelations: 1},
+			}}
+			v.BackupStorage = &controller.BackupStorageUsage{Categories: []controller.BackupStorageCategory{
+				{Kind: "archives", ObservedFiles: 1},
+				{Kind: "records"},
+			}}
+		case "storage", "storage_comparison":
+			v.Page = "storage"
 			n := int64(9172659)
 			v.DatabaseStorage = &controller.ControllerStorageUsage{DatabaseBytes: &n,
 				FinishedAt: time.Now().UTC(), Categories: []controller.ControllerStorageCategory{
@@ -265,8 +278,18 @@ func panelPresentationFixture(lang, page string) panelPage {
 				}}
 			v.BackupStorage = &controller.BackupStorageUsage{FinishedAt: time.Now().UTC(), Partial: true, Categories: []controller.BackupStorageCategory{
 				{Kind: "archives", ObservedFiles: 2, ApparentBytes: 3000000, AllocatedBytes: 4000000},
-				{Kind: "ambiguous", ObservedFiles: 1, ApparentBytes: 0, AllocatedBytes: 0},
+				{Kind: "ambiguous", ObservedFiles: 1},
+				{Kind: "staging"},
 			}}
+			if page == "storage_comparison" {
+				n = 14000000
+				v.DatabaseStorage.Categories[0].ObservedBytes = 10000000
+				v.DatabaseStorage.Categories[1].ObservedBytes = 2500000
+				v.DatabaseStorage.Categories[1].ObservedRelations = 1 // partial observed subtotal
+				v.BackupStorage.Categories = append(v.BackupStorage.Categories, controller.BackupStorageCategory{
+					Kind: "records", ObservedFiles: 1, ApparentBytes: 5000000, AllocatedBytes: 1000000,
+				})
+			}
 		}
 
 	case "operation_stl", "operation_backhaul", "operation_frp", "operation_route":
