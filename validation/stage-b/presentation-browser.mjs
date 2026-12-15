@@ -590,9 +590,10 @@ export async function validateDetailOrganizationBrowser(page, base) {
             await page.locator("#node-view-network").waitFor({state:"visible"});
             await page.reload();
             await page.locator("#node-view-network").waitFor({state:"visible"});
-            for(const [anchor,panel] of [["node-metadata","node-view-overview"],["node-connection-evidence","node-view-connections"],["node-path-evidence","node-view-network"]]){
-                await page.goto(base+"?case=node&lang="+lang+"#"+anchor);
-                assert(await page.locator("#"+panel).isVisible()&&await page.locator("#"+anchor).isVisible(),"deep evidence anchor "+anchor);
+            for(const [anchor,panel,query] of [["node-metadata","node-view-overview",""],["node-connection-evidence","node-view-connections","&connection_kind=group&connection_id=fixture-link"],["node-path-evidence","node-view-network","&path_run=fixture-run"]]){
+                await page.goto(base+"/nodes/fixture-node?lang="+lang+query+"#"+anchor);
+                await page.locator("#"+anchor).waitFor({state:"visible"});
+                assert(await page.locator("#"+panel).isVisible(),"deep evidence anchor "+anchor);
                 checks++;
             }
             await page.goto(base+"/settings?lang="+lang);

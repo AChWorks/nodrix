@@ -549,6 +549,18 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 			return
 		}
 		v := panelPresentationFixture(lang, page)
+		// Selected evidence is present only after an explicit scoped selection,
+		// just as it is on the actual Node route.
+		if page == "node" {
+			entry := v.NodeFleet.Nodes["fixture-node"]
+			q := r.URL.Query()
+			if q.Get("connection_id") == "fixture-link" && q.Get("connection_kind") == "group" {
+				entry.SelectedConnection = &controller.ConnectionDetail{ConnectionSummary: entry.ConnectionPreview[0].ConnectionSummary, Evidence: controller.CreationEvidenceReport{AsOf: v.NodeFleet.AsOf}}
+			}
+			if q.Get("path_run") == "fixture-run" {
+				entry.PathUnavailable = true
+			}
+		}
 		v.ReadNavigation = readNavigation && v.CSRF != ""
 		var b bytes.Buffer
 		if e := tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
