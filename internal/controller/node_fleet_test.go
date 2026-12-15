@@ -397,7 +397,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 	publish(n, "fleet-backhaul-runtime", evidence.ManagedBackhaulEvidence{
 		Node: n, Epoch: s.epoch, Resource: backhaul.Key(), StartedAt: now, ObservedAt: now, SourceAnchor: bhPoll.SourceAnchor, RuntimeOrder: protocol.RuntimeOrder{Series: "fleet-bh", Sequence: 1},
 		Fence: fleetPtr(bhDep.Fence), SpecSHA256: bhDep.SpecSHA256, PeerState: "unmeasured", ServiceState: "unmeasured",
-		Reading: &engine.BackhaulRuntimeReading{Role: "client", Transport: "tcp", ConfigurationState: "verified", UnitActiveState: "failed", MainPID: fleetPtr(0), ProcessState: "no_main_pid"},
+		Reading: &engine.BackhaulRuntimeReading{Role: "client", Transport: backhaul.Backhaul.EvidenceTransport(), ConfigurationState: "verified", UnitActiveState: "failed", MainPID: fleetPtr(0), ProcessState: "no_main_pid"},
 	})
 	instances := map[string]MonitoringInstance{}
 	var firstCursor string
