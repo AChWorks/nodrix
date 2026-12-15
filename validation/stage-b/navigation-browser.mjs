@@ -138,5 +138,204 @@ export async function validateReadNavigationBrowser(page, base) {
     await page.locator('form[action="/login"]').waitFor();
     assert(!(await sameDocument())&&!await page.locator("#navigation").count(),"authentication boundary retained old shell");
     assert(errors.length===0,"page errors: "+errors.join("; "));
-    return {documentReadsBeforeAuth:documentRequests.length,partialReads:reads.length,helper,activeTabNoRequest:true,localSelectionNoRequest:true,history:true,dirtyDraft:true,retry:true,staleResponse:true,authFallback:true,errors:0};
+    const fragments=await validateFragmentNavigationBrowser(page,base);
+    return {documentReadsBeforeAuth:documentRequests.length,partialReads:reads.length,helper,activeTabNoRequest:true,localSelectionNoRequest:true,history:true,dirtyDraft:true,retry:true,staleResponse:true,authFallback:true,fragments,errors:0};
+}
+
+// Exercise the shared history owner across local fragments, new read
+// destinations and actual browser traversal. No server mutations.
+export async function validateFragmentNavigationBrowser(page, base) {
+    const context=await page.context().browser().newContext();
+    const p=await context.newPage({viewport:{width:1440,height:900}});
+    const reads=[],errors=[];
+    p.on("request",r=>{if(["document","fetch"].includes(r.resourceType()))reads.push(r.url());});
+    p.on("pageerror",e=>errors.push(String(e)));
+    const assert=(ok,message)=>{if(!ok)throw Error(message);};
+    const node="/nodes/fixture-node",settings="/settings";
+    const local=hash=>p.locator('[data-detail-navigation] a[href="'+hash+'"]');
+    const edit=()=>p.locator('main a[href="#node-metadata"]');
+    const draft=()=>p.locator('#node-metadata input[name="group_id"]').first();
+    const menu=path=>p.locator('#navigation a[href="'+path+'"]');
+    const state=()=>p.evaluate(()=>({url:location.href,history:history.state,length:history.length}));
+    const ready=()=>p.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"),null,{timeout:8000});
+    const paint=()=>p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const atNode=async(lang,hash,panel="node-view-overview",query={})=>{
+        await p.waitForFunction(({node,lang,hash,panel,query})=>{
+            const url=new URL(location.href);
+            return url.pathname===node&&url.hash===hash&&document.documentElement.lang===lang&&
+                Object.entries(query).every(([k,v])=>url.searchParams.get(k)===v)&&
+                !!document.getElementById("node-metadata")&&
+                document.getElementById(panel)?.hidden===false&&
+                !document.querySelector("main[aria-busy=true]");
+        },{node,lang,hash,panel,query},{timeout:8000});
+        assert(!!(await state()).history?.nodrixView,"unowned Node history entry "+lang+" "+hash);
+    };
+    const atSettings=async()=>{
+        await p.waitForFunction(()=>location.pathname==="/settings"&&
+            document.querySelector('[data-settings-navigation] a[aria-current="page"]')?.getAttribute("href")==="/settings"&&
+            !document.getElementById("node-metadata")&&!document.querySelector("main[aria-busy=true]"),null,{timeout:8000});
+    };
+    const traverse=direction=>p.evaluate(d=>history.go(d),direction);
+    const delayed=async(path,trigger,latest)=>{
+        const match=u=>u.pathname===path;
+        let entered,release,finished;
+        const started=new Promise(r=>entered=r),hold=new Promise(r=>release=r),done=new Promise(r=>finished=r);
+        const handler=async route=>{
+            entered();
+            try {
+                await hold;
+                await route.continue();
+            } catch (_) { /* The newer intent may already have aborted it. */ }
+            finally { finished(); }
+        };
+        await p.route(match,handler);
+        try {
+            await trigger();
+            await started;
+            assert(await p.locator("main").getAttribute("aria-busy")==="true","delayed read not pending");
+            await latest();
+        } finally {
+            release();
+            await done;
+            await p.unroute(match,handler);
+        }
+        await paint();
+    };
+    let cases=0;
+    try {
+        for(const lang of ["en","fa"]){
+            // The real panel stores this language preference on GET. The
+            // synthetic fixture only renders it, so supply the same cookie.
+            await context.addCookies([{name:"nodrix-lang",value:lang,url:base}]);
+            const openNode=async()=>{
+                await p.goto(base+node+"?lang="+lang);
+                await atNode(lang,"");
+            };
+
+            // REQUIRED 1: nested Edit is a real history entry, local tabs
+            // replace rather than push. Back/Forward never loses the DOM.
+            await openNode();
+            const initial=await state(),before=reads.length;
+            await draft().fill("fragment-draft");
+            await edit().click();
+            await atNode(lang,"#node-metadata");
+            const anchor=await state();
+            assert(anchor.history.nodrixView===initial.history.nodrixView&&anchor.history.index===initial.history.index+1,"Edit history identity");
+            await traverse(-1); await atNode(lang,"");
+            await traverse(1); await atNode(lang,"#node-metadata");
+            assert(await draft().inputValue()==="fragment-draft"&&reads.length===before,"same-resource traversal lost draft or refetched");
+            await local("#node-view-resources").click();
+            await atNode(lang,"#node-view-resources","node-view-resources");
+            const tab=await state();
+            assert(tab.history.index===anchor.history.index&&tab.length===anchor.length,"local tab grew history");
+            await local("#node-view-overview").click();
+            await edit().click(); await atNode(lang,"#node-metadata");
+            await draft().fill(await draft().evaluate(e=>e.defaultValue));
+            const owned=await state();
+            await menu(settings).click(); await atSettings();
+            await traverse(-1); await atNode(lang,"#node-metadata");
+            assert((await state()).history.nodrixView===owned.history.nodrixView,"Edit Back changed document group");
+            await traverse(1); await atSettings();
+            await traverse(-1); await atNode(lang,"#node-metadata");
+            await p.reload(); await atNode(lang,"#node-metadata");
+            cases++;
+
+            // Real selected evidence links require a fresh scoped read
+            // and keep the exact query+fragment across route traversal.
+            for(const [view,selector,hash,query] of [
+                ["node-view-connections","[data-node-connection] a","#node-connection-evidence",{connection_kind:"group",connection_id:"fixture-link"}],
+                ["node-view-network","[data-node-path] a","#node-path-evidence",{path_run:"fixture-run"}]
+            ]){
+                await openNode();
+                const start=await state(),count=reads.length;
+                await local("#"+view).click();
+                await p.locator("#"+view+" "+selector).first().click();
+                await atNode(lang,hash,view,query);
+                assert(await p.locator(hash).isVisible(),"selected evidence hidden");
+                assert(reads.length===count+1&&(await state()).history.nodrixView===start.history.nodrixView,"selected evidence did not use one scoped read");
+                await menu(settings).click(); await atSettings();
+                await traverse(-1); await atNode(lang,hash,view,query);
+                assert(await p.locator(hash).isVisible(),"Back lost selected evidence");
+                await traverse(1); await atSettings();
+                await traverse(-1); await atNode(lang,hash,view,query);
+                await p.reload(); await atNode(lang,hash,view,query);
+                cases++;
+            }
+
+            // REQUIRED 2: a later tab or nested anchor supersedes a
+            // delayed routed GET. Even a previously confirmed discard
+            // does not erase a draft when the destination never commits.
+            for(const nested of [false,true]){
+                await openNode();
+                if(nested) await draft().fill("retain-uncommitted-draft");
+                const start=await state(),count=reads.length;
+                const hash=nested?"#node-metadata":"#node-view-resources";
+                const panel=nested?"node-view-overview":"node-view-resources";
+                await delayed(settings,async()=>{
+                    if(nested)p.once("dialog",d=>d.accept());
+                    await menu(settings).click();
+                },async()=>{
+                    if(nested) await edit().click();
+                    else await local(hash).click();
+                    await atNode(lang,hash,panel);
+                });
+                await atNode(lang,hash,panel);
+                assert((await state()).history.nodrixView===start.history.nodrixView&&reads.length===count+1,"superseded route performed extra navigation");
+                if(nested){
+                    assert(await draft().inputValue()==="retain-uncommitted-draft","pending read discarded retained draft");
+                    await draft().fill(await draft().evaluate(e=>e.defaultValue));
+                }
+                cases++;
+            }
+
+            // During a pending Back the browser is at another URL, but the
+            // retained Node owns local clicks. Cancel and return to its
+            // original history entry without rewriting the destination.
+            await p.goto(base+"/nodes?lang="+lang);
+            await p.locator('main a[href="'+node+'#node-metadata"]').click();
+            await atNode(lang,"#node-metadata");
+            const origin=await state(),count=reads.length;
+            await delayed("/nodes",()=>traverse(-1),async()=>{
+                await local("#node-view-network").click();
+                await atNode(lang,"#node-view-network","node-view-network");
+            });
+            await atNode(lang,"#node-view-network","node-view-network");
+            assert((await state()).history.index===origin.history.index&&reads.length===count+1,"pending Back lost resource entry");
+            // Back still goes to the actual list, Forward to the Node.
+            await traverse(-1);
+            await p.waitForFunction(()=>location.pathname==="/nodes"&&!!document.querySelector("[data-node-inventory]")&&!document.getElementById("node-metadata"),null,{timeout:8000});
+            await traverse(1); await atNode(lang,"#node-view-network","node-view-network");
+            cases++;
+
+            // Declined routed click and declined cross-resource Back both
+            // preserve the exact fragment, draft and managed entry.
+            await local("#node-view-overview").click();
+            await draft().fill("do-not-discard");
+            await local("#node-view-resources").click();
+            await atNode(lang,"#node-view-resources","node-view-resources");
+            const dirty=await state(),dirtyReads=reads.length;
+            for(const action of [()=>menu(settings).click(),()=>traverse(-1)]){
+                let seen=false;
+                p.once("dialog",d=>{seen=true;return d.dismiss();});
+                await action();
+                await atNode(lang,"#node-view-resources","node-view-resources");
+                await paint();
+                assert(seen&&(await state()).history.index===dirty.history.index&&await draft().inputValue()==="do-not-discard"&&reads.length===dirtyReads,"canceled dirty navigation lost state");
+            }
+            await local("#node-view-overview").click();
+            await draft().fill(await draft().evaluate(e=>e.defaultValue));
+            cases++;
+
+            // A foreign (null) history entry is not proof that the current
+            // adopted DOM belongs to it. Native fallback must really load.
+            await openNode();
+            await edit().click(); await atNode(lang,"#node-metadata");
+            await p.evaluate(()=>history.replaceState(null,"",location.href));
+            await menu(settings).click(); await atSettings();
+            await traverse(-1); await atNode(lang,"#node-metadata");
+            cases++;
+        }
+        assert(errors.length===0,"fragment navigation page errors: "+errors.join("; "));
+        return {cases,languages:2,history:true,selectedEvidence:true,latestIntent:true,dirtyDraft:true,nativeFallback:true,errors:0};
+    } finally { await context.close(); }
 }
