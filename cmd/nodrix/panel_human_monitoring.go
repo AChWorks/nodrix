@@ -121,6 +121,7 @@ func monitoringReadFailure(w http.ResponseWriter, e error) *humanCatalogFailure 
 		status = http.StatusForbidden
 	case errors.Is(e, controller.ErrBrowseQuery), d.Class == "validation":
 		status = http.StatusUnprocessableEntity
+		d.Class = "validation"
 	}
 	requestID := w.Header().Get(diagnostic.RequestIDHeader)
 	slog.Warn("panel monitoring read failed", "request_id", requestID, "stage", d.Stage, "class", d.Class)

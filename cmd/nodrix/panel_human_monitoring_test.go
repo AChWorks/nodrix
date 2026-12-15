@@ -464,7 +464,13 @@ func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *
 			wrongQuery := bad.Query()
 			wrongRaw, _ := json.Marshal(different)
 			wrongQuery.Set("dependency", string(wrongRaw))
-			client.get(prefix+"?"+wrongQuery.Encode(), 400)
+			status := 400
+			if client == owner {
+				status = 422 // existing Owner catalog validation contract
+			}
+			rejected := client.get(prefix+"?"+wrongQuery.Encode(), status)
+			requirePanelText(t, rejected, panelText(lang, "human_catalog_invalid"))
+			excludeConnectionText(t, rejected, "fixture-assoc-forward", "fixture-assoc-reverse", "fixture-assoc-wrong")
 			q.Del("limit")
 			q.Set("id", "fixture-assoc-reverse")
 			detail := client.get(prefix+"?"+q.Encode(), 200)
