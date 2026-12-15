@@ -405,20 +405,16 @@ func (c *operatorConsole) guidedConnection() error {
 		return err
 	}
 	v.Set("name", name)
+	d, err := c.connectionDraftForReview(v)
+	if err != nil {
+		return err
+	}
 	if connectionHasTransfer(v) {
 		e := connectionTransferEndpoints(v)
 		if e.ValidSide {
 			fmt.Fprintf(c.out, "  %s: %s\n  %s: %s\n", panelText(c.lang, "connection_role_server"), strconv.Quote(e.ServerNode), panelText(c.lang, "connection_role_client"), strconv.Quote(e.ClientNode))
 			fmt.Fprintf(c.out, "  %s: %s\n  %s: %s\n", panelText(c.lang, "connection_effective_bind"), strconv.Quote(e.Bind), panelText(c.lang, "connection_effective_dial"), strconv.Quote(e.Dial))
 		}
-	}
-	d, err := connectionFormDraft(v)
-	if err != nil {
-		desc := diagnostic.Describe(err)
-		if connectionExistingEndpointMissing(desc.Stage, desc.Class) {
-			c.line(panelText("en", "connection_endpoint_help_existing"), panelText("fa", "connection_endpoint_help_existing"))
-		}
-		return err
 	}
 	if !connectionHasEffects(d) {
 		var page controller.BrowsePage[controller.ConnectionSummary]
@@ -429,6 +425,46 @@ func (c *operatorConsole) guidedConnection() error {
 		return c.confirmConnectionGroup(group)
 	}
 	return c.reviewConnection("creation-pair-preview", d, d.WorkflowID)
+}
+
+// Correct a missing existing-path endpoint without discarding the other
+// selections. The shared compiler still owns all endpoint validation.
+func (c *operatorConsole) connectionDraftForReview(v url.Values) (controller.PairCreationDraft, error) {
+	for {
+		d, err := connectionFormDraft(v)
+		if err == nil {
+			return d, nil
+		}
+		desc := diagnostic.Describe(err)
+		if !connectionExistingEndpointMissing(desc.Stage, desc.Class) {
+			return d, err
+		}
+		c.line(panelText("en", "connection_endpoint_help_existing"), panelText("fa", "connection_endpoint_help_existing"))
+		c.line("Enter only the missing fields; leave an ordinary field blank to supply explicit bind/dial endpoints.", "فقط فیلدهای ناقص را وارد کنید؛ برای تعیین مستقیم آدرس‌های Bind و Dial، فیلد معمولی را خالی بگذارید.")
+		for _, key := range []string{"server_host", "control_port"} {
+			if v.Get(key) != "" {
+				continue
+			}
+			if e := c.connectionFields(v, key); e != nil {
+				return d, e
+			}
+			if v.Get(key) == "" {
+				// An explicit bind/dial pair is also supported. Leaving
+				// either ordinary field empty selects that correction.
+				break
+			}
+		}
+		e := connectionTransferEndpoints(v)
+		for _, field := range []struct{ key, value string }{
+			{"control_bind", e.Bind}, {"control_dial", e.Dial},
+		} {
+			if field.value == "" {
+				if e := c.connectionFields(v, field.key); e != nil {
+					return d, e
+				}
+			}
+		}
+	}
 }
 
 // Use the same public native fields and single reviewed task as Web.

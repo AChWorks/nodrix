@@ -125,6 +125,84 @@ func TestExistingConnectionEndpointGuidance(t *testing.T) {
 	}
 }
 
+func TestOperatorExistingConnectionEndpointRecovery(t *testing.T) {
+	for _, lang := range []string{"en", "fa"} {
+		for _, transfer := range []string{"backhaul:tcp", "frp"} {
+			for _, tc := range []struct {
+				name, host, port, bind, dial, input    string
+				wantHost, wantPort, wantBind, wantDial string
+				cancel, invalid                        bool
+			}{
+				{name: "missing-host", port: "19941", input: "192.0.2.11\n", wantHost: "192.0.2.11", wantPort: "19941"},
+				{name: "missing-port", host: "192.0.2.11", input: "19941\n", wantHost: "192.0.2.11", wantPort: "19941"},
+				{name: "missing-both", input: "192.0.2.11\n19941\n", wantHost: "192.0.2.11", wantPort: "19941"},
+				{name: "preserve-bind", port: "19941", bind: "0.0.0.0:19941", input: "192.0.2.11\n", wantHost: "192.0.2.11", wantPort: "19941", wantBind: "0.0.0.0:19941"},
+				{name: "explicit-pair", bind: "0.0.0.0:19941", dial: "192.0.2.11:19941", wantBind: "0.0.0.0:19941", wantDial: "192.0.2.11:19941"},
+				{name: "correct-explicit-pair", bind: "0.0.0.0:19941", input: "\n192.0.2.11:19941\n", wantBind: "0.0.0.0:19941", wantDial: "192.0.2.11:19941"},
+				{name: "cancel", port: "19941", input: "/back\n", wantPort: "19941", cancel: true},
+				{name: "unrelated-invalid", port: "19941", input: "unused\n", wantPort: "19941", invalid: true},
+			} {
+				t.Run(lang+"/"+transfer+"/"+tc.name, func(t *testing.T) {
+					v := connectionFixtureForm()
+					v.Set("connectivity", "existing")
+					v.Set("transfer", transfer)
+					v.Set("name", "Retained task")
+					v.Set("reuse", selectionJSON(controller.InspectSelection{Node: v.Get("node_a"), Resource: "stl:fixture", Source: "central", OperationID: "fixture-link"}))
+					v.Set("server_host", tc.host)
+					v.Set("control_port", tc.port)
+					v.Set("control_bind", tc.bind)
+					v.Set("control_dial", tc.dial)
+					if tc.invalid {
+						v.Set("node_b", v.Get("node_a"))
+					}
+					want, _ := url.ParseQuery(v.Encode())
+					want.Set("server_host", tc.wantHost)
+					want.Set("control_port", tc.wantPort)
+					want.Set("control_bind", tc.wantBind)
+					want.Set("control_dial", tc.wantDial)
+					var out bytes.Buffer
+					c := &operatorConsole{ctx: context.Background(), in: bufio.NewReader(strings.NewReader(tc.input)), out: &out, lang: lang}
+					d, err := c.connectionDraftForReview(v)
+					if v.Encode() != want.Encode() {
+						t.Fatalf("draft changed unexpectedly: %v", v)
+					}
+					if tc.cancel {
+						if !errors.Is(err, errConsoleBack) {
+							t.Fatal("cancellation lost", err)
+						}
+						return
+					}
+					if tc.invalid {
+						if err == nil || out.Len() != 0 {
+							t.Fatal("unrelated validation intercepted", err, out.String())
+						}
+						return
+					}
+					if err != nil || len(d.Reuse) != 1 || len(d.Transfer) != 2 || len(d.Connectivity) != 0 || d.Name != "Retained task" {
+						t.Fatal("invalid corrected review", d, err)
+					}
+					expected, err := connectionFormDraft(want)
+					if err != nil {
+						t.Fatal(err)
+					}
+					a, _ := json.Marshal(d)
+					b, _ := json.Marshal(expected)
+					if !bytes.Equal(a, b) {
+						t.Fatal("review differs from shared compiler")
+					}
+					if tc.name == "explicit-pair" {
+						if out.Len() != 0 {
+							t.Fatal("valid override unexpectedly prompted")
+						}
+					} else if !strings.Contains(out.String(), panelText(lang, "connection_endpoint_help_existing")) {
+						t.Fatal("missing localized correction guidance")
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestConnectionQuickPairingFormAndTemplate(t *testing.T) {
 	tpl, err := newPanelTemplate()
 	if err != nil {
