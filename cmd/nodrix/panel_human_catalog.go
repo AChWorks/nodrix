@@ -193,7 +193,7 @@ func (p *panel) humanServiceEdit(w http.ResponseWriter, r *http.Request, s panel
 			return
 		}
 		v.Ops.Service = &view
-		if view.Record.Revision == view.CurrentRevision && v.HumanView.Selected.Allows("service_save", "*", "service:"+id, "") {
+		if v.HumanView.CanEditService(&view) {
 			v.Ops.ServiceDraft = retainedServiceDraft(view)
 		}
 	}

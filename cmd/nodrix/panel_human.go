@@ -60,6 +60,14 @@ type panelHumanView struct {
 	MetadataNode                                               string
 }
 
+// CanEditService matches the existing service draft presentation rule.
+// The native save adapter still authorizes every submitted effect.
+func (v *panelHumanView) CanEditService(view *controller.ServiceView) bool {
+	return v != nil && v.Selected != nil && view != nil &&
+		view.Record.Revision == view.CurrentRevision &&
+		v.Selected.Allows("service_save", "*", "service:"+view.Record.ID, "")
+}
+
 func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("GET /settings/users", p.withOwner(p.humanSettings))
 	p.mux.HandleFunc("GET /settings/users/{account}", p.withOwner(p.humanSettings))

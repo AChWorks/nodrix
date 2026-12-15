@@ -473,6 +473,8 @@ func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *
 	serviceGrants := [][3]string{{"service", "*", "service:" + id}, {"service", node, "*"}, {"service", other, "*"}, {"connection_detail", node, link.Key()}}
 	// Path-linked services retain their full host/dependency scope.
 	serviceOnly := create("operator-associated-service", serviceGrants)
+	editor := create("operator-associated-editor", append(append([][3]string{}, serviceGrants...), [3]string{"service_save", "*", "service:" + id}))
+	otherEditor := create("operator-associated-other-editor", append(append([][3]string{}, serviceGrants...), [3]string{"service_save", "*", "service:another-service"}))
 	full := create("operator-associated-full", append(append([][3]string{}, serviceGrants...), [3]string{"diagnosis", node, link.Key()}, [3]string{"path_runs", "*", "*"}, [3]string{"path_run", "*", "*"}))
 	for _, lang := range []string{"en", "fa"} {
 		for _, client := range []*panelTestClient{owner, full} {
@@ -543,6 +545,28 @@ func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *
 		denied := serviceOnly.get("/human/monitoring?view=services&id="+id+"&lang="+lang, 200)
 		requirePanelText(t, denied, panelText(lang, "monitoring_diagnosis_scope"))
 		excludeConnectionText(t, denied, "data-runtime-components", "UNKNOWN", `href="/human/diagnosis`)
+		href := `href="/human/services/edit?id=` + id + `">`
+		requirePanelText(t, denied, href+panelText(lang, "details")+"</a>")
+		excludeConnectionText(t, denied, href+panelText(lang, "service_edit"))
+		for _, check := range []struct {
+			client *panelTestClient
+			label  string
+			edit   bool
+		}{
+			{serviceOnly, "details", false},
+			{otherEditor, "details", false},
+			{editor, "service_edit", true},
+		} {
+			body := check.client.get("/human/monitoring?view=services&id="+id+"&lang="+lang, 200)
+			requirePanelText(t, body, href+panelText(lang, check.label)+"</a>")
+			page := check.client.get("/human/services/edit?id="+id+"&lang="+lang, 200)
+			if check.edit {
+				requirePanelText(t, page, `action="/human/services/save"`)
+			} else {
+				excludeConnectionText(t, page, `action="/human/services/save"`)
+			}
+		}
+		requirePanelText(t, owner.get("/monitoring?view=services&id="+id+"&lang="+lang, 200), `href="/connectivity/services/edit?id=`+id+`">`+panelText(lang, "service_edit")+"</a>")
 	}
 	serviceOnly.get("/human/monitoring?view=paths&id=fixture-assoc-forward", 403)
 	// A later native revision must not silently become the old service binding.
