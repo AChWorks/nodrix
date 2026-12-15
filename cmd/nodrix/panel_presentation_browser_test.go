@@ -20,7 +20,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 // Synthetic component states for bilingual responsive rendering only.
 func monitoringRuntimePresentationFixture(sel controller.InspectSelection, at time.Time) *controller.RuntimeSelection {
@@ -52,8 +52,33 @@ func panelPresentationFixture(lang, page string) panelPage {
 			OperationalOverview: *v.Ops.Overview,
 			Connections:         []controller.OperationalCount{{State: "group", Count: 5}, {State: "workflow", Count: 2}},
 			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
+			Contacts:            []controller.OperationalCount{{State: "recent", Count: 3}, {State: "unknown", Count: 1}, {State: "stale", Count: 2}},
+			IncidentDomains:     2,
 			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
 			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
+		}
+	case "monitoring_engines":
+		v.Page = "monitoring"
+		v.Ops.MonitoringCatalog = &panelMonitoringCatalog{View: "engines", CanList: true}
+		at := v.Ops.Overview.AsOf
+		sel := controller.InspectSelection{Node: "fixture-node", Resource: "stl:lnk_11111111111111111111111111111111", OperationID: "fixture-ensure", Source: "central", Epoch: "fixture-epoch", WriterGeneration: "fixture-writer", Fence: 1}
+		v.Ops.MonitoringInstances = &controller.MonitoringInstancePage{BrowsePage: controller.BrowsePage[controller.MonitoringInstance]{AsOf: at, Items: []controller.MonitoringInstance{
+			{Node: sel.Node, Resource: sel.Resource, Fence: 1, RecordState: "retained_match", LocalState: "unknown", LocalReason: "local_readiness_unverified", Selection: &sel, Runtime: monitoringRuntimePresentationFixture(sel, at), CanDiagnose: true, CanHistory: true, CanPaths: true},
+			{Node: "fixture-peer", Resource: "backhaul:fixture", RecordState: "unobserved", LocalState: "unknown", LocalReason: "unobserved"},
+			{Node: "fixture-peer", Resource: "frp:fixture", RecordState: "retained_match", LocalState: "not_read"},
+		}}}
+	case "monitoring_incidents", "monitoring_incident_timeline":
+		v.Page = "monitoring"
+		v.Ops.MonitoringCatalog = &panelMonitoringCatalog{View: "incidents", CanList: true}
+		at := v.Ops.Overview.AsOf
+		d := controller.IncidentDomainReport{PolicyID: "fixture-policy", Revision: "r1", DomainKey: protocol.Digest([]byte("domain")), Fingerprint: protocol.Digest([]byte("policy")), EvidenceMode: "historical", Checkpoint: controller.IncidentCheckpoint{ActiveID: "fixture-incident", ActiveState: "open", EventSequence: 1}}
+		d.Definition.Node, d.Definition.Resource, d.Definition.Epoch = "fixture-node", "stl:lnk_11111111111111111111111111111111", "fixture-epoch"
+		x := &panelIncidentRead{}
+		v.Ops.MonitoringIncidents = x
+		if page == "monitoring_incidents" {
+			x.Domains = &controller.BrowsePage[controller.IncidentDomainReport]{AsOf: at, Items: []controller.IncidentDomainReport{d}}
+		} else {
+			x.Timeline = &controller.IncidentTimeline{AsOf: at, Domain: d, Events: []controller.IncidentTimelineEvent{{Sequence: 1, Event: controller.IncidentTransition{IncidentID: "fixture-incident", State: "open", Reason: "condition_confirmed", EvidenceMode: "historical", SnapshotAt: at}}}}
 		}
 	case "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail":
 		v.Page = "monitoring"

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -14,6 +15,19 @@ import (
 // existing authoritative join/poll contact record, not telemetry receipt
 // time or a second heartbeat. A single SQL statement binds the contact
 // evidence to the database wall clock without management writer locks.
+// The grouped fleet/read filter mirrors AssessManagementContact. The
+// caller supplies the same writer and snapshot instant/cutoff; a future
+// timestamp, missing current-writer evidence or no contact is unknown.
+// Administrative enrollment/revocation precedes any freshness result.
+func managementContactStateSQL(writer, at, cutoff string) string {
+	// All placeholders are fixed internal SQL parameter names.
+	return fmt.Sprintf(`CASE WHEN revoked THEN 'revoked'
+ WHEN NOT enrolled THEN 'not_enrolled'
+ WHEN writer_generation<>%[1]s OR contact_generation<>%[1]s OR last_seen IS NULL
+ OR last_seen='0001-01-01 00:00:00+00'::timestamptz OR last_seen>%[2]s THEN 'unknown'
+ WHEN last_seen<%[3]s THEN 'stale' ELSE 'recent' END`, writer, at, cutoff)
+}
+
 const managementContactColumns = "enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END"
 
 func (s *Store) ReadManagementHealth(ctx context.Context, node string, maxAge time.Duration) (evidence.ManagementHealth, error) {

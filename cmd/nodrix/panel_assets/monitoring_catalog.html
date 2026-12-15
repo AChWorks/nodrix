@@ -2,9 +2,11 @@
 {{$base := monitoringBase .Human}}{{$view := "nodes"}}{{with .Ops.MonitoringCatalog}}{{$view = .View}}{{end}}
 <nav class="tabs" aria-label="{{t .Lang "monitoring"}}">
 <a href="{{$base}}" {{if eq $view "nodes"}}aria-current="page"{{end}}>{{t .Lang "fleet_nodes"}}</a>
+{{if or (not .Human) .HumanView.CanResources}}<a href="{{$base}}?view=engines" {{if eq $view "engines"}}aria-current="page"{{end}}>{{t .Lang "native_resources"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorConnections}}<a href="{{$base}}?view=connections" {{if eq $view "connections"}}aria-current="page"{{end}}>{{t .Lang "connections"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorServices}}<a href="{{$base}}?view=services" {{if eq $view "services"}}aria-current="page"{{end}}>{{t .Lang "services"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorPaths}}<a href="{{$base}}?view=paths" {{if eq $view "paths"}}aria-current="page"{{end}}>{{t .Lang "path_history"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanMonitorIncidents}}<a href="{{$base}}?view=incidents" {{if eq $view "incidents"}}aria-current="page"{{end}}>{{t .Lang "monitoring_incidents"}}</a>{{end}}
 </nav>
 {{end}}
 
@@ -29,7 +31,11 @@
 
 {{define "monitoring_catalog"}}
 {{$p := .}}{{$c := .Ops.MonitoringCatalog}}{{$base := monitoringBase .Human}}
-{{if $c.ID}}
+{{if eq $c.View "engines"}}
+{{template "monitoring_instances" .}}
+{{else if eq $c.View "incidents"}}
+{{template "monitoring_incidents" .}}
+{{else if $c.ID}}
 <nav class="context-actions"><a class="button" href="{{monitoringCatalogURL . "" ""}}">{{t .Lang "monitoring_back_to_list"}}</a>
 {{if .Ops.Connection}}<a class="button" href="{{connectionLink .Human .Ops.Connection.Kind .Ops.Connection.ID}}">{{t .Lang "connection_detail"}}</a>{{end}}
 {{if .Ops.Service}}<a class="button" href="{{if .Human}}/human/services/edit{{else}}/connectivity/services/edit{{end}}?id={{.Ops.Service.Record.ID}}">{{t .Lang "service_edit"}}</a>{{end}}

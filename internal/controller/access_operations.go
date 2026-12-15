@@ -76,12 +76,13 @@ type accessBrowse struct {
 	Search     string `json:"q,omitempty"`
 	Group      string `json:"group,omitempty"`
 	Dependency string `json:"dependency,omitempty"`
+	Contact    string `json:"contact,omitempty"`
 	Cursor     string `json:"cursor,omitempty"`
 	Limit      int64  `json:"limit,omitempty"`
 }
 
 func (q accessBrowse) browse() BrowseQuery {
-	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit, Dependency: q.Dependency}
+	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit, Dependency: q.Dependency, Contact: q.Contact}
 }
 
 type accessQuery struct {

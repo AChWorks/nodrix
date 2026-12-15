@@ -99,6 +99,33 @@ does not establish packet traversal or continuous availability; actual
 payload results remain separate receiver-qualified evidence. The path
 catalog keeps its aggregate list and independent exact-run access checks.
 
+**Native engines** in Monitoring lists independently managed STL, Backhaul
+and FRP authority keys, not just members of named Connections. The native
+family, node, search and access-scope filters apply before pagination. A
+bounded batch selects exact current-fence records and their qualified
+runtime evidence; absent, unobserved, deliberately stopped or detached
+records are not running-health claims. The existing resource-list grant
+permits the inventory; the separate diagnosis grant permits runtime
+evidence. History and path links keep their independent access checks.
+
+Overview counts recent, stale, unqualified, not-enrolled and revoked
+management-contact records over the full retained fleet at its evaluation
+time. These counts drill down into the same Node/Monitoring contact filter.
+A stale authenticated contact is not proof of an outage. The displayed
+management path is the latest authenticated Agent report, not a live Relay
+test, a report of all alternatives, or an inferred data-plane route.
+
+**Incident history** browses existing reconciled historical policy domains
+and their recorded checkpoints. Owner can inspect the exact ordered
+transition timeline, including recorded confirmation proof. The existing
+whole-Controller incidents grant permits Human domain browsing; the
+existing Owner-only timeline authority is unchanged. The Overview count
+is the number of retained domains, not active alerts or current outages.
+These read-only views neither reconcile policies nor run probes, send
+notifications or perform repairs. An empty history establishes no current
+health. The uncertain-operation link opens the existing job list rather
+than synthesizing engine-failure counts.
+
 For a supporting Agent, Owner Monitoring offers **Collection settings** on
 its selected Node. Choose Inherit, Enabled or Disabled; Enabled selects
 positive common timing/buffer values and explicit or inherited passive

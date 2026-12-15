@@ -359,6 +359,109 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if scoped.Nodes[a].Discovery != nil {
 		t.Fatal("revoked capability still disclosed")
 	}
+	// Independent engine inventory: exact current record precedence,
+	// native-only pagination, and separate runtime authorization.
+	anchor = poll(n).SourceAnchor
+	now = time.Now().UTC()
+	dep, e := s.ResolvePathDependency(ctx, n, "frp:present")
+	must(e)
+	publish(n, "fleet-frp-runtime", evidence.ManagedFRPEvidence{
+		TelemetryIdentity: evidence.TelemetryIdentity{Node: n, Epoch: s.epoch, Resource: "frp:present", StartedAt: now, ObservedAt: now, SourceAnchor: anchor, RuntimeOrder: protocol.RuntimeOrder{Series: "fleet-frp", Sequence: 1}},
+		Fence:             fleetPtr(dep.Fence), SpecSHA256: dep.SpecSHA256, PeerState: "unmeasured", ServiceState: "unmeasured",
+		Reading: &engine.FRPRuntimeReading{Role: "server", ConfigurationState: "verified", UnitActiveState: "active", MainPID: fleetPtr(12), ProcessState: "verified", Sockets: &engine.FRPSocketReading{Complete: true, Control: engine.ListenerEvidence{State: "verified", OwnedMatch: true}}},
+	})
+	// Verify a qualified observed component failure for Backhaul and
+	// exclusion of address authority keys before native pagination.
+	backhaul := protocol.Resource{Engine: "backhaul", Instance: "fleet-bh", Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:24901", Credential: "fixture-ref"}}
+	must(s.Enqueue(ctx, protocol.Command{ID: "fleet-bh-ensure", Node: n, Action: "ensure", Resource: backhaul}, actor))
+	must(s.Enqueue(ctx, protocol.Command{ID: "fleet-address", Node: n, Action: "ensure", Resource: protocol.Resource{Engine: "address", Instance: "fleet-address", Address: &protocol.LogicalAddress{IP: "192.0.2.77"}}}, actor))
+	bhPoll, e := s.Poll(ctx, n, protocol.PollRequest{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"frp", "backhaul", "address"}, ResourceFeatures: protocol.ResourceFeatures()})
+	must(e)
+	dispatched := false
+	for _, cmd := range bhPoll.Commands {
+		if cmd.ID != "fleet-bh-ensure" {
+			continue
+		}
+		r := protocol.NewReceipt(cmd, "verified", "synthetic backhaul fixture")
+		r.Observed = "present"
+		must(s.AcceptReceipt(ctx, n, r))
+		dispatched = true
+	}
+	if !dispatched {
+		t.Fatal("missing backhaul fixture command")
+	}
+	bhDep, e := s.ResolvePathDependency(ctx, n, backhaul.Key())
+	must(e)
+	now = time.Now().UTC()
+	publish(n, "fleet-backhaul-runtime", evidence.ManagedBackhaulEvidence{
+		Node: n, Epoch: s.epoch, Resource: backhaul.Key(), StartedAt: now, ObservedAt: now, SourceAnchor: bhPoll.SourceAnchor, RuntimeOrder: protocol.RuntimeOrder{Series: "fleet-bh", Sequence: 1},
+		Fence: fleetPtr(bhDep.Fence), SpecSHA256: bhDep.SpecSHA256, PeerState: "unmeasured", ServiceState: "unmeasured",
+		Reading: &engine.BackhaulRuntimeReading{Role: "client", Transport: "tcp", ConfigurationState: "verified", UnitActiveState: "failed", MainPID: fleetPtr(0), ProcessState: "no_main_pid"},
+	})
+	instances := map[string]MonitoringInstance{}
+	var firstCursor string
+	for cursor := ""; ; {
+		page, e := s.ReadMonitoringInstances(ctx, BrowseQuery{Node: n, Limit: 1, Cursor: cursor})
+		must(e)
+		if len(page.Items) != 1 {
+			t.Fatal("native instance pagination", page)
+		}
+		item := page.Items[0]
+		if _, ok := instances[item.Resource]; ok {
+			t.Fatal("duplicate native identity", item.Resource)
+		}
+		instances[item.Resource] = item
+		if firstCursor == "" {
+			firstCursor = page.NextCursor
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	if len(instances) != 5 || instances[backhaul.Key()].LocalState != "local_not_ready" || instances["frp:gone"].RecordState != "retained_absent" ||
+		instances["frp:returned"].Selection == nil || instances["frp:returned"].Selection.Source != "returned" ||
+		instances["frp:pending"].RecordState != "unobserved" || instances["frp:present"].LocalState != "local_ready" {
+		t.Fatalf("incorrect native evidence projection: %+v", instances)
+	}
+	if _, e = s.ListResources(ctx, BrowseQuery{Node: n, Limit: 1, Cursor: firstCursor}); !errors.Is(e, ErrBrowseQuery) {
+		t.Fatal("monitoring cursor accepted by different catalog", e)
+	}
+	limitedInstances, e := h.ReadMonitoringInstances(ctx, session, BrowseQuery{Node: n})
+	must(e)
+	if len(limitedInstances.Items) != 1 || limitedInstances.Items[0].Resource != "frp:present" ||
+		limitedInstances.Items[0].LocalState != "not_read" || limitedInstances.Items[0].Runtime != nil ||
+		limitedInstances.Items[0].Selection != nil || limitedInstances.Items[0].CanDiagnose {
+		t.Fatal("resource grant implied diagnosis", limitedInstances)
+	}
+	// Deliberate timestamp alterations in this private fixture only.
+	// Overview and browse filters must use the same classification, not
+	// treat a stale/future contact as a confirmed outage.
+	_, e = s.db.Exec(ctx, "UPDATE nodes SET last_seen=clock_timestamp()-interval '10 minutes' WHERE id=$1", b)
+	must(e)
+	_, e = s.db.Exec(ctx, "UPDATE nodes SET last_seen=clock_timestamp()+interval '10 minutes' WHERE id=$1", n)
+	must(e)
+	overview, e = s.ReadMonitoringOverview(ctx)
+	must(e)
+	contactCounts := counts(overview.Contacts)
+	for state, id := range map[string]string{"recent": a, "stale": b, "unknown": n} {
+		p, e := s.ReadMonitoringFleet(ctx, BrowseQuery{Contact: state, Limit: 1})
+		must(e)
+		if contactCounts[state] != 1 || len(p.Nodes.Items) != 1 || p.Nodes.Items[0].Node != id || p.Nodes.NextCursor != "" {
+			t.Fatal("contact filter/count disagreement", state, contactCounts, p.Nodes)
+		}
+	}
+	noForeign, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Contact: "stale"})
+	must(e)
+	if len(noForeign.Nodes.Items) != 0 {
+		t.Fatal("contact filter exposed foreign node")
+	}
+	p, e := s.ReadMonitoringFleet(ctx, BrowseQuery{Limit: 1})
+	must(e)
+	if _, e = s.ReadMonitoringFleet(ctx, BrowseQuery{Limit: 1, Contact: "recent", Cursor: p.Nodes.NextCursor}); !errors.Is(e, ErrBrowseQuery) {
+		t.Fatal("contact filter failed to bind cursor", e)
+	}
+	t.Log("MONITORING_OPERATIONS_POSTGRES_PASS: exact native FRP readiness and Backhaul component failure, native-only pagination, current record precedence, native cursor isolation, independent authorization, fleet contact aggregate and scoped filters")
 	t.Log("NODE_FLEET_POSTGRES_PASS: batched exact catalog, distinct peers, shared membership, current-fence precedence, scoped counts/addresses/capacity/history and live grant change")
 }
 

@@ -42,9 +42,15 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	if err != nil || len(values["view"]) != 1 {
 		return true, controller.ErrBrowseQuery
 	}
+	if view == "incidents" {
+		ops.MonitoringIncidents, err = monitoringIncidentQuery(values)
+		return true, err
+	}
 	kind := view
 	switch view {
 	case "connections", "services":
+	case "engines":
+		kind = "resources"
 	case "paths":
 		kind = "path_runs"
 	default:
@@ -58,6 +64,9 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	if c.ID != "" && !protocol.ValidID(c.ID) || c.Kind != "" && (view != "connections" || c.Kind != "group" && c.Kind != "workflow") || c.ID != "" && view == "connections" && c.Kind == "" || c.ID == "" && c.Kind != "" {
 		return true, controller.ErrBrowseQuery
 	}
+	if view == "engines" && (values.Has("id") || values.Has("kind")) {
+		return true, controller.ErrBrowseQuery
+	}
 	for _, k := range []string{"view", "id", "kind"} {
 		values.Del(k)
 	}
@@ -66,6 +75,9 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	u.RawQuery = values.Encode()
 	cp.URL = &u
 	ops.Query, err = opQuery(cp, kind)
+	if err == nil && view == "engines" && ops.Query.Engine != "" && ops.Query.Engine != "stl" && ops.Query.Engine != "backhaul" && ops.Query.Engine != "frp" {
+		return true, controller.ErrBrowseQuery
+	}
 	if err == nil && ops.Query.Dependency != "" {
 		d, e := controller.ParsePathDependency(ops.Query.Dependency)
 		if e != nil {
@@ -187,6 +199,29 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 	var failure *humanCatalogFailure
 	var next string
 	switch c.View {
+	case "incidents":
+		failure = p.loadMonitoringIncidents(w, ctx, s, &v)
+		if failure != nil {
+			setHumanCatalogFailure(&v, failure)
+			p.render(w, r, v, failure.Status)
+			return
+		}
+		p.render(w, r, v, http.StatusOK)
+		return
+	case "engines":
+		c.CanList = !v.Human || v.HumanView.CanResources
+		var page controller.MonitoringInstancePage
+		var e error
+		if s.Human != nil {
+			page, e = p.humanAccess.ReadMonitoringInstances(ctx, *s.Human, q)
+		} else {
+			page, e = store.ReadMonitoringInstances(ctx, q)
+		}
+		if e != nil {
+			failure = monitoringReadFailure(w, e)
+		} else {
+			ops.MonitoringInstances, ops.AsOf, next = &page, page.AsOf, page.NextCursor
+		}
 	case "connections":
 		c.CanList = !v.Human || v.HumanView.CanConnections
 		if c.ID != "" {

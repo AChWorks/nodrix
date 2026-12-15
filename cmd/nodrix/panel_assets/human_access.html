@@ -61,7 +61,7 @@
 {{if or (eq $.Page "human_nodes") (eq $.Page "human_resources") (eq $.Page "human_jobs")}}
 <section class="card"><form method="get" class="inline-form">
 <label>{{t $.Lang "search"}}<input name="q" value="{{.Query.Search}}" dir="auto"></label>
-{{if eq $.Page "human_nodes"}}<label>{{t $.Lang "group_id"}}<input name="group" value="{{.Query.Group}}" dir="ltr"></label>{{else}}<label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>{{end}}
+{{if eq $.Page "human_nodes"}}<label>{{t $.Lang "group_id"}}<input name="group" value="{{.Query.Group}}" dir="ltr"></label>{{template "monitoring_contact_filter" (dict "lang" $.Lang "value" .Query.Contact)}}{{else}}<label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>{{end}}
 {{if eq $.Page "human_resources"}}<label>{{t $.Lang "engine"}}<input name="engine" value="{{.Query.Engine}}" dir="ltr"></label>{{end}}
 {{if eq $.Page "human_jobs"}}<label>{{t $.Lang "state"}}<input name="state" value="{{.Query.State}}" dir="ltr"></label>{{end}}<button>{{t $.Lang "show"}}</button>
 </form>

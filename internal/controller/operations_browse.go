@@ -21,10 +21,14 @@ type BrowseQuery struct {
 	Node, Engine, State, Search, Cursor, Group string
 	// Exact declared PathRun dependency (canonical JSON); path_runs only.
 	Dependency string
-	Limit      int64
+	// Contact is an advisory authenticated-contact filter, not an outage.
+	Contact string
+	Limit   int64
 	// Private authorization projection; never accepted from query/JSON input.
 	accessScope   []accessPair
 	accessBinding string
+	// Internal Monitoring view: exclude non-native resource families before paging.
+	nativeOnly bool
 }
 
 type BrowsePage[T any] struct {
@@ -82,6 +86,8 @@ type browsePosition struct {
 	LastSequence                                            int64
 	AccessBinding                                           string `json:",omitempty"`
 	Dependency                                              string `json:",omitempty"`
+	Contact                                                 string `json:",omitempty"`
+	NativeOnly                                              bool   `json:",omitempty"`
 }
 
 var ErrBrowseQuery = errors.New("invalid operational list query")
@@ -90,7 +96,7 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	names := []string{"cursor", "limit", "q"}
 	switch kind {
 	case "nodes":
-		names = append(names, "group")
+		names = append(names, "group", "contact")
 	case "services":
 		names = append(names, "node")
 	case "connections":
@@ -114,7 +120,10 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	if err != nil {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
-	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit}
+	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit, Contact: v.Get("contact")}
+	if q.Contact != "" && !slices.Contains([]string{"recent", "stale", "unknown", "revoked", "not_enrolled"}, q.Contact) {
+		return BrowseQuery{}, ErrBrowseQuery
+	}
 	if v.Has("dependency") {
 		d, err := ParsePathDependency(v.Get("dependency"))
 		if err != nil {
@@ -129,7 +138,7 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 // BrowseValues provides a common query contract to local API, CLI and panel.
 func (q BrowseQuery) Values() url.Values {
 	v := url.Values{}
-	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor, "dependency": q.Dependency} {
+	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor, "dependency": q.Dependency, "contact": q.Contact} {
 		if x != "" {
 			v.Set(k, x)
 		}
@@ -147,7 +156,7 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
-	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency}
+	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency, Contact: parsed.Contact, NativeOnly: q.nativeOnly}
 	if q.Cursor != "" {
 		var c browsePosition
 		if err := cursorDecode(q.Cursor, &c); err != nil {
@@ -200,8 +209,9 @@ func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q Br
        FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id>$2
        AND ($3='' OR strpos(lower(id),lower($3))>0 OR EXISTS(SELECT 1 FROM jsonb_each_text(m.labels) l WHERE strpos(lower(l.key),lower($3))>0 OR strpos(lower(l.value),lower($3))>0) OR EXISTS(SELECT 1 FROM unnest(m.groups) g WHERE strpos(lower(g),lower($3))>0))
        AND ($6='' OR m.groups @> ARRAY[$6]::text[])
+       AND ($7='' OR (`+managementContactStateSQL("$1", "$8", "$9")+`)=$7)
  AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
- ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Group)
+ ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
 	if err != nil {
 		return out, diagnostic.Wrap("operations.nodes.query", err)
 	}
@@ -279,8 +289,9 @@ func (s *Store) listResourcesFrom(ctx context.Context, tx pgx.Tx, at time.Time, 
         AND ($4='' OR split_part(a.resource,':',1)=$4)
         AND ($5='' OR strpos(lower(a.resource),lower($5))>0 OR ($8 AND strpos(lower(cred.reference),lower($5))>0))
         AND (NOT $8 OR cred.reference<>'')
+        AND (NOT $9::boolean OR split_part(a.resource,':',1) IN ('stl','backhaul','frp'))
         AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=a.node) AND (g.resource='*' OR g.resource=a.resource)))
- ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1, accessSQLScope(q.accessScope), credentialReferences)
+ ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1, accessSQLScope(q.accessScope), credentialReferences, q.nativeOnly)
 	if err != nil {
 		return out, diagnostic.Wrap("operations.resources.query", err)
 	}

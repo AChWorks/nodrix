@@ -124,6 +124,53 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	capacityOnly := create("operator-capacity-only", [][3]string{{"capacity", node, protocol.TelemetryNodeResource}})
 	withInventory := create("operator-monitor-inventory", [][3]string{{"node", node, "*"}, {"history", node, protocol.TelemetryNodeResource}})
 	base := "/human/monitoring?node=" + node + "&resource=" + url.QueryEscape(protocol.TelemetryNodeResource)
+	// Historical reconciliation runs explicitly in this private fixture.
+	// Two policies establish independent retained domains; a Web read
+	// cannot create or advance either checkpoint or start a workload.
+	var incidentDomain string
+	for _, id := range []string{"fixture-monitor-incident-a", "fixture-monitor-incident-b"} {
+		result, e := store.ReconcileLinkIncidents(ctx, controller.IncidentPolicy{ID: id, Revision: "r1", Threshold: evidence.ThresholdPolicy{Direction: "high", Trigger: 100, Recover: 50, Severity: "warning"}}, controller.CounterHistoryQuery{Node: node, Resource: link.Key(), Range: evidence.CounterRange{BootID: "fixture-monitor-boot", NetworkNamespace: "net:[2]", FromNS: 0, UntilNS: int64(21 * time.Second)}}, evidence.CounterMetric{Direction: "ingress", Counter: "bytes"}, time.Hour)
+		must(e)
+		if len(result.Transitions) != 1 || result.Transitions[0].State != "open" {
+			t.Fatalf("historical test did not establish transition: %+v", result)
+		}
+		if strings.HasSuffix(id, "-a") {
+			incidentDomain = result.DomainKey
+		}
+	}
+	incidentReader := create("operator-monitor-incidents", [][3]string{{"incidents", "*", "*"}})
+	resourceOnly := create("operator-monitor-resource", [][3]string{{"resources", node, link.Key()}})
+	for _, lang := range []string{"en", "fa"} {
+		ownerEngines := owner.get("/monitoring?view=engines&node="+node+"&lang="+lang, 200)
+		requirePanelText(t, ownerEngines, "data-monitoring-instances")
+		requirePanelText(t, ownerEngines, link.Key())
+		engineView := monitor.get("/human/monitoring?view=engines&lang="+lang, 200)
+		requirePanelText(t, engineView, "data-monitoring-instances")
+		requirePanelText(t, engineView, `href="/human/diagnosis?`)
+		hidden := resourceOnly.get("/human/monitoring?view=engines&lang="+lang, 200)
+		requirePanelText(t, hidden, panelText(lang, "monitoring_diagnosis_scope"))
+		excludeConnectionText(t, hidden, `href="/human/diagnosis?`, "data-runtime-components")
+		timeline := incidentTimelineURL("fixture-monitor-incident-a", "r1", incidentDomain)
+		view := owner.get(timeline+"&lang="+lang, 200)
+		requirePanelText(t, view, "data-monitoring-incident-timeline")
+		requirePanelText(t, view, "condition_confirmed")
+		incidentReader.get("/human"+timeline+"&lang="+lang, 403)
+		list := incidentReader.get("/human/monitoring?view=incidents&node="+node+"&limit=1&lang="+lang, 200)
+		requirePanelText(t, list, "data-monitoring-incident-domains")
+		requirePanelText(t, list, "fixture-monitor-incident-a")
+		excludeConnectionText(t, list, "fixture-monitor-incident-b", "view=incidents&amp;domain=")
+		m := regexp.MustCompile(`href="(\?[^"]*cursor=[^"]*)"`).FindSubmatch(list)
+		if len(m) != 2 {
+			t.Fatal("missing incident pagination")
+		}
+		requirePanelText(t, incidentReader.get("/human/monitoring"+html.UnescapeString(string(m[1])), 200), "fixture-monitor-incident-b")
+		resourceOnly.get("/human/monitoring?view=incidents", 403)
+		ratesOnly.get("/human/monitoring?view=engines", 403)
+	}
+	recent := fleet.get("/human/monitoring?contact=recent&q=fixture-monitor", 200)
+	requirePanelText(t, recent, "data-monitoring-row")
+	owner.get("/monitoring?contact=not-a-state", 422)
+	t.Log("MONITORING_ENGINES_INCIDENTS_WEB_PASS: historical transitions, owner timeline, scoped aggregate and engine views, contact filter")
 	// Monitoring without an ID uses only the visible catalog page and
 	// independently granted capacity. No new permission prerequisite for
 	// direct history reads by a user without node inventory permission.

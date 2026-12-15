@@ -11,11 +11,13 @@ import (
 // the same selection, freshness and snapshot as the Monitoring fleet.
 type MonitoringOverview struct {
 	OperationalOverview
-	Connections []OperationalCount
-	Services    []OperationalCount
-	Instances   []MonitoringInstanceCount
-	Fleet       MonitoringFleetPage
-	Links       BrowsePage[ResourceInventory]
+	Connections     []OperationalCount
+	Services        []OperationalCount
+	Instances       []MonitoringInstanceCount
+	Contacts        []OperationalCount
+	IncidentDomains int64
+	Fleet           MonitoringFleetPage
+	Links           BrowsePage[ResourceInventory]
 }
 
 type MonitoringInstanceCount struct {
@@ -35,9 +37,32 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 		return MonitoringOverview{}, err
 	}
 
+	// The same contact predicate drives the Node/Monitoring drill-down.
+	rows, err := tx.Query(ctx, "SELECT "+managementContactStateSQL("$1", "$2", "$3")+",count(*) FROM nodes GROUP BY 1 ORDER BY 1", s.writerGeneration, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
+	if err != nil {
+		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.contact", err)
+	}
+	for rows.Next() {
+		var c OperationalCount
+		if err = rows.Scan(&c.State, &c.Count); err != nil {
+			rows.Close()
+			return MonitoringOverview{}, err
+		}
+		out.Contacts = append(out.Contacts, c)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return MonitoringOverview{}, err
+	}
+	// Count retained domains, not open/live incidents or notifications.
+	if err = tx.QueryRow(ctx, "SELECT count(*) FROM incident_domains").Scan(&out.IncidentDomains); err != nil {
+		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
+	}
+
 	// The catalog's namespace-aware current-revision selection is also the
 	// denominator here. Count all records, including retired groups.
-	rows, err := tx.Query(ctx, connectionCandidateCTE+` SELECT kind,count(*) FROM candidates WHERE (id,kind)>($1,$2) GROUP BY kind ORDER BY kind`, "", "", []string(nil), "")
+	rows, err = tx.Query(ctx, connectionCandidateCTE+` SELECT kind,count(*) FROM candidates WHERE (id,kind)>($1,$2) GROUP BY kind ORDER BY kind`, "", "", []string(nil), "")
 	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.connections", err)
 	}

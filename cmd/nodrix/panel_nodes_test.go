@@ -30,7 +30,7 @@ func TestNodeInventoryContactAndRoutePresentation(t *testing.T) {
 	if panelNodeName(n) != "Example Tehran" || panelNodeLocation(n) != "تهران" || panelNodeName(nodes[1]) != nodes[1].Node {
 		t.Fatal("metadata display did not retain stable fallback")
 	}
-	for i, want := range []string{"recent", "stale", "unknown", ""} {
+	for i, want := range []string{"recent", "stale", "unknown", "unknown"} {
 		if got := panelNodeContact(nodes[i], "fixture-epoch", at); got != want {
 			t.Fatalf("node %d: contact %q want %q", i, got, want)
 		}

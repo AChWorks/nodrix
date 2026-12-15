@@ -14,14 +14,14 @@ import (
 )
 
 func TestMonitoringCatalogQuery(t *testing.T) {
-	for _, raw := range []string{"view=connections", "view=connections&kind=group&id=group-1", "view=paths&node=fixture-node&q=run", "view=services&id=service-1"} {
+	for _, raw := range []string{"view=connections", "view=connections&kind=group&id=group-1", "view=paths&node=fixture-node&q=run", "view=services&id=service-1", "view=engines&engine=frp", "view=incidents&node=fixture-node"} {
 		var ops panelOperations
 		handled, err := monitoringCatalogQuery(httptest.NewRequest("GET", "/monitoring?"+raw, nil), &ops)
 		if !handled || err != nil {
 			t.Fatalf("%s: %v", raw, err)
 		}
 	}
-	for _, raw := range []string{"view=connections&id=x", "view=connections&kind=bad&id=x", "view=connections&kind=group", "view=services&id=x&id=y", "view=services&kind=group&id=x", "view=paths&view=connections", "view=services&node=x&resource=stl:y", "view=unknown"} {
+	for _, raw := range []string{"view=connections&id=x", "view=connections&kind=bad&id=x", "view=connections&kind=group", "view=services&id=x&id=y", "view=services&kind=group&id=x", "view=paths&view=connections", "view=services&node=x&resource=stl:y", "view=unknown", "view=engines&engine=address", "view=engines&id=x", "view=incidents&domain=bad", "view=incidents&view=engines"} {
 		var ops panelOperations
 		if handled, err := monitoringCatalogQuery(httptest.NewRequest("GET", "/monitoring?"+raw, nil), &ops); !handled || err == nil {
 			t.Fatal("accepted invalid query", raw)

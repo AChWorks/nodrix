@@ -132,18 +132,18 @@ func scanIncidentDomain(row interface{ Scan(...any) error }) (IncidentDomainRepo
 func (s *Store) ListIncidentDomains(ctx context.Context, q IncidentBrowseQuery) (BrowsePage[IncidentDomainReport], error) {
 	out := BrowsePage[IncidentDomainReport]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []IncidentDomainReport{}}
 	if !q.valid() {
-		return out, errHistoryQuery
+		return out, diagnostic.Known("incident.list.selection", "validation", errHistoryQuery)
 	}
 	pos := incidentPosition{Epoch: s.epoch, PolicyID: q.PolicyID, Revision: q.Revision, Node: q.Node, Resource: q.Resource}
 	if q.Cursor != "" {
 		var old incidentPosition
 		if cursorDecode(q.Cursor, &old) != nil || !incidentText(old.LastPolicy) || !incidentText(old.LastRevision) || !protocol.ValidDigest(old.LastDomain) {
-			return out, errHistoryQuery
+			return out, diagnostic.Known("incident.list.selection", "validation", errHistoryQuery)
 		}
 		scope := old
 		scope.LastPolicy, scope.LastRevision, scope.LastDomain = "", "", ""
 		if scope != pos {
-			return out, errHistoryQuery
+			return out, diagnostic.Known("incident.list.selection", "validation", errHistoryQuery)
 		}
 		pos = old
 	}

@@ -35,8 +35,11 @@ func panelNodeLocation(n protocol.NodeInventory) string {
 // authenticated contact, not native process or payload health. No new
 // heartbeat, per-row query, admission prerequisite or guessed clock.
 func panelNodeContact(n protocol.NodeInventory, epoch string, at time.Time) string {
-	if !n.Enrolled || n.Revoked || n.WriterGeneration != n.ControllerWriterGeneration {
+	if !n.Enrolled || n.Revoked {
 		return ""
+	}
+	if n.WriterGeneration != n.ControllerWriterGeneration {
+		return "unknown"
 	}
 	h, err := evidence.AssessManagementContact(n, epoch, at, controller.DefaultDiscoveryPolicy().ContactMaxAge)
 	if err != nil {

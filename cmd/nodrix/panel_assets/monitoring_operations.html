@@ -1,0 +1,42 @@
+{{define "monitoring_contact_filter"}}
+<label>{{t .lang "overview_management_coverage"}}<span class="select-control"><select name="contact"><option value="">{{t .lang "all_resources"}}</option>{{range $s := connectionOptions "recent" "stale" "unknown" "not_enrolled" "revoked"}}<option value="{{$s}}" {{if eq $.value $s}}selected{{end}}>{{t $.lang (printf "monitoring_contact_%s" $s)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{end}}
+
+{{define "monitoring_instances"}}
+{{$p:=.}}<section class="card"><div class="section-head"><h2>{{t .Lang "monitoring_native_instances"}}</h2>{{template "ops_asof" .}}</div>
+<p class="sub">{{t .Lang "monitoring_instances_notice"}}</p>
+<form method="get" action="{{monitoringBase .Human}}" class="inline-form"><input type="hidden" name="view" value="engines"><label>{{t .Lang "node"}}<input name="node" value="{{.Ops.Query.Node}}" dir="ltr"></label><label>{{t .Lang "engine"}}<span class="select-control"><select name="engine"><option value="">{{t .Lang "all_resources"}}</option>{{range $e:=connectionOptions "stl" "backhaul" "frp"}}<option value="{{$e}}" {{if eq $p.Ops.Query.Engine $e}}selected{{end}}>{{nativeEngineLabel $e}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "ui_search_resources"}}<input name="q" value="{{.Ops.Query.Search}}" dir="auto"></label><button>{{t .Lang "ui_filter"}}</button></form>
+{{with .Ops.MonitoringInstances}}
+{{if .Items}}<div class="table-wrap"><table data-monitoring-instances><thead><tr><th>{{t $p.Lang "resource"}}</th><th>{{t $p.Lang "state"}}</th><th>{{t $p.Lang "connection_runtime"}}</th><th>{{t $p.Lang "monitoring_view_evidence"}}</th></tr></thead><tbody>
+{{range .Items}}{{$row:=.}}<tr data-monitoring-instance><td data-label="{{t $p.Lang "resource"}}"><strong><bdi>{{.Node}}</bdi></strong><div><bdi class="mono">{{.Resource}}</bdi></div><small class="sub">{{nativeEngineLabel (engine .Resource)}}</small></td>
+<td data-label="{{t $p.Lang "state"}}">{{t $p.Lang .RecordState}}<small class="sub">{{t $p.Lang "fence"}} <bdi>{{.Fence}}</bdi></small></td>
+<td data-label="{{t $p.Lang "connection_runtime"}}">{{if eq .LocalState "not_read"}}{{t $p.Lang "monitoring_diagnosis_scope"}}{{else}}<strong>{{t $p.Lang (printf "doctor_state_%s" .LocalState)}}</strong><small class="sub"><bdi>{{t $p.Lang .LocalReason}}</bdi></small>{{with .Runtime}}{{with .Candidate}}<small class="sub">{{t $p.Lang "capability_source"}}: {{t $p.Lang (printf "cap_state_%s" .Source.State)}} · {{t $p.Lang "capability_receipt"}}: {{t $p.Lang (printf "cap_state_%s" .Receipt.State)}} · <bdi>{{date .Reference.ReceivedAt}}</bdi></small>{{end}}{{end}}{{end}}</td>
+<td data-label="{{t $p.Lang "monitoring_view_evidence"}}">{{with .Runtime}}{{with .Candidate}}<details><summary>{{t $p.Lang "doctor_native_runtime"}}</summary>{{template "runtime_components" (dict "lang" $p.Lang "components" .Local.Components)}}</details>{{end}}{{end}}<div class="context-actions">{{if .CanDiagnose}}{{with .Selection}}<a class="button" href="{{connectionMemberDiagnosisURL $p.Human .}}">{{t $p.Lang "diagnosis"}}</a>{{end}}{{end}}{{if .CanPaths}}{{with monitoringMemberPathURL $p.Human .Runtime}}<a class="button" href="{{.}}">{{t $p.Lang "monitoring_current_record_paths"}}</a>{{end}}{{end}}{{if .CanHistory}}<a class="button" href="{{monitoringResourceURL $p.Human .Node .Resource}}">{{t $p.Lang "observation_history"}}</a>{{end}}</div></td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}{{end}}{{end}}
+{{template "ops_pagination" .}}</section>
+{{end}}
+
+{{define "monitoring_incident_scope"}}
+<div><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi><small class="sub"><bdi>{{.PolicyID}} / {{.Revision}}</bdi></small></div>
+{{end}}
+{{define "monitoring_incident_checkpoint"}}
+{{with .domain}}<p class="sub">{{t $.lang "monitoring_incident_mode"}}: {{t $.lang (printf "monitoring_incident_%s" .EvidenceMode)}} · {{t $.lang "monitoring_incident_transitions"}}: <bdi>{{.Checkpoint.EventSequence}}</bdi></p>
+{{if .Checkpoint.ActiveID}}<p>{{t $.lang "monitoring_incident_recorded_state"}}: <bdi>{{t $.lang (printf "monitoring_incident_state_%s" .Checkpoint.ActiveState)}}</bdi></p>{{else}}<p class="sub">{{t $.lang "monitoring_incident_no_active_record"}}</p>{{end}}
+{{with .Checkpoint.Probe}}<p>{{t $.lang "monitoring_incident_sampled_state"}}: <bdi>{{.State}} · {{.Reason}}</bdi>{{if not .LastObservationAt.IsZero}}<small class="sub">{{t $.lang "monitoring_incident_evaluated"}}: <bdi>{{date .LastObservationAt}}</bdi></small>{{end}}</p>{{end}}
+{{if .Checkpoint.AnchorLost}}<p class="sub">{{t $.lang "monitoring_incident_anchor_lost"}}</p>{{end}}{{end}}
+{{end}}
+{{define "monitoring_incidents"}}
+{{$p:=.}}{{$x:=.Ops.MonitoringIncidents}}
+<section class="card"><div class="section-head"><h2>{{t .Lang "monitoring_incidents"}}</h2>{{template "ops_asof" .}}</div>
+<p class="sub">{{t .Lang "monitoring_incident_notice"}}</p>
+{{if $x}}{{with $x.Timeline}}
+<a class="button" href="{{incidentListURL .Domain.PolicyID .Domain.Revision}}">{{t $p.Lang "monitoring_back_to_list"}}</a>
+<div class="record">{{template "monitoring_incident_scope" .Domain}}{{template "monitoring_incident_checkpoint" (dict "domain" .Domain "lang" $p.Lang)}}<details><summary>{{t $p.Lang "details"}}</summary><dl><dt>{{t $p.Lang "monitoring_incident_domain"}}</dt><dd class="mono"><bdi>{{.Domain.DomainKey}}</bdi></dd><dt>Epoch</dt><dd><bdi>{{.Domain.Definition.Epoch}}</bdi></dd><dt>{{t $p.Lang "probe_revision"}}</dt><dd class="mono"><bdi>{{.Domain.Fingerprint}}</bdi></dd></dl></details></div>
+{{if .Events}}<div class="table-wrap"><table data-monitoring-incident-timeline><thead><tr><th>{{t $p.Lang "monitoring_incident_sequence"}}</th><th>{{t $p.Lang "state"}}</th><th>{{t $p.Lang "capability_reason"}}</th><th>{{t $p.Lang "monitoring_incident_evaluated"}}</th></tr></thead><tbody>
+{{range .Events}}<tr><td data-label="{{t $p.Lang "monitoring_incident_sequence"}}"><bdi>{{.Sequence}}</bdi><small class="sub mono"><bdi>{{.Event.IncidentID}}</bdi></small></td><td data-label="{{t $p.Lang "state"}}">{{t $p.Lang (printf "monitoring_incident_state_%s" .Event.State)}}</td><td data-label="{{t $p.Lang "capability_reason"}}"><bdi>{{.Event.Reason}}</bdi>{{with .Event.Run}}<details><summary>{{t $p.Lang "monitoring_incident_evidence"}}</summary><bdi>{{.Intervals}}</bdi> · <bdi class="mono">{{.ChainSHA256}}</bdi></details>{{end}}{{with .Event.Probe}}<details><summary>{{t $p.Lang "monitoring_incident_evidence"}}</summary><bdi>{{.Samples}}</bdi> · <bdi class="mono">{{.ChainSHA256}}</bdi></details>{{end}}</td><td data-label="{{t $p.Lang "monitoring_incident_evaluated"}}"><bdi>{{date .Event.SnapshotAt}}</bdi></td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "monitoring_incident_no_events"}}</p>{{end}}
+{{else}}{{if not $x.TimelineQuery}}<form method="get" action="{{monitoringBase $p.Human}}" class="inline-form"><input type="hidden" name="view" value="incidents"><label>{{t $p.Lang "node"}}<input name="node" value="{{$x.Query.Node}}" dir="ltr"></label><label>{{t $p.Lang "resource"}}<input name="resource" value="{{$x.Query.Resource}}" dir="ltr"></label><label>{{t $p.Lang "monitoring_incident_policy"}}<input name="policy" value="{{$x.Query.PolicyID}}" dir="ltr"></label><label>{{t $p.Lang "record_revision"}}<input name="revision" value="{{$x.Query.Revision}}" dir="ltr"></label><button>{{t $p.Lang "ui_filter"}}</button></form>
+{{with $x.Domains}}{{if .Items}}<div class="table-wrap"><table data-monitoring-incident-domains><thead><tr><th>{{t $p.Lang "resource"}}</th><th>{{t $p.Lang "monitoring_incident_checkpoint"}}</th><th>{{t $p.Lang "details"}}</th></tr></thead><tbody>{{range .Items}}<tr><td data-label="{{t $p.Lang "resource"}}">{{template "monitoring_incident_scope" .}}</td><td data-label="{{t $p.Lang "monitoring_incident_checkpoint"}}">{{template "monitoring_incident_checkpoint" (dict "domain" . "lang" $p.Lang)}}</td><td data-label="{{t $p.Lang "details"}}">{{if not $p.Human}}<a class="button" href="{{incidentTimelineURL .PolicyID .Revision .DomainKey}}">{{t $p.Lang "monitoring_incident_timeline"}}</a>{{else}}<span class="sub">{{t $p.Lang "monitoring_incident_owner_timeline"}}</span>{{end}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "monitoring_incident_no_domains"}}</p>{{end}}{{end}}
+{{end}}{{end}}{{end}}
+{{template "ops_pagination" .}}</section>
+{{end}}

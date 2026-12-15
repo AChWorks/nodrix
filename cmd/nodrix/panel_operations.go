@@ -62,6 +62,8 @@ type panelOperations struct {
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
 	MonitoringOverview                          *controller.MonitoringOverview
+	MonitoringInstances                         *controller.MonitoringInstancePage
+	MonitoringIncidents                         *panelIncidentRead
 	OverviewLink                                string
 	OverviewLinkUnavailable                     bool
 	Nodes                                       []protocol.NodeInventory
@@ -204,7 +206,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
-	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor"), Dependency: values.Get("dependency")}
+	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor"), Dependency: values.Get("dependency"), Contact: values.Get("contact")}
 	if err != nil {
 		return attempted, controller.ErrBrowseQuery
 	}
@@ -216,7 +218,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	}
 	allowedEmpty := map[string]bool{"q": true}
 	if kind == "nodes" {
-		allowedEmpty["group"] = true
+		allowedEmpty["group"], allowedEmpty["contact"] = true, true
 	}
 	if kind == "resources" {
 		allowedEmpty["node"], allowedEmpty["engine"] = true, true
@@ -452,7 +454,7 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 			if len(v) != 1 || (node == "" && v[0] != "") {
 				queryErr = controller.ErrBrowseQuery
 			}
-		case "q", "group", "cursor", "limit":
+		case "q", "group", "contact", "cursor", "limit":
 			if node != "" || len(v) != 1 || (k == "cursor" || k == "limit") && v[0] == "" {
 				queryErr = controller.ErrBrowseQuery
 			}
@@ -492,7 +494,7 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 	}
 	if node == "" && queryErr == nil {
 		q := url.Values{"limit": {"25"}}
-		for _, key := range []string{"q", "group", "cursor", "limit"} {
+		for _, key := range []string{"q", "group", "contact", "cursor", "limit"} {
 			if value := values.Get(key); value != "" {
 				q.Set(key, value)
 			}
