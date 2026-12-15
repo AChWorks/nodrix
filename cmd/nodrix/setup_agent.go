@@ -44,6 +44,21 @@ func agentInstallProgress(w io.Writer, stage string) {
 	}
 }
 
+// Reuse the typed native diagnostic. Only fixed codes reach the SSH
+// observation protocol; arbitrary errors remain local protected logs.
+func agentInstallIdentityFailure(w io.Writer, err error) {
+	if os.Getenv("NODRIX_INSTALL_PROGRESS") != "1" {
+		return
+	}
+	d := diagnostic.Describe(err)
+	for _, code := range []string{deployment.SSHInstallCertificateNotYetValid, deployment.SSHInstallCertificateExpired} {
+		if d.Stage == "deployment.identity."+code && d.Class == "validation" {
+			fmt.Fprintf(w, "NODRIX_INSTALL_PROGRESS_V1 identity_failure %s\n", code)
+			return
+		}
+	}
+}
+
 func setupAgentCommand(ctx context.Context, args []string, out, prompts io.Writer) error {
 	f := flag.NewFlagSet("setup agent", flag.ContinueOnError)
 	f.SetOutput(prompts)
@@ -118,6 +133,7 @@ func runSelectedAgentSetup(ctx context.Context, s agentSetupSelection, version, 
 		fmt.Fprintln(prompts, tr("Preparing the selected Node identity and enrollment...", "در حال آماده‌سازی هویت و عضویت نود..."))
 		configPath, err = prepareIndependentJoin(ctx, s.Join, version, identity, path)
 		if err != nil {
+			agentInstallIdentityFailure(prompts, err)
 			return err
 		}
 	}

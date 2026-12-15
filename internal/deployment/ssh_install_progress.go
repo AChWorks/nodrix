@@ -17,6 +17,38 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// Fixed native identity failure codes carry only an observation from the
+// selected target. No remote log text, time value, certificate or secret
+// is copied into a Controller receipt.
+const (
+	SSHInstallCertificateNotYetValid = "certificate_not_yet_valid"
+	SSHInstallCertificateExpired     = "certificate_expired"
+)
+
+func sshInstallIdentityFailureDetail(code string) string {
+	switch code {
+	case SSHInstallCertificateNotYetValid:
+		return "target reports a client trust certificate is not yet valid; check Controller and Node system clocks, then retry the original installation"
+	case SSHInstallCertificateExpired:
+		return "target reports a client trust certificate has expired; check system clocks and selected certificate validity, then reconcile the original installation"
+	}
+	return ""
+}
+
+// SSHInstallIdentityFailureReason recognizes only the terminal diagnostic
+// built from the fixed observation and a confirmed native failure.
+func SSHInstallIdentityFailureReason(stage, class string) string {
+	if class != "native_failure" {
+		return ""
+	}
+	for _, code := range []string{SSHInstallCertificateNotYetValid, SSHInstallCertificateExpired} {
+		if stage == "deployment.ssh.identity."+code+"/deployment.ssh.exit" {
+			return code
+		}
+	}
+	return ""
+}
+
 // SSHInstallProgress is observation, never proof of native activation.
 // Target file sizes are reported by the selected SSH peer; the controller
 // independently counts the target SSH stream (including SSH protocol,
@@ -73,6 +105,7 @@ type sshInstallObserver struct {
 	n                      int
 	discard                bool
 	acquisitionUnavailable bool
+	identityFailure        string
 }
 
 func newSSHInstallObserver(plan releasepackaging.AgentInstallPlan, notify func(SSHInstallProgress)) *sshInstallObserver {
@@ -131,6 +164,12 @@ func (o *sshInstallObserver) parse(line string) {
 		return
 	}
 	stage, value := fields[1], fields[2]
+	if stage == "identity_failure" {
+		if o.progress.Stage == "identity_prepare" && sshInstallIdentityFailureDetail(value) != "" {
+			o.identityFailure = value
+		}
+		return
+	}
 	if stage == "source_unavailable" {
 		// A marker alone is only observation. Fallback additionally
 		// requires the exact reserved terminal status of the trusted
@@ -179,6 +218,9 @@ func (o *sshInstallObserver) parse(line string) {
 		if rank >= installStageOrder["native_setup"] {
 			o.acquisitionUnavailable = false
 		}
+		if stage != "identity_prepare" {
+			o.identityFailure = ""
+		}
 		o.progress.Stage = stage
 		o.report()
 	}
@@ -220,6 +262,7 @@ func RunSSHAgentInstallObserved(ctx context.Context, access SSHAccess, plan rele
 		o.progress.Stage = "controller_source"
 		o.progress.LauncherBytes, o.progress.ArtifactBytes = nil, nil
 		o.acquisitionUnavailable, o.discard, o.n = false, false, 0
+		o.identityFailure = ""
 		o.report()
 		o.mu.Unlock()
 		localCommand, e := plan.SSHLocalCommand()
@@ -253,5 +296,12 @@ func RunSSHAgentInstallObserved(ctx context.Context, access SSHAccess, plan rele
 	})
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	// Only a confirmed terminal exit can qualify a reported reason.
+	// A lost result remains uncertain and success is not overridden.
+	d := diagnostic.Describe(err)
+	if detail := sshInstallIdentityFailureDetail(o.identityFailure); detail != "" &&
+		d.Stage == "deployment.ssh.exit" && d.Class == "native_failure" {
+		err = diagnostic.WithDetail("deployment.ssh.identity."+o.identityFailure, "native_failure", detail, err)
+	}
 	return o.snapshot(), err
 }

@@ -52,6 +52,12 @@ func TestSSHAgentInstallSourceSelection(t *testing.T) {
 		{"lost_pre_native_result", "launcher_unavailable", "exact", 0, true, 1, 0, 1, 0, "mirror", false},
 		{"lost_native_result", "", "exact", 0, true, 1, 1, 1, 1, "mirror", false},
 		{"fallback_native_failure", "artifact_unavailable", "exact", 7, false, 2, 1, 1, 1, "controller_local", false},
+		{"native_not_yet_valid", "", "exact", 1, false, 1, 1, 1, 1, "mirror", false},
+		{"fallback_native_expired", "artifact_unavailable", "exact", 1, false, 2, 1, 1, 1, "controller_local", false},
+		{"lost_identity_result", "", "exact", 1, true, 1, 1, 1, 1, "mirror", false},
+		{"identity_marker_success", "", "exact", 0, false, 1, 1, 1, 1, "mirror", true},
+		{"identity_marker_after_stage", "", "exact", 1, false, 1, 1, 1, 1, "mirror", false},
+		{"identity_marker_invalid", "", "exact", 1, false, 1, 1, 1, 1, "mirror", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -64,7 +70,28 @@ func TestSSHAgentInstallSourceSelection(t *testing.T) {
 			marker := filepath.Join(dir, "native")
 			const version = "v0.0.0-fixture"
 			const invitation = "fixture-invitation-not-in-command"
-			payload := []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$FIXTURE_NATIVE_MARKER\"\nexit \"$FIXTURE_NATIVE_EXIT\"\n#" + strings.Repeat("x", 128*1024) + "\n")
+			var observation, wantReason string
+			switch tc.name {
+			case "native_not_yet_valid":
+				wantReason = SSHInstallCertificateNotYetValid
+				observation = "identity_prepare -\nidentity_failure " + wantReason
+			case "fallback_native_expired":
+				wantReason = SSHInstallCertificateExpired
+				observation = "identity_prepare -\nidentity_failure " + wantReason
+			case "lost_identity_result", "identity_marker_success":
+				observation = "identity_prepare -\nidentity_failure " + SSHInstallCertificateNotYetValid
+			case "identity_marker_after_stage":
+				observation = "identity_prepare -\nidentity_failure " + SSHInstallCertificateNotYetValid + "\nservice_install -"
+			case "identity_marker_invalid":
+				observation = "identity_prepare -\nidentity_failure arbitrary-remote-value"
+			}
+			var progress string
+			if observation != "" {
+				for _, line := range strings.Split(observation, "\n") {
+					progress += "printf '%s\n' 'NODRIX_INSTALL_PROGRESS_V1 " + line + "' >&2\n"
+				}
+			}
+			payload := []byte("#!/bin/sh\n" + progress + "printf '%s\\n' \"$@\" >> \"$FIXTURE_NATIVE_MARKER\"\nexit \"$FIXTURE_NATIVE_EXIT\"\n#" + strings.Repeat("x", 128*1024) + "\n")
 			identity, err := artifact.Hash(ctx, bytes.NewReader(payload))
 			if err != nil {
 				t.Fatal(err)
@@ -178,6 +205,13 @@ func TestSSHAgentInstallSourceSelection(t *testing.T) {
 			got, err := RunSSHAgentInstallObserved(ctx, SSHAccess{Target: login}, plan, invitation, source, func(p SSHInstallProgress) { reports = append(reports, p) })
 			if (err == nil) != tc.success || got.Source != tc.wantSource || sessions.Load() != tc.sessions || launcherGET.Load() != tc.launcherGET || binaryGET.Load() != tc.binaryGET || fixture.authAttempts.Load() != 1 {
 				t.Fatalf("acquisition selection differs: err=%v report=%+v sessions=%d launcher=%d artifact=%d auth=%d", err, got, sessions.Load(), launcherGET.Load(), binaryGET.Load(), fixture.authAttempts.Load())
+			}
+			d := diagnostic.Describe(err)
+			if reason := SSHInstallIdentityFailureReason(d.Stage, d.Class); reason != wantReason {
+				t.Fatalf("terminal identity reason = %q, want %q; %v", reason, wantReason, err)
+			}
+			if strings.Contains(d.String(), "arbitrary-remote-value") {
+				t.Fatal("remote output escaped diagnostic boundary")
 			}
 			if tc.lost && diagnostic.Describe(err).Class != "outcome_unknown" {
 				t.Fatal("lost result not classified as uncertain", err)

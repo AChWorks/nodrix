@@ -43,6 +43,13 @@ func (r independentSSHReceipt) Elapsed() string {
 	return finish.Sub(start).Round(time.Millisecond).String()
 }
 
+func (r independentSSHReceipt) IdentityFailureReason() string {
+	if r.State != "onboarding_ssh_failed" {
+		return ""
+	}
+	return deployment.SSHInstallIdentityFailureReason(r.FailureStage, r.FailureClass)
+}
+
 func (r independentSSHReceipt) LauncherProgress() string {
 	return observedInstallBytes(r.Progress.LauncherBytes, r.Progress.ExpectedLauncherBytes)
 }
@@ -221,6 +228,9 @@ func (p *panel) independentSSHProgress(w http.ResponseWriter, r *http.Request, _
 		}
 	}
 	failure := strings.TrimSpace(receipt.FailureStage + " " + receipt.FailureClass)
+	if reason := receipt.IdentityFailureReason(); reason != "" {
+		failure += " — " + panelText(lang, "onboarding_ssh_"+reason)
+	}
 	source, unavailableSource := "", ""
 	if receipt.Progress.Source != "" {
 		source = panelText(lang, "onboarding_source_"+receipt.Progress.Source)

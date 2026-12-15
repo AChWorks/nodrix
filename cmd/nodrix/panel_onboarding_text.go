@@ -1,6 +1,9 @@
 package main
 
 var panelOnboardingMessages = map[string][2]string{
+	"onboarding_ssh_certificate_not_yet_valid": {"The SSH target reports a client trust certificate is not yet valid. Check the Controller and Node system clocks, then retry the original installation.", "مقصد SSH گزارش می‌دهد که زمان اعتبار یکی از گواهی‌های اعتماد Client هنوز شروع نشده است. ساعت سیستم Controller و نود را بررسی کنید و سپس همان نصب را دوباره انجام دهید."},
+	"onboarding_ssh_certificate_expired":       {"The SSH target reports a client trust certificate has expired. Check the system clocks and selected certificate validity, then reconcile the original installation.", "مقصد SSH گزارش می‌دهد که اعتبار یکی از گواهی‌های اعتماد Client به پایان رسیده است. ساعت سیستم و اعتبار گواهی انتخاب‌شده را بررسی و همان نصب را بازیابی کنید."},
+
 	"onboarding_mirror":                     {"Agent release mirror", "میرور انتشار Agent"},
 	"onboarding_mirror_help":                {"Optional HTTPS base directory containing unchanged release files. Clear to use GitHub Releases.", "نشانی اختیاری HTTPS پوشه فایل‌های اصلی انتشار؛ برای استفاده از GitHub Releases خالی بگذارید."},
 	"onboarding_enrollment_route":           {"Enrollment relay endpoint", "نشانی Relay برای ثبت اولیه"},

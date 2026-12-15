@@ -1754,7 +1754,13 @@ network traffic or proof of native activation. The Owner view polls the
 same selection receipt while the original request is executing; ordinary
 form submission remains available without JavaScript. Elapsed time is
 derived from observed timestamps, not a completion estimate. Remote
-arbitrary output is not retained as progress. A disconnected or lost
+arbitrary output is not retained as progress. A matching native installer
+can report a typed client-certificate validity failure. The receipt
+distinguishes not-yet-valid from expired only when the SSH target reports
+the fixed reason and a native failure is confirmed. Check both system
+clocks and the selected trust material, then retry/reconcile the same
+identity. Verification remains strict; no clock adjustment, certificate
+backdating or automatic retry is performed by NODRIX. A disconnected or lost
 terminal result remains unconfirmed; execution after request interruption
 is not guaranteed. Inspect native state and the retained selection before
 an explicit retry with the original invitation and same pinned peers.

@@ -144,6 +144,60 @@ func TestIndependentOnboardingIdentity(t *testing.T) {
 	if response.Certificate != string(before) || calls != 2 {
 		t.Fatal("issuance replay changed")
 	}
+	// A newly issued certificate can be ahead of a separate Node's
+	// clock. Exercise the actual certificate/request and verification
+	// time without changing OS time, trust anchors or the issued bytes.
+	chain, leaf, _, err := identityCertificateChain([]byte(response.Certificate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots, err := identityRoots(p.ClientCA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, csr, err := p.request(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NODRIX_INSTALL_PROGRESS", "1")
+	for _, tc := range []struct {
+		now  time.Time
+		want string
+	}{
+		{leaf.NotBefore.Add(-time.Nanosecond), deployment.SSHInstallCertificateNotYetValid},
+		{leaf.NotBefore, ""},
+		{leaf.NotAfter.Add(time.Nanosecond), deployment.SSHInstallCertificateExpired},
+	} {
+		e := validateIdentityClient(chain, leaf, csr, roots, tc.now)
+		var marker bytes.Buffer
+		agentInstallIdentityFailure(&marker, e)
+		if tc.want == "" {
+			if e != nil || marker.Len() != 0 {
+				t.Fatal("valid exact certificate rejected", e, marker.String())
+			}
+			continue
+		}
+		d := diagnostic.Describe(e)
+		if d.Class != "validation" || d.Stage != "deployment.identity."+tc.want ||
+			marker.String() != "NODRIX_INSTALL_PROGRESS_V1 identity_failure "+tc.want+"\n" {
+			t.Fatal("certificate validity diagnosis differs", d, marker.String())
+		}
+	}
+	wrongRoots, err := identityRoots(p.ServerCA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := validateIdentityClient(chain, leaf, csr, wrongRoots, leaf.NotBefore)
+	var marker bytes.Buffer
+	agentInstallIdentityFailure(&marker, other)
+	if other == nil || marker.Len() != 0 {
+		t.Fatal("untrusted certificate mislabeled as time failure", other, marker.String())
+	}
+	t.Setenv("NODRIX_INSTALL_PROGRESS", "")
+	agentInstallIdentityFailure(&marker, validateIdentityClient(chain, leaf, csr, roots, leaf.NotBefore.Add(-time.Second)))
+	if marker.Len() != 0 {
+		t.Fatal("private SSH observation emitted for normal CLI")
+	}
 	invalid := response
 	invalid.Registration.JoinSHA256 = protocol.Digest([]byte("unrelated"))
 	if _, err = invalid.finish(ctx, p.Directory); err == nil {

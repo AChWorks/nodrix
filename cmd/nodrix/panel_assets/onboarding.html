@@ -223,7 +223,7 @@
 {{if $i.SSHResult.ArtifactProgress}}<dt>{{t .Lang "onboarding_progress_artifact"}}</dt><dd><bdi>{{$i.SSHResult.ArtifactProgress}}</bdi></dd>{{end}}
 {{if $i.SSHResult.Progress.Stage}}<dt>{{t .Lang "onboarding_progress_read"}}</dt><dd><bdi>{{$i.SSHResult.Progress.SSHReadBytes}} B</bdi></dd><dt>{{t .Lang "onboarding_progress_written"}}</dt><dd><bdi>{{$i.SSHResult.Progress.SSHWrittenBytes}} B</bdi></dd>{{end}}
 {{if $i.SSHResult.ObservedAt}}<dt>{{t .Lang "onboarding_progress_observed"}}</dt><dd><bdi>{{$i.SSHResult.ObservedAt}}</bdi></dd>{{end}}
-{{if $i.SSHResult.FailureStage}}<dt>{{t .Lang "onboarding_ssh_failure"}}</dt><dd><bdi>{{$i.SSHResult.FailureStage}} / {{$i.SSHResult.FailureClass}}</bdi></dd>{{end}}</dl>{{else}}<p>{{t .Lang "onboarding_ssh_not_started"}}</p>{{end}}
+{{if $i.SSHResult.FailureStage}}<dt>{{t .Lang "onboarding_ssh_failure"}}</dt><dd><bdi>{{$i.SSHResult.FailureStage}} / {{$i.SSHResult.FailureClass}}</bdi>{{with $i.SSHResult.IdentityFailureReason}}<p>{{t $.Lang (printf "onboarding_ssh_%s" .)}}</p>{{end}}</dd>{{end}}</dl>{{else}}<p>{{t .Lang "onboarding_ssh_not_started"}}</p>{{end}}
 <p class="sub">{{t .Lang "onboarding_progress_help"}}</p></section>
 {{if and (not $i.Cancelled) (ne $i.State "onboarding_cancelled") (or (not $i.SSHResult) (ne $i.SSHResult.State "onboarding_ssh_completed"))}}
 <section class="card"><h2>{{t .Lang "onboarding_ssh_retry"}}</h2><p>{{t .Lang "onboarding_ssh_retry_help"}}</p>

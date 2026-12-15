@@ -76,6 +76,18 @@ func validateIdentityClient(chain [][]byte, leaf *x509.Certificate, csr *x509.Ce
 		return identityFailure("certificate", "integrity", "selected client certificate does not match the Node request", nil)
 	}
 	if err := verifyRecoveryChain(chain, roots, "", x509.ExtKeyUsageClientAuth, now); err != nil {
+		// Preserve strict verification at the Node's actual time. The
+		// typed error identifies the certificate that failed validity,
+		// including an issuer; never infer clock skew from other errors.
+		var invalid x509.CertificateInvalidError
+		if errors.As(err, &invalid) && invalid.Reason == x509.Expired && invalid.Cert != nil {
+			if now.Before(invalid.Cert.NotBefore) {
+				return identityFailure(deployment.SSHInstallCertificateNotYetValid, "validation", "a client trust certificate is not yet valid at the local verification time; check Controller and Node system clocks and retry the original enrollment", err)
+			}
+			if now.After(invalid.Cert.NotAfter) {
+				return identityFailure(deployment.SSHInstallCertificateExpired, "validation", "a client trust certificate has expired at the local verification time; check system clocks and the selected certificate validity", err)
+			}
+		}
 		return identityFailure("certificate_trust", "validation", "client certificate is not valid under the selected Controller client trust", err)
 	}
 	return nil

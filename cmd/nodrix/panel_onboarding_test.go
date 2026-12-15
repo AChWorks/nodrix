@@ -304,3 +304,30 @@ func TestOnboardingRegistrationExpiryFields(t *testing.T) {
 		t.Fatal("invalid custom date selection silently reset", v)
 	}
 }
+
+// Retained SSH results use the same fixed, localized reason without
+// treating a lost response or success as a confirmed certificate failure.
+func TestSSHIdentityFailurePresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, state := range []string{"onboarding_ssh_failed", "onboarding_ssh_unconfirmed", "onboarding_ssh_completed"} {
+			for _, code := range []string{deployment.SSHInstallCertificateNotYetValid, deployment.SSHInstallCertificateExpired} {
+				v := onboardingIdentityTemplateFixture(lang, "create")
+				v.Page = "onboarding_ssh"
+				receipt := &independentSSHReceipt{State: state, Attempt: 1, FailureStage: "deployment.ssh.identity." + code + "/deployment.ssh.exit", FailureClass: "native_failure"}
+				v.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture", Node: "fixture-node", State: "onboarding_new", SSHResult: receipt}
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+					t.Fatal(err)
+				}
+				want := state == "onboarding_ssh_failed"
+				if strings.Contains(out.String(), panelText(lang, "onboarding_ssh_"+code)) != want {
+					t.Fatal(lang, state, code, "certificate reason differs")
+				}
+			}
+		}
+	}
+}
