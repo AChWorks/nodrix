@@ -139,7 +139,8 @@ export async function validateReadNavigationBrowser(page, base) {
     assert(!(await sameDocument())&&!await page.locator("#navigation").count(),"authentication boundary retained old shell");
     assert(errors.length===0,"page errors: "+errors.join("; "));
     const fragments=await validateFragmentNavigationBrowser(page,base);
-    return {documentReadsBeforeAuth:documentRequests.length,partialReads:reads.length,helper,activeTabNoRequest:true,localSelectionNoRequest:true,history:true,dirtyDraft:true,retry:true,staleResponse:true,authFallback:true,fragments,errors:0};
+    const foreign=await validateForeignHistoryBrowser(page,base);
+    return {documentReadsBeforeAuth:documentRequests.length,partialReads:reads.length,helper,activeTabNoRequest:true,localSelectionNoRequest:true,history:true,dirtyDraft:true,retry:true,staleResponse:true,authFallback:true,fragments,foreign,errors:0};
 }
 
 // Exercise the shared history owner across local fragments, new read
@@ -382,4 +383,96 @@ export async function validateFragmentNavigationBrowser(page, base) {
         assert(errors.length===0,"fragment navigation page errors: "+errors.join("; "));
         return {cases,languages:2,history:true,selectedEvidence:true,latestIntent:true,dirtyDraft:true,nativeFallback:true,humanScope:true,errors:0};
     } finally { await context.close(); }
+}
+
+// Fresh contexts preserve the actual browser entries in this regression.
+// Do not treat immediate draft retention alone as successful cancellation.
+export async function validateForeignHistoryBrowser(page,base) {
+    const assert=(ok,message)=>{if(!ok)throw Error(message);};
+    let cases=0;
+    for(const legacy of [false,true]) for(const human of [false,true]) for(const lang of ["en","fa"]) {
+        const context=await page.context().browser().newContext();
+        try {
+            if(legacy) await context.addInitScript(()=>Object.defineProperty(window,"navigation",{value:undefined}));
+            await context.addCookies([{name:"nodrix-lang",value:lang,url:base}]);
+            const p=await context.newPage({viewport:{width:1440,height:900}});
+            const reads=[],errors=[];
+            p.on("request",r=>{if(["document","fetch"].includes(r.resourceType()))reads.push({url:r.url(),type:r.resourceType()});});
+            p.on("pageerror",e=>errors.push(String(e)));
+            const list=(human?"/human":"")+"/nodes",node=list+"/fixture-node";
+            const listURL=base+list+"?lang="+lang;
+            const draft=()=>p.locator('#node-metadata input[name="group_id"]').first();
+            const at=async(path,hash,detail,exactURL=null)=>{
+                await p.waitForFunction(({path,hash,detail,lang,human,exactURL})=>{
+                    return location.pathname===path&&location.hash===hash&&(!exactURL||location.href===exactURL)&&
+                        document.documentElement.lang===lang&&document.body.dataset.panelView===(human?"human":"owner")&&
+                        (!!document.getElementById("node-metadata"))===detail&&
+                        (detail||!!document.querySelector("[data-node-inventory]"))&&
+                        !document.querySelector("main[aria-busy=true]");
+                },{path,hash,detail,lang,human,exactURL},{timeout:8000});
+            };
+            const snap=()=>p.evaluate(()=>({url:location.href,length:history.length,
+                key:window.navigation?.currentEntry?.key,
+                entries:window.navigation?.entries().map(e=>({key:e.key,url:e.url}))}));
+            const traverse=d=>p.evaluate(d=>{history.go(d);},d);
+            await p.goto(listURL); await at(list,"",false,listURL);
+            const original=await snap(),start=reads.length;
+            await p.locator('main a[href="'+node+'#node-metadata"]').click();
+            await at(node,"#node-metadata",true);
+            const detail=await snap();
+            const docRead=reads.at(-1);
+            assert(reads.length===start+1&&docRead.type===(legacy?"document":"fetch"),"incorrect enhanced/native route");
+            // Force a genuinely native, initially state-less fragment entry,
+            // then return to the managed metadata entry.
+            const beforeHash=reads.length;
+            await p.evaluate(()=>location.hash="#node-view-resources");
+            await at(node,"#node-view-resources",true);
+            await p.locator("#node-view-resources").waitFor({state:"visible"});
+            const native=await snap();
+            await traverse(-1); await at(node,"#node-metadata",true,detail.url);
+            await p.locator("#node-metadata").waitFor({state:"visible"});
+            assert(reads.length===beforeHash,"native local fragment caused a read");
+            if(!legacy) {
+                assert((await snap()).key===detail.key&&native.key!==detail.key,"native entry identity lost");
+                // Also remove app metadata from the older list entry using
+                // a real traversal, without changing its browser key.
+                await traverse(-1); await at(list,"",false,listURL);
+                await p.evaluate(()=>history.replaceState(null,"",location.href));
+                await traverse(1); await at(node,"#node-metadata",true,detail.url);
+                // The list is now foreign to the app, but remains a valid
+                // browser history destination. No offset guessing allowed.
+            }
+            await draft().fill("foreign-history-draft");
+            const beforeCancel=await snap(),count=reads.length;
+            let dialogType="";
+            p.once("dialog",d=>{dialogType=d.type();return d.dismiss();});
+            await traverse(-1);
+            // Wait for the actual discard prompt and its completed
+            // cancellation, not just the pre-traversal Node DOM.
+            for(let i=0;i<80&&!dialogType;i++) await new Promise(r=>setTimeout(r,25));
+            assert(dialogType===(legacy?"beforeunload":"confirm"),"missing discard confirmation "+lang+" "+human+" "+legacy);
+            await at(node,"#node-metadata",true,detail.url);
+            assert(await draft().inputValue()==="foreign-history-draft","canceled traversal lost draft");
+            const afterCancel=await snap();
+            assert(afterCancel.length===beforeCancel.length&&reads.length===count,"canceled traversal altered length or fetched");
+            if(!legacy) assert(afterCancel.key===beforeCancel.key&&JSON.stringify(afterCancel.entries)===JSON.stringify(beforeCancel.entries),"canceled traversal overwrote a browser entry");
+            await draft().fill(await draft().evaluate(e=>e.defaultValue));
+            await traverse(-1); await at(list,"",false,listURL);
+            const back=await snap();
+            if(!legacy) assert(back.key===original.key,"original list key destroyed");
+            assert(reads.length>count,"retry Back never read its destination");
+            const retryReads=reads.slice(count);
+            assert(retryReads.every(r=>new URL(r.url).pathname===list),"unexpected read during retry");
+            await traverse(1); await at(node,"#node-metadata",true,detail.url);
+            if(!legacy) assert((await snap()).key===detail.key,"Forward lost metadata entry");
+            await traverse(1); await at(node,"#node-view-resources",true,native.url);
+            await p.locator("#node-view-resources").waitFor({state:"visible"});
+            if(!legacy) assert((await snap()).key===native.key,"Forward lost native fragment entry");
+            if(human) assert(await p.locator('a[href="/settings"],form[action$="/revoke"]').count()===0,"Owner controls in Human view");
+            assert(errors.length===0,"page errors: "+errors.join("; "));
+            console.log("FOREIGN_HISTORY_PASS",JSON.stringify({legacy,human,lang,cancelReads:0,retryReads:retryReads.length,entries:afterCancel.length}));
+            cases++;
+        } finally { await context.close(); }
+    }
+    return {cases,exactBrowserEntries:true,nativeFallback:true,errors:0};
 }

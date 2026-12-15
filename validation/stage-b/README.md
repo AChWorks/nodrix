@@ -2033,7 +2033,13 @@ The canonical fixture GET destinations exercise the embedded progressive
 navigation enhancement: actual same-document GETs, stable shell, active-tab
 no-op, native local field updates, URL/history, draft-discard cancellation,
 request interruption/retry, stale-read cancellation and login-document
-fallback. All fixture data is synthetic; this does not replace real protected
+fallback. Browser-native history entry keys own exact traversal restoration,
+including native fragments and untracked entries; the suite checks the
+destination and subsequent Back/Forward after a declined discard, in both
+languages and account scopes. Browsers without this capability retain native
+document GET/POST, local anchors and native unsaved-change confirmation
+(rather than guessing a traversal offset); the fixture exercises that fallback.
+All fixture data is synthetic; this does not replace real protected
 session and permission-scoped browser qualification. The production server
 continues to render and authorize every routed read. Native POST/review,
 download and authentication boundaries retain their existing document behavior.
