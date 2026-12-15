@@ -23,6 +23,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
+	"github.com/alexedwards/argon2id"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -429,12 +430,31 @@ func TestRestoredManagementCapture(t *testing.T) {
 	if os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1" {
 		options.HistoryScope = recovery.WithoutTelemetryHistory
 	}
+	// Exercise a real later unbound Controller schema through the ordinary
+	// account operation in the operator TLS fixture, not a fabricated marker.
+	advancedOperator := os.Getenv("NODRIX_TEST_RECOVERY_OPERATOR_ADVANCED") == "1"
+	if advancedOperator {
+		hash, err := argon2id.CreateHash("disposable-recovery-fixture", argon2id.DefaultParams)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.SaveHumanAccount(ctx, controller.HumanAccountChange{
+			HumanAccount: controller.HumanAccount{ID: "recovery-fixture-operator", Revision: diagnostic.NewRequestID(), Grants: []controller.AccessGrant{}, Enabled: true},
+			PasswordHash: hash,
+		}, "fixture")
+		if err != nil {
+			t.Fatal(diagnostic.Describe(err))
+		}
+	}
 	start := time.Now()
 	m, err := s.CreateRecoveryBundle(ctx, filepath.Join(dir, "old-controller.zip"), material, options)
 	if err != nil {
 		t.Fatal("native backup", err)
 	}
 	writeManagementFixture(t, dir, "controller-accepted.json", m)
+	if advancedOperator && m.Snapshot.SchemaVersion != 15 {
+		t.Fatalf("advanced operator source schema %d want 15", m.Snapshot.SchemaVersion)
+	}
 	if writer {
 		want := 3
 		if nativeBackhaul {

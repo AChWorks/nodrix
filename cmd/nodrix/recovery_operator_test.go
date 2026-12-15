@@ -372,13 +372,15 @@ func TestNativeRecoveryOperatorLegacyCapture(t *testing.T) {
 	// On this exact disposable database only, create a native snapshot
 	// with an unsupported Controller identity. Its format, bytes, and
 	// declared schema are valid, but this runtime cannot activate it.
-	const unsupported = 3
+	const unsupported = 31
 	if controller.SupportsControllerSchema(unsupported) {
 		t.Fatal("update unsupported fixture when runtime capability changes")
 	}
 	if _, err := conn.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT controller_identity_schema_version_check;
-	ALTER TABLE public.controller_identity ADD COLUMN writer_generation text NOT NULL DEFAULT '';
-	UPDATE public.controller_identity SET schema_version=3 WHERE singleton`); err != nil {
+	ALTER TABLE public.controller_identity ADD COLUMN writer_generation text NOT NULL DEFAULT ''`); err != nil {
+		t.Fatal(diagnostic.Describe(err))
+	}
+	if _, err := conn.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", unsupported); err != nil {
 		t.Fatal(diagnostic.Describe(err))
 	}
 	incompatible := filepath.Join(dir, "incompatible-controller.zip")
@@ -490,6 +492,13 @@ func TestNativeRecoveryOperator(t *testing.T) {
 	if r.Target == nil || r.Target.NonSystemRelations != 0 || !protocol.ValidDigest(generation) {
 		t.Fatal("target plan not observed")
 	}
+	wantSourceSchema := 1
+	if os.Getenv("NODRIX_TEST_RECOVERY_OPERATOR_ADVANCED") == "1" {
+		wantSourceSchema = 15
+	}
+	if r.Source.Snapshot.SchemaVersion != wantSourceSchema {
+		t.Fatalf("operator source schema %d want %d", r.Source.Snapshot.SchemaVersion, wantSourceSchema)
+	}
 	recoveryFindingFor(t, r, "management_server_tls", "offline_verified")
 	recoveryFindingFor(t, r, "management_client_tls", "offline_verified")
 	if r.Target.Connection.Network == "unix" {
@@ -527,6 +536,9 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		output = operatorJSON(t, ctx, false, append(resume, "-accept-reconciled")...)
 	} else {
 		output = operatorJSON(t, ctx, false, append(apply, "-confirm")...)
+	}
+	if before := operatorField[controller.RecoveryWriterStatus](t, output, "writer_before"); before.State != "not_prepared" {
+		t.Fatalf("restored unbound schema %d misobserved: %s", wantSourceSchema, before.State)
 	}
 	if transition := operatorField[controller.WriterTransition](t, output, "transition"); transition.State != "prepared" || transition.Generation != generation {
 		t.Fatal("selected writer not prepared")
@@ -645,7 +657,7 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		backupArgs = append(backupArgs, "-service", "fixture-target-native", "-service-file", service)
 	}
 	backup := operatorJSON(t, ctx, false, backupArgs...)
-	if operatorField[recovery.Snapshot](t, backup, "snapshot").SchemaVersion != 2 {
+	if operatorField[recovery.Snapshot](t, backup, "snapshot").SchemaVersion != wantSourceSchema+1 {
 		t.Fatal("new writer backup identity not preserved")
 	}
 	_, recoveredMaterial, err := recovery.InspectMaterial(ctx, recovered)
@@ -678,6 +690,9 @@ func TestNativeRecoveryOperator(t *testing.T) {
 			t.Fatal("successor writer must be fresh")
 		}
 		result := operatorJSON(t, ctx, false, "apply", "-archive", recovered, "-config", successorController, "-plan", successorPlan, "-scratch", successorRoot, "-confirm")
+		if before := operatorField[controller.RecoveryWriterStatus](t, result, "writer_before"); before.State != "successor_not_prepared" {
+			t.Fatal("restored predecessor misobserved", before.State)
+		}
 		next := operatorField[controller.WriterTransition](t, result, "transition")
 		if next.State != "prepared" || next.PredecessorKey != generation || next.Generation != nextGeneration {
 			t.Fatal("supported V2 source did not prepare the actual successor")

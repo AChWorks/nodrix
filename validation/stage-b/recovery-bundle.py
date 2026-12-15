@@ -407,6 +407,8 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
             # exercise raw bytes and independently retained head proof.
             if mode == "tls":
                 env["NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT"] = "1"
+                if operator_only:
+                    env["NODRIX_TEST_RECOVERY_OPERATOR_ADVANCED"] = "1"
             env["LC_ALL"] = "C"
             if profile:
                 env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE"] = "fixture-native"
