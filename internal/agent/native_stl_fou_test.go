@@ -123,7 +123,7 @@ func TestNativeGREFouLab(t *testing.T) {
 		do("link-reapply", "ensure", c.Link, 1, "verified")
 		do("link-dependent", "remove", c.Link, 1, "rejected")
 		do("address-dependent", "remove", address, 1, "rejected")
-		assertSQLiteVersion(t, j.db, journalTyped)
+		assertSQLiteVersion(t, j.db, journalCurrent)
 		verified()
 	case "reconcile-absent":
 		o, e := stl.Inspect(ctx, c.Link)

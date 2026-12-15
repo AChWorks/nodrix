@@ -84,7 +84,7 @@ func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Stor
 			t.Fatal(i, job, e, a.count, n.adapter.count)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalTyped)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	// An earlier unsupported extended command cannot disappear from a
 	// resource queue when another feature filter excludes it.
 	measure := enqueue("fou-measure-block", "measure", fou)
@@ -159,7 +159,7 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 			t.Fatal("FRP negotiated receipt", job, e)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalTyped)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	sample, err := n.j.ObserveManagedFRP(ctx, v)
 	if err != nil || sample.Reading == nil || sample.Fence == nil || sample.SpecSHA256 == "" {
 		t.Fatal("FRP local evidence", sample, err)
@@ -399,7 +399,7 @@ func testSTLWireGuardNegotiation(t *testing.T, ctx context.Context, s *controlle
 			t.Fatal("compatible peer did not preserve exact WG receipt", job, e)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalTyped)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	measure := enqueue("wg-measure-block", "measure", v)
 	successor := enqueue("wg-inspect-block", "inspect", legacy)
 	sibling = enqueue("wg-independent-inspect", "inspect", n.spec)
@@ -467,13 +467,13 @@ func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *cont
 			t.Fatal("Backhaul negotiated receipt", job, err, a.count, n.adapter.count)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalNativeBackhaul)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	n.reopen(t, ctx)
 	if err = n.sync.cycle(ctx); err != nil || a.count != 1 {
 		t.Fatal("reopen replayed or lost native intent", err, a.count)
 	}
 	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
-	assertFixtureControllerSchema(t, ctx, schemaBefore, 5)
+	assertFixtureControllerSchema(t, ctx, schemaBefore)
 	reopened, err := controller.Open(ctx, dsn, "epoch-a")
 	if err != nil {
 		t.Fatal(err)

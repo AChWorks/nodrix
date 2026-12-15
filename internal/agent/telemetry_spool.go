@@ -8,7 +8,6 @@ import (
 	"errors"
 	"math"
 	"os"
-	"slices"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
@@ -75,7 +74,7 @@ func OpenTelemetrySpool(ctx context.Context, journalPath, node, epoch string, ma
 
 func (s *TelemetrySpool) Close() { s.db.Close(); s.lock.Close() }
 
-const telemetrySchemaV1 = `
+const telemetrySchema = `
 CREATE TABLE telemetry_identity (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  node TEXT NOT NULL, epoch TEXT NOT NULL, stream TEXT NOT NULL,
@@ -86,9 +85,6 @@ CREATE TABLE telemetry_identity (
 CREATE TABLE telemetry_outbox (
  seq INTEGER PRIMARY KEY CHECK(seq>0), payload BLOB NOT NULL CHECK(length(payload)>0)
 );
-`
-
-const telemetrySchemaDelivery = `
 CREATE TABLE telemetry_delivery (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  publication BLOB NOT NULL CHECK(length(publication)>0),
@@ -119,27 +115,19 @@ func (s *TelemetrySpool) init(ctx context.Context) error {
 		if count != 0 {
 			return errors.New("unowned existing telemetry database")
 		}
-		if _, err = tx.ExecContext(ctx, telemetrySchemaV1+"PRAGMA user_version=1;"); err != nil {
+		if _, err = tx.ExecContext(ctx, telemetrySchema+"PRAGMA user_version=5;"); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_identity VALUES(1,?,?,?,0,0,0)", s.node, s.epoch, rand.Text()); err != nil {
 			return err
 		}
-	case 1, 2, telemetryTyped, telemetryRegistration:
+	case telemetryCurrent:
 	default:
 		return unsupportedSQLiteSchema("telemetry.schema", version)
 	}
 	stats, err := readTelemetryRecoveryStats(ctx, tx, s.node, s.epoch)
 	if err != nil {
 		return err
-	}
-	// Upgrade only after verifying the existing file and its identity.
-	// One extra immutable in-flight snapshot survives a process crash
-	// and any FIFO eviction, so a known 409 cannot disappear on restart.
-	if version < 2 {
-		if _, err = tx.ExecContext(ctx, telemetrySchemaDelivery+"PRAGMA user_version=2;"); err != nil {
-			return err
-		}
 	}
 	if err = validateTelemetryRecoveryDelivery(ctx, tx, s.node, s.epoch, stats); err != nil {
 		return err
@@ -270,15 +258,6 @@ func (s *TelemetrySpool) Append(ctx context.Context, sample evidence.TelemetrySa
 		if err = trimTelemetry(ctx, tx, &stats, s.maxBytes-size); err != nil {
 			return stats, false, err
 		}
-		if v, ok := sample.(evidence.ManagedFRPEvidence); ok && v.Reading != nil && v.Reading.Registration != nil {
-			if err = requireRegistrationTelemetry(ctx, tx); err != nil {
-				return stats, false, err
-			}
-		} else if sampleRequiresExtendedStorage(sample) {
-			if err = requireTypedTelemetry(ctx, tx); err != nil {
-				return stats, false, err
-			}
-		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO telemetry_outbox(seq,payload) VALUES(?,?)", stats.LastSequence, payload); err != nil {
 			return stats, false, err
 		}
@@ -368,22 +347,4 @@ func (s *TelemetrySpool) ack(ctx context.Context, tx *sql.Tx, stream string, seq
 		return sqliteFailure("telemetry.ack.update_accounting", err)
 	}
 	return nil
-}
-
-func sampleRequiresExtendedStorage(sample evidence.TelemetrySample) bool {
-	switch v := sample.(type) {
-	case evidence.ManagedBackhaulEvidence:
-		return v.Reading != nil && protocol.BackhaulTelemetryFeature(v.Reading.Transport) != ""
-	case evidence.ManagedFRPEvidence:
-		return true
-	case evidence.ProbeEvidence:
-		return v.Spec.UsesFRPDependencies()
-	case evidence.CapabilityEvidence:
-		return slices.Contains(v.Configured, "frp")
-	case evidence.ManagedRouteEvidence:
-		return v.Route != nil && v.Route.AttachmentRef != nil
-	case evidence.ManagedLinkEvidence:
-		return protocol.STLResourceFeature(v.Backend) != ""
-	}
-	return false
 }

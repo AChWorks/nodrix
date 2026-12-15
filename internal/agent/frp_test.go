@@ -54,7 +54,7 @@ func TestFRPCompactClaimsAndSharedDependency(t *testing.T) {
 		}
 	}
 	create("addr", addr)
-	assertSQLiteVersion(t, j.db, 2)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	srv := frpServerResource("reservation", "10.8.1.1:7000", "10.8.1.1", protocol.FRPPortRange{Start: 8000, End: 65535})
 	cli := frpClientResource("client", "10.8.1.1", "127.0.0.1:9002")
 	disjoint := frpServerResource("unreserved", "127.0.0.1:7001", "10.8.1.1")
@@ -68,13 +68,12 @@ func TestFRPCompactClaimsAndSharedDependency(t *testing.T) {
 	f.fail = true
 	execute(t, j, cmd("frp-lost", "ensure", srv, 0), "remote", "uncertain")
 	f.fail = false
-	assertSQLiteVersion(t, j.db, journalTyped)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	var claims int
 	if err := j.db.QueryRow("SELECT count(*) FROM claims WHERE resource=?", srv.Key()).Scan(&claims); err != nil || claims != 3 {
 		t.Fatal("range expansion or lost claim", claims, err)
 	}
 	j.Close()
-	legacySQLiteReader(t, path, "journal", "unsupported journal schema")
 	j = reopen()
 	reject("point-conflict", "ensure", point, "bind claim")
 	reject("wildcard-conflict", "ensure", wildcard, "bind claim")

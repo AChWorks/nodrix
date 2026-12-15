@@ -184,13 +184,13 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			}
 			j.Close()
 			generation := ""
-			want := journalVersionedCommands
+			want := journalCurrent
 			if bound {
 				generation = protocol.Digest([]byte("registration-fixture-writer"))
 				if _, err = BindWriterGeneration(ctx, path, "node-a", "epoch-a", "", generation); err != nil {
 					t.Fatal(err)
 				}
-				want = journalVersionedCommandsBound
+				want = journalRecovered
 			}
 			// Both actual executables can open the same compatible
 			// state before any new versioned command is retained.
@@ -261,7 +261,7 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 		}
 		qualifyRegistrationLocalAgent(t, old, path, true, "telemetry collection active")
 		sp := openSpool(t, path, 1<<20)
-		assertSQLiteVersion(t, sp.db, 2)
+		assertSQLiteVersion(t, sp.db, telemetryCurrent)
 		// Retire only the fixture's legacy samples, not production data.
 		for {
 			record, ok, e := sp.Peek(ctx)
@@ -286,7 +286,7 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			sp.Close()
 			t.Fatal("missing exact registration delivery", err)
 		}
-		assertSQLiteVersion(t, sp.db, telemetryRegistration)
+		assertSQLiteVersion(t, sp.db, telemetryCurrent)
 		sp.Close()
 		hash := fileDigest(t, path+".telemetry")
 		qualifyRegistrationLocalAgent(t, old, path, true, "unsupported SQLite schema 4")
@@ -305,7 +305,7 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			protocol.Digest(record.Payload) != p.PayloadSHA256 {
 			t.Fatal("registration queue lost", err)
 		}
-		assertSQLiteVersion(t, sp.db, telemetryRegistration)
+		assertSQLiteVersion(t, sp.db, telemetryCurrent)
 		t.Log("FRP_REGISTRATION_ACTUAL_SPOOL_PASS schema 4: old local executor available, spool refused unchanged; compatible process retains exact queue and delivery")
 	})
 }

@@ -153,7 +153,7 @@ func TestNativeConfigurationJournalLifecycle(t *testing.T) {
 			if got, e := a.read(want); e != nil || got.Exact != (activation == protocol.InstanceActive) {
 				t.Fatal("activation changed", e)
 			}
-			assertSQLiteVersion(t, j.db, journalSTLQuickPairing)
+			assertSQLiteVersion(t, j.db, journalCurrent)
 			j.Close()
 			j = openCertificateJournal(t, path, a)
 			assertCertificateSpec(t, j, want, activation, len(a.Claims(want)))

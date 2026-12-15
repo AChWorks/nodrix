@@ -53,30 +53,27 @@ func readOfflineTelemetry(ctx context.Context, path, node, epoch string, version
 		return out, diagnostic.Known("agent.recovery.telemetry.queue_head", "validation", errors.New("saved FIFO publication is invalid"))
 	}
 	out.Next = next.TelemetryPosition
-	// V1 did not have durable pending delivery evidence.
-	if telemetrySchemaHasDelivery(version) {
-		pending, conflicted, exists, err := readDelivery(ctx, tx)
-		if err != nil {
-			return out, err
-		}
-		if exists {
-			attempt := recovery.SavedTelemetryAttempt{Position: pending.TelemetryPosition, Conflicted: conflicted, QueueState: "status_only"}
-			if pending.Sequence > 0 {
-				var payload []byte
-				err = tx.QueryRowContext(ctx, "SELECT payload FROM telemetry_outbox WHERE seq=?", pending.Sequence).Scan(&payload)
-				switch {
-				case errors.Is(err, sql.ErrNoRows):
-					attempt.QueueState = "not_retained"
-				case err != nil:
-					return out, sqliteFailure("agent.recovery.telemetry.pending_queue", err)
-				case protocol.Digest(payload) == pending.PayloadSHA256:
-					attempt.QueueState = "matching_retained_digest"
-				default:
-					attempt.QueueState = "different_retained_payload"
-				}
+	pending, conflicted, exists, err := readDelivery(ctx, tx)
+	if err != nil {
+		return out, err
+	}
+	if exists {
+		attempt := recovery.SavedTelemetryAttempt{Position: pending.TelemetryPosition, Conflicted: conflicted, QueueState: "status_only"}
+		if pending.Sequence > 0 {
+			var payload []byte
+			err = tx.QueryRowContext(ctx, "SELECT payload FROM telemetry_outbox WHERE seq=?", pending.Sequence).Scan(&payload)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				attempt.QueueState = "not_retained"
+			case err != nil:
+				return out, sqliteFailure("agent.recovery.telemetry.pending_queue", err)
+			case protocol.Digest(payload) == pending.PayloadSHA256:
+				attempt.QueueState = "matching_retained_digest"
+			default:
+				attempt.QueueState = "different_retained_payload"
 			}
-			out.Pending = &attempt
 		}
+		out.Pending = &attempt
 	}
 	return out, sqliteFailure("agent.recovery.telemetry.commit_projection", tx.Commit())
 }

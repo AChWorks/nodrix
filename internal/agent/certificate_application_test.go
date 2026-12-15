@@ -267,7 +267,7 @@ func TestCertificateApplicationJournalSelectionAndPause(t *testing.T) {
 	}
 	assertCertificateSpec(t, j, next, protocol.InstanceActive, count)
 	verifyMigrationSelection(t, j, next, a.choices[1])
-	assertSQLiteVersion(t, j.db, journalCertificateApplication)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	j.Close()
 	j = openCertificateJournal(t, path, a)
 	assertCertificateSpec(t, j, next, protocol.InstanceActive, count)
@@ -350,7 +350,7 @@ func TestCertificateApplicationJournalRecovery(t *testing.T) {
 				j.Close()
 			}
 			manifest, e := BackupOfflineState(ctx, path, "node-a", "epoch-a", filepath.Join(root, "backup"))
-			if e != nil || manifest.Components[0].SchemaVersion != journalCertificateApplication {
+			if e != nil || manifest.Components[0].SchemaVersion != journalCurrent {
 				t.Fatal("pending capture", manifest, e)
 			}
 			if e = StageOfflineState(ctx, filepath.Join(root, "backup"), filepath.Join(root, "staged"), manifest); e != nil {
@@ -416,7 +416,7 @@ func TestCertificateApplicationJournalRecovery(t *testing.T) {
 			// the original operation has been exactly reconciled.
 			j.Close()
 			m2, e := BackupOfflineState(ctx, path, "node-a", "epoch-a", filepath.Join(root, "final-backup"))
-			if e != nil || m2.Components[0].SchemaVersion != recovery.AgentJournalCertificateApplication {
+			if e != nil || m2.Components[0].SchemaVersion != recovery.AgentJournalCurrent {
 				t.Fatal(m2, e)
 			}
 			j = openCertificateJournal(t, path, a)
@@ -460,12 +460,12 @@ func TestCertificateApplicationWriterBinding(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	assertSQLiteVersion(t, j.db, journalCertificateApplicationBound)
+	assertSQLiteVersion(t, j.db, journalRecovered)
 	j.Close()
 	next := protocol.Digest([]byte("certificate-writer-successor"))
 	backup := filepath.Join(root, "bound-backup")
 	b, m, e := BindAndBackupWriterGeneration(ctx, path, "node-a", "epoch-a", backup, generation, next)
-	if e != nil || b.Generation != next || m.Components[0].SchemaVersion != journalCertificateApplicationBound {
+	if e != nil || b.Generation != next || m.Components[0].SchemaVersion != journalRecovered {
 		t.Fatal(b, m, e)
 	}
 	h, e := StageWriterHandover(ctx, backup, filepath.Join(root, "handover"), m)

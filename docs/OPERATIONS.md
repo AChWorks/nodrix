@@ -2696,11 +2696,7 @@ evidence leaves the operation pending; exactly identified partial state
 can be explicitly repaired. A reverse migration is a new authorized
 operation with the current revision and the inverse locally admitted
 tuple. Verify the actual process and independent payload separately.
-The Journal retains legacy schema versions until a new migration command
-is durably recorded, then advances to V6 (unbound) or V7 (writer-bound).
-Incompatible old readers must preserve the database and use a compatible
-Agent or explicit verified recovery; do not lower the schema version or
-discard migration records. When no protected snapshot is available, the
+Native engine migration uses the complete current Journal without changing its schema or writer binding. Preserve migration receipts and use current-format verified recovery; never reset schema markers. When no protected snapshot is available, the
 separate explicit retirement/re-admission path still requires original
 material and independently selected replacement configuration.
 
@@ -4449,8 +4445,7 @@ management remain available. No timeout establishes verified absence.
 
 The internal guarded Remove is command v11 with negotiated
 `creation_cleanup_v1`. It uses the ordinary Job and Journal rather than
-a second queue; Controller schema 19/20 and Agent journal 24/25 protect
-durable guarded operation history from incompatible readers. The
+a second queue; current Controller and Agent layouts retain durable guarded operation history. The
 optional fresh-creation proof does not itself grant removal authority.
 Retain the exact compatible reader for backups containing guarded
 operations. Earlier compatible peers can continue ordinary operations;
@@ -4698,8 +4693,7 @@ lifecycle operations for changes. A missing retained source needs recovery,
 not silent generation of a different credential.
 
 Automatic pair material uses command v12 and negotiated
-`creation_material_v1`; compatible readers are needed for retained
-Controller schemas 21/22 and Agent journals 26/27. Existing named local
+`creation_material_v1`; the current Controller and Agent layouts retain exact selected material history. Existing named local
 references and ordinary jobs do not require new engine versions. An
 incompatible Agent cannot receive the generated material job.
 
@@ -4744,7 +4738,7 @@ These are fields of the complete command; replace the placeholders using actual 
 
 After an interrupted operation, ordinary `reconcile` observes the exact pending outcome and completes safe retirement without restarting the service. If activation or snapshot selection is unresolved, use a fresh typed `reconcile` command, version 5, same original resource/node/fence, no `certificate_application`, with `certificate_recovery` containing the original `operation_id`, `source` (`local` or `remote`), exact original `fingerprint`, and explicit `direction` (`resume` or `rollback`). Recovery uses the retained preparation, not a new certificate or a new configuration. A durably selected terminal outcome must finish reconciliation first; to reverse it afterward, inspect the current instance and select a retained qualified generation in a new `certificate_apply`. Same-document retries are idempotent. Review actual native activation and peer traffic independently; a management receipt is not proof of peer connectivity.
 
-Command v5 and negotiated `native_certificate_application` protect mixed-version execution; applicable engine features are also required. Controller schemas 7/8 and Agent journal 14/15 distinguish incompatible persisted history (unbound/bound writer). Restore using a compatible reader. Existing authorization, local authority, recovery and protected credential custody apply; no extra admission probe, public CA or listening port is required. Do not overwrite marker-bound files or treat native Backhaul WSS payload as proof of peer certificate validation. Automatic external issuance/renewal integration and additional DNS-01/TLS-ALPN-01 providers remain separate candidates, independent of the tunnel's listening port. Dedicated Web/TUI presentation remains part of the outstanding operator workflows.
+Command v5 and negotiated `native_certificate_application` protect mixed-version execution; applicable engine features are also required. Current schemas retain the exact history and explicit writer binding. Restore using a current reader. Existing authorization, local authority, recovery and protected credential custody apply; no extra admission probe, public CA or listening port is required. Do not overwrite marker-bound files or treat native Backhaul WSS payload as proof of peer certificate validation. Automatic external issuance/renewal integration and additional DNS-01/TLS-ALPN-01 providers remain separate candidates, independent of the tunnel's listening port. Dedicated Web/TUI presentation remains part of the outstanding operator workflows.
 
 #### Native Backhaul diagnostics and usage storage
 
@@ -5801,9 +5795,7 @@ dependent-route checks.
 
 The extended shape uses command v6 and negotiated
 `stl_native_plain_v1` (plus any applicable lifecycle feature).
-Controller data-dependent schema 9/10 and Agent journal 16/17
-distinguish unbound/bound retained history. Use compatible readers;
-do not lower persisted schema markers. Legacy structured resources
+The complete current schemas preserve unbound/bound retained history. Do not reset persisted schema markers. Legacy structured resources
 retain their previous wire representation. Guided Web/TUI forms and operator pairing integration remain separate work. An advertised mode alone is not a qualified installed tunnel.
 
 ### Selected STL native live tuning
@@ -5991,9 +5983,7 @@ provider's documented exact staged activation/reconciliation and
 receipt-bound retirement instead of regenerating a secret.
 
 Command v8 negotiates `stl_native_protected_v1` plus applicable operation
-features. Controller schema 13/14 and Agent journal 20/21 distinguish
-unbound/bound retained history; older peers defer rather than downgrade
-or overtake protected work. PostgreSQL/SQLite/mTLS and full/compact
+features. Current schemas preserve unbound/bound retained history; peers missing required capabilities defer rather than downgrade or overtake protected work. PostgreSQL/SQLite/mTLS and full/compact
 bound recovery are exercised with synthetic native effects. The actual
 release Preview fixture verifies both ESP and NAT-T with canonical
 upstream-generated private offers, changed confirmation rejection and

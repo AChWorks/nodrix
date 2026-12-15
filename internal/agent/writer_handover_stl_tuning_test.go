@@ -233,10 +233,10 @@ func testRestoredWriterTuning(t *testing.T, ctx context.Context, dir string, s *
 	checkNative(target, 1)
 	checkState("central_desired", target)
 	if writerProtectedMode() {
-		assertSQLiteVersion(t, j.db, journalSTLProtectedBound)
+		assertSQLiteVersion(t, j.db, journalRecovered)
 		t.Log("STL_PROTECTED_WRITER_HANDOVER_PASS")
 	} else {
-		assertSQLiteVersion(t, j.db, journalSTLTuningBound)
+		assertSQLiteVersion(t, j.db, journalRecovered)
 	}
 	t.Log("STL_TUNING_WRITER_HANDOVER_PASS exact_history=true old_writer_rejected=true new_effect_once=true stopped_preserved=true")
 }

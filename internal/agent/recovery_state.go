@@ -135,10 +135,7 @@ func validateSelectedOfflineJournal(ctx context.Context, tx *sql.Tx, node, epoch
 	if !journalSchemaSupported(version) {
 		return version, binding, diagnostic.Known("agent.recovery.journal_version", "validation", errors.New("unsupported selected journal schema"))
 	}
-	definition, err := journalOfflineDefinition(ctx, tx, version)
-	if err != nil {
-		return version, binding, err
-	}
+	definition := journalDefinition(version)
 	if err = validateOfflineStructure(ctx, tx, definition); err != nil {
 		return version, binding, err
 	}
@@ -340,15 +337,9 @@ func inspectOfflineSQLite(ctx context.Context, path, member, node, epoch string)
 	var definition string
 	switch member {
 	case recovery.AgentJournalMember:
-		definition, err = journalOfflineDefinition(ctx, tx, version)
-		if err != nil {
-			return 0, err
-		}
+		definition = journalDefinition(version)
 	case recovery.AgentTelemetryMember:
-		definition = telemetrySchemaV1
-		if telemetrySchemaHasDelivery(version) {
-			definition += telemetrySchemaDelivery
-		}
+		definition = telemetrySchema
 	default:
 		return 0, diagnostic.Known("agent.recovery.inspect_component", "validation", errors.New("unknown Agent recovery component"))
 	}
@@ -374,10 +365,10 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 	if _, err := readWriterBinding(ctx, tx, version); err != nil {
 		return err
 	}
-	if err := validateNativeMigrationState(ctx, tx, version); err != nil {
+	if err := validateNativeMigrationState(ctx, tx); err != nil {
 		return err
 	}
-	if err := validateVersionedCommandStorage(ctx, tx, version); err != nil {
+	if err := validateVersionedCommandStorage(ctx, tx); err != nil {
 		return err
 	}
 	if err := validateOfflineProbeConfigurations(ctx, tx); err != nil {
@@ -432,7 +423,7 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 			}
 			continue
 		}
-		state, err := unresolvedResourceState(ctx, tx, op, version)
+		state, err := unresolvedResourceState(ctx, tx, op)
 		if err != nil {
 			return sqliteFailure("agent.recovery.pending_resource", err)
 		}
@@ -447,13 +438,6 @@ func validateOfflineJournal(ctx context.Context, tx *sql.Tx, version int, node, 
 // resources, using the same typed projection as runtime. Historical
 // journals with no probe metadata retain their existing recovery path.
 func validateOfflineProbeConfigurations(ctx context.Context, tx *sql.Tx) error {
-	var exists bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='probe_config_state' AND type='table')").Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		return nil
-	}
 	var foreign int
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM probe_config_state WHERE resource<? OR resource>=?", "probe:", "probe;").Scan(&foreign); err != nil {
 		return err
@@ -492,19 +476,7 @@ func validateOfflineTelemetry(ctx context.Context, tx *sql.Tx, version int, node
 	if err != nil {
 		return sqliteFailure("agent.recovery.telemetry_accounting", err)
 	}
-	if telemetrySchemaHasDelivery(version) {
-		return sqliteFailure("agent.recovery.telemetry_delivery", validateTelemetryRecoveryDelivery(ctx, tx, node, epoch, stats))
-	}
-	// V1 startup creates the delivery table. Its name must not already
-	// be occupied by a table, view or index in a declared V1 database.
-	var occupied bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='telemetry_delivery' COLLATE NOCASE AND type IN ('table','view','index'))").Scan(&occupied); err != nil {
-		return sqliteFailure("agent.recovery.telemetry_legacy", err)
-	}
-	if occupied {
-		return diagnostic.Known("agent.recovery.telemetry_legacy", "validation", errors.New("legacy telemetry delivery migration namespace is already occupied"))
-	}
-	return nil
+	return sqliteFailure("agent.recovery.telemetry_delivery", validateTelemetryRecoveryDelivery(ctx, tx, node, epoch, stats))
 }
 
 // StageOfflineState makes a verified private independent candidate, not an

@@ -193,7 +193,7 @@ func TestQuickPairingJournal(t *testing.T) {
 			if sender.QuickPairingResource == nil || !p.MatchesCommittedSender(*sender.QuickPairingResource) || a.creates != 1 {
 				t.Fatal("native result missing")
 			}
-			assertSQLiteVersion(t, ja.db, journalSTLQuickPairing)
+			assertSQLiteVersion(t, ja.db, journalCurrent)
 			var spec []byte
 			var managed bool
 			must(ja.db.QueryRowContext(ctx, "SELECT managed,spec FROM resources WHERE key=?", c.Resource.Key()).Scan(&managed, &spec))
@@ -467,15 +467,13 @@ func TestQuickPairingUncertainOriginalCompatibility(t *testing.T) {
 			}
 			j := open(path)
 			j.Close()
-			legacySQLiteReader(t, path, "journal", "")
 			generation := ""
-			want := journalSTLQuickPairing
+			want := journalCurrent
 			if bound {
 				generation = protocol.Digest([]byte("quick-pairing-fixture-writer"))
 				_, err := BindWriterGeneration(ctx, path, p.Handoff.Sender, "epoch-a", "", generation)
 				must(err)
-				want = journalSTLQuickPairingBound
-				legacySQLiteReader(t, path, "journal", "")
+				want = journalRecovered
 			}
 			j = open(path)
 			c := quickPairFixtureCommand(p, p.Handoff.Sender, "ambiguous-ipsec-creator")
@@ -497,7 +495,6 @@ func TestQuickPairingUncertainOriginalCompatibility(t *testing.T) {
 			}
 			clear(got)
 			j.Close()
-			legacySQLiteReader(t, path, "journal", "unsupported SQLite schema")
 			archive := filepath.Join(root, "archive")
 			manifest, err := BackupOfflineState(ctx, path, p.Handoff.Sender, "epoch-a", archive)
 			must(err)
@@ -515,7 +512,6 @@ func TestQuickPairingUncertainOriginalCompatibility(t *testing.T) {
 				t.Fatal("original retained evidence changed", op)
 			}
 			staged := filepath.Join(restored, "journal.db")
-			legacySQLiteReader(t, staged, "journal", "unsupported SQLite schema")
 			j = open(staged)
 			defer j.Close()
 			assertSQLiteVersion(t, j.db, want)

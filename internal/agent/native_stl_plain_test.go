@@ -382,11 +382,11 @@ func TestNativeSTLPlainLab(t *testing.T) {
 		t.Fatal("unknown phase")
 	}
 	if cfg.Link.Link.UsesSTLTuningConfig() {
-		assertSQLiteVersion(t, j.db, journalSTLTuning)
+		assertSQLiteVersion(t, j.db, journalCurrent)
 	} else if cfg.Link.Link.Backend == protocol.STLModeWireGuard {
-		assertSQLiteVersion(t, j.db, journalInstanceLifecycle)
+		assertSQLiteVersion(t, j.db, journalCurrent)
 	} else {
-		assertSQLiteVersion(t, j.db, journalSTLPlain)
+		assertSQLiteVersion(t, j.db, journalCurrent)
 	}
 	t.Log("STL_PLAIN_NATIVE_PASS", cfg.Link.Link.Backend, phase)
 }

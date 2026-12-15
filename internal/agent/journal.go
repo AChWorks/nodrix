@@ -102,32 +102,19 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	if version == 0 {
 		var count int
-		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&count); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").Scan(&count); e != nil {
 			return e
 		}
 		if count != 0 {
 			return errors.New("unowned existing database schema")
 		}
-	}
-	if _, e = nativeMigrationNamespace(ctx, tx, version); e != nil {
-		return e
-	}
-	if _, e = tx.ExecContext(ctx, schema+probeSchema+updateSchema+updateResolutionSchema+nativeMigrationSchema); e != nil {
-		return e
-	}
-	if version == 1 {
-		if e = migrateJournalKeys(ctx, tx); e != nil {
+		if _, e = tx.ExecContext(ctx, journalDefinition(journalCurrent)+"PRAGMA user_version=28;"); e != nil {
 			return e
 		}
-	}
-	if version == 0 || version == 1 {
-		if _, e = tx.ExecContext(ctx, "PRAGMA user_version=2"); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?)", j.node, j.epoch); e != nil {
 			return e
 		}
-	}
-
-	if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?) ON CONFLICT DO NOTHING", j.node, j.epoch); e != nil {
-		return e
+		version = journalCurrent
 	}
 	if e = validateJournalIdentity(ctx, tx, j.node, j.epoch); e != nil {
 		return e
@@ -137,10 +124,10 @@ func (j *Journal) init(ctx context.Context) error {
 		return e
 	}
 	j.writerGeneration = binding.Generation
-	if e = validateNativeMigrationState(ctx, tx, version); e != nil {
+	if e = validateNativeMigrationState(ctx, tx); e != nil {
 		return e
 	}
-	if e = validateVersionedCommandStorage(ctx, tx, version); e != nil {
+	if e = validateVersionedCommandStorage(ctx, tx); e != nil {
 		return e
 	}
 	pending, e := readUnresolvedOperations(ctx, tx, false)
@@ -187,7 +174,7 @@ func (j *Journal) init(ctx context.Context) error {
 			}
 			continue
 		}
-		state, e := unresolvedResourceState(ctx, tx, op, 2)
+		state, e := unresolvedResourceState(ctx, tx, op)
 		if e != nil {
 			return e
 		}
@@ -203,23 +190,6 @@ func (j *Journal) init(ctx context.Context) error {
 		}
 	}
 	return tx.Commit()
-}
-
-// Version 1 used one flat identifier namespace. Preserve wire IDs,
-// commands, receipts, claims and pending references when moving to V2+.
-func migrateJournalKeys(ctx context.Context, tx *sql.Tx) error {
-	var missing int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.pending IS NOT NULL AND o.id IS NULL").Scan(&missing); err != nil {
-		return err
-	}
-	if missing != 0 {
-		return errors.New("inconsistent pending operation during journal migration")
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE resources SET pending=(SELECT source||':'||id FROM operations WHERE id=resources.pending) WHERE pending IS NOT NULL"); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, "UPDATE operations SET id=source||':'||id")
-	return err
 }
 
 // Shared read-only checks for the existing restart reconciliation path.
@@ -266,15 +236,12 @@ func readUnresolvedOperations(ctx context.Context, tx *sql.Tx, includeUncertain 
 	return pending, rows.Err()
 }
 
-func unresolvedResourceState(ctx context.Context, tx *sql.Tx, op unresolvedOperation, version int) (resourceState, error) {
+func unresolvedResourceState(ctx context.Context, tx *sql.Tx, op unresolvedOperation) (resourceState, error) {
 	state, err := readState(ctx, tx, op.command.Resource.Key())
 	if err != nil {
 		return state, err
 	}
-	key := op.command.ID
-	if version != 1 {
-		key = operationKey(op.source, key)
-	}
+	key := operationKey(op.source, op.command.ID)
 	if state.Pending.String != key {
 		return state, diagnostic.Known("journal.pending_resource", "validation", errors.New("inconsistent pending resource journal"))
 	}
@@ -419,56 +386,6 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	b, e := json.Marshal(c)
 	if e != nil {
 		return e
-	}
-	if c.Version == protocol.CommandCreationMaterialVersion {
-		if e = requireCreationMaterialJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandCreationCleanupVersion {
-		if e = requireCreationCleanupJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
-		if e = requireSTLQuickPairingJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLProtectedVersion {
-		if e = requireSTLProtectedJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLTuningVersion {
-		if e = requireSTLTuningJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLPlainVersion {
-		if e = requireSTLPlainJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandCertificateApplicationVersion {
-		if e = requireCertificateApplicationJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandNativeBackhaulVersion {
-		if e = requireNativeBackhaulJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandInstanceLifecycleVersion {
-		if e = requireInstanceLifecycleJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandFRPRegistrationVersion {
-		if e = requireVersionedCommandJournal(ctx, tx); e != nil {
-			return e
-		}
-	}
-	if c.Action == protocol.EngineMigrateAction {
-		if e = requireNativeMigrationJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.RequiresExtendedStorage() {
-		if e = requireTypedJournal(ctx, tx); e != nil {
-			return e
-		}
 	}
 	_, e = tx.ExecContext(ctx, "INSERT INTO operations(id,source,fingerprint,command,state) VALUES(?,?,?,?,?)", operationKey(source, c.ID), source, c.Fingerprint(), b, state)
 	return e

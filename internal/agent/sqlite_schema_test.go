@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -45,28 +44,6 @@ func assertSQLiteVersion(t *testing.T, db *sql.DB, want int) {
 // The optional reader is built against the actual pre-feature Agent
 // source, not a test reimplementation of its decoder/schema checks.
 // Normal regression tests still exercise durable behavior without it.
-func legacySQLiteReader(t *testing.T, path, kind, wantError string) {
-	t.Helper()
-	reader := os.Getenv("NODRIX_TEST_LEGACY_SQLITE_READER")
-	if reader == "" {
-		return
-	}
-	if !filepath.IsAbs(reader) || fileDigest(t, reader) != os.Getenv("NODRIX_TEST_LEGACY_SQLITE_READER_SHA256") {
-		t.Fatal("select absolute verified legacy reader executable")
-	}
-	output, err := exec.Command(reader, kind, path).CombinedOutput()
-	if wantError == "" {
-		if err != nil {
-			t.Fatalf("legacy-only state not openable: %v %s", err, output)
-		}
-		return
-	}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 42 || !strings.Contains(string(output), wantError) {
-		t.Fatalf("actual old reader did not refuse: %v %s", err, output)
-	}
-	t.Logf("actual old %s refused newer persisted state", kind)
-}
 
 type typedCrashRoute struct{ crashAdapter }
 
@@ -118,7 +95,7 @@ func readTypedIntent(t *testing.T, path string) (out persistedTypedIntent) {
 	return
 }
 
-func TestTypedSQLiteJournalCompatibility(t *testing.T) {
+func TestTypedSQLiteJournalCurrentSchema(t *testing.T) {
 	ctx := context.Background()
 	for _, bound := range []bool{false, true} {
 		name := "unbound"
@@ -132,7 +109,7 @@ func TestTypedSQLiteJournalCompatibility(t *testing.T) {
 			a := &fakeEngine{state: map[string]bool{}}
 			j := open(t, path, a)
 			execute(t, j, cmd("legacy", "ensure", l, 0), "remote", "verified")
-			assertSQLiteVersion(t, j.db, 2)
+			assertSQLiteVersion(t, j.db, journalCurrent)
 			// Merely starting a new reader or rolling back a typed
 			// transaction must not activate the storage boundary.
 			tx, err := j.db.BeginTx(ctx, nil)
@@ -146,18 +123,16 @@ func TestTypedSQLiteJournalCompatibility(t *testing.T) {
 			if err = tx.Rollback(); err != nil {
 				t.Fatal(err)
 			}
-			assertSQLiteVersion(t, j.db, 2)
+			assertSQLiteVersion(t, j.db, journalCurrent)
 			j.Close()
-			legacySQLiteReader(t, path, "journal", "")
 			var generation string
-			want := journalTyped
+			want := journalCurrent
 			if bound {
 				generation = protocol.Digest([]byte("typed-previous"))
 				if _, err := BindWriterGeneration(ctx, path, "node-a", "epoch-a", "", generation); err != nil {
 					t.Fatal(err)
 				}
-				want = journalTypedBound
-				legacySQLiteReader(t, path, "journal", "")
+				want = journalRecovered
 			}
 			child := exec.Command(os.Args[0], "-test.run=^TestTypedSQLiteCrashHelper$")
 			child.Env = append(os.Environ(), "NODRIX_TYPED_SQLITE_CRASH_PATH="+path)
@@ -172,7 +147,6 @@ func TestTypedSQLiteJournalCompatibility(t *testing.T) {
 			if before.Version != want || before.State != "pending" || before.Receipt != "" || before.Fingerprint != c.Fingerprint() || before.Pending != "remote:typed-crash" {
 				t.Fatalf("atomic admission lost identity: %+v", before)
 			}
-			legacySQLiteReader(t, path, "journal", "unsupported journal schema")
 			if after := readTypedIntent(t, path); after != before {
 				t.Fatalf("old reader mutated durable intent: %+v", after)
 			}
@@ -216,7 +190,7 @@ func TestTypedSQLiteJournalCompatibility(t *testing.T) {
 			successor := protocol.Digest([]byte("typed-successor"))
 			boundBackup := filepath.Join(root, "bound-backup")
 			binding, manifest, err := BindAndBackupWriterGeneration(ctx, staged, "node-a", "epoch-a", boundBackup, generation, successor)
-			if err != nil || binding.Generation != successor || manifest.Components[0].SchemaVersion != journalTypedBound {
+			if err != nil || binding.Generation != successor || manifest.Components[0].SchemaVersion != journalRecovered {
 				t.Fatal("binding", binding, manifest, err)
 			}
 			h, err := StageWriterHandover(ctx, boundBackup, filepath.Join(root, "handover"), manifest)
@@ -224,14 +198,14 @@ func TestTypedSQLiteJournalCompatibility(t *testing.T) {
 				t.Fatal("handover", h, err)
 			}
 			after := readTypedIntent(t, staged)
-			if after.Version != journalTypedBound || after.Raw != before.Raw || after.Fingerprint != before.Fingerprint || after.Pending != before.Pending {
+			if after.Version != journalRecovered || after.Raw != before.Raw || after.Fingerprint != before.Fingerprint || after.Pending != before.Pending {
 				t.Fatal("binding lost exact intent", after)
 			}
 		})
 	}
 }
 
-func TestTypedSQLiteTelemetryCompatibility(t *testing.T) {
+func TestTypedSQLiteTelemetryCurrentSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	j, err := Open(ctx, path, "node-a", "epoch-a", nil)
@@ -247,9 +221,8 @@ func TestTypedSQLiteTelemetryCompatibility(t *testing.T) {
 		s.Close()
 		t.Fatal("oversized", lost, err)
 	}
-	assertSQLiteVersion(t, s.db, 2)
+	assertSQLiteVersion(t, s.db, telemetryCurrent)
 	s.Close()
-	legacySQLiteReader(t, path, "telemetry", "")
 	budget := int64(max(len(raw), len(legacy)))
 	s = openSpool(t, path, budget)
 	if _, err := s.db.Exec("CREATE TRIGGER fail_append BEFORE INSERT ON telemetry_outbox BEGIN SELECT RAISE(ABORT,'fixture'); END"); err != nil {
@@ -260,7 +233,7 @@ func TestTypedSQLiteTelemetryCompatibility(t *testing.T) {
 		s.Close()
 		t.Fatal("expected failed write")
 	}
-	assertSQLiteVersion(t, s.db, 2)
+	assertSQLiteVersion(t, s.db, telemetryCurrent)
 	if _, err := s.db.Exec("DROP TRIGGER fail_append"); err != nil {
 		s.Close()
 		t.Fatal(err)
@@ -269,14 +242,13 @@ func TestTypedSQLiteTelemetryCompatibility(t *testing.T) {
 		s.Close()
 		t.Fatal("typed append", lost, err)
 	}
-	assertSQLiteVersion(t, s.db, telemetryTyped)
+	assertSQLiteVersion(t, s.db, telemetryCurrent)
 	p, err := s.publication(ctx)
 	if err != nil || !p.TypedRouteAttachment || p.PayloadSHA256 != protocol.Digest(raw) {
 		s.Close()
 		t.Fatal("typed publication", p, err)
 	}
 	s.Close()
-	legacySQLiteReader(t, path, "telemetry", "unsupported telemetry schema")
 	s = openSpool(t, path, budget)
 	if got, err := s.publication(ctx); err != nil || !reflect.DeepEqual(got, p) {
 		s.Close()
@@ -292,10 +264,9 @@ func TestTypedSQLiteTelemetryCompatibility(t *testing.T) {
 		t.Fatal("eviction", lost, err)
 	}
 	s.Close()
-	legacySQLiteReader(t, path, "telemetry", "unsupported telemetry schema")
 	backup := filepath.Join(filepath.Dir(path), "backup")
 	m, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", backup)
-	if err != nil || m.Components[0].SchemaVersion != 2 || m.Components[1].SchemaVersion != telemetryTyped {
+	if err != nil || m.Components[0].SchemaVersion != journalCurrent || m.Components[1].SchemaVersion != telemetryCurrent {
 		t.Fatal("independent schema capture", m, err)
 	}
 	destination := filepath.Join(filepath.Dir(path), "stage")
@@ -316,10 +287,10 @@ func TestTypedSQLiteTelemetryCompatibility(t *testing.T) {
 	if err != nil || next.Sequence != 3 || next.PayloadSHA256 != protocol.Digest(legacy) || next.TypedRouteAttachment {
 		t.Fatal("legacy sibling not resumed", next, err)
 	}
-	assertSQLiteVersion(t, s.db, telemetryTyped)
+	assertSQLiteVersion(t, s.db, telemetryCurrent)
 }
 
-func TestGREFouSQLiteCompatibility(t *testing.T) {
+func TestGREFouSQLiteCurrentSchema(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	a := &fakeEngine{state: map[string]bool{}}
@@ -328,9 +299,8 @@ func TestGREFouSQLiteCompatibility(t *testing.T) {
 	l.Link.Backend, l.Link.UDPPort = protocol.STLModeGREFou, 55347
 	c := cmd("fou-ensure", "ensure", l, 0)
 	execute(t, j, c, "remote", "verified")
-	assertSQLiteVersion(t, j.db, journalTyped)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	j.Close()
-	legacySQLiteReader(t, path, "journal", "unsupported journal schema")
 	j = open(t, path, a)
 	if r, err := j.Execute(ctx, c, "remote", nil); err != nil || !r.Match(c) || r.State != "verified" || a.count != 1 {
 		j.Close()
@@ -350,9 +320,8 @@ func TestGREFouSQLiteCompatibility(t *testing.T) {
 		s.Close()
 		t.Fatal(p, err)
 	}
-	assertSQLiteVersion(t, s.db, telemetryTyped)
+	assertSQLiteVersion(t, s.db, telemetryCurrent)
 	s.Close()
-	legacySQLiteReader(t, path, "telemetry", "unsupported telemetry schema")
 	s = openSpool(t, path, 1<<20)
 	defer s.Close()
 	got, _, exists, err := readDelivery(ctx, s.db)

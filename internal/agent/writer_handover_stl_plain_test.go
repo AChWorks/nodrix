@@ -117,6 +117,6 @@ func testRestoredWriterPlain(t *testing.T, ctx context.Context, dir string, s *c
 	cycle()
 	historical()
 	unchanged()
-	assertSQLiteVersion(t, j.db, journalSTLPlainBound)
+	assertSQLiteVersion(t, j.db, journalRecovered)
 	t.Log("STL_PLAIN_WRITER_HANDOVER_PASS exact_history=true old_writer_rejected=true no_native_replay=true")
 }

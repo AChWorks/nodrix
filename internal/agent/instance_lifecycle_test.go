@@ -114,12 +114,12 @@ func testInstanceLifecycleJournal(t *testing.T, native bool) {
 	j := reopen()
 	defer func() { j.Close() }()
 	v := repairSpec()
-	journalVersion, boundVersion := 10, 11
+	journalVersion, boundVersion := journalCurrent, journalRecovered
 	if native {
 		v.Backhaul.Transport = protocol.BackhaulTCPMux
 		pool := 3
 		v.Backhaul.Native = &protocol.BackhaulNativeConfig{Options: protocol.BackhaulOptions{ConnectionPool: &pool}}
-		journalVersion, boundVersion = journalNativeBackhaul, journalNativeBackhaulBound
+		journalVersion, boundVersion = journalCurrent, journalRecovered
 	}
 	other := v
 	other.Instance = "other"

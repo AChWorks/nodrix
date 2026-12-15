@@ -76,7 +76,7 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("negotiated receipt", j, e)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalVersionedCommands)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	client := frpClientResource("registry-client", "", "127.0.0.1:8080")
 	client.FRP.Client.Server = v.FRP.Server.Control
 	client.FRP.Client.User, client.FRP.Client.ClientID = "fixture", "stable"

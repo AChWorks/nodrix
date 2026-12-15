@@ -527,7 +527,7 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		beforeBackup := filepath.Join(root, node+"-before-binding")
 		backup := operatorJSON(t, ctx, false, "node", "backup", "-config", configs[node], "-artifact", beforeBackup)
 		components := operatorField[[]recovery.AgentStateComponent](t, backup, "components")
-		if len(components) == 0 || components[0].SchemaVersion == 3 {
+		if len(components) == 0 || recovery.AgentJournalSchemaBound(components[0].SchemaVersion) {
 			t.Fatal("offline node backup unexpectedly bound the journal")
 		}
 		artifact := filepath.Join(root, node+"-bound")

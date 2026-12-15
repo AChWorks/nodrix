@@ -183,23 +183,8 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	}
 	instance, nativeBackhaul := writerLifecycleResource()
 	postSnapshotLifecycle := original.Intent.Source.DatabaseScope == string(recovery.WithoutTelemetryHistory)
-	wantJournal := journalInstanceLifecycleBound
+	wantJournal := journalRecovered
 	wantBound := controller.ControllerSchemaRecovered
-	if nativeBackhaul {
-		wantJournal = journalNativeBackhaulBound
-	}
-	if writerCertificateMode() {
-		wantJournal = journalCertificateApplicationBound
-	}
-	if writerPlainMode() {
-		wantJournal = journalSTLPlainBound
-	}
-	if writerTuningMode() {
-		wantJournal = journalSTLTuningBound
-	}
-	if writerProtectedMode() {
-		wantJournal = journalSTLProtectedBound
-	}
 	if h.Manifest.Components[0].SchemaVersion != wantJournal {
 		t.Fatal("selected lifecycle journal did not retain bound schema", h.Manifest.Components[0].SchemaVersion, wantJournal)
 	}
