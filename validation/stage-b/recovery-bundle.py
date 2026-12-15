@@ -80,15 +80,9 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedu
             port = listener.getsockname()[1]
         # Exact owned foreground child, with only the private socket and
         # loopback TLS listener. Lifetime verifies shutdown before removal.
-        life.check()
-        life.pg_ctl = pg / "pg_ctl"
-        with (folder / "pg.log").open("ab") as log:
-            life.postgres = subprocess.Popen([
-                str(pg / "postgres"), "-D", str(data), "-h", "127.0.0.1",
-                "-p", str(port), "-k", str(sock), "-c", "ssl=on",
-                "-c", f"ssl_cert_file={cert}", "-c", f"ssl_key_file={key}"
-            ], stdout=log, stderr=log)
-        life.check()
+        life.start_postgres(pg, data, sock, host="127.0.0.1", port=port,
+                            options=("-c", "ssl=on", "-c", f"ssl_cert_file={cert}",
+                                     "-c", f"ssl_key_file={key}"))
     else:
         life.start_postgres(pg, data, sock)
 

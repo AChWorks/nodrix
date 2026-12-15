@@ -87,7 +87,7 @@ class Lifetime:
             self.children[name] = subprocess.Popen(argv, stdout=log, stderr=log)
         self.check()
 
-    def start_postgres(self, pg, data, pg_socket):
+    def start_postgres(self, pg, data, pg_socket, *, host="", port=5432, options=()):
         self.check()
         self.pg_ctl = pg / "pg_ctl"
         self.pg_data = data
@@ -95,8 +95,8 @@ class Lifetime:
         # launched daemon whose identity/startup might be uncertain.
         with (self.root / "pg.log").open("ab") as log:
             self.postgres = subprocess.Popen(
-                [str(pg / "postgres"), "-D", str(data), "-h", "",
-                 "-p", "5432", "-k", str(pg_socket)], stdout=log, stderr=log)
+                [str(pg / "postgres"), "-D", str(data), "-h", host,
+                 "-p", str(port), "-k", str(pg_socket), *options], stdout=log, stderr=log)
         self.check()
 
     def stop(self, name):
