@@ -52,7 +52,7 @@ func TestMonitoringRatesPresentation(t *testing.T) {
 			if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{"data-monitoring-rates", "800 bit/s", "0 bit/s", "720 bit/s", "880 bit/s", "9s", "11s", panelText(lang, "monitoring_rate_baseline"), panelText(lang, "monitoring_rate_anchor")} {
+			for _, want := range []string{"data-monitoring-rates", "800 bit/s", "0 bit/s", "720 bit/s", "880 bit/s", "9s", "11s", panelText(lang, "monitoring_rate_baseline"), panelText(lang, "monitoring_rate_anchor"), panelText(lang, "monitoring_rate_bounds")} {
 				if !strings.Contains(b.String(), want) {
 					t.Fatalf("%s/%s missing %s", lang, kind, want)
 				}
@@ -69,5 +69,11 @@ func TestMonitoringRatesPresentation(t *testing.T) {
 		if _, err = monitoringQuery(httptest.NewRequest("GET", "/monitoring?"+q, nil), &panelOperations{}); err == nil {
 			t.Fatal("invalid rate query", q)
 		}
+	}
+}
+
+func TestMonitoringRateReason(t *testing.T) {
+	if panelMonitoringReason("fa", "overlapping_intervals") != panelText("fa", "monitoring_rate_overlapping_intervals") || panelMonitoringReason("en", "future_reason") != "future_reason" {
+		t.Fatal("reason localization or diagnostic fallback lost")
 	}
 }

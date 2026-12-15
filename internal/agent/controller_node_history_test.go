@@ -22,6 +22,11 @@ import (
 // the same authenticated intake, in a distinct synthetic clock domain.
 func testNodeResourceHistory(t *testing.T, ctx context.Context, s *controller.Store, b *fixtureNode) {
 	t.Helper()
+	// Open admission through the real scheduled management cycle. This
+	// fixture must not depend on an earlier telemetry subtest.
+	if err := b.sync.scheduledCycle(ctx); err != nil {
+		t.Fatal("native telemetry admission", err)
+	}
 	sp, err := OpenTelemetrySpool(ctx, filepath.Join(t.TempDir(), "spool"), b.id, "epoch-a", 1<<20)
 	if err != nil {
 		t.Fatal(err)

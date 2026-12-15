@@ -223,6 +223,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"monitoringRateURL":        monitoringRateURL,
 		"monitoringRateAnchor":     controller.MonitoringRateAnchor,
 		"monitoringBitrate":        panelMonitoringBitrate,
+		"monitoringRateReason":     panelMonitoringReason,
 		"monitoringCPUSeries":      panelMonitoringCPUSeries,
 		"capacityTrends":           panelCapacityTrends,
 		"nodeFleetEntry":           panelNodeFleetEntry,
