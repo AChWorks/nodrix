@@ -176,28 +176,44 @@ export async function validateFragmentNavigationBrowser(page, base) {
             !document.getElementById("node-metadata")&&!document.querySelector("main[aria-busy=true]"),null,{timeout:8000});
     };
     const traverse=direction=>p.evaluate(d=>history.go(d),direction);
+    const bounded=async(promise,label)=>{
+        let timer;
+        try {
+            return await Promise.race([promise,new Promise((_,reject)=>{
+                timer=setTimeout(()=>reject(Error(label)),8000);
+            })]);
+        } finally { clearTimeout(timer); }
+    };
     const delayed=async(path,trigger,latest)=>{
         const match=u=>u.pathname===path;
-        let entered,release,finished;
-        const started=new Promise(r=>entered=r),hold=new Promise(r=>release=r),done=new Promise(r=>finished=r);
+        let entered,rejectEntry,release,finished,intercepted=false;
+        const started=new Promise((r,j)=>{entered=r;rejectEntry=j;}),
+            hold=new Promise(r=>release=r),done=new Promise(r=>finished=r);
+        // A route-fetch failure before release is a test failure, not
+        // evidence that the newer intent canceled the browser request.
+        started.catch(()=>{});
         const handler=async route=>{
-            entered();
+            intercepted=true;
+            let response;
             try {
+                response=await route.fetch({timeout:8000});
+                entered();
                 await hold;
-                await route.continue();
-            } catch (_) { /* The newer intent may already have aborted it. */ }
+                try { await route.fulfill({response}); }
+                catch (_) { /* The newer intent may have aborted it. */ }
+            } catch(e) { rejectEntry(e); }
             finally { finished(); }
         };
         await p.route(match,handler);
         try {
             await trigger();
-            await started;
+            await bounded(started,"delayed read was not intercepted");
             assert(await p.locator("main").getAttribute("aria-busy")==="true","delayed read not pending");
             await latest();
         } finally {
             release();
-            await done;
             await p.unroute(match,handler);
+            if(intercepted) await bounded(done,"delayed response did not finish");
         }
         await paint();
     };
@@ -334,8 +350,36 @@ export async function validateFragmentNavigationBrowser(page, base) {
             await menu(settings).click(); await atSettings();
             await traverse(-1); await atNode(lang,"#node-metadata");
             cases++;
+
+            // The same shared navigator must also retain a restricted
+            // Human's own scoped Node, without importing Owner controls.
+            const humanNode="/human/nodes/fixture-node",humanList="/human/nodes";
+            const atHuman=async(hash,panel)=>{
+                await p.waitForFunction(({humanNode,lang,hash,panel})=>location.pathname===humanNode&&
+                    location.hash===hash&&document.documentElement.lang===lang&&
+                    document.body.dataset.panelView==="human"&&
+                    document.getElementById(panel)?.hidden===false&&
+                    !document.querySelector("main[aria-busy=true]"),{humanNode,lang,hash,panel},{timeout:8000});
+                assert(!!(await state()).history?.nodrixView,"unowned Human entry");
+                assert(await p.locator('a[href="/settings"],form[action$="/revoke"]').count()===0,"Owner controls in Human view");
+            };
+            await p.goto(base+humanNode+"?lang="+lang);
+            await atHuman("","node-view-overview");
+            const humanInitial=await state();
+            await edit().click(); await atHuman("#node-metadata","node-view-overview");
+            await menu(humanList).click();
+            await p.waitForFunction(()=>location.pathname==="/human/nodes"&&
+                !!document.querySelector("[data-node-inventory]")&&!document.getElementById("node-metadata"),null,{timeout:8000});
+            await traverse(-1); await atHuman("#node-metadata","node-view-overview");
+            assert((await state()).history.nodrixView===humanInitial.history.nodrixView,"Human history group lost");
+            await delayed(humanList,()=>menu(humanList).click(),async()=>{
+                await local("#node-view-resources").click();
+                await atHuman("#node-view-resources","node-view-resources");
+            });
+            await atHuman("#node-view-resources","node-view-resources");
+            cases++;
         }
         assert(errors.length===0,"fragment navigation page errors: "+errors.join("; "));
-        return {cases,languages:2,history:true,selectedEvidence:true,latestIntent:true,dirtyDraft:true,nativeFallback:true,errors:0};
+        return {cases,languages:2,history:true,selectedEvidence:true,latestIntent:true,dirtyDraft:true,nativeFallback:true,humanScope:true,errors:0};
     } finally { await context.close(); }
 }
