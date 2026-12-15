@@ -5,6 +5,27 @@
 set -eu
 umask 077
 
+# BEGIN NODRIX_PROGRESS_HELPER
+nodrix_progress() {
+    if [ "${NODRIX_INSTALL_PROGRESS:-}" = 1 ]; then
+        printf 'NODRIX_INSTALL_PROGRESS_V1 %s %s\n' "$1" "$2" >&2 || :
+    fi
+}
+# Only a positively classified failure before native setup can select a
+# second, independently verified acquisition source. Exit 75 is reserved
+# in the observed SSH path; native exit status cannot impersonate it.
+nodrix_acquisition_failed() {
+    rc=$1
+    # curl write failure (23) and size limit (63) are not source
+    # availability failures. Keep local/storage and integrity failures.
+    if [ "$rc" -ne 23 ] && [ "$rc" -ne 63 ] && [ "${NODRIX_INSTALL_PROGRESS:-}" = 1 ]; then
+        nodrix_progress source_unavailable "$rc"
+        exit 75
+    fi
+    exit "$rc"
+}
+# END NODRIX_PROGRESS_HELPER
+
 usage() {
     printf '%s\n' "NODRIX $role_label installer: $version ($asset)" \
         "Usage: sh INSTALLER [--artifact FILE_OR_HTTPS_URL] [--] [$role_label setup options]" \
@@ -14,7 +35,7 @@ usage() {
         'The installer must itself be obtained and verified from an accepted release.' \
         'Pass -- -help for the native setup options. Normal setup requires a local administrator.'
     if [ "$role" = agent ]; then
-        printf '%s\n' 'Use -join INVITATION for Install & Join, -prepare-profile /absolute/profile.json or -finish-profile /absolute/response.json for offline onboarding, or -config for an existing prepared Agent.'
+        printf '%s\n' 'Use -join INVITATION for Install & Join, -prepare-profile /absolute/profile.json or -finish-profile /absolute/response.json for offline onboarding, or -config for an existing prepared Agent. Run without setup options in a terminal for guided installation; -mode local-only or -mode external-issuer and -finish-certificate support standalone setup.'
     fi
 }
 fail() {
@@ -55,28 +76,64 @@ fi
 # filesystem with a trusted parent via TMPDIR (for example noexec /tmp).
 stage=$(mktemp -d "${TMPDIR:-/tmp}/nodrix-bootstrap.XXXXXXXXXX") ||
     fail 'cannot create private scratch directory'
+acquisition_pid=
 cleanup() {
-    rc=$?
+    rc=$1
+    if [ -n "$acquisition_pid" ]; then
+        kill "$acquisition_pid" 2>/dev/null || :
+        wait "$acquisition_pid" 2>/dev/null || :
+    fi
     trap - 0
     if ! rm -f -- "$stage/nodrix" || ! rmdir -- "$stage"; then
         printf '%s\n' 'NODRIX installer: private scratch cleanup incomplete' >&2
     fi
     exit "$rc"
 }
-trap cleanup 0
+trap 'cleanup "$?"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# During SSH installation sample the actual growing target-local file.
+# The polling interval is presentation cadence, not a transfer limit.
+# One downloader owns acquisition; wait preserves its exact exit status.
+acquire_https() {
+    # Set function-local positional parameters; preserve native setup
+    # arguments in the caller. Only one curl command definition.
+    set -- curl --disable --globoff --proto '=https' --proto-redir '=https' \
+        --location --fail --silent --show-error --max-filesize "$bytes" \
+        --output "$stage/nodrix" -- "$source"
+    if [ "${NODRIX_INSTALL_PROGRESS:-}" != 1 ]; then
+        "$@"
+        return
+    fi
+    "$@" &
+    acquisition_pid=$!
+    while kill -0 "$acquisition_pid" 2>/dev/null; do
+        if [ -f "$stage/nodrix" ]; then
+            n=$(wc -c < "$stage/nodrix") && nodrix_progress artifact_acquire "$n"
+        fi
+        sleep 1
+    done
+    acquisition_rc=0
+    wait "$acquisition_pid" || acquisition_rc=$?
+    acquisition_pid=
+    if [ -f "$stage/nodrix" ]; then
+        n=$(wc -c < "$stage/nodrix") && nodrix_progress artifact_acquire "$n"
+    fi
+    return "$acquisition_rc"
+}
+
+nodrix_progress artifact_acquire 0
 case $source in
     https://*)
-        command -v curl >/dev/null 2>&1 || fail 'curl unavailable; use the verified local executable instead'
-        # No caller curl config, TLS bypass, protocol downgrade or
-        # implicit weaker fallback. Normal system/selected CA trust.
-        curl --disable --globoff --proto '=https' --proto-redir '=https' \
-            --location --fail --silent --show-error --max-filesize "$bytes" \
-            --output "$stage/nodrix" -- "$source" ||
-            fail 'artifact acquisition failed; select an accepted source and retry'
+        command -v curl >/dev/null 2>&1 || { printf '%s\n' 'NODRIX installer: curl unavailable; use the verified local executable instead' >&2; nodrix_acquisition_failed 127; }
+        rc=0
+        acquire_https || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            printf '%s\n' 'NODRIX installer: artifact acquisition failed; select an accepted source and retry' >&2
+            nodrix_acquisition_failed "$rc"
+        fi
         ;;
     *://*) fail 'select an HTTPS artifact source or a local file' ;;
     *)
@@ -85,6 +142,7 @@ case $source in
         ;;
 esac
 observed_bytes=$(wc -c < "$stage/nodrix") || fail 'cannot measure acquired artifact'
+nodrix_progress artifact_verify "$observed_bytes"
 [ "$observed_bytes" -eq "$bytes" ] || fail 'artifact length differs from selected release'
 observed_digest=$(sha256sum < "$stage/nodrix") || fail 'cannot verify acquired artifact'
 [ "${observed_digest%% *}" = "$digest" ] || fail 'artifact SHA-256 differs from selected release'
@@ -93,4 +151,10 @@ chmod 0500 "$stage/nodrix" || fail 'cannot prepare verified executable'
 # Fixed role and identity: user options select only the existing native
 # setup entry point. Append the bound flags so no ordinary option can
 # substitute a different release identity.
-"$stage/nodrix" setup "$role" "$@" -version "$version" -sha256 "$digest"
+nodrix_progress native_setup -
+native_rc=0
+"$stage/nodrix" setup "$role" "$@" -version "$version" -sha256 "$digest" || native_rc=$?
+if [ "${NODRIX_INSTALL_PROGRESS:-}" = 1 ] && [ "$native_rc" -eq 75 ]; then
+    native_rc=1
+fi
+cleanup "$native_rc"

@@ -32,7 +32,7 @@ The Controller and Agent are distributed in the same NODRIX executable with diff
 
 ### 1. Choose a test server
 
-The current Preview is distributed for Linux AMD64 with systemd and a compatible libc runtime (GLIBC_2.34 or newer required by the published binary). Debian 13 was used for representative installed testing. Start with a fresh or isolated server that you administer.
+The current Preview is distributed for Linux AMD64 with systemd and a compatible libc runtime (GLIBC_2.34 or newer required by the published binary). Debian 13 was used for representative installed testing. Use a fresh or isolated server that you administer. Until Stable, install each Preview afresh; migration from a previous NODRIX Preview and compatibility with its data, profiles and launchers are not supported. A current-release restart and its ordinary backup/recovery are distinct from cross-Preview upgrades.
 
 ### 2. Install the Controller
 
@@ -44,11 +44,14 @@ bash -c 's=$(curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/s
 ```
 
 The installer detects the local server IP automatically. Leave the domain
-empty for direct IP HTTPS on port 7788. For a domain, select its public HTTPS port (default 443) and either
-existing same-host HTTPS ingress or native automatic TLS on port 443
-with reachable DNS and acceptance of the certificate authority terms.
-Other public ports need an existing HTTPS ingress or explicit certificate
-configuration. If address discovery is ambiguous, select the server IP;
+empty for direct IP HTTPS on port 7788. For a domain, select its public HTTPS port (default 443) and an HTTPS method.
+Automatic TLS is the recommended default for public port 443 when DNS
+and public TCP 443 reach the server; it requires explicit acceptance of
+the certificate authority terms. Select existing HTTPS ingress only if a
+same-host reverse proxy already handles the public URL, or provide an
+existing service-readable certificate/key for direct HTTPS. Other public
+ports use one of those existing ingress/certificate methods.
+If address discovery is ambiguous, select the server IP;
 for NAT or a different public endpoint, pass explicit native options.
 The installer requests administrator
 access if needed, verifies the pinned published Preview launcher and

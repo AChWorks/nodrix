@@ -22,32 +22,19 @@ import (
 //go:embed schema.sql
 var schema string
 
-//go:embed writer_schema.sql
-var writerSchema string
-
-const schemaMigrationLock int64 = 481044219
+const schemaInitializationLock int64 = 481044219
 
 var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
-	db                           *pgxpool.Pool
-	alertDB                      *pgxpool.Pool
-	alertSlots                   chan struct{}
-	epoch                        string
-	writerGeneration             string
-	sourceClock                  *sourceClock
-	instanceLifecycleSchema      atomic.Bool
-	nativeBackhaulSchema         atomic.Bool
-	certificateApplicationSchema atomic.Bool
-	stlPlainSchema               atomic.Bool
-	stlTuningSchema              atomic.Bool
-	stlProtectedSchema           atomic.Bool
-	stlQuickPairingSchema        atomic.Bool
-	creationCleanupSchema        atomic.Bool
-	creationMaterialSchema       atomic.Bool
-	humanAccessSchema            atomic.Bool
-	creationCleanupAuthority     atomic.Pointer[creationCleanupAuthority]
+	db                       *pgxpool.Pool
+	alertDB                  *pgxpool.Pool
+	alertSlots               chan struct{}
+	epoch                    string
+	writerGeneration         string
+	sourceClock              *sourceClock
+	creationCleanupAuthority atomic.Pointer[creationCleanupAuthority]
 }
 
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
@@ -70,9 +57,9 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 		return nil, diagnostic.Wrap("controller.database.open_pool", e)
 	}
 	s := &Store{db: p, epoch: epoch}
-	if e = s.migrate(ctx, key); e != nil {
+	if e = s.initialize(ctx, key); e != nil {
 		p.Close()
-		return nil, diagnostic.Wrap("controller.database.migrate", e)
+		return nil, diagnostic.Wrap("controller.database.initialize", e)
 	}
 	s.sourceClock = s.openSourceClock(ctx)
 	// Provider IO holds a transaction to fence external effects. Budget
@@ -94,10 +81,18 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 	return s, nil
 }
 
-// SupportsControllerSchema is the runtime and writer preparation capability,
-// not an archive-format or native data-only restore restriction.
+// Both current schema modes share the same complete layout. The recovered
+// mode binds an explicitly selected writer; it is not a feature migration.
+const (
+	ControllerSchemaCurrent   = 31
+	ControllerSchemaRecovered = 32
+)
+
 func SupportsControllerSchema(version int) bool {
-	return version >= 1 && version <= 22
+	return version == ControllerSchemaCurrent || version == ControllerSchemaRecovered
+}
+func controllerSchemaBound(version int) bool {
+	return version == ControllerSchemaRecovered
 }
 
 func (s *Store) Close() {
@@ -106,101 +101,94 @@ func (s *Store) Close() {
 	}
 	s.db.Close()
 }
-func (s *Store) migrate(ctx context.Context, key string) error {
+func (s *Store) initialize(ctx context.Context, key string) error {
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
-		return diagnostic.Wrap("controller.migrate.begin", e)
+		return diagnostic.Wrap("controller.initialize.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	// Migration lock is local to this database; no shared service ownership.
-	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); e != nil {
-		return diagnostic.Wrap("controller.migrate.lock", e)
+	// Serialize initial creation and explicit recovered-writer binding.
+	if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaInitializationLock); e != nil {
+		return diagnostic.Wrap("controller.initialize.lock", e)
 	}
 	var identityExists bool
 	if e = tx.QueryRow(ctx, "SELECT to_regclass('public.controller_identity') IS NOT NULL").Scan(&identityExists); e != nil {
-		return diagnostic.Wrap("controller.migrate.inspect_identity", e)
+		return diagnostic.Wrap("controller.initialize.inspect_identity", e)
 	}
 	if !identityExists {
 		var count int
 		if e = tx.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&count); e != nil {
-			return diagnostic.Wrap("controller.migrate.inspect_tables", e)
+			return diagnostic.Wrap("controller.initialize.inspect_tables", e)
 		}
 		if count != 0 {
-			return diagnostic.Known("controller.migrate.check_empty", "configuration", errors.New("use a dedicated empty NODRIX database; existing foreign tables preserved"))
+			return diagnostic.Known("controller.initialize.check_empty", "configuration", errors.New("use a dedicated empty NODRIX database; existing foreign tables preserved"))
+		}
+
+		if _, e = tx.Exec(ctx, schema); e != nil {
+			return diagnostic.Wrap("controller.initialize.apply_schema", e)
+		}
+		if _, e = tx.Exec(ctx, "INSERT INTO controller_identity(epoch,schema_version) VALUES($1,$2)", s.epoch, ControllerSchemaCurrent); e != nil {
+			return diagnostic.Wrap("controller.initialize.identity", e)
 		}
 	} else {
 		var version int
 		if e = tx.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&version); e != nil {
-			return diagnostic.Wrap("controller.migrate.read_schema_version", e)
+			return diagnostic.Wrap("controller.initialize.read_schema_version", e)
 		}
 		if !SupportsControllerSchema(version) {
-			return diagnostic.Known("controller.migrate.schema_version", "configuration", errors.New("unsupported Controller schema"))
+			return diagnostic.Known("controller.initialize.schema_version", "configuration", errors.New("unsupported Controller schema; pre-Stable releases require a fresh NODRIX installation using an empty dedicated database"))
 		}
-	}
-	if _, e = tx.Exec(ctx, schema); e != nil {
-		return diagnostic.Wrap("controller.migrate.apply_schema", e)
-	}
-	if _, e = tx.Exec(ctx, writerSchema); e != nil {
-		return diagnostic.Wrap("controller.migrate.writer_schema", e)
-	}
-	if _, e = tx.Exec(ctx, "INSERT INTO controller_identity(epoch,schema_version) VALUES($1,1) ON CONFLICT(singleton) DO NOTHING", s.epoch); e != nil {
-		return diagnostic.Wrap("controller.migrate.initialize_identity", e)
 	}
 	var actual, generation string
 	var version int
 	if e = tx.QueryRow(ctx, "SELECT epoch,schema_version,writer_generation FROM controller_identity WHERE singleton").Scan(&actual, &version, &generation); e != nil {
-		return diagnostic.Wrap("controller.migrate.read_epoch", e)
+		return diagnostic.Wrap("controller.initialize.read_epoch", e)
 	}
 	if actual != s.epoch {
-		return diagnostic.Known("controller.migrate.verify_epoch", "conflict", errors.New("controller identity does not match durable database; explicit recovery required"))
+		return diagnostic.Known("controller.initialize.verify_epoch", "conflict", errors.New("controller identity does not match durable database; explicit recovery required"))
 	}
 	if controllerSchemaBound(version) {
 		var exists bool
 		if generation == "" || generation != key || !protocol.ValidWriterGeneration(generation) {
-			return diagnostic.Known("controller.migrate.writer_generation", "conflict", errors.New("recovered Controller requires its independently selected writer TLS key"))
+			return diagnostic.Known("controller.initialize.writer_generation", "conflict", errors.New("recovered Controller requires its independently selected writer TLS key"))
 		}
 		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM public.writer_transitions WHERE generation=$1)", generation).Scan(&exists); e != nil {
-			return diagnostic.Wrap("controller.migrate.writer_transition", e)
+			return diagnostic.Wrap("controller.initialize.writer_transition", e)
 		}
 		if !exists {
-			return diagnostic.Known("controller.migrate.writer_transition", "conflict", errors.New("recovered writer transition evidence missing"))
+			return diagnostic.Known("controller.initialize.writer_transition", "conflict", errors.New("recovered writer transition evidence missing"))
 		}
 	} else if generation != "" {
-		return diagnostic.Known("controller.migrate.writer_generation", "conflict", errors.New("legacy database has unexpected writer binding"))
+		return diagnostic.Known("controller.initialize.writer_generation", "conflict", errors.New("unbound database has unexpected writer binding"))
 	}
 	if e = tx.Commit(ctx); e != nil {
-		return diagnostic.Wrap("controller.migrate.commit", e)
+		return diagnostic.Wrap("controller.initialize.commit", e)
 	}
 	s.writerGeneration = generation
-	s.instanceLifecycleSchema.Store(version >= 3)
-	s.nativeBackhaulSchema.Store(version >= 5)
-	s.certificateApplicationSchema.Store(version >= 7)
-	s.stlPlainSchema.Store(version >= 9)
-	s.stlTuningSchema.Store(version >= 11)
-	s.stlProtectedSchema.Store(version >= 13)
-	s.humanAccessSchema.Store(version >= 15)
-	s.stlQuickPairingSchema.Store(version >= 17)
-	s.creationCleanupSchema.Store(version >= 19)
-	s.creationMaterialSchema.Store(version >= 21)
 	return nil
 }
-func registrationIdentity(r protocol.NodeRegistration) (time.Time, error) {
-	expiry, e := time.Parse(time.RFC3339, r.ExpiresAt)
+
+// A nullable deadline is the ordinary registration model. Node identity
+// and the single-use credential remain independent of whether a deadline
+// was selected. SQL comparisons must distinguish a real deadline from
+// its absence without changing the exact selected registration.
+func registrationIdentity(r protocol.NodeRegistration) (protocol.RegistrationExpiry, error) {
+	expiry, e := protocol.ParseRegistrationExpiry(r.ExpiresAt)
 	if e != nil || !protocol.ValidID(r.Node) || !protocol.ValidDigest(r.CertificateSHA256) || !protocol.ValidDigest(r.JoinSHA256) {
-		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
+		return protocol.RegistrationExpiry{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
 	}
 	return expiry, nil
 }
 
-func registrationExpiry(r protocol.NodeRegistration) (time.Time, error) {
+func registrationExpiry(r protocol.NodeRegistration) (*time.Time, error) {
 	expiry, err := registrationIdentity(r)
 	if err != nil {
-		return time.Time{}, err
+		return nil, err
 	}
-	if !expiry.After(time.Now()) {
-		return time.Time{}, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
+	if expiry.ExpiredAt(time.Now()) {
+		return nil, diagnostic.Known("register.validate", "validation", errors.New("invalid registration or join expiry"))
 	}
-	return expiry, nil
+	return expiry.Deadline(), nil
 }
 
 type accessSQLWriter interface {
@@ -248,7 +236,7 @@ func (s *Store) registerFrom(ctx context.Context, q accessSQLWriter, r protocol.
 	var active, exact bool
 	e = q.QueryRow(ctx, `SELECT
  EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
- EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires=$4
+ EXISTS(SELECT 1 FROM nodes WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires IS NOT DISTINCT FROM $4
  AND writer_generation=$5 AND NOT revoked)`, r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration).Scan(&active, &exact)
 	if e != nil {
 		return diagnostic.Wrap("register.read_existing", e)
@@ -265,14 +253,14 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || !protocol.ValidJoinSecret(j.Secret) {
 		return protocol.JoinResult{}, diagnostic.Known("join.validate", "denied", ErrDenied)
 	}
-	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND join_expires>now() AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)
+	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND (join_expires IS NULL OR join_expires>now()) AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)
 	if e != nil {
 		return protocol.JoinResult{}, diagnostic.Wrap("join.enroll_node", e)
 	}
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
+	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
@@ -361,52 +349,10 @@ func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Comma
 	return c, nil
 }
 
-func (s *Store) requireCommandSchema(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
-	if c.Version == protocol.CommandCreationMaterialVersion {
-		if e := s.requireCreationMaterialSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandCreationCleanupVersion {
-		if e := s.requireCreationCleanupSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
-		if e := s.requireSTLQuickPairingSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLProtectedVersion {
-		if e := s.requireSTLProtectedSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLTuningVersion {
-		if e := s.requireSTLTuningSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLPlainVersion {
-		if e := s.requireSTLPlainSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandCertificateApplicationVersion {
-		if e := s.requireCertificateApplicationSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandNativeBackhaulVersion {
-		if e := s.requireNativeBackhaulSchema(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.InstanceLifecycle != nil {
-		if e := s.requireInstanceLifecycleSchema(ctx, tx); e != nil {
-			return e
-		}
-	}
-	return nil
-}
-
 // enqueueCommands admits a complete set of already normalized operations in
 // one Controller transaction. Native effects and receipts remain independent.
 // Lock nodes in a stable order (including reversed/overlapping submissions),
-// but enqueue in the caller's order to preserve per-resource FIFO. Schema
-// admission precedes all node locks, as in ordinary single-job submission.
+// but enqueue in the caller's order to preserve per-resource FIFO.
 func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -420,20 +366,11 @@ func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command
 		return err
 	}
 	err = tx.Commit(ctx)
-	if err == nil {
-		s.recordEnqueuedSchemas(commands)
-	}
 	return diagnostic.Wrap("enqueue.commit", err)
 }
 
-func (s *Store) recordEnqueuedSchemas(commands []protocol.Command) {
-	for _, c := range commands {
-		s.recordCommandSchema(c)
-	}
-}
-
-// The caller owns commit and post-commit schema cache publication. This
-// permits durable stage membership and ordinary jobs to commit atomically.
+// The caller owns commit so durable stage membership and ordinary jobs
+// can commit atomically.
 func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []protocol.Command, dependencies []InspectSelection, workflow ...string) error {
 	type encoded struct {
 		command protocol.Command
@@ -487,13 +424,8 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 	}
 	sort.Strings(nodes)
 	var err error
-	for _, item := range items {
-		if err = s.requireCommandSchema(ctx, tx, item.command); err != nil {
-			return err
-		}
-	}
 	if hasPairing {
-		if err = s.lockHandoffWriter(ctx, tx); err != nil {
+		if err = s.lockCurrentWriter(ctx, tx); err != nil {
 			return err
 		}
 	}
@@ -604,6 +536,9 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	// A compatible authenticated poll is the opportunity to admit
 	// compensation. Failure to qualify optional cleanup cannot prevent
 	// the ordinary management contact or independent commands.
+	if e := s.admitDeleteForPoll(ctx, node, report.ResourceFeatures); e != nil {
+		slog.WarnContext(ctx, "reviewed connection delete unavailable", append([]any{"node", node}, diagnostic.Describe(e).Attrs()...)...)
+	}
 	if e := s.admitCleanupForPoll(ctx, node, report.ResourceFeatures); e != nil {
 		slog.WarnContext(ctx, "automatic creation cleanup unavailable", append([]any{"node", node}, diagnostic.Describe(e).Attrs()...)...)
 	}
@@ -621,7 +556,26 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	// Bind advisory evidence to this authenticated contact in the same
 	// statement. A compatible old Agent can omit it; a malformed optional
 	// report is not a reason to block independent ordinary management.
-	runtimeRaw := encodeAgentRuntime(report.Runtime)
+	runtimeReport := report.Runtime
+	if runtimeReport != nil && runtimeReport.ManagementPaths != nil &&
+		(runtimeReport.ManagementPaths.Node != node || runtimeReport.ManagementPaths.Epoch != s.epoch) {
+		// A foreign optional selection is not this authenticated contact's
+		// route evidence. Ordinary management remains independent.
+		sanitized := *runtimeReport
+		sanitized.ManagementPaths = nil
+		runtimeReport = &sanitized
+	}
+	if runtimeReport != nil && runtimeReport.Telemetry != nil && runtimeReport.Telemetry.Selection != nil {
+		t := runtimeReport.Telemetry.Selection
+		if t.Node != node || t.Epoch != s.epoch {
+			sanitized := *runtimeReport
+			report := runtimeReport.Telemetry.Clone()
+			report.Selection = nil
+			sanitized.Telemetry = &report
+			runtimeReport = &sanitized
+		}
+	}
+	runtimeRaw := encodeAgentRuntime(runtimeReport)
 	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.update_contact", e)
@@ -630,7 +584,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		return result, diagnostic.Known("poll.admit", "denied", ErrDenied)
 	}
 	if report.AgentUpdate || report.AgentUpdateResolution {
-		result.AgentUpdate, e = s.pollAgentUpdate(ctx, tx, node)
+		result.AgentUpdate, e = s.pollAgentUpdate(ctx, tx, node, report.ManagementChanges, report.TelemetryChanges)
 		if e != nil {
 			return result, e
 		}
@@ -743,9 +697,13 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 // Inventory is a historical, authenticated node report, not an admission
 // policy. A missing/stale report must not block authorized operations.
 func (s *Store) Inventory(ctx context.Context, node string) (protocol.NodeInventory, error) {
+	return s.inventoryFrom(ctx, s.db, node)
+}
+
+func (s *Store) inventoryFrom(ctx context.Context, reader rowReader, node string) (protocol.NodeInventory, error) {
 	out := protocol.NodeInventory{Node: node, ControllerWriterGeneration: s.writerGeneration}
 	var raw, runtimeRaw, metadataRaw []byte
-	e := s.db.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime,"+nodeMetadataJSON+" FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw, &metadataRaw)
+	e := reader.QueryRow(ctx, "SELECT enrolled,revoked,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN last_seen END,CASE WHEN contact_generation=$2 AND writer_generation=$2 THEN configured_adapters END,writer_generation,agent_runtime,"+nodeMetadataJSON+" FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id=$1", node, s.writerGeneration).Scan(&out.Enrolled, &out.Revoked, &out.LastSeen, &raw, &out.WriterGeneration, &runtimeRaw, &metadataRaw)
 	if e != nil {
 		return out, diagnostic.Wrap("inventory.read_node", e)
 	}
@@ -893,9 +851,6 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}
 	defer tx.Rollback(ctx)
-	if e = s.requireCommandSchema(ctx, tx, c); e != nil {
-		return e
-	}
 	if e = s.lockActiveNode(ctx, tx, node); e != nil {
 		return diagnostic.Wrap("local_evidence.lock_node", e)
 	}
@@ -908,9 +863,6 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		}
 		if priorR.Equal(r) {
 			e = tx.Commit(ctx)
-			if e == nil {
-				s.recordCommandSchema(c)
-			}
 			return diagnostic.Wrap("local_evidence.commit", e)
 		}
 		if !canAdvanceReceipt(priorR, r) {
@@ -942,9 +894,6 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 		}
 	}
 	e = tx.Commit(ctx)
-	if e == nil {
-		s.recordCommandSchema(c)
-	}
 	return diagnostic.Wrap("local_evidence.commit", e)
 }
 
@@ -1015,50 +964,3 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 	return out, nil
 }
 func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }
-
-// Only a committed admission changes the cached durable reader capability.
-func (s *Store) recordCommandSchema(c protocol.Command) {
-	if c.Version == protocol.CommandCreationMaterialVersion {
-		s.creationMaterialSchema.Store(true)
-	}
-	if c.Version == protocol.CommandCreationCleanupVersion || c.Version == protocol.CommandCreationMaterialVersion {
-		s.creationCleanupSchema.Store(true)
-	}
-	if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion || c.Version == protocol.CommandCreationCleanupVersion || c.Version == protocol.CommandCreationMaterialVersion {
-		s.stlQuickPairingSchema.Store(true)
-		s.humanAccessSchema.Store(true)
-		s.stlProtectedSchema.Store(true)
-		s.stlTuningSchema.Store(true)
-		s.stlPlainSchema.Store(true)
-		s.certificateApplicationSchema.Store(true)
-		s.nativeBackhaulSchema.Store(true)
-		s.instanceLifecycleSchema.Store(true)
-	} else if c.Version == protocol.CommandSTLProtectedVersion {
-		s.stlProtectedSchema.Store(true)
-		s.stlTuningSchema.Store(true)
-		s.stlPlainSchema.Store(true)
-		s.certificateApplicationSchema.Store(true)
-		s.nativeBackhaulSchema.Store(true)
-		s.instanceLifecycleSchema.Store(true)
-	} else if c.Version == protocol.CommandSTLTuningVersion {
-		s.stlTuningSchema.Store(true)
-		s.stlPlainSchema.Store(true)
-		s.certificateApplicationSchema.Store(true)
-		s.nativeBackhaulSchema.Store(true)
-		s.instanceLifecycleSchema.Store(true)
-	} else if c.Version == protocol.CommandSTLPlainVersion {
-		s.stlPlainSchema.Store(true)
-		s.certificateApplicationSchema.Store(true)
-		s.nativeBackhaulSchema.Store(true)
-		s.instanceLifecycleSchema.Store(true)
-	} else if c.Version == protocol.CommandCertificateApplicationVersion {
-		s.certificateApplicationSchema.Store(true)
-		s.nativeBackhaulSchema.Store(true)
-		s.instanceLifecycleSchema.Store(true)
-	} else if c.Version == protocol.CommandNativeBackhaulVersion {
-		s.nativeBackhaulSchema.Store(true)
-		s.instanceLifecycleSchema.Store(true)
-	} else if c.InstanceLifecycle != nil {
-		s.instanceLifecycleSchema.Store(true)
-	}
-}

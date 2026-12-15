@@ -54,11 +54,27 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	raw = p.get(editURL, 200)
 	requirePanelText(t, raw, row.Resource)
 	sf := url.Values{"service_id": {"catalog-fixture"}, "service_name": {"Fixture service"}, "expected_revision": {opsValue(t, raw, "expected_revision")}, "writer_generation": {opsValue(t, raw, "writer_generation")}, "endpoint_id": {"entry"}, "endpoint_address": {"example.test"}, "endpoint_protocol": {"tcp"}, "endpoint_port": {"443"}, "binding_selection": {opsValue(t, raw, "binding_selection")}, "binding_endpoints": {"entry"}}
+	// Ordinary bad binding should identify the affected field, retain the
+	// draft across locale switches, and allow correction without re-entry.
+	sf.Set("binding_endpoints", "unknown-endpoint")
+	invalid, _ := p.post("/connectivity/services/save?lang=en", sf, 422)
+	requirePanelText(t, invalid, panelText("en", "service_invalid_binding_endpoint"))
+	requirePanelText(t, invalid, panelText("en", "catalog_input_help"))
+	requirePanelText(t, invalid, "unknown-endpoint")
+	if strings.Contains(string(invalid), panelText("en", "ops_guidance_query")) {
+		t.Fatal("write rejection described as failed read")
+	}
+	invalidFA := switchFixtureView(t, p, invalid, "fa", 422)
+	requirePanelText(t, invalidFA, panelText("fa", "service_invalid_binding_endpoint"))
+	requirePanelText(t, invalidFA, panelText("fa", "catalog_input_help"))
+	requirePanelText(t, invalidFA, "unknown-endpoint")
+	requirePanelText(t, invalidFA, `name="expected_revision" value="0"`)
+	sf.Set("binding_endpoints", "entry")
 	_, loc = p.post("/connectivity/services/save", sf, 303)
 	if loc != serviceEditURL("catalog-fixture", "") {
 		t.Fatal("service redirect", loc)
 	}
-	requirePanelText(t, p.get(loc, 200), "Retained record matches")
+	requirePanelText(t, p.get(loc+"&lang=en", 200), "Retained record matches")
 	p.post("/connectivity/services/save", sf, 303)
 	raw = p.get(loc, 200)
 	sf.Set("expected_revision", opsValue(t, raw, "expected_revision"))

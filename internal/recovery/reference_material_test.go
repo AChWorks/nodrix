@@ -221,7 +221,7 @@ func TestExternalMaterialFailuresAreNotPublished(t *testing.T) {
 
 func TestExternalMaterialDeclarationAndReceiptValidation(t *testing.T) {
 	ctx := context.Background()
-	for _, version := range []int{LegacyFormatVersion, FormatVersion, ReferenceFormatVersion} {
+	for _, version := range []int{FormatVersion, ReferenceFormatVersion} {
 		dir := t.TempDir()
 		var refs []ExternalReference
 		declared := version == ReferenceFormatVersion
@@ -229,22 +229,6 @@ func TestExternalMaterialDeclarationAndReceiptValidation(t *testing.T) {
 			refs = []ExternalReference{}
 		}
 		archive, manifest := materialFixture(t, dir, refs)
-		if version == LegacyFormatVersion {
-			legacy := filepath.Join(dir, "legacy.zip")
-			manifest.Version = LegacyFormatVersion
-			manifest.Snapshot.Dependencies = nil
-			rewriteFixture(t, archive, legacy, func(n string, b []byte) (string, []byte, bool) {
-				if n == ManifestMember {
-					var err error
-					b, err = json.Marshal(manifest)
-					if err != nil {
-						t.Fatal(err)
-					}
-				}
-				return n, b, true
-			}, "")
-			archive = legacy
-		}
 		dest := filepath.Join(dir, "recovered")
 		receipt, err := StageExternalMaterial(ctx, archive, dest, manifest, nil)
 		if err != nil || receipt.ReferencesDeclared != declared || receipt.Entries == nil || len(receipt.Entries) != 0 {

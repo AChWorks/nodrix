@@ -6,17 +6,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/localapi"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func connectionFixtureForm() url.Values {
@@ -53,12 +55,150 @@ func TestConnectionFormAndTemplate(t *testing.T) {
 				if err = tpl.ExecuteTemplate(&out, "panel.html", p); err != nil {
 					t.Fatalf("%s/%s/%s: %v", lang, method, transfer, err)
 				}
+				if transfer != "none" {
+					requirePanelText(t, out.Bytes(), panelText(lang, connectionFieldLabelKey(v, "server_host")))
+					requirePanelText(t, out.Bytes(), panelText(lang, connectionEndpointHelpKey(v)))
+					if method == "existing" {
+						excludeConnectionText(t, out.Bytes(), panelText(lang, "server_host"))
+					}
+				}
 			}
 		}
 		p := panelPage{Page: "connection_detail", Lang: lang, CSRF: "fixture", Ops: &panelOperations{Connection: &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "fixture", Revision: 1}, CurrentRevision: 1, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "fixture", Members: []controller.InspectSelection{}}}}}}
 		var out bytes.Buffer
 		if err = tpl.ExecuteTemplate(&out, "panel.html", p); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestExistingConnectionEndpointGuidance(t *testing.T) {
+	for _, transfer := range []string{"backhaul:tcp", "frp"} {
+		t.Run(transfer, func(t *testing.T) {
+			v := connectionFixtureForm()
+			v.Set("connectivity", "existing")
+			v.Set("transfer", transfer)
+			v.Set("reuse", selectionJSON(controller.InspectSelection{Node: v.Get("node_a"), Resource: "stl:fixture", Source: "central", OperationID: "fixture-link"}))
+			checkMissing := func() {
+				t.Helper()
+				_, err := connectionFormDraft(v)
+				d := diagnostic.Describe(err)
+				if err == nil || !connectionExistingEndpointMissing(d.Stage, d.Class) {
+					t.Fatal("missing existing-path endpoint not explained", err)
+				}
+			}
+			checkMissing()
+			v.Set("control_bind", "192.0.2.11:19941")
+			checkMissing()
+			v.Set("control_dial", "192.0.2.11:19941")
+			d, err := connectionFormDraft(v)
+			if err != nil || len(d.Transfer) != 2 || len(d.Reuse) != 1 {
+				t.Fatal("advanced endpoint pair was constrained", err)
+			}
+			v.Del("control_bind")
+			v.Del("control_dial")
+			v.Set("server_host", "192.0.2.11")
+			v.Del("control_port")
+			checkMissing()
+			v.Set("control_port", "19941")
+			if d, err = connectionFormDraft(v); err != nil || len(d.Transfer) != 2 {
+				t.Fatal("ordinary explicit endpoint rejected", err)
+			}
+			v.Set("transfer", "none")
+			v.Del("server_host")
+			v.Del("control_port")
+			if d, err = connectionFormDraft(v); err != nil || connectionHasEffects(d) || len(d.Reuse) != 1 {
+				t.Fatal("metadata-only reuse became constrained", err)
+			}
+		})
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPage{Lang: lang, Page: "connection_new", Ops: &panelOperations{}, FailureStage: "panel.connections.preview/" + connectionExistingEndpointStage, FailureClass: "validation"}
+		want := panelText(lang, "connection_endpoint_help_existing")
+		if got := viewFailureGuidance(v); got != want {
+			t.Fatal("owner guidance not localized", lang, got)
+		}
+		setHumanCatalogFailure(&v, &humanCatalogFailure{Status: 422, Stage: connectionExistingEndpointStage, Class: "validation"})
+		if v.ErrorGuidance != want || v.Error != panelText(lang, "connection_existing_endpoint_missing") {
+			t.Fatal("human guidance not localized", lang, v.Error, v.ErrorGuidance)
+		}
+	}
+}
+
+func TestOperatorExistingConnectionEndpointRecovery(t *testing.T) {
+	for _, lang := range []string{"en", "fa"} {
+		for _, transfer := range []string{"backhaul:tcp", "frp"} {
+			for _, tc := range []struct {
+				name, host, port, bind, dial, input    string
+				wantHost, wantPort, wantBind, wantDial string
+				cancel, invalid                        bool
+			}{
+				{name: "missing-host", port: "19941", input: "192.0.2.11\n", wantHost: "192.0.2.11", wantPort: "19941"},
+				{name: "missing-port", host: "192.0.2.11", input: "19941\n", wantHost: "192.0.2.11", wantPort: "19941"},
+				{name: "missing-both", input: "192.0.2.11\n19941\n", wantHost: "192.0.2.11", wantPort: "19941"},
+				{name: "preserve-bind", port: "19941", bind: "0.0.0.0:19941", input: "192.0.2.11\n", wantHost: "192.0.2.11", wantPort: "19941", wantBind: "0.0.0.0:19941"},
+				{name: "explicit-pair", bind: "0.0.0.0:19941", dial: "192.0.2.11:19941", wantBind: "0.0.0.0:19941", wantDial: "192.0.2.11:19941"},
+				{name: "correct-explicit-pair", bind: "0.0.0.0:19941", input: "\n192.0.2.11:19941\n", wantBind: "0.0.0.0:19941", wantDial: "192.0.2.11:19941"},
+				{name: "cancel", port: "19941", input: "/back\n", wantPort: "19941", cancel: true},
+				{name: "unrelated-invalid", port: "19941", input: "unused\n", wantPort: "19941", invalid: true},
+			} {
+				t.Run(lang+"/"+transfer+"/"+tc.name, func(t *testing.T) {
+					v := connectionFixtureForm()
+					v.Set("connectivity", "existing")
+					v.Set("transfer", transfer)
+					v.Set("name", "Retained task")
+					v.Set("reuse", selectionJSON(controller.InspectSelection{Node: v.Get("node_a"), Resource: "stl:fixture", Source: "central", OperationID: "fixture-link"}))
+					v.Set("server_host", tc.host)
+					v.Set("control_port", tc.port)
+					v.Set("control_bind", tc.bind)
+					v.Set("control_dial", tc.dial)
+					if tc.invalid {
+						v.Set("node_b", v.Get("node_a"))
+					}
+					want, _ := url.ParseQuery(v.Encode())
+					want.Set("server_host", tc.wantHost)
+					want.Set("control_port", tc.wantPort)
+					want.Set("control_bind", tc.wantBind)
+					want.Set("control_dial", tc.wantDial)
+					var out bytes.Buffer
+					c := &operatorConsole{ctx: context.Background(), in: bufio.NewReader(strings.NewReader(tc.input)), out: &out, lang: lang}
+					d, err := c.connectionDraftForReview(v)
+					if v.Encode() != want.Encode() {
+						t.Fatalf("draft changed unexpectedly: %v", v)
+					}
+					if tc.cancel {
+						if !errors.Is(err, errConsoleBack) {
+							t.Fatal("cancellation lost", err)
+						}
+						return
+					}
+					if tc.invalid {
+						if err == nil || out.Len() != 0 {
+							t.Fatal("unrelated validation intercepted", err, out.String())
+						}
+						return
+					}
+					if err != nil || len(d.Reuse) != 1 || len(d.Transfer) != 2 || len(d.Connectivity) != 0 || d.Name != "Retained task" {
+						t.Fatal("invalid corrected review", d, err)
+					}
+					expected, err := connectionFormDraft(want)
+					if err != nil {
+						t.Fatal(err)
+					}
+					a, _ := json.Marshal(d)
+					b, _ := json.Marshal(expected)
+					if !bytes.Equal(a, b) {
+						t.Fatal("review differs from shared compiler")
+					}
+					if tc.name == "explicit-pair" {
+						if out.Len() != 0 {
+							t.Fatal("valid override unexpectedly prompted")
+						}
+					} else if !strings.Contains(out.String(), panelText(lang, "connection_endpoint_help_existing")) {
+						t.Fatal("missing localized correction guidance")
+					}
+				})
+			}
 		}
 	}
 }
@@ -159,12 +299,13 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	}
 	v.Set("node_a", nodes[0])
 	v.Set("node_b", nodes[1])
+	v.Set("name", "Owner named connection")
 	raw := p.get("/connectivity/connections/new?"+url.Values{"node_a": {nodes[0]}, "node_b": {nodes[1]}, "connectivity": {"new"}, "mode": {"gre"}, "transfer": {"backhaul:tcp"}, "workflow_id": {"web-pair"}, "lang": {"en"}}.Encode(), 200)
 	requirePanelText(t, raw, "Configure selected connection")
 	raw, _ = p.post("/connectivity/connections/preview", v, 200)
 	var review controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &review))
-	if review.Plan.Origin != "panel-owner" || review.Plan.Actor != "panel-owner:fixture-owner" || len(review.Plan.Stages) != 2 {
+	if review.Plan.Origin != "panel-owner" || review.Plan.Actor != "panel-owner:fixture-owner" || review.Plan.Name != "Owner named connection" || len(review.Plan.Stages) != 2 {
 		t.Fatal("incorrect Web review provenance", review.Plan)
 	}
 	noJob := func(id string) {
@@ -189,6 +330,15 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	p.post("/connectivity/connections/confirm", form, 303)
 	requirePanelText(t, p.get(location, 200), "web-pair")
 	requirePanelText(t, p.get("/connectivity/connections?q=web-pair", 200), "web-pair")
+	requirePanelText(t, p.get(location, 200), "Owner named connection")
+	rename := url.Values{"kind": {"workflow"}, "id": {review.Plan.WorkflowID}, "writer_generation": {review.Plan.WriterGeneration}, "expected_revision": {"0"}, "name": {"Owner renamed connection"}, "confirm": {"yes"}}
+	_, renamedLocation := p.post("/connectivity/connections/group/save?lang=en", rename, 303)
+	if renamedLocation != location {
+		t.Fatal(renamedLocation)
+	}
+	requirePanelText(t, p.get(location, 200), "Owner renamed connection")
+	requirePanelText(t, p.get("/connectivity/connections?q=Owner+renamed+connection", 200), "Owner renamed connection")
+	t.Log("OWNER_WEB_CONNECTION_RENAME_PASS")
 	p.post("/logout", nil, 303)
 	p.get(location, 303)
 	for _, c := range review.Plan.Stages[0].Commands {
@@ -269,6 +419,10 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	page, _ = p.post("/connectivity/connections/correction", correction, 200)
 	var fixed controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, page, "prepared")), &fixed))
+	if len(fixed.RetainedJobs) != 1 || fixed.RetainedJobs[good.ID] != "verified" {
+		t.Fatal("review did not distinguish the exact retained member", fixed.RetainedJobs)
+	}
+	requirePanelText(t, page, panelText("en", "connection_review_retained_verified"))
 	if len(fixed.Plan.Stages) != 1 || len(fixed.Plan.Stages[0].Commands) != 2 {
 		t.Fatal("unexpected correction plan")
 	}
@@ -287,6 +441,27 @@ func testPanelConnectionRuntime(t *testing.T, ctx context.Context, p *panelTestC
 	p.post("/connectivity/connections/confirm", url.Values{"prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}}, 303)
 	t.Log("OWNER_WEB_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
 	testConnectionOperatorParity(t, ctx, p, s, epoch)
+	current, err := s.ReadCreationPlan(ctx, "web-pair")
+	must(err)
+	inv, err := s.Inventory(ctx, current.Plan.Pair.NodeA)
+	must(err)
+	retireURL := location + "/retirement"
+	page, _ = p.post(retireURL, url.Values{"action": {"review"}, "plan_revision": {strconv.FormatInt(current.Plan.Revision, 10)}, "stage_revision": {strconv.FormatInt(current.History.Revision, 10)}, "writer_generation": {inv.WriterGeneration}}, 200)
+	requirePanelText(t, page, "Detach association only")
+	excludeConnectionText(t, page, `name="mode" value="verified_cleanup"`)
+	retireForm := url.Values{"action": {"confirm"}, "prepared": {opsValue(t, page, "prepared")}, "signature": {opsValue(t, page, "signature")}, "confirm": {"yes"}, "mode": {"verified_cleanup"}}
+	p.post(retireURL, retireForm, 422)
+	retireForm.Set("mode", "detach")
+	validSig := retireForm.Get("signature")
+	retireForm.Set("signature", "invalid")
+	p.post(retireURL, retireForm, 422)
+	retireForm.Set("signature", validSig)
+	p.post(retireURL, retireForm, 303)
+	p.post(retireURL, retireForm, 303)
+	requirePanelText(t, p.get(location+"?lang=en", 200), "Association detached; native removal was not requested.")
+	excludeConnectionText(t, p.get("/connectivity/connections?state=active&lang=en", 200), location)
+	requirePanelText(t, p.get("/connectivity/connections?state=retired&lang=en", 200), location)
+	t.Log("OWNER_WEB_CONNECTION_RETIREMENT_PASS")
 	t.Log("CONNECTION_WEB_RUNTIME_PG_PASS authenticated review, exact confirmation/replay, logout, replacement principal blocked, same configured owner automatically advances; synthetic receipts")
 }
 
@@ -373,7 +548,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	// New plain link is the same typed pair compiler used by Web. Cancel
 	// after a real preview and then confirm a separate deliberate task.
-	base := []string{nodes[0], nodes[1], "new", "gre", "192.0.2.41", "192.0.2.42", "10.211.1.1/30", "10.211.1.2/30", "", "native-default", "no", "none", ""}
+	base := []string{nodes[0], nodes[1], "new", "gre", "192.0.2.41", "192.0.2.42", "10.211.1.1/30", "10.211.1.2/30", "", "native-default", "no", "none", "TUI Native", ""}
 	err = console(strings.Join(append(append([]string{}, base...), "no", ""), "\n"), (*operatorConsole).guidedConnection)
 	if !errors.Is(err, errConsoleBack) {
 		t.Fatal("cancel failed", err, out.String())
@@ -402,7 +577,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	}
 	view, err := s.ReadCreationPlan(ctx, id)
 	must(err)
-	if view.Plan.Origin != "local-owner" || len(view.Plan.Stages) != 1 || len(view.Plan.Stages[0].Commands) != 2 {
+	if view.Plan.Origin != "local-owner" || view.Plan.Name != "TUI Native" || len(view.Plan.Stages) != 1 || len(view.Plan.Stages[0].Commands) != 2 {
 		t.Fatal("incorrect TUI plan", view)
 	}
 	for i, command := range view.Plan.Stages[0].Commands {
@@ -429,6 +604,9 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	// Only the rejected endpoint is retried; successful sibling identity
 	// and the original exact resources remain retained.
 	must(console(strings.Join([]string{id, "/edit", "192.0.2.43", "", "", "", "", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionCorrection))
+	if !strings.Contains(out.String(), panelText("en", "connection_review_retained_verified")) {
+		t.Fatal("TUI correction review missing retained member label", out.String())
+	}
 	corrected, err := s.ReadCreationPlan(ctx, id)
 	must(err)
 	if corrected.Plan.Revision != 2 || len(corrected.Plan.Stages[0].Commands) != 2 {
@@ -440,6 +618,21 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 		t.Fatal("correction replaced verified sibling, changed resource identity or lost field edit")
 	}
 	t.Log("TUI_CONNECTION_TYPED_FIELD_CORRECTION_PASS")
+	must(console(strings.Join([]string{"workflow", id, "rename", "TUI Renamed", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
+	detail, err := s.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "workflow", ID: id})
+	must(err)
+	if detail.Name != "TUI Renamed" || detail.NameRevision != 1 {
+		t.Fatal("missing TUI name revision", detail.Name)
+	}
+	t.Log("TUI_CONNECTION_RENAME_PASS")
+	must(console(strings.Join([]string{"workflow", id, "retire", "yes", "detach", "yes", ""}, "\n"), (*operatorConsole).guidedConnectionDetail))
+	closed, err := s.ReadCreationPlan(ctx, id)
+	must(err)
+	if closed.Progress.State != "retired" || closed.History.Retirement == nil || closed.History.Retirement.Mode != controller.ConnectionRetirementDetach {
+		t.Fatal("console did not retain retirement", closed)
+	}
+	t.Log("TUI_CONNECTION_RETIREMENT_PASS")
+
 	// The console must validate the reviewed future import reference,
 	// not require a dispatchable command before native material exists.
 	for _, mode := range []string{protocol.STLModeWireGuard, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE} {
@@ -457,7 +650,7 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 		default:
 			args = append(args, "native-default")
 		}
-		args = append(args, "none", "")
+		args = append(args, "none", "TUI "+mode, "")
 		previous, err := s.ListConnections(ctx, controller.BrowseQuery{Node: nodes[0], Limit: 25})
 		must(err)
 		err = console(strings.Join(append(append([]string{}, args...), "no", ""), "\n"), (*operatorConsole).guidedConnection)

@@ -7,44 +7,46 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-// ValidateManagementAlternateAddresses applies the existing runtime address
-// grammar without opening a connection. Enrollment uses the same validation
-// before retaining identity files; no new endpoint or trust rules are added.
-func ValidateManagementAlternateAddresses(addresses []string) error {
-	for i, address := range addresses {
-		host, port, err := net.SplitHostPort(address)
-		n, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || host == "" || portErr != nil || n == 0 {
-			return fmt.Errorf("alternate management path %d requires a TCP host:port address", i+1)
-		}
+// ManagementRouteTransport is shared by enrollment and authenticated
+// runtime management. An explicit transparent endpoint changes only TCP
+// dialing. HTTPS authority, TLS verification, and request contents stay
+// those of the canonical Controller, including through a relay. Each route
+// owns its connection pool; relaying does not grant authority.
+func ManagementRouteTransport(base *http.Transport, address string) (*http.Transport, error) {
+	transport := base.Clone()
+	if address == "" {
+		return transport, nil
 	}
-	return nil
+	if err := protocol.ValidateManagementAddress(address); err != nil {
+		return nil, err
+	}
+	// Explicit TCP routing must not be interpreted as a CONNECT proxy.
+	transport.Proxy = nil
+	dial := transport.DialContext
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dial(ctx, network, address)
+	}
+	return transport, nil
 }
 
-// Alternate paths change the TCP destination, never the HTTPS authority,
-// TLS name/verification, client identity or writer-generation verifier.
-// A configured transparent relay does not receive plaintext credentials
-// and cannot grant a node authority. Each route owns its connection pool.
 func alternateManagementClients(base *http.Transport, addresses []string, timeout time.Duration) ([]*http.Client, error) {
-	if err := ValidateManagementAlternateAddresses(addresses); err != nil {
+	if err := protocol.ValidateManagementAddresses(addresses); err != nil {
 		return nil, err
 	}
 	out := make([]*http.Client, 0, len(addresses))
 	for _, address := range addresses {
-		transport := base.Clone()
-		dial := transport.DialContext
-		if dial == nil {
-			dial = (&net.Dialer{}).DialContext
-		}
-		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return dial(ctx, network, address)
+		transport, err := ManagementRouteTransport(base, address)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, managementClient(transport, timeout))
 	}

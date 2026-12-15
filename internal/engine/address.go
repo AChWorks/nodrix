@@ -43,17 +43,20 @@ type addressRow struct {
 	Name      string   `json:"ifname"`
 	Flags     []string `json:"flags"`
 	Addresses []struct {
-		Family    string `json:"family"`
-		Local     string `json:"local"`
-		Prefix    int    `json:"prefixlen"`
-		Scope     string `json:"scope"`
-		Label     string `json:"label"`
-		Valid     uint64 `json:"valid_life_time"`
-		Preferred uint64 `json:"preferred_life_time"`
-		Dynamic   bool   `json:"dynamic"`
-		Secondary bool   `json:"secondary"`
-		Peer      string `json:"peer"`
-		Broadcast string `json:"broadcast"`
+		Family     string `json:"family"`
+		Local      string `json:"local"`
+		Prefix     int    `json:"prefixlen"`
+		Scope      string `json:"scope"`
+		Label      string `json:"label"`
+		Valid      uint64 `json:"valid_life_time"`
+		Preferred  uint64 `json:"preferred_life_time"`
+		Dynamic    bool   `json:"dynamic"`
+		Secondary  bool   `json:"secondary"`
+		Tentative  bool   `json:"tentative"`
+		Dadfailed  bool   `json:"dadfailed"`
+		Deprecated bool   `json:"deprecated"`
+		Peer       string `json:"peer"`
+		Broadcast  string `json:"broadcast"`
 	} `json:"addr_info"`
 }
 

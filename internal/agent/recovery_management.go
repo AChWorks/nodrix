@@ -42,13 +42,10 @@ func StageOfflineManagement(ctx context.Context, directory, destination string, 
 	return out, nil
 }
 
-func savedOperationIdentity(source, id string, version int) (recovery.OperationIdentity, error) {
-	if version >= 2 {
-		var ok bool
-		id, ok = strings.CutPrefix(id, source+":")
-		if !ok {
-			return recovery.OperationIdentity{}, diagnostic.Known("agent.recovery.management.operation_key", "validation", errors.New("saved operation key and source differ"))
-		}
+func savedOperationIdentity(source, id string) (recovery.OperationIdentity, error) {
+	id, ok := strings.CutPrefix(id, source+":")
+	if !ok {
+		return recovery.OperationIdentity{}, diagnostic.Known("agent.recovery.management.operation_key", "validation", errors.New("saved operation key and source differ"))
 	}
 	return recovery.OperationIdentity{Source: source, ID: id}, nil
 }
@@ -84,11 +81,11 @@ FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 			rows.Close()
 			return out, sqliteFailure("agent.recovery.management.resource", err)
 		}
-		if version >= journalInstanceLifecycle && len(spec) > 0 && (strings.HasPrefix(v.Resource, "stl:") || strings.HasPrefix(v.Resource, "backhaul:") || strings.HasPrefix(v.Resource, "frp:")) {
+		if len(spec) > 0 && (strings.HasPrefix(v.Resource, "stl:") || strings.HasPrefix(v.Resource, "backhaul:") || strings.HasPrefix(v.Resource, "frp:")) {
 			local.DesiredLifecycle, err = instanceIntent(ctx, tx, v.Resource, local.Managed)
 			if err != nil {
 				rows.Close()
-				return out, err
+				return out, diagnostic.Wrap("agent.recovery.management.lifecycle", err)
 			}
 		}
 		local.SpecSHA256, err = recovery.ManagementSpecDigest(v.Resource, spec)
@@ -97,7 +94,7 @@ FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 			return out, err
 		}
 		if pending.Valid {
-			key, err := savedOperationIdentity(source.String, pending.String, version)
+			key, err := savedOperationIdentity(source.String, pending.String)
 			if err != nil {
 				rows.Close()
 				return out, err
@@ -123,7 +120,7 @@ FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 			rows.Close()
 			return out, sqliteFailure("agent.recovery.management.operation", err)
 		}
-		key, err := savedOperationIdentity(source, id, version)
+		key, err := savedOperationIdentity(source, id)
 		if err != nil {
 			rows.Close()
 			return out, err

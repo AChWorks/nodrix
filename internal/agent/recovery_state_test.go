@@ -127,7 +127,7 @@ func TestOfflineStateCrashRoundTrip(t *testing.T) {
 	}
 	for _, c := range m.Components {
 		info, err := os.Stat(filepath.Join(archive, c.Name))
-		if err != nil || info.Mode().Perm() != 0600 || c.SchemaVersion != 2 || uint64(info.Size()) != c.Bytes {
+		if err != nil || info.Mode().Perm() != 0600 || c.SchemaVersion != map[string]int{recovery.AgentJournalMember: journalCurrent, recovery.AgentTelemetryMember: telemetryCurrent}[c.Name] || uint64(info.Size()) != c.Bytes {
 			t.Fatalf("private standalone capture %s: %+v %v", c.Name, info, err)
 		}
 		if fileDigest(t, filepath.Join(archive, c.Name)) != c.SHA256 {
@@ -354,104 +354,48 @@ func TestOfflineStateSelectionAndFailures(t *testing.T) {
 	}
 }
 
-func TestOfflineStatePreservesLegacySQLiteSchema(t *testing.T) {
+func TestOfflineStateRejectsSupersededSQLiteSchema(t *testing.T) {
 	ctx := context.Background()
-	root := t.TempDir()
-	path := filepath.Join(root, "legacy.db")
-	a := &fakeEngine{state: map[string]bool{}}
-	j := open(t, path, a)
-	v, pending := recoveryResources()
-	take := execute(t, j, cmd("legacy-take", "takeover", v, 0), "local", "verified")
-	a.fail = true
-	interrupted := cmd("legacy-effect", "ensure", pending, 0)
-	execute(t, j, interrupted, "remote", "uncertain")
-	// Reconstruct the supported flat V1 key format and an interrupted
-	// operation with the real retained claim and terminal takeover receipt.
-	if _, err := j.db.ExecContext(ctx, `UPDATE operations SET state='pending',receipt=NULL WHERE id='remote:legacy-effect';
-UPDATE operations SET id=substr(id,instr(id,':')+1);
-UPDATE resources SET pending='legacy-effect' WHERE pending IS NOT NULL;
-PRAGMA user_version=1;`); err != nil {
-		t.Fatal(err)
-	}
-	j.Close()
-	s := openSpool(t, path, 10000)
-	originalStats, _, err := s.Append(ctx, fixtureObservation())
-	if err != nil {
-		t.Fatal(err)
-	}
-	originalRecord, exists, err := s.Peek(ctx)
-	if err != nil || !exists {
-		t.Fatal("missing legacy queue record", err)
-	}
-	if _, err := s.db.ExecContext(ctx, "DROP TABLE telemetry_delivery; PRAGMA user_version=1"); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	journalDigest, spoolDigest := fileDigest(t, path), fileDigest(t, path+".telemetry")
-	archive := filepath.Join(root, "snapshot")
-	m, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", archive)
-	if err != nil || len(m.Components) != 2 || m.Components[0].SchemaVersion != 1 || m.Components[1].SchemaVersion != 1 {
-		t.Fatal("legacy capture ran a migration", m, err)
-	}
-	destination := filepath.Join(root, "candidate")
-	if err := StageOfflineState(ctx, archive, destination, m); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range m.Components {
-		if fileDigest(t, filepath.Join(destination, c.Name)) != c.SHA256 {
-			t.Fatal("staging migrated legacy native component", c.Name)
-		}
-	}
-	// The staged native journal still has flat keys, not V2 keys or a
-	// generated receipt. Only normal startup upgrades the selected copy.
-	p := filepath.Join(destination, recovery.AgentJournalMember)
-	db, err := sql.Open("sqlite", sqliteRecoveryURI(p, "ro", true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var key, state string
-	var receipt []byte
-	err = db.QueryRowContext(ctx, "SELECT id,state,receipt FROM operations WHERE id='legacy-effect'").Scan(&key, &state, &receipt)
-	db.Close()
-	if err != nil || key != "legacy-effect" || state != "pending" || receipt != nil {
-		t.Fatal("legacy operation altered by staging", key, state, err)
-	}
-	j = open(t, p, a)
-	defer j.Close()
-	s = openSpool(t, p, 10000)
-	defer s.Close()
-	for _, db := range []*sql.DB{j.db, s.db} {
-		var version int
-		if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
-			t.Fatal("ordinary runtime upgrade failed", version, err)
-		}
-	}
-	if got := execute(t, j, cmd("legacy-take", "takeover", v, 0), "local", "verified"); got != take {
-		t.Fatal("legacy terminal receipt changed", got)
-	}
-	execute(t, j, interrupted, "remote", "uncertain")
-	var claim string
-	if err := j.db.QueryRowContext(ctx, "SELECT resource FROM claims WHERE key=?", pending.Link.Local).Scan(&claim); err != nil || claim != pending.Key() {
-		t.Fatal("legacy pending claim lost", claim, err)
-	}
-	execute(t, j, cmd("legacy-reconcile", "reconcile", pending, 0), "local", "verified")
-	execute(t, j, interrupted, "remote", "verified")
-	if a.count != 1 {
-		t.Fatal("legacy recovery repeated external effect", a.count)
-	}
-	if stats, err := s.Stats(ctx); err != nil || stats != originalStats {
-		t.Fatal("legacy telemetry accounting changed", stats, err)
-	}
-	if record, exists, err := s.Peek(ctx); err != nil || !exists || !reflect.DeepEqual(record, originalRecord) {
-		t.Fatal("legacy telemetry record changed", record, err)
-	}
-	if fileDigest(t, path) != journalDigest || fileDigest(t, path+".telemetry") != spoolDigest {
-		t.Fatal("legacy capture/staging modified original databases")
-	}
-	for _, c := range m.Components {
-		if fileDigest(t, filepath.Join(archive, c.Name)) != c.SHA256 {
-			t.Fatal("normal candidate upgrade modified original artifact", c.Name)
-		}
+	for _, member := range []string{recovery.AgentJournalMember, recovery.AgentTelemetryMember} {
+		t.Run(member, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "journal.db")
+			j := open(t, path, &fakeEngine{state: map[string]bool{}})
+			sp := openSpool(t, path, 10000)
+			if member == recovery.AgentJournalMember {
+				if _, err := j.db.Exec("PRAGMA user_version=1"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err := sp.db.Exec("PRAGMA user_version=1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			j.Close()
+			sp.Close()
+			source := path
+			if member == recovery.AgentTelemetryMember {
+				source += ".telemetry"
+			}
+			before := fileDigest(t, source)
+			if _, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", filepath.Join(root, "archive")); err == nil {
+				t.Fatal("superseded schema admitted for recovery")
+			}
+			if member == recovery.AgentJournalMember {
+				if got, err := Open(ctx, path, "node-a", "epoch-a", nil); err == nil {
+					got.Close()
+					t.Fatal("superseded journal admitted")
+				}
+			} else {
+				if got, err := OpenTelemetrySpool(ctx, path, "node-a", "epoch-a", 10000); err == nil {
+					got.Close()
+					t.Fatal("superseded telemetry admitted")
+				}
+			}
+			if fileDigest(t, source) != before {
+				t.Fatal("rejected schema changed source")
+			}
+		})
 	}
 }
 
@@ -463,23 +407,21 @@ func TestOfflineStateRejectsInvalidNativeEvidence(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name, member, change string
-		legacy               bool
 	}{
-		{"journal_missing_column", recovery.AgentJournalMember, "DROP INDEX operations_outbox; ALTER TABLE operations DROP COLUMN sent", false},
-		{"spool_missing_column", recovery.AgentTelemetryMember, "ALTER TABLE telemetry_delivery DROP COLUMN recorded_at", false},
+		{"journal_missing_column", recovery.AgentJournalMember, "DROP INDEX operations_outbox; ALTER TABLE operations DROP COLUMN sent"},
+		{"spool_missing_column", recovery.AgentTelemetryMember, "ALTER TABLE telemetry_delivery DROP COLUMN recorded_at"},
 		{"journal_missing_unique_key", recovery.AgentJournalMember, `DROP INDEX operations_outbox;
 ALTER TABLE operations RENAME TO old_operations;
 CREATE TABLE operations (seq integer PRIMARY KEY AUTOINCREMENT, id text NOT NULL, source text NOT NULL CHECK(source IN ('local','remote')), fingerprint text NOT NULL, command blob NOT NULL, state text NOT NULL CHECK(state IN ('pending','verified','rejected','uncertain')), receipt blob, sent integer NOT NULL DEFAULT 0);
 INSERT INTO operations SELECT * FROM old_operations;
-DROP TABLE old_operations`, false},
-		{"spool_accounting", recovery.AgentTelemetryMember, "UPDATE telemetry_identity SET queued_bytes=queued_bytes+1", false},
-		{"spool_frontier", recovery.AgentTelemetryMember, "UPDATE telemetry_outbox SET seq=seq+10", false},
-		{"foreign_delivery", recovery.AgentTelemetryMember, "UPDATE telemetry_delivery SET publication=CAST(json_set(CAST(publication AS TEXT),'$.node','foreign') AS BLOB)", false},
-		{"invalid_delivery_digest", recovery.AgentTelemetryMember, "UPDATE telemetry_delivery SET publication=CAST(json_set(CAST(publication AS TEXT),'$.payload_sha256','bad') AS BLOB)", false},
-		{"pending_missing_reference", recovery.AgentJournalMember, "UPDATE resources SET pending=NULL WHERE pending IS NOT NULL", false},
-		{"uncertain_dangling_reference", recovery.AgentJournalMember, "UPDATE resources SET pending='remote:absent' WHERE pending IS NOT NULL", false},
-		{"duplicate_pending_reference", recovery.AgentJournalMember, "INSERT INTO resources(key,pending) SELECT 'extra',pending FROM resources WHERE pending IS NOT NULL", false},
-		{"legacy_dangling_reference", recovery.AgentJournalMember, "UPDATE resources SET pending='absent' WHERE pending IS NOT NULL", true},
+DROP TABLE old_operations`},
+		{"spool_accounting", recovery.AgentTelemetryMember, "UPDATE telemetry_identity SET queued_bytes=queued_bytes+1"},
+		{"spool_frontier", recovery.AgentTelemetryMember, "UPDATE telemetry_outbox SET seq=seq+10"},
+		{"foreign_delivery", recovery.AgentTelemetryMember, "UPDATE telemetry_delivery SET publication=CAST(json_set(CAST(publication AS TEXT),'$.node','foreign') AS BLOB)"},
+		{"invalid_delivery_digest", recovery.AgentTelemetryMember, "UPDATE telemetry_delivery SET publication=CAST(json_set(CAST(publication AS TEXT),'$.payload_sha256','bad') AS BLOB)"},
+		{"pending_missing_reference", recovery.AgentJournalMember, "UPDATE resources SET pending=NULL WHERE pending IS NOT NULL"},
+		{"uncertain_dangling_reference", recovery.AgentJournalMember, "UPDATE resources SET pending='remote:absent' WHERE pending IS NOT NULL"},
+		{"duplicate_pending_reference", recovery.AgentJournalMember, "INSERT INTO resources(key,pending) SELECT 'extra',pending FROM resources WHERE pending IS NOT NULL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -490,11 +432,6 @@ DROP TABLE old_operations`, false},
 			execute(t, j, cmd("effect", "ensure", v, 0), "remote", "uncertain")
 			if tc.name == "pending_missing_reference" {
 				if _, err := j.db.ExecContext(ctx, "UPDATE operations SET state='pending',receipt=NULL"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if tc.legacy {
-				if _, err := j.db.ExecContext(ctx, "UPDATE operations SET id='effect'; UPDATE resources SET pending='effect' WHERE pending IS NOT NULL; PRAGMA user_version=1"); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -163,8 +163,8 @@ func compileOnboardingProfile(ctx context.Context, p resolvedOnboardingProfile, 
 	if !protocol.ValidID(in.Operation) || !protocol.ValidID(in.Node) || !protocol.ValidID(p.Epoch) {
 		return selected, nil, nil, onboardingError("profile", "select a valid Node and operation")
 	}
-	if _, err = time.Parse(time.RFC3339, in.RegistrationExpiresAt); err != nil {
-		return selected, nil, nil, onboardingError("profile", "select the ordinary registration expiry in RFC3339 format")
+	if _, err = protocol.ParseRegistrationExpiry(in.RegistrationExpiresAt); err != nil {
+		return selected, nil, nil, onboardingError("profile", "select an optional ordinary registration expiry in RFC3339 format")
 	}
 	profile := p.Profile
 	// Existing custom units keep their selected lifecycle unless the owner

@@ -144,7 +144,9 @@ func (r selectedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func stageMember(ctx context.Context, root *os.Root, m Member, path string) error {
+// One opened regular-file source boundary for both local staging and
+// verified exports. A selected symlink can resolve to the exact file.
+func withSelectedLocalMember(m Member, path string, use func(*os.File) error) error {
 	source, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return sourceFailure{diagnostic.Wrap("deployment.open_source", err)}
@@ -157,36 +159,58 @@ func stageMember(ctx context.Context, root *os.Root, m Member, path string) erro
 	if !st.Mode().IsRegular() || st.Size() != m.Bytes {
 		return sourceFailure{diagnostic.Known("deployment.source_metadata", "integrity", errors.New("selected source is not a regular file of the expected length"))}
 	}
-	return stageVerifiedMember(ctx, root, m, source)
+	return use(source)
+}
+
+// CopyVerifiedLocalMember streams the exact independently selected
+// file to a caller-owned unpublished destination. The caller must discard
+// an incomplete or mismatching destination. No installation or execution.
+func CopyVerifiedLocalMember(ctx context.Context, w io.Writer, m Member, path string) error {
+	if !validMemberName(m.Name) || !validVersion(m.Identity) || !filepath.IsAbs(path) || w == nil {
+		return diagnostic.Known("deployment.selection", "validation", errors.New("select an absolute source and exact artifact identity"))
+	}
+	return withSelectedLocalMember(m, path, func(source *os.File) error {
+		return copyVerifiedMember(ctx, w, m, source)
+	})
+}
+
+func stageMember(ctx context.Context, root *os.Root, m Member, path string) error {
+	return withSelectedLocalMember(m, path, func(source *os.File) error {
+		return stageVerifiedMember(ctx, root, m, source)
+	})
 }
 
 // Both local and remote acquisition stream through this exact no-overwrite
 // verification boundary. An authenticated length bounds only the selected
 // object's bytes, not the permitted size of any other artifact.
-func stageVerifiedMember(ctx context.Context, root *os.Root, m Member, input io.Reader) error {
+func copyVerifiedMember(ctx context.Context, w io.Writer, m Member, input io.Reader) error {
 	source := selectedReader{input}
+	observed, err := artifact.Copy(ctx, w, io.LimitReader(source, m.Bytes))
+	if err != nil {
+		return err
+	}
+	if observed != m.Identity {
+		return sourceFailure{diagnostic.Known("deployment.verify_member", "integrity", errors.New("selected member length or digest differs"))}
+	}
+	var extra [1]byte
+	// ReadFull tolerates a Reader's transient zero-byte read.
+	n, err := io.ReadFull(source, extra[:])
+	if n != 0 {
+		return sourceFailure{diagnostic.Known("deployment.verify_member", "integrity", errors.New("selected source contains trailing bytes"))}
+	}
+	if !errors.Is(err, io.EOF) {
+		return diagnostic.Wrap("deployment.read_source_end", err)
+	}
+	return ctx.Err()
+}
+
+func stageVerifiedMember(ctx context.Context, root *os.Root, m Member, input io.Reader) error {
 	mode := os.FileMode(0600)
 	if m.Executable {
 		mode = 0700
 	}
 	err := privatefs.WriteFile(root, m.Name, mode, func(w io.Writer) error {
-		observed, err := artifact.Copy(ctx, w, io.LimitReader(source, m.Bytes))
-		if err != nil {
-			return err
-		}
-		if observed != m.Identity {
-			return sourceFailure{diagnostic.Known("deployment.verify_member", "integrity", errors.New("selected member length or digest differs"))}
-		}
-		var extra [1]byte
-		// ReadFull tolerates a Reader's transient zero-byte read.
-		n, err := io.ReadFull(source, extra[:])
-		if n != 0 {
-			return sourceFailure{diagnostic.Known("deployment.verify_member", "integrity", errors.New("selected source contains trailing bytes"))}
-		}
-		if !errors.Is(err, io.EOF) {
-			return diagnostic.Wrap("deployment.read_source_end", err)
-		}
-		return ctx.Err()
+		return copyVerifiedMember(ctx, w, m, input)
 	})
 	if err != nil {
 		return diagnostic.Wrap("deployment.stage_member", err)

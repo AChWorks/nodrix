@@ -1,0 +1,49 @@
+{{define "monitoring_fleet"}}
+{{$p := .}}{{$f := .Ops.MonitoringFleet}}{{$base := "/monitoring"}}{{if .Human}}{{$base = "/human/monitoring"}}{{end}}
+<section class="card" id="monitoring-fleet">
+<div class="section-head"><h2>{{t .Lang "monitoring_fleet"}}</h2>{{template "ops_asof" .}}</div>
+<p class="sub">{{t .Lang "monitoring_fleet_notice"}} {{t .Lang "monitoring_management_route_notice"}}</p>
+<form method="get" action="{{$base}}" class="inline-form"><label>{{t .Lang "ui_search_nodes"}}<input name="q" value="{{.Ops.Query.Search}}" dir="auto"></label><label>{{t .Lang "group_id"}}<input name="group" value="{{.Ops.Query.Group}}" dir="ltr"></label>{{template "monitoring_contact_filter" (dict "lang" .Lang "value" .Ops.Query.Contact)}}<button>{{t .Lang "ui_filter"}}</button>{{if or .Ops.Query.Search .Ops.Query.Group .Ops.Query.Contact .Ops.Query.Cursor}}<a href="{{$base}}">{{t .Lang "monitoring_clear_filters"}}</a>{{end}}</form>
+{{if $f.Nodes.Items}}
+<div class="table-wrap"><table data-monitoring-fleet><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "telemetry_runtime_title"}}</th><th>{{t .Lang "memory_unavailable"}}</th><th>{{t .Lang "swap_used"}}</th><th>{{t .Lang "monitoring_observation"}}</th></tr></thead><tbody>
+{{range $f.Nodes.Items}}{{$resources := index $f.Resources .Node}}{{$link := index $f.Links .Node}}
+<tr data-monitoring-row>
+<td data-label="{{t $p.Lang "node"}}">{{if $link}}<a href="{{$base}}?node={{.Node}}{{if $link.Resource}}&amp;resource={{$link.Resource}}{{end}}">{{template "node_name" .}}</a>{{else}}{{template "node_name" .}}{{end}}{{if ne (nodeName .) .Node}}<small class="sub"><bdi>{{.Node}}</bdi></small>{{end}}{{with nodeLocation .}}<small class="sub"><bdi dir="auto">{{.}}</bdi></small>{{end}}<small class="sub">{{t $p.Lang (nodeState .)}}</small></td>
+<td data-label="{{t $p.Lang "last_contact"}}">{{with nodeContact . $f.Nodes.Epoch $f.Nodes.AsOf}}<span class="status s-{{.}}">{{t $p.Lang (printf "node_contact_%s" .)}}</span>{{else}}—{{end}}{{with .LastSeen}}<small class="sub"><bdi>{{date .}}</bdi></small>{{end}}</td>
+<td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{if not $p.Human}}<small class="sub"><a href="/nodes/{{.Node}}/management">{{t $p.Lang "node_management"}}</a></small>{{end}}</td>
+<td data-label="{{t $p.Lang "telemetry_runtime_title"}}">{{template "monitoring_runtime_summary" (dict "lang" $p.Lang "node" . "at" $f.Nodes.AsOf)}}</td>
+{{with $resources}}{{with .Capacity}}
+<td data-label="{{t $p.Lang "memory_unavailable"}}">{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}</td>
+<td data-label="{{t $p.Lang "swap_used"}}">{{template "ops_capacity" (dict "lang" $p.Lang "title" "swap_used" "value" .Capacity.SwapUsed)}}</td>
+{{else}}<td data-label="{{t $p.Lang "memory_unavailable"}}">—</td><td data-label="{{t $p.Lang "swap_used"}}">—</td>{{end}}
+<td data-label="{{t $p.Lang "monitoring_observation"}}">{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if not .ObservedAt.IsZero}}<small class="sub">{{t $p.Lang "observed_at"}} <bdi>{{date .ObservedAt}}</bdi></small>{{end}}{{with .Capacity}}{{if .Filesystems}}{{$c := .}}<details><summary>{{t $p.Lang "filesystem_used"}}</summary>{{range $i,$fs := .Capacity.Filesystems}}<div><span class="sub"><bdi>{{index $c.Filesystems $i}}</bdi></span>{{template "ops_capacity" (dict "lang" $p.Lang "title" "filesystem_used" "value" $fs.Used)}}</div>{{end}}</details>{{end}}{{end}}</td>
+{{else}}<td data-label="{{t $p.Lang "memory_unavailable"}}">—</td><td data-label="{{t $p.Lang "swap_used"}}">—</td><td data-label="{{t $p.Lang "monitoring_observation"}}">{{t $p.Lang "monitoring_outside_scope"}}</td>{{end}}
+</tr>
+{{end}}</tbody></table></div>
+{{else}}<p class="empty">{{t .Lang "monitoring_no_nodes"}}</p>{{if and (not .Human) (not .Ops.Query.Search) (not .Ops.Query.Group) (not .Ops.Query.Cursor)}}<a class="button" href="/node-onboarding">{{t .Lang "node_add"}}</a>{{end}}{{end}}{{template "ops_pagination" .}}
+</section>
+{{end}}
+
+{{define "monitoring_capacity_trends"}}
+{{$p := .}}
+{{with capacityTrends .Ops.Capacity}}
+<div class="workspace-grid">
+{{range .}}
+<div class="record capacity-trend"><strong>{{t $p.Lang .Label}}</strong>
+{{if .Points}}{{template "monitoring_percent_plot" .}}
+<p class="sub"><bdi>{{len .Points}} / {{.Samples}}</bdi> · {{t $p.Lang "monitoring_samples"}}</p>
+{{else}}<p class="empty">{{t $p.Lang "unknown"}}</p>{{end}}
+</div>
+{{end}}
+</div>
+<p class="sub">{{t $p.Lang "monitoring_trend_notice"}}</p>
+{{end}}
+{{end}}
+
+{{define "monitoring_percent_plot"}}
+<svg viewBox="0 0 360 134" dir="ltr" aria-hidden="true" focusable="false">
+<g class="capacity-trend-grid"><path d="M36 12H348 M36 62H348 M36 112H348"/><path d="M36 12V112"/></g>
+<g class="capacity-trend-axis" text-anchor="end"><text x="31" y="16">100%</text><text x="31" y="66">50%</text><text x="31" y="116">0%</text></g>
+{{range .Points}}<circle class="capacity-trend-point" cx="{{.X}}" cy="{{.Y}}" r="3.4"><title>{{percent .Fraction}} · {{date .At}}</title></circle>{{end}}
+</svg><div class="capacity-trend-times"><bdi>{{date .From}}</bdi>{{if not (.Until.Equal .From)}}<bdi>{{date .Until}}</bdi>{{end}}</div>
+{{end}}

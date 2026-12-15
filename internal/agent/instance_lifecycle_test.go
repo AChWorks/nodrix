@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -51,6 +48,20 @@ func (a *lifecycleFixture) Remove(_ context.Context, v protocol.Resource) error 
 	defer a.mu.Unlock()
 	delete(a.states, v.Key())
 	a.calls["remove:"+v.Key()]++
+	return nil
+}
+func (a *lifecycleFixture) RemoveInstance(_ context.Context, v protocol.Resource, selected engine.InstanceObservation) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if current, ok := a.states[v.Key()]; !ok || !current.Owned || current != selected {
+		return engine.NoEffect(engine.ErrForeign)
+	}
+	delete(a.states, v.Key())
+	a.calls["remove:"+v.Key()]++
+	if a.loseAck {
+		a.loseAck = false
+		return errors.New("fixture removal acknowledgement lost")
+	}
 	return nil
 }
 func (a *lifecycleFixture) Claims(v protocol.Resource) []string {
@@ -100,12 +111,12 @@ func testInstanceLifecycleJournal(t *testing.T, native bool) {
 	j := reopen()
 	defer func() { j.Close() }()
 	v := repairSpec()
-	journalVersion, boundVersion := 10, 11
+	journalVersion, boundVersion := journalCurrent, journalRecovered
 	if native {
 		v.Backhaul.Transport = protocol.BackhaulTCPMux
 		pool := 3
 		v.Backhaul.Native = &protocol.BackhaulNativeConfig{Options: protocol.BackhaulOptions{ConnectionPool: &pool}}
-		journalVersion, boundVersion = journalNativeBackhaul, journalNativeBackhaulBound
+		journalVersion, boundVersion = journalCurrent, journalRecovered
 	}
 	other := v
 	other.Instance = "other"
@@ -238,44 +249,6 @@ func testInstanceLifecycleJournal(t *testing.T, native bool) {
 	if e != nil || se != nil || schema != boundVersion || status["desired_lifecycle"] != protocol.InstanceStopped {
 		t.Fatal("bound staged intent", schema, status, e, se)
 	}
-	predecessor := selectedLifecyclePredecessor(t)
-	if native {
-		predecessor = selectedNativeBackhaulPredecessor(t)
-	}
-	if predecessor != "" {
-		// Real bound V11 journal retaining paused intent, not a fabricated marker.
-		before := fileDigest(t, restored)
-		starts := a.calls["start:"+v.Key()]
-		config, socket := registrationAgentConfig(t, restored, false)
-		waitCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		raw, err := exec.CommandContext(waitCtx, predecessor, "agent", "-config", config).CombinedOutput()
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), fmt.Sprintf("unsupported SQLite schema %d", boundVersion)) {
-			t.Fatalf("actual predecessor did not refuse bound lifecycle journal: %v %s", err, raw)
-		}
-		if _, err = os.Stat(socket); !os.IsNotExist(err) {
-			t.Fatal("incompatible journal admitted local executor", err)
-		}
-		bad := filepath.Join(root, "incompatible-bound-backup")
-		raw, err = exec.CommandContext(waitCtx, predecessor, "recovery", "node", "backup", "-config", config, "-artifact", bad).CombinedOutput()
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(raw), "unsupported saved Agent SQLite schema") {
-			t.Fatalf("actual predecessor accepted bound offline recovery: %v %s", err, raw)
-		}
-		if _, err = os.Stat(bad); !os.IsNotExist(err) || fileDigest(t, restored) != before {
-			t.Fatal("incompatible reader modified state or published backup", err)
-		}
-		again, err := Open(ctx, restored, "node-a", "epoch-a", engine.Registry{"backhaul": a})
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := again.Status(ctx, v.Key())
-		again.Close()
-		if err != nil || got["desired_lifecycle"] != protocol.InstanceStopped || a.calls["start:"+v.Key()] != starts {
-			t.Fatal("compatible reader did not preserve paused intent without an effect", got, err)
-		}
-		t.Logf("INSTANCE_LIFECYCLE_BOUND_JOURNAL_PREDECESSOR_PASS schema=%d actual startup and backup refusal, compatible paused readback", boundVersion)
-	}
 	j = reopen()
 	d = prepare("detach-stopped", "detach", "remote", 0)
 	r = run(d, "remote", "verified")
@@ -319,29 +292,182 @@ func testInstanceLifecycleJournal(t *testing.T, native bool) {
 	t.Log("verified stop/start/restart/detach/adopt, scoped claims, durable pause, replay, reconciliation, local return, stale native selection and removal")
 }
 
-// The opt-in process tests share the same independently selected real binary.
-func selectedLifecyclePredecessor(t *testing.T) string {
-	t.Helper()
-	path := os.Getenv("NODRIX_TEST_PRE_LIFECYCLE_BINARY")
-	digest := os.Getenv("NODRIX_TEST_PRE_LIFECYCLE_SHA256")
-	if path == "" && digest == "" {
-		return ""
+func TestSelectedInstanceRemovalRejection(t *testing.T) {
+	identity, revision := protocol.Digest([]byte("identity")), protocol.Digest([]byte("revision"))
+	guard := protocol.InstanceLifecycleSelection{NativeIdentity: identity, NativeRevision: revision}
+	absentGuard := protocol.InstanceLifecycleSelection{NativeState: protocol.InstanceAbsent}
+	active := engine.InstanceObservation{State: protocol.InstanceActive, Owned: true, Identity: identity, Revision: revision}
+	stopped, drifted, replaced, revised := active, active, active, active
+	stopped.State = protocol.InstanceStopped
+	drifted.State = protocol.InstanceDrifted
+	replaced.Identity = protocol.Digest([]byte("replacement"))
+	revised.Revision = protocol.Digest([]byte("changed"))
+	absent := engine.InstanceObservation{State: protocol.InstanceAbsent}
+	present := engine.Observation{Present: true, Owned: true, Exact: true}
+	incomplete := engine.Observation{Present: true, Owned: true}
+	missing := engine.Observation{Exact: true}
+	for _, tc := range []struct {
+		name, want string
+		guard      protocol.InstanceLifecycleSelection
+		native     engine.InstanceObservation
+		observed   engine.Observation
+		err        error
+	}{
+		{"active", "", guard, active, present, nil},
+		{"owned stopped", "", guard, stopped, incomplete, nil},
+		{"owned drifted", "", guard, drifted, incomplete, nil},
+		{"provider observation failure", "native instance observation unavailable", guard, active, present, errors.New("DO_NOT_RETAIN")},
+		{"unqualified", "native instance identity or activation not qualified", guard, engine.InstanceObservation{}, present, nil},
+		{"unexpected absence", "selected native instance is no longer present", guard, absent, missing, nil},
+		{"identity changed", "native instance identity changed", guard, replaced, present, nil},
+		{"revision changed", "native instance revision changed (current activation: active)", guard, revised, present, nil},
+		{"ordinary absence", "native ownership not independently verified by resource readback", guard, active, missing, nil},
+		{"ordinary foreign", "native ownership not independently verified by resource readback", guard, active, engine.Observation{Present: true}, nil},
+		{"verified absence", "", absentGuard, absent, missing, nil},
+		{"absent replaced", "native instance is no longer absent", absentGuard, active, present, nil},
+		{"contradictory absence", "native absence not independently verified", absentGuard, absent, present, nil},
+		{"uncertain absence", "native absence not independently verified", absentGuard, absent, engine.Observation{}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := selectedRemovalRejection(tc.guard, tc.native, tc.observed, tc.err)
+			if tc.want == "" {
+				if got != "" {
+					t.Fatal(got)
+				}
+			} else if !strings.HasPrefix(got, tc.want) || !strings.HasSuffix(got, "; inspect before removal") || strings.Contains(got, "DO_NOT_RETAIN") {
+				t.Fatalf("want safe reason %q, got %q", tc.want, got)
+			}
+			// Equivalent to the existing guard: diagnostic changes never
+			// widen selected removal or substitute one readback for another.
+			matches := tc.err == nil && exactLifecycleObservation(tc.native)
+			if tc.guard.NativeState == protocol.InstanceAbsent {
+				matches = matches && tc.native.State == protocol.InstanceAbsent && tc.observed.Exact && !tc.observed.Present
+			} else {
+				matches = matches && tc.native.Owned && tc.native.Identity == tc.guard.NativeIdentity && tc.native.Revision == tc.guard.NativeRevision && tc.observed.Present && tc.observed.Owned
+			}
+			if matches != (got == "") {
+				t.Fatal("selected removal admission changed")
+			}
+		})
 	}
-	if !filepath.IsAbs(path) || !protocol.ValidDigest(digest) || fileDigest(t, path) != digest {
-		t.Fatal("select the exact independently verified pre-lifecycle executable")
-	}
-	return path
 }
 
-func selectedNativeBackhaulPredecessor(t *testing.T) string {
-	t.Helper()
-	path := os.Getenv("NODRIX_TEST_PRE_BACKHAUL_BINARY")
-	digest := os.Getenv("NODRIX_TEST_PRE_BACKHAUL_SHA256")
-	if path == "" && digest == "" {
-		return ""
+func TestSelectedInstanceRemovalJournal(t *testing.T) {
+	ctx := context.Background()
+	a := &lifecycleFixture{states: map[string]engine.InstanceObservation{}, calls: map[string]int{}}
+	path := filepath.Join(t.TempDir(), "journal.db")
+	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{"backhaul": a})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !filepath.IsAbs(path) || !protocol.ValidDigest(digest) || fileDigest(t, path) != digest {
-		t.Fatal("select the exact independently verified pre-Backhaul executable")
+	defer func() { j.Close() }()
+	v := repairSpec()
+	other := v
+	other.Instance = "independent"
+	run := func(c protocol.Command, state string) protocol.Receipt {
+		t.Helper()
+		r := execute(t, j, c, "remote", state)
+		if e := r.ValidateFor(c, "remote"); e != nil {
+			t.Fatalf("%s: %v", c.ID, e)
+		}
+		return r
 	}
-	return path
+	selection := func(id, action string) protocol.Command {
+		t.Helper()
+		c := cmd(id+"-inspect", "inspect", v, 0)
+		c.InstanceLifecycle = &protocol.InstanceLifecycleSelection{}
+		c.Version = c.WireVersion()
+		r := run(c, "verified")
+		out, e := protocol.InstanceActionFromInspection(c, r, id, action)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	countClaims := func(resource protocol.Resource, want int) {
+		t.Helper()
+		var count int
+		if e := j.db.QueryRow("SELECT count(*) FROM claims WHERE resource=?", resource.Key()).Scan(&count); e != nil || count != want {
+			t.Fatalf("claims=%d want=%d err=%v", count, want, e)
+		}
+	}
+	run(cmd("initial", "ensure", v, 0), "verified")
+	run(cmd("independent", "ensure", other, 0), "verified")
+	before, _ := a.ObserveInstance(ctx, other)
+	stale := selection("stale-remove", "remove")
+	run(selection("stop", "stop"), "verified")
+	run(stale, "rejected")
+	countClaims(v, 1)
+	staleNative := selection("stale-native", "remove")
+	a.mu.Lock()
+	native := a.states[v.Key()]
+	native.Revision = protocol.Digest([]byte("changed-outside-journal"))
+	a.states[v.Key()] = native
+	a.mu.Unlock()
+	if r := run(staleNative, "rejected"); !strings.Contains(r.Detail, "native instance revision changed") {
+		t.Fatal("stale native revision diagnostic", r.Detail)
+	}
+	if a.calls["remove:"+v.Key()] != 0 {
+		t.Fatal("stale command removed an instance")
+	}
+	selected := selection("exact-stopped", "remove")
+	a.loseAck = true
+	run(selected, "uncertain")
+	countClaims(v, 1)
+	if a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("removal was not attempted exactly once")
+	}
+	j.Close()
+	j, err = Open(ctx, path, "node-a", "epoch-a", engine.Registry{"backhaul": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(cmd("reconcile-remove", "reconcile", v, 0), "verified")
+	r := run(selected, "verified")
+	if r.Observed != "absent" || r.ManagedConfigurationPresent(selected) || a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("reconciliation repeated effect or lacked absence")
+	}
+	countClaims(v, 0)
+	countClaims(other, 1)
+	if after, _ := a.ObserveInstance(ctx, other); after != before {
+		t.Fatal("independent resource changed")
+	}
+	// A new native incarnation must not be removed by replaying the old job.
+	run(cmd("recreate", "ensure", v, 0), "verified")
+	run(selected, "verified")
+	if a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("replayed removal removed replacement")
+	}
+	countClaims(v, 1)
+	a.mu.Lock()
+	delete(a.states, v.Key())
+	a.mu.Unlock()
+	absent := selection("absent-remove", "remove")
+	if absent.InstanceLifecycle.NativeState != protocol.InstanceAbsent {
+		t.Fatal(absent)
+	}
+	// A replacement appearing after the exact absent observation is not
+	// selected by that removal.
+	a.mu.Lock()
+	a.states[v.Key()] = native
+	a.mu.Unlock()
+	if r := run(absent, "rejected"); !strings.Contains(r.Detail, "native instance is no longer absent") {
+		t.Fatal("changed absence diagnostic", r.Detail)
+	}
+	countClaims(v, 1)
+	if a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("absent selection removed replacement")
+	}
+	a.mu.Lock()
+	delete(a.states, v.Key())
+	a.mu.Unlock()
+	r = run(selection("settle-absent", "remove"), "verified")
+	if r.Observed != "absent" || a.calls["remove:"+v.Key()] != 1 {
+		t.Fatal("absent claim settlement invoked native removal")
+	}
+	countClaims(v, 0)
+	run(cmd("ordinary-recreate", "ensure", v, 0), "verified")
+	// The unselected ordinary native Remove remains available.
+	run(cmd("ordinary-remove", "remove", v, 0), "verified")
+	countClaims(v, 0)
 }

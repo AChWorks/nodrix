@@ -58,9 +58,9 @@ func testSTLPlainNegotiation(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("plain native negotiated receipt", j, e)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalSTLPlain)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	n.reopen(t, ctx)
-	assertSQLiteVersion(t, n.j.db, journalSTLPlain)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	legacy, _ := recoveryResources()
 	measure := enqueue("plain-measure-block", "measure", v)
 	successor := enqueue("plain-legacy-inspect", "inspect", legacy)
@@ -75,7 +75,7 @@ func testSTLPlainNegotiation(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("deferred operation altered", j, e)
 		}
 	}
-	assertFixtureControllerSchema(t, ctx, schemaBefore, 9)
+	assertFixtureControllerSchema(t, ctx, schemaBefore)
 	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
 	if err != nil {
 		t.Fatal(err)
@@ -103,12 +103,12 @@ func TestSTLPlainWriterBinding(t *testing.T) {
 	c := cmd("plain-ensure", "ensure", v, 0)
 	c.Version = c.WireVersion()
 	execute(t, j, c, "remote", "verified")
-	assertSQLiteVersion(t, j.db, journalSTLPlain)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	j.Close()
 	generation := protocol.Digest([]byte("stl-plain-writer"))
 	backup := filepath.Join(root, "bound-backup")
 	b, m, e := BindAndBackupWriterGeneration(ctx, path, "node-a", "epoch-a", backup, "", generation)
-	if e != nil || b.Generation != generation || m.Components[0].SchemaVersion != journalSTLPlainBound {
+	if e != nil || b.Generation != generation || m.Components[0].SchemaVersion != journalRecovered {
 		t.Fatal(b, m, e)
 	}
 	h, e := StageWriterHandover(ctx, backup, filepath.Join(root, "handover"), m)
@@ -128,6 +128,6 @@ func TestSTLPlainWriterBinding(t *testing.T) {
 	if a.count != 1 {
 		t.Fatal("retained native effect replayed", a.count)
 	}
-	assertSQLiteVersion(t, j.db, journalSTLPlainBound)
+	assertSQLiteVersion(t, j.db, journalRecovered)
 	t.Log("STL_PLAIN_BOUND_WRITER_PASS")
 }

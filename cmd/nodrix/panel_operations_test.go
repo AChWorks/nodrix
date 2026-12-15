@@ -1388,6 +1388,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		}
 	}
 	testPanelConnectionRuntime(t, ctx, p, store, epoch)
+	testPanelConnectionPlanning(t, ctx, p, store, epoch)
 	if os.Getenv("NODRIX_OPS_BROWSER") == "1" {
 		// Private loopback fixture only. Browser job controls the stop marker.
 		t.Logf("BROWSER_FIXTURE_READY url=%s marker=%s", p.server.URL, filepath.Join(root, "browser-done"))

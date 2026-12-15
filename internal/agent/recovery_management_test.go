@@ -23,68 +23,56 @@ import (
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
+	"github.com/alexedwards/argon2id"
 	"github.com/jackc/pgx/v5"
 )
 
 func TestStageOfflineManagement(t *testing.T) {
 	ctx := context.Background()
-	for _, version := range []int{1, 2} {
-		t.Run(map[int]string{1: "legacy", 2: "current"}[version], func(t *testing.T) {
-			root := t.TempDir()
-			path := filepath.Join(root, "source.db")
-			a := &fakeEngine{state: map[string]bool{}}
-			j := open(t, path, a)
-			v, pending := recoveryResources()
-			execute(t, j, cmd("same", "ensure", v, 0), "remote", "verified")
-			localID := "local-take"
-			if version == 2 {
-				localID = "same"
-			}
-			execute(t, j, cmd(localID, "takeover", v, 0), "local", "verified")
-			a.fail = true
-			execute(t, j, cmd("interrupted", "ensure", pending, 0), "remote", "uncertain")
-			if _, err := j.db.ExecContext(ctx, "UPDATE operations SET state='pending',receipt=NULL WHERE id='remote:interrupted'"); err != nil {
-				j.Close()
-				t.Fatal(err)
-			}
-			if version == 1 {
-				if _, err := j.db.ExecContext(ctx, "UPDATE operations SET id=substr(id,instr(id,':')+1); UPDATE resources SET pending='interrupted' WHERE pending IS NOT NULL; PRAGMA user_version=1"); err != nil {
-					j.Close()
-					t.Fatal(err)
-				}
-			}
-			j.Close()
-			before := fileDigest(t, path)
-			archive := filepath.Join(root, "archive")
-			m, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", archive)
-			if err != nil {
-				t.Fatal(err)
-			}
-			stage := filepath.Join(root, "stage")
-			observation, err := StageOfflineManagement(ctx, archive, stage, m)
-			if err != nil || observation.Evidence == nil || !reflect.DeepEqual(observation.Manifest, m) {
-				t.Fatal("native observation unavailable", observation.FailureStage, observation.FailureClass, err)
-			}
-			evidence := observation.Evidence
-			if len(evidence.Resources) != 2 || len(evidence.Operations) != 3 {
-				t.Fatal("incomplete evidence", evidence)
-			}
-			if evidence.Resources[0].Fence != 1 || !evidence.Resources[0].LocalAuthority ||
-				evidence.Resources[0].Local == nil || !evidence.Resources[0].Local.Managed ||
-				evidence.Resources[1].Local.Pending == nil || *evidence.Resources[1].Local.Pending != (recovery.OperationIdentity{Source: "remote", ID: "interrupted"}) {
-				t.Fatal("lost authority or pending reference", evidence.Resources)
-			}
-			if evidence.Operations[0].Identity != (recovery.OperationIdentity{Source: "local", ID: localID}) ||
-				evidence.Operations[1].Identity != (recovery.OperationIdentity{Source: "remote", ID: "interrupted"}) ||
-				evidence.Operations[1].State != "pending" || evidence.Operations[1].ReceiptSHA256 != "" ||
-				evidence.Operations[2].Identity != (recovery.OperationIdentity{Source: "remote", ID: "same"}) {
-				t.Fatal("lost source-qualified identity", evidence.Operations)
-			}
-			if fileDigest(t, path) != before || fileDigest(t, filepath.Join(stage, recovery.AgentJournalMember)) != m.Components[0].SHA256 ||
-				fileDigest(t, filepath.Join(archive, recovery.AgentJournalMember)) != m.Components[0].SHA256 {
-				t.Fatal("observation changed native evidence")
-			}
-		})
+	root := t.TempDir()
+	path := filepath.Join(root, "source.db")
+	a := &fakeEngine{state: map[string]bool{}}
+	j := open(t, path, a)
+	v, pending := recoveryResources()
+	execute(t, j, cmd("same", "ensure", v, 0), "remote", "verified")
+	localID := "same"
+	execute(t, j, cmd(localID, "takeover", v, 0), "local", "verified")
+	a.fail = true
+	execute(t, j, cmd("interrupted", "ensure", pending, 0), "remote", "uncertain")
+	if _, err := j.db.ExecContext(ctx, "UPDATE operations SET state='pending',receipt=NULL WHERE id='remote:interrupted'"); err != nil {
+		j.Close()
+		t.Fatal(err)
+	}
+	j.Close()
+	before := fileDigest(t, path)
+	archive := filepath.Join(root, "archive")
+	m, err := BackupOfflineState(ctx, path, "node-a", "epoch-a", archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := filepath.Join(root, "stage")
+	observation, err := StageOfflineManagement(ctx, archive, stage, m)
+	if err != nil || observation.Evidence == nil || !reflect.DeepEqual(observation.Manifest, m) {
+		t.Fatal("native observation unavailable", observation.FailureStage, observation.FailureClass, err)
+	}
+	evidence := observation.Evidence
+	if len(evidence.Resources) != 2 || len(evidence.Operations) != 3 {
+		t.Fatal("incomplete evidence", evidence)
+	}
+	if evidence.Resources[0].Fence != 1 || !evidence.Resources[0].LocalAuthority ||
+		evidence.Resources[0].Local == nil || !evidence.Resources[0].Local.Managed ||
+		evidence.Resources[1].Local.Pending == nil || *evidence.Resources[1].Local.Pending != (recovery.OperationIdentity{Source: "remote", ID: "interrupted"}) {
+		t.Fatal("lost authority or pending reference", evidence.Resources)
+	}
+	if evidence.Operations[0].Identity != (recovery.OperationIdentity{Source: "local", ID: localID}) ||
+		evidence.Operations[1].Identity != (recovery.OperationIdentity{Source: "remote", ID: "interrupted"}) ||
+		evidence.Operations[1].State != "pending" || evidence.Operations[1].ReceiptSHA256 != "" ||
+		evidence.Operations[2].Identity != (recovery.OperationIdentity{Source: "remote", ID: "same"}) {
+		t.Fatal("lost source-qualified identity", evidence.Operations)
+	}
+	if fileDigest(t, path) != before || fileDigest(t, filepath.Join(stage, recovery.AgentJournalMember)) != m.Components[0].SHA256 ||
+		fileDigest(t, filepath.Join(archive, recovery.AgentJournalMember)) != m.Components[0].SHA256 {
+		t.Fatal("observation changed native evidence")
 	}
 }
 
@@ -429,35 +417,32 @@ func TestRestoredManagementCapture(t *testing.T) {
 	if os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT") == "1" {
 		options.HistoryScope = recovery.WithoutTelemetryHistory
 	}
+	// Exercise current account state through the ordinary
+	// account operation in the operator TLS fixture, not a fabricated marker.
+	advancedOperator := os.Getenv("NODRIX_TEST_RECOVERY_OPERATOR_ADVANCED") == "1"
+	if advancedOperator {
+		hash, err := argon2id.CreateHash("disposable-recovery-fixture", argon2id.DefaultParams)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.SaveHumanAccount(ctx, controller.HumanAccountChange{
+			HumanAccount: controller.HumanAccount{ID: "recovery-fixture-operator", Revision: diagnostic.NewRequestID(), Grants: []controller.AccessGrant{}, Enabled: true},
+			PasswordHash: hash,
+		}, "fixture")
+		if err != nil {
+			t.Fatal(diagnostic.Describe(err))
+		}
+	}
 	start := time.Now()
 	m, err := s.CreateRecoveryBundle(ctx, filepath.Join(dir, "old-controller.zip"), material, options)
 	if err != nil {
 		t.Fatal("native backup", err)
 	}
 	writeManagementFixture(t, dir, "controller-accepted.json", m)
+	if m.Snapshot.SchemaVersion != controller.ControllerSchemaCurrent {
+		t.Fatalf("unexpected current source schema %d", m.Snapshot.SchemaVersion)
+	}
 	if writer {
-		want := 3
-		if nativeBackhaul {
-			want = 5
-		}
-		if writerCertificateMode() {
-			want = 7
-		}
-		if writerPlainMode() {
-			want = 9
-		}
-		if writerTuningMode() {
-			want = 11
-		}
-		if writerProtectedMode() {
-			want = 13
-		}
-		if postSnapshotLifecycle {
-			want = 1
-		}
-		if m.Snapshot.SchemaVersion != want {
-			t.Fatalf("source lifecycle snapshot schema %d want %d", m.Snapshot.SchemaVersion, want)
-		}
 		if postSnapshotLifecycle {
 			if nativeBackhaul {
 				createInstance()

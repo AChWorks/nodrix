@@ -504,7 +504,7 @@ func testRecoveryBundle(t *testing.T, ctx context.Context, s *controller.Store, 
 		!verified.Snapshot.StartedAt.Equal(artifact.SnapshotAt) || verified.Snapshot.SchemaVersion != artifact.SchemaVersion {
 		t.Fatal("bundle verification", err)
 	}
-	if verified.Snapshot.Epoch != "epoch-a" || verified.Snapshot.Database != sourceConfig.Database || verified.Snapshot.SchemaVersion != 1 {
+	if verified.Snapshot.Epoch != "epoch-a" || verified.Snapshot.Database != sourceConfig.Database || verified.Snapshot.SchemaVersion != controller.ControllerSchemaCurrent {
 		t.Fatal("wrong database snapshot identity")
 	}
 	// Catalog observation belongs to the same exporting snapshot and is

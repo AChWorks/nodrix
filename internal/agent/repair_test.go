@@ -166,7 +166,7 @@ func TestRepairJournalExactOwnershipLifecycle(t *testing.T) {
 }
 
 // Exercise the exact production lookup on a previously populated journal
-// that has not yet acquired the additive index. No timing threshold is a
+// using the current index. No timing threshold is a
 // product limit; check the actual SQLite access path, not wall-clock noise.
 func TestRepairRevisionIndexedExistingJournal(t *testing.T) {
 	ctx := context.Background()
@@ -185,23 +185,11 @@ func TestRepairRevisionIndexedExistingJournal(t *testing.T) {
 	v := repairSpec()
 	execute(t, j, cmd("create", "ensure", v, 0), "remote", "verified")
 	revision := repairToken(t, ctx, j, v)
-	// Simulate an earlier compatible journal, preserving the actual
-	// ownership row and history while removing only the new index.
-	if _, err := j.db.ExecContext(ctx, "DROP INDEX operations_ownership_revision_v5"); err != nil {
-		t.Fatal(err)
-	}
 	other := v
 	other.Instance = "other-resource"
 	c := cmd("other-history", "ensure", other, 0)
 	raw, err := json.Marshal(c)
 	if err != nil {
-		t.Fatal(err)
-	}
-	// Restore the predecessor's actual index predicate to exercise replacement.
-	if _, err := j.db.ExecContext(ctx, `CREATE INDEX operations_ownership_revision_v3 ON operations(
- (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance')), seq DESC)
- WHERE state='verified' AND json_valid(CAST(command AS TEXT))
- AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch','engine_migrate','start','stop','restart','detach')`); err != nil {
 		t.Fatal(err)
 	}
 	// Synthetic unrelated history for query-planner coverage, not
@@ -214,7 +202,7 @@ func TestRepairRevisionIndexedExistingJournal(t *testing.T) {
 	j.Close()
 	j = open()
 	if got := repairToken(t, ctx, j, v); got != revision {
-		t.Fatal("index upgrade changed existing incarnation", got, revision)
+		t.Fatal("reopen changed existing incarnation", got, revision)
 	}
 	rows, err := j.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+repairRevisionSQL, v.Key())
 	if err != nil {
@@ -234,7 +222,7 @@ func TestRepairRevisionIndexedExistingJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(plan, "; ")
-	if !strings.Contains(joined, "SEARCH operations USING INDEX operations_ownership_revision_v5") || strings.Contains(joined, "USE TEMP B-TREE") {
+	if !strings.Contains(joined, "SEARCH operations USING INDEX operations_ownership_revision") || strings.Contains(joined, "USE TEMP B-TREE") {
 		t.Fatal("repair lookup no longer uses scoped index", joined)
 	}
 	t.Logf("REPAIR_INDEX_EXISTING_JOURNAL_PASS unrelated_rows=4096 plan=%s", joined)

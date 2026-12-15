@@ -373,3 +373,55 @@ func testAlternateManagementPaths(t *testing.T, ctx context.Context, store *cont
 	}
 	t.Log("MANAGEMENT_ALTERNATE_PASS actual mTLS paths, committed lost ACK replay, full partition/local authority, stale command rejected and revocation unchanged")
 }
+
+// An explicitly selected relay is the first (and only, if no alternates
+// are configured) runtime route. The canonical TLS authority is not
+// itself a reachability prerequisite.
+func TestManagementExplicitPrimaryRelay(t *testing.T) {
+	ctx := context.Background()
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal"), "node-a", "epoch-a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	var calls atomic.Int64
+	var authority atomic.Value
+	good := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		authority.Store(r.Host)
+		json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a"})
+	}))
+	defer good.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(good.Certificate())
+	blocked := newTestManagementRelay(t, good.Listener.Addr().String())
+	blocked.set(false)
+	first := newTestManagementRelay(t, good.Listener.Addr().String())
+	second := newTestManagementRelay(t, good.Listener.Addr().String())
+	s, err := NewSyncer(j, SyncConfig{URL: "https://" + blocked.address(), PrimaryAddress: first.address(),
+		AlternateAddresses: []string{second.address()}, TLS: &tls.Config{RootCAs: pool},
+		RequestTimeout: time.Second, PollInterval: time.Millisecond, EffectTimeout: time.Second, Parallelism: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.closeManagementClients()
+	if err = s.session(ctx); err != nil || s.activeRoute.Load() != 0 || first.accepted.Load() == 0 || blocked.accepted.Load() != 0 {
+		t.Fatal("selected primary route not used exclusively", err)
+	}
+	if authority.Load() != blocked.address() {
+		t.Fatal("canonical HTTP authority was changed")
+	}
+	first.set(false)
+	if err = s.session(ctx); err != nil || s.activeRoute.Load() != 1 || second.accepted.Load() == 0 || blocked.accepted.Load() != 0 {
+		t.Fatal("selected alternate route not used", err)
+	}
+	before := calls.Load()
+	second.set(false)
+	if err = s.session(ctx); err == nil || calls.Load() != before || blocked.accepted.Load() != 0 {
+		t.Fatal("unselected direct route used after partition", err)
+	}
+	first.set(true)
+	if err = s.session(ctx); err != nil || s.activeRoute.Load() != 0 {
+		t.Fatal("selected route recovery failed", err)
+	}
+}

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,13 +21,13 @@ type onboardingProfileView struct {
 
 type onboardingCreateView struct {
 	Operation, Profile, Node, RegistrationExpiry, CertificateExpiry, IssuerMode string
+	RegistrationExpiryMode                                                      string
 	Target, Jump                                                                deployment.SSHPeer
 	JumpEnabled                                                                 string
 }
 
 func newOnboardingCreate() onboardingCreateView {
-	return onboardingCreateView{Operation: diagnostic.NewRequestID(), IssuerMode: "manual", JumpEnabled: "no",
-		RegistrationExpiry: time.Now().UTC().Add(24 * time.Hour).Format("2006-01-02T15:04")}
+	return onboardingCreateView{Operation: diagnostic.NewRequestID(), IssuerMode: "manual", JumpEnabled: "no", RegistrationExpiryMode: "never"}
 }
 
 func (p *panel) fillOnboardingProfiles(v *panelOnboardingView) {
@@ -65,13 +66,67 @@ func (p *panel) fillOnboardingProfiles(v *panelOnboardingView) {
 	}
 }
 
+// Separate presentation fields retain the same canonical SSH peer address.
+// The existing prepared-bundle form and previously submitted address values
+// remain supported. A default is offered only for a new empty selection.
+type sshEndpointFields struct{ Host, Port string }
+
+func sshEndpointView(address string) sshEndpointFields {
+	if address == "" {
+		return sshEndpointFields{Port: "22"}
+	}
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return sshEndpointFields{Host: address}
+	}
+	return sshEndpointFields{Host: host, Port: port}
+}
+
 func onboardingCreateForm(r *http.Request) onboardingCreateView {
 	get := r.PostForm.Get
 	peer := func(prefix string) deployment.SSHPeer {
-		return deployment.SSHPeer{Address: strings.TrimSpace(get(prefix + "_address")), User: get(prefix + "_user"), HostKeySHA256: strings.TrimSpace(get(prefix + "_host_key"))}
+		address := strings.TrimSpace(get(prefix + "_address"))
+		if r.PostForm.Has(prefix+"_host") || r.PostForm.Has(prefix+"_port") {
+			host := strings.TrimSpace(get(prefix + "_host"))
+			if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+				host = host[1 : len(host)-1]
+			}
+			address = net.JoinHostPort(host, strings.TrimSpace(get(prefix+"_port")))
+		}
+		return deployment.SSHPeer{Address: address, User: get(prefix + "_user"), HostKeySHA256: strings.TrimSpace(get(prefix + "_host_key"))}
 	}
-	return onboardingCreateView{Operation: get("operation"), Profile: get("profile"), Node: strings.TrimSpace(get("node")), RegistrationExpiry: get("registration_expiry"),
+	return onboardingCreateView{Operation: get("operation"), Profile: get("profile"), Node: strings.TrimSpace(get("node")), RegistrationExpiry: get("registration_expiry"), RegistrationExpiryMode: get("registration_expiry_mode"),
 		CertificateExpiry: get("certificate_expiry"), IssuerMode: get("issuer_mode"), Target: peer("target"), Jump: peer("jump"), JumpEnabled: get("jump_enabled")}
+}
+
+// Only a selected date supplies a deadline. A blank selected date is
+// an error, not permission to silently change that choice to Never.
+func onboardingRegistrationExpiry(mode, value string) (string, error) {
+	switch mode {
+	case "never":
+		return "", nil
+	case "date":
+		return onboardingUTC(value)
+	default:
+		return "", onboardingError("profile", "select never expires or a specific expiry date")
+	}
+}
+
+type registrationExpiryFields struct{ Mode, Date string }
+
+func registrationExpiryForm(mode, value string) registrationExpiryFields {
+	if mode == "" {
+		mode = "never"
+		if value != "" {
+			mode = "date"
+		}
+	}
+	// On an error or preselected finite value, keep the actual selected
+	// UTC timestamp in the browser's datetime-local representation.
+	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
+		value = parsed.UTC().Format("2006-01-02T15:04:05")
+	}
+	return registrationExpiryFields{Mode: mode, Date: value}
 }
 
 // Browser datetime-local controls explicitly represent UTC. Keep the
@@ -129,7 +184,7 @@ func (p *panel) onboardingCreateAction(w http.ResponseWriter, r *http.Request, s
 		fail(onboardingError("profile", "select direct SSH or an independently selected jump"))
 		return
 	}
-	expiry, err := onboardingUTC(form.RegistrationExpiry)
+	expiry, err := onboardingRegistrationExpiry(form.RegistrationExpiryMode, form.RegistrationExpiry)
 	if err != nil {
 		fail(err)
 		return

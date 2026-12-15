@@ -16,8 +16,22 @@ import (
 )
 
 func (c *operatorConsole) choice(en, fa string, options []string, fallback string) (string, error) {
+	return c.choiceLabels(en, fa, options, fallback, nil)
+}
+
+func (c *operatorConsole) choiceLabels(en, fa string, options []string, fallback string, label func(string) string) (string, error) {
+	displayed := options
+	if label != nil {
+		displayed = make([]string, len(options))
+		for i, option := range options {
+			displayed[i] = option
+			if description := label(option); description != option {
+				displayed[i] += " = " + description
+			}
+		}
+	}
 	for {
-		v, err := c.required(en+" ("+strings.Join(options, " / ")+")", fa+" ("+strings.Join(options, " / ")+")", fallback)
+		v, err := c.required(en+" ("+strings.Join(displayed, " / ")+")", fa+" ("+strings.Join(displayed, " / ")+")", fallback)
 		if err != nil {
 			return "", err
 		}
@@ -86,7 +100,7 @@ func (c *operatorConsole) guidedResource() error {
 	// native engine remain responsible for validation and authorization.
 	switch eng {
 	case "stl":
-		backend, err := c.choice("STL backend", "Backend تانل STL", protocol.STLPlainModes(), "gre")
+		backend, err := c.choiceLabels("STL backend", "Backend تانل STL", protocol.STLPlainModes(), "gre", func(v string) string { return nativeEngineModeLabel("stl", v) })
 		if err != nil {
 			return err
 		}
@@ -123,7 +137,7 @@ func (c *operatorConsole) guidedResource() error {
 			return err
 		}
 		v.Set("role", role)
-		mode, err := c.choice("Backhaul transport", "انتقال Backhaul", protocol.NativeBackhaulTransports(), protocol.BackhaulTCP)
+		mode, err := c.choiceLabels("Backhaul transport", "انتقال Backhaul", protocol.NativeBackhaulTransports(), protocol.BackhaulTCP, func(v string) string { return nativeEngineModeLabel("backhaul", v) })
 		if err != nil {
 			return err
 		}
@@ -137,7 +151,7 @@ func (c *operatorConsole) guidedResource() error {
 			}
 			profile, _ := protocol.BackhaulProfile(mode)
 			if profile.AcceptUDP {
-				udp, e := c.choice("UDP forwarding", "ارسال UDP", []string{"yes", "no"}, "no")
+				udp, e := c.choice(panelText("en", "connection_enable_udp_forwarding"), panelText("fa", "connection_enable_udp_forwarding"), []string{"yes", "no"}, "no")
 				if e != nil {
 					return e
 				}
@@ -374,6 +388,24 @@ func (c *operatorConsole) recoveryMenu() error {
 	}
 }
 
+// The TUI offers a clear human choice, then uses the same optional
+// RFC3339 value as the native/API registration document.
+func (c *operatorConsole) registrationExpirySelection() (string, error) {
+	for {
+		v, err := c.required("Enrollment expiry: never or RFC3339 date", "انقضای عضویت: never یا تاریخ RFC3339", "never")
+		if err != nil {
+			return "", err
+		}
+		if v == "never" {
+			return "", nil
+		}
+		if _, err := protocol.ParseRegistrationExpiry(v); err == nil {
+			return v, nil
+		}
+		c.line("Enter never or a valid RFC3339 date.", "never یا تاریخ معتبر RFC3339 وارد کنید.")
+	}
+}
+
 func (c *operatorConsole) guidedRegistration() error {
 	v := url.Values{}
 	if err := c.formFields(v, fieldNode); err != nil {
@@ -387,7 +419,7 @@ func (c *operatorConsole) guidedRegistration() error {
 	if err != nil {
 		return err
 	}
-	expiry, err := c.required("Selected future RFC3339 expiration", "زمان انقضای انتخابی RFC3339", "")
+	expiry, err := c.registrationExpirySelection()
 	if err != nil {
 		return err
 	}

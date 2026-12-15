@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	LegacyFormatVersion    = 1
 	FormatVersion          = 2 // Original dependency-inventory format.
 	ReferenceFormatVersion = 3
 	ClusterFormatVersion   = 4 // Scoped source cluster observation; optional external references.
@@ -372,7 +371,7 @@ func publishPrivateArchive(ctx context.Context, destination string, prepare func
 // not verify payload bytes, authenticity or authorization.
 func ValidateManifest(m Manifest) error {
 	switch m.Version {
-	case LegacyFormatVersion, FormatVersion, ReferenceFormatVersion, ClusterFormatVersion:
+	case FormatVersion, ReferenceFormatVersion, ClusterFormatVersion:
 		if m.DatabaseScope != string(FullDatabase) || m.Snapshot.OmittedTelemetryObservations != nil {
 			return invalid("format", "unsupported recovery format or database scope")
 		}
@@ -386,11 +385,7 @@ func ValidateManifest(m Manifest) error {
 	if err := validateSnapshot(m.Snapshot); err != nil {
 		return err
 	}
-	if m.Version == LegacyFormatVersion {
-		if m.Snapshot.Dependencies != nil {
-			return invalid("dependencies", "legacy recovery format cannot contain dependency inventory")
-		}
-	} else if err := validateDependencies(m.Snapshot.Dependencies); err != nil {
+	if err := validateDependencies(m.Snapshot.Dependencies); err != nil {
 		return err
 	}
 	if d := m.Snapshot.Dependencies; d != nil && m.Version != HistoryFormatVersion && (d.Cluster != nil) != (m.Version == ClusterFormatVersion) {

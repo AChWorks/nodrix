@@ -159,20 +159,14 @@ func qualifyRegistrationLocalAgent(t *testing.T, binary, journal string, telemet
 	}
 }
 
-func TestFRPRegistrationActualPredecessor(t *testing.T) {
-	old := os.Getenv("NODRIX_TEST_PRE_REGISTRATION_AGENT")
+func TestFRPRegistrationCurrentProcessRecovery(t *testing.T) {
 	current := os.Getenv("NODRIX_TEST_REGISTRATION_AGENT")
-	if old == "" && current == "" {
-		t.Skip("requires exact predecessor and compatible Agent executables")
+	digest := os.Getenv("NODRIX_TEST_REGISTRATION_AGENT_SHA256")
+	if current == "" && digest == "" {
+		t.Skip("requires exact current Agent executable")
 	}
-	for _, selection := range []struct{ path, digest string }{
-		{old, os.Getenv("NODRIX_TEST_PRE_REGISTRATION_AGENT_SHA256")},
-		{current, os.Getenv("NODRIX_TEST_REGISTRATION_AGENT_SHA256")},
-	} {
-		if !filepath.IsAbs(selection.path) || !protocol.ValidDigest(selection.digest) || fileDigest(t, selection.path) != selection.digest {
-			t.Fatal("select independently verified actual Agent executable")
-		}
-		t.Logf("verified actual Agent %s", selection.digest)
+	if !filepath.IsAbs(current) || !protocol.ValidDigest(digest) || fileDigest(t, current) != digest {
+		t.Fatal("select independently verified current Agent executable")
 	}
 	ctx := context.Background()
 	for _, bound := range []bool{false, true} {
@@ -184,18 +178,17 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			}
 			j.Close()
 			generation := ""
-			want := journalVersionedCommands
+			want := journalCurrent
 			if bound {
 				generation = protocol.Digest([]byte("registration-fixture-writer"))
 				if _, err = BindWriterGeneration(ctx, path, "node-a", "epoch-a", "", generation); err != nil {
 					t.Fatal(err)
 				}
-				want = journalVersionedCommandsBound
+				want = journalRecovered
 			}
-			// Both actual executables can open the same compatible
-			// state before any new versioned command is retained.
+			// Verify current startup before a retained native interruption.
 			qualifyRegistrationLocalAgent(t, current, path, false, "local-only operation configured")
-			qualifyRegistrationLocalAgent(t, old, path, false, "local-only operation configured")
+
 			crash := exec.Command(os.Args[0], "-test.run=^TestFRPRegistrationCrashHelper$")
 			crash.Env = append(os.Environ(), "NODRIX_REGISTRATION_CRASH_PATH="+path)
 			out, err := crash.CombinedOutput()
@@ -209,20 +202,6 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 				before.Fingerprint != c.Fingerprint() || before.Pending != "remote:"+c.ID {
 				t.Fatal("durable pending command lost identity", before)
 			}
-			cfg, socket := registrationAgentConfig(t, path, false)
-			waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			out, err = exec.CommandContext(waitCtx, old, "agent", "-config", cfg).CombinedOutput()
-			if !errors.As(err, &exit) || exit.ExitCode() != 1 ||
-				!strings.Contains(string(out), fmt.Sprintf("unsupported SQLite schema %d", want)) {
-				t.Fatalf("actual predecessor did not refuse schema %d: %v %s", want, err, out)
-			}
-			if _, err = os.Stat(socket); !os.IsNotExist(err) {
-				t.Fatal("incompatible Journal admitted local executor", err)
-			}
-			if after := readRegistrationStorageIntent(t, path); after != before {
-				t.Fatal("predecessor modified pending command", after)
-			}
 			qualifyRegistrationLocalAgent(t, current, path, false, "local-only operation configured")
 			after := readRegistrationStorageIntent(t, path)
 			var receipt protocol.Receipt
@@ -234,7 +213,7 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			if marker, err := os.ReadFile(filepath.Join(filepath.Dir(path), "effect")); err != nil || string(marker) != "verified local effect" {
 				t.Fatal("private native-effect marker changed", err)
 			}
-			t.Logf("FRP_REGISTRATION_ACTUAL_JOURNAL_PASS schema %d: actual pre-record rollback, predecessor refusal, exact compatible uncertain recovery", want)
+			t.Logf("FRP_REGISTRATION_ACTUAL_JOURNAL_PASS schema %d: actual current process interruption and exact uncertain recovery", want)
 		})
 	}
 
@@ -259,9 +238,9 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			Listener: engine.ListenerEvidence{State: "verified", OwnedMatch: true},
 			Clients:  []engine.FRPRegisteredClient{}, Proxies: []engine.FRPRegisteredProxy{},
 		}
-		qualifyRegistrationLocalAgent(t, old, path, true, "telemetry collection active")
+
 		sp := openSpool(t, path, 1<<20)
-		assertSQLiteVersion(t, sp.db, 2)
+		assertSQLiteVersion(t, sp.db, telemetryCurrent)
 		// Retire only the fixture's legacy samples, not production data.
 		for {
 			record, ok, e := sp.Peek(ctx)
@@ -286,13 +265,9 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			sp.Close()
 			t.Fatal("missing exact registration delivery", err)
 		}
-		assertSQLiteVersion(t, sp.db, telemetryRegistration)
+		assertSQLiteVersion(t, sp.db, telemetryCurrent)
 		sp.Close()
-		hash := fileDigest(t, path+".telemetry")
-		qualifyRegistrationLocalAgent(t, old, path, true, "unsupported SQLite schema 4")
-		if fileDigest(t, path+".telemetry") != hash {
-			t.Fatal("predecessor altered incompatible spool")
-		}
+
 		qualifyRegistrationLocalAgent(t, current, path, true, "telemetry collection active")
 		sp = openSpool(t, path, 1<<20)
 		defer sp.Close()
@@ -305,7 +280,7 @@ func TestFRPRegistrationActualPredecessor(t *testing.T) {
 			protocol.Digest(record.Payload) != p.PayloadSHA256 {
 			t.Fatal("registration queue lost", err)
 		}
-		assertSQLiteVersion(t, sp.db, telemetryRegistration)
-		t.Log("FRP_REGISTRATION_ACTUAL_SPOOL_PASS schema 4: old local executor available, spool refused unchanged; compatible process retains exact queue and delivery")
+		assertSQLiteVersion(t, sp.db, telemetryCurrent)
+		t.Log("FRP_REGISTRATION_ACTUAL_SPOOL_PASS current process retains exact queue and delivery")
 	})
 }

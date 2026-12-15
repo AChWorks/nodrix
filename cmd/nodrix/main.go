@@ -106,6 +106,7 @@ type agentConfig struct {
 	Journal                      string               `json:"journal"`
 	Socket                       string               `json:"socket"`
 	ControllerURL                string               `json:"controller_url"`
+	ControllerDialAddress        string               `json:"controller_dial_address,omitempty"`
 	ControllerAlternateAddresses []string             `json:"controller_alternate_addresses,omitempty"`
 	TLS                          tlsFiles             `json:"tls"`
 	JoinFile                     string               `json:"join_file"`
@@ -125,6 +126,8 @@ type agentConfig struct {
 	Telemetry                    json.RawMessage      `json:"telemetry,omitempty"`
 }
 
+var errUnexpectedConfigOwner = errors.New("unexpected config owner")
+
 func openConfig(path string) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("absolute config path required")
@@ -142,7 +145,7 @@ func openConfig(path string) (*os.File, error) {
 	if e == nil {
 		uid := st.Sys().(*syscall.Stat_t).Uid
 		if uid != 0 && uid != uint32(os.Geteuid()) {
-			e = errors.New("unexpected config owner")
+			e = errUnexpectedConfigOwner
 		}
 	}
 	if e != nil {
@@ -344,12 +347,6 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	remote := &http.Server{Handler: bound(s.Remote(time.Duration(c.RequestTimeout)), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
 	slog.Info("controller ready", "epoch", c.Epoch, "address", tcp.Addr().String(), "local_socket", c.Socket)
 	var workers []func(context.Context)
-	retention, err := parseRetention(c.TelemetryRetention, time.Duration(c.RequestTimeout))
-	if err != nil {
-		slog.Warn("telemetry retention disabled", "epoch", c.Epoch, "error", err.Error())
-	} else if retention != nil {
-		workers = append(workers, func(ctx context.Context) { s.RunTelemetryRetention(ctx, *retention) })
-	}
 	workers = append(workers, manager.run)
 	var panelCreationOwner string
 	workers = append(workers, func(ctx context.Context) {
@@ -472,7 +469,7 @@ func runNetworkRestore(ctx context.Context, path string) error {
 	if c.EffectTimeout <= 0 {
 		return errors.New("positive effect budget required")
 	}
-	_, registry, e := newManagedEngineRuntime(ctx, path, c)
+	managed, registry, e := newManagedEngineRuntime(ctx, path, c)
 	if e != nil {
 		return e
 	}
@@ -481,6 +478,9 @@ func runNetworkRestore(ctx context.Context, path string) error {
 		return e
 	}
 	defer j.Close()
+	if err := managed.repairRetainedNativeAccess(); err != nil {
+		slog.Warn("retained native engine access not reconciled; inspect selected local engine ownership", "error", err.Error())
+	}
 	return j.RestoreNetwork(ctx, time.Duration(c.EffectTimeout), func(r protocol.Receipt) {
 		slog.Info("boot network recovery result", "operation", r.ID, "resource", r.Resource, "state", r.State, "detail", r.Detail)
 	})
@@ -504,10 +504,30 @@ func runAgent(ctx context.Context, path string) error {
 	}
 	defer j.Close()
 	if managed != nil {
+		if err := managed.repairRetainedNativeAccess(); err != nil {
+			slog.Warn("retained native engine access not reconciled; inspect selected local engine ownership", "error", err.Error())
+		}
 		j.ConfigureEngineProvisioning(managed.provision)
 		j.ConfigureHandoffPreview(managed.previewHandoff)
 		defer managed.closeSTLInput()
 	}
+	// Decode once before constructing workers. The loaded report describes
+	// precisely this process's selection, even if a later file edit occurs.
+	selection, telemetryErr := readTelemetryConfiguration(path, c)
+	var tc *telemetryConfig
+	var collectionEnabled bool
+	selectionKnown := telemetryErr == nil
+	if selectionKnown {
+		tc, collectionEnabled, telemetryErr = selectedTelemetry(c, selection)
+	}
+	loadedReport := loadedTelemetryRuntime(tc, telemetryErr)
+	if !collectionEnabled && telemetryErr == nil {
+		loadedReport = loadedTelemetryRuntime(nil, nil)
+	}
+	if selectionKnown {
+		loadedReport.Selection = &selection
+	}
+	telemetryStatus := agent.NewTelemetryStatus(loadedReport)
 	var syncWorker func(context.Context)
 	var telemetrySync *agent.Syncer
 	if c.ControllerURL == "" {
@@ -517,12 +537,15 @@ func runAgent(ctx context.Context, path string) error {
 		slog.Info("local-only operation configured", "node", c.Node)
 	} else {
 		t, tlsErr := tlsConfig(c.TLS, false)
-		if tlsErr == nil {
+		routes, routeErr := readLocalManagementPaths(path, c)
+		if routeErr != nil {
+			slog.Warn("management route selection unavailable; local authority remains active", diagnostic.Describe(routeErr).Attrs()...)
+		} else if tlsErr == nil {
 			pathRunner := engine.PathRunner{}
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, AlternateAddresses: c.ControllerAlternateAddresses, ObserveRuntime: observeAgentRuntime, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, Telemetry: telemetryStatus, ManagementChanges: true, TelemetryChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer
@@ -534,16 +557,30 @@ func runAgent(ctx context.Context, path string) error {
 		}
 	}
 	var probes *agent.ReachabilitySelection
-	if tc, err := parseTelemetry(c.Telemetry); err != nil {
+	// A damaged optional override stops periodic collection, not the
+	// independently configured local probe ownership/measurement catalog.
+	probeConfig, probeErr := tc, telemetryErr
+	if !selectionKnown {
+		probeConfig, probeErr = parseTelemetry(c.Telemetry)
+	}
+	if probeErr != nil {
 		j.ConfigureProbeControl(nil, false, false)
-		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", err.Error())
-	} else if tc != nil {
-		j.ConfigureProbeControl(tc.Reachability, tc.ReachabilityKnown, tc.ReachabilityKnown)
+	} else if probeConfig != nil {
+		j.ConfigureProbeControl(probeConfig.Reachability, probeConfig.ReachabilityKnown, collectionEnabled && probeConfig.ReachabilityKnown)
+		probes = probeConfig.Reachability
+	} else {
+		j.ConfigureProbeControl(nil, true, false)
+	}
+	if telemetryErr != nil {
+		slog.Warn("telemetry disabled; invalid optional configuration", "node", c.Node, "error", telemetryErr.Error())
+	}
+	if tc != nil {
 		for _, issue := range tc.SourceIssues {
 			slog.Warn("optional telemetry configuration partially unavailable", "node", c.Node, "source", issue.Source, "reason", issue.Detail)
 		}
-		probes = tc.Reachability
-		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync) }
+	}
+	if collectionEnabled {
+		monitor := func(ctx context.Context) { runTelemetry(ctx, j, c, *tc, telemetrySync, telemetryStatus) }
 		if syncWorker == nil {
 			syncWorker = monitor
 		} else {
@@ -556,8 +593,6 @@ func runAgent(ctx context.Context, path string) error {
 				wg.Wait()
 			}
 		}
-	} else {
-		j.ConfigureProbeControl(nil, true, false)
 	}
 	local, l, e := localapi.Listen(c.Socket, bound(j.Local(agent.Policy{File: c.GrantFile}, time.Duration(c.EffectTimeout), probes), c.RequestBytes), func(uint32) bool { return true })
 	if e != nil {
@@ -571,7 +606,7 @@ func runAgent(ctx context.Context, path string) error {
 // Opening or trimming the optional spool must not delay the local
 // management listener or the first remote receipt exchange. Retry a
 // transient open failure on the configured sampling delay.
-func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig, syncer *agent.Syncer) {
+func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telemetryConfig, syncer *agent.Syncer, status *agent.TelemetryStatus) {
 	reported := false
 	for ctx.Err() == nil {
 		spool, err := agent.OpenTelemetrySpool(ctx, c.Journal, c.Node, c.Epoch, tc.BufferBytes)
@@ -579,6 +614,7 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 			defer spool.Close()
 			collector, err := agent.NewTelemetryCollector(j, spool, time.Duration(tc.SampleDelay), time.Duration(tc.SampleTimeout), tc.TelemetrySources)
 			if err != nil {
+				status.Collector("collector_unavailable")
 				slog.Warn("telemetry collector unavailable; local authority remains active", "node", c.Node, "error", err.Error())
 				return
 			}
@@ -588,12 +624,25 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 			if conflict != nil {
 				slog.Warn("telemetry delivery state", "node", c.Node, "error", conflict.Error())
 			}
-			if syncer != nil && !errors.Is(conflict, agent.ErrTelemetryReconciliation) {
+			switch {
+			case syncer == nil:
+				status.Delivery("not_applicable")
+			case errors.Is(conflict, agent.ErrTelemetryReconciliation):
+				status.Delivery("reconciliation_required")
+			default:
+				if conflict != nil {
+					status.Delivery("retrying")
+				} else {
+					status.Delivery("waiting")
+				}
 				wg.Go(func() { syncer.RunTelemetry(ctx, spool) })
 			}
-			collector.Run(ctx)
+			collector.RunObserved(ctx, status)
 			wg.Wait()
 			return
+		}
+		if ctx.Err() == nil {
+			status.Collector("spool_unavailable")
 		}
 		if !reported && ctx.Err() == nil {
 			slog.Warn("telemetry spool unavailable; local authority remains active; retrying", "node", c.Node, "error", err.Error())
@@ -614,15 +663,9 @@ func main() {
 	// permissive umask for state, WAL or generated files.
 	syscall.Umask(0077)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
-	if (len(os.Args) == 1 && operatorTerminal()) || (len(os.Args) >= 2 && (os.Args[1] == "tui" || os.Args[1] == "install")) {
+	if args, installOnly, console := operatorInvocation(os.Args[1:], operatorTerminal()); console {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		var args []string
-		installOnly := false
-		if len(os.Args) >= 2 {
-			args = os.Args[2:]
-			installOnly = os.Args[1] == "install"
-		}
 		if err := runOperatorConsole(ctx, args, os.Stdin, os.Stdout, operatorTerminal(), installOnly); err != nil {
 			slog.Error("operator console stopped", diagnostic.Describe(err).Attrs()...)
 			os.Exit(1)
@@ -668,6 +711,15 @@ func main() {
 		}
 		if err := run(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			slog.Error("local "+name+" operation stopped", diagnostic.Describe(err).Attrs()...)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "enrollment" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runEnrollmentCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			slog.Error("enrollment operation stopped", diagnostic.Describe(err).Attrs()...)
 			os.Exit(1)
 		}
 		return
@@ -730,7 +782,7 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
+		fmt.Fprintln(os.Stderr, "usage: nodrix [controller|agent] (interactive) | nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix enrollment -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)

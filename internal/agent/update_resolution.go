@@ -93,9 +93,6 @@ func ResolveOfflineUpdate(ctx context.Context, path, node, epoch string, req pro
 	if binding.Generation != req.WriterGeneration {
 		return out, updateResolutionConflict("request belongs to a different writer generation")
 	}
-	if _, err = tx.ExecContext(ctx, updateSchema+updateResolutionSchema); err != nil {
-		return out, sqliteFailure("agent.update_resolution.schema", err)
-	}
 	actor := "local-uid:" + strconv.Itoa(os.Geteuid())
 	saved, found, err := readUpdateResolution(ctx, tx, req)
 	if err != nil {
@@ -109,7 +106,7 @@ func ResolveOfflineUpdate(ctx context.Context, path, node, epoch string, req pro
 	}
 	// A dispatched request can be lost before reaching this Agent. An
 	// admission tombstone for that exact request prevents a later retry,
-	// including from the earlier update-capable runtime. Do not replace an
+	// including after restart. Do not replace an
 	// existing admission: its store/plan identity is needed for recovery.
 	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_update_admissions(operation,fingerprint,store,plan_sha256,failure)
  VALUES(?,?,'','','local_resolution') ON CONFLICT(operation) DO NOTHING`, req.NativeOperation(), req.Fingerprint()); err != nil {

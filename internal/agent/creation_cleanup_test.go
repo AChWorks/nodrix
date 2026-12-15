@@ -135,7 +135,7 @@ func TestCreationCleanupJournal(t *testing.T) {
 		t.Fatal("unexpected removal count", a.calls)
 	}
 	var version int
-	if e := j.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil || version != journalCreationCleanup {
+	if e := j.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); e != nil || version != journalCurrent {
 		t.Fatal("incompatible durable marker", version, e)
 	}
 	j.Close()
@@ -173,7 +173,6 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			j, err := Open(ctx, path, "node-a", "epoch-a", registry)
 			must(err)
 			j.Close()
-			legacySQLiteReader(t, path, "journal", "")
 			generation := ""
 			if bound {
 				generation = protocol.Digest([]byte("selected-cleanup-writer"))
@@ -199,9 +198,9 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			if r.State != "verified" || r.Observed != "absent" {
 				t.Fatal("guarded remove did not settle", r.State, r.Detail)
 			}
-			expected := journalCreationCleanup
+			expected := journalCurrent
 			if bound {
-				expected = journalCreationCleanupBound
+				expected = journalRecovered
 			}
 			assertSQLiteVersion(t, j.db, expected)
 			before, err := j.Outbox(ctx)
@@ -211,7 +210,6 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			}
 			j.Close()
 			sourceHash := fileDigest(t, path)
-			legacySQLiteReader(t, path, "journal", "unsupported SQLite schema")
 			if fileDigest(t, path) != sourceHash {
 				t.Fatal("legacy reader changed guarded state")
 			}
@@ -245,7 +243,7 @@ func TestCreationCleanupOfflineRoundTrip(t *testing.T) {
 			boundBackup := filepath.Join(root, "bound-backup")
 			binding, boundManifest, err := BindAndBackupWriterGeneration(ctx, staged, "node-a", "epoch-a", boundBackup, generation, successor)
 			must(err)
-			if binding.Generation != successor || boundManifest.Components[0].SchemaVersion != journalCreationCleanupBound {
+			if binding.Generation != successor || boundManifest.Components[0].SchemaVersion != journalRecovered {
 				t.Fatal("selected binding lost compatibility marker")
 			}
 			handover, err := StageWriterHandover(ctx, boundBackup, filepath.Join(root, "handover"), boundManifest)

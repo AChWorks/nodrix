@@ -70,12 +70,17 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	}
 	const creator = "operator-create-only"
 	setGrants(creator, creationGrants)
-	setGrants("operator-other-create", creationGrants)
+	publishConnectionPlanningFixture(t, ctx, store, epoch, nodes[0], "192.0.2.71/24")
+	publishConnectionPlanningFixture(t, ctx, store, epoch, nodes[1], "192.0.2.72/24")
+	otherGrants := append([]controller.AccessGrant{}, creationGrants...)
+	otherGrants = append(otherGrants, controller.AccessGrant{Operation: "capabilities", Node: nodes[0], Resource: "*"})
+	setGrants("operator-other-create", otherGrants)
 	p, other := login(creator), login("operator-other-create")
 	const base = "/human/connections"
 	raw := p.get(base+"/new?lang=en", 200)
 	requirePanelText(t, raw, `action="/human/connections/new"`)
 	excludeConnectionText(t, raw, "fixture-node-a", "fixture-human-create-a")
+	p.get(base+"/node-options", 403) // advisory read is not required for native creation
 	p.get(base, 403)
 	values := connectionFixtureForm()
 	values.Set("workflow_id", "human-create-workflow")
@@ -83,6 +88,44 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	values.Set("node_b", nodes[1])
 	query := url.Values{"node_a": {nodes[0]}, "node_b": {nodes[1]}, "connectivity": {"new"}, "mode": {"gre"}, "transfer": {"backhaul:tcp"}, "workflow_id": {"human-create-workflow"}, "lang": {"en"}}
 	raw = p.get(base+"/new?"+query.Encode(), 200)
+	excludeConnectionText(t, raw, "192.0.2.71", "192.0.2.72")
+	one := other.get(base+"/new?"+query.Encode(), 200)
+	requirePanelText(t, one, "192.0.2.71")
+	excludeConnectionText(t, one, "192.0.2.72")
+	if opsValue(t, one, "prefix_a") != "" || opsValue(t, one, "control_port") != "" {
+		t.Fatal("missing peer capability invented complete proposal")
+	}
+	otherGrants = append(otherGrants, controller.AccessGrant{Operation: "capabilities", Node: nodes[1], Resource: "*"})
+	setGrants("operator-other-create", otherGrants)
+	other = login("operator-other-create")
+	both := other.get(base+"/new?"+query.Encode(), 200)
+	if opsValue(t, both, "underlay_a") != "192.0.2.71" || opsValue(t, both, "underlay_b") != "192.0.2.72" || opsValue(t, both, "prefix_a") == "" || opsValue(t, both, "control_port") == "" {
+		t.Fatal("authorized two-node proposal unavailable")
+	}
+	t.Log("HUMAN_CONNECTION_SUGGESTION_SCOPE_PASS")
+	change := url.Values{}
+	for k, val := range query {
+		change[k] = append([]string(nil), val...)
+	}
+	for _, k := range connectionSelectionFields {
+		change.Set("configured_"+k, opsValue(t, both, "configured_"+k))
+	}
+	for _, k := range []string{"underlay_a", "underlay_b", "prefix_a", "prefix_b", "control_port"} {
+		change.Set(k, opsValue(t, both, k))
+		change.Set("suggested_"+k, opsValue(t, both, "suggested_"+k))
+	}
+	change.Set("name", "Human preserved draft")
+	change.Set("connectivity", "direct")
+	change.Set("control_port", "19942")
+	updated, _ := other.post(base+"/suggest?lang=en", change, 200)
+	for _, text := range []string{"Selection updated.", "Human preserved draft", "192.0.2.71", "192.0.2.72"} {
+		requirePanelText(t, updated, text)
+	}
+	if opsValue(t, updated, "control_port") != "19942" || bytes.Contains(updated, []byte("name=\"prepared\"")) || bytes.Contains(updated, []byte("name=\"prefix_a\"")) {
+		t.Fatal("human reconfiguration lost manual setting or retained stale controls")
+	}
+	t.Log("HUMAN_CONNECTION_RECONFIGURE_PG_PASS")
+
 	requirePanelText(t, raw, "Some inventory or capabilities could not be read.")
 	excludeConnectionText(t, raw, "fixture-node-a", "fixture-node-b")
 	raw, _ = p.post(base+"/preview?lang=en", values, 200)
@@ -216,7 +259,7 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	}
 	readGrants := append([]controller.AccessGrant{}, creationGrants...)
 	for _, node := range nodes {
-		for _, op := range []string{"connection_detail", "creation_status"} {
+		for _, op := range []string{"connection_detail", "creation_status", "connection_save"} {
 			readGrants = append(readGrants, controller.AccessGrant{Operation: op, Node: node, Resource: "*"})
 		}
 	}
@@ -224,6 +267,15 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	p = login(creator)
 	detail := p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
 	requirePanelText(t, detail, `action="/human/connections/correction"`)
+	requirePanelText(t, detail, "Rename connection")
+	rename := url.Values{"kind": {"workflow"}, "id": {review.Plan.WorkflowID}, "writer_generation": {review.Plan.WriterGeneration}, "expected_revision": {"0"}, "name": {"Human renamed connection"}, "confirm": {"yes"}}
+	_, location := p.post(base+"/group/save?lang=en", rename, 303)
+	if !strings.Contains(location, "/workflow/"+review.Plan.WorkflowID) {
+		t.Fatal(location)
+	}
+	detail = p.get(base+"/workflow/"+review.Plan.WorkflowID+"?lang=en", 200)
+	requirePanelText(t, detail, "Human renamed connection")
+	t.Log("HUMAN_CONNECTION_RENAME_PASS")
 	correction := url.Values{"workflow_id": {review.Plan.WorkflowID}, "plan_revision": {"1"}, "stage_revision": {"2"}, "retry": {bad.ID}}
 	requirePanelText(t, detail, "Advanced dependency correction")
 	requirePanelText(t, detail, `name="dependency_after"`)
@@ -279,6 +331,10 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	raw, _ = p.post(base+"/correction?lang=en", correction, 200)
 	var retry controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &retry))
+	if len(retry.RetainedJobs) != 1 || retry.RetainedJobs[good.ID] != "verified" {
+		t.Fatal("review did not distinguish the exact retained member", retry.RetainedJobs)
+	}
+	requirePanelText(t, raw, panelText("en", "connection_review_retained_verified"))
 	if len(retry.Plan.Stages) != 1 || len(retry.Plan.Stages[0].Commands) != 2 {
 		t.Fatal("unexpected retry plan")
 	}
@@ -533,6 +589,16 @@ func testHumanConnectionReuse(t *testing.T, ctx context.Context, store *controll
 	fa, _ = g.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, conflict), 409)
 	requirePanelText(t, fa, stale.OperationID)
 	values.Set("reuse", selectionJSON(a))
+	values.Del("server_host")
+	missing, _ := g.post(base+"/preview?lang=en", values, 422)
+	requirePanelText(t, missing, panelText("en", "connection_existing_endpoint_missing"))
+	requirePanelText(t, missing, panelText("en", "connection_endpoint_help_existing"))
+	requirePanelText(t, missing, a.OperationID)
+	excludeConnectionText(t, missing, `name="prepared"`)
+	fa, _ = g.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, missing), 422)
+	requirePanelText(t, fa, panelText("fa", "connection_existing_endpoint_missing"))
+	requirePanelText(t, fa, a.OperationID)
+	values.Set("server_host", "192.0.2.11")
 	raw, _ = g.post(base+"/preview?lang=en", values, 200)
 	var prepared controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, raw, "prepared")), &prepared))

@@ -1,0 +1,52 @@
+{{define "telemetry_configuration_values"}}
+{{if .selection.Override}}{{with .selection.Override}}
+<dl><dt>{{t $.lang "telemetry_configuration_mode"}}</dt><dd>{{if .Enabled}}{{t $.lang "telemetry_source_enabled"}}{{else}}{{t $.lang "telemetry_source_disabled"}}{{end}}</dd>{{if .SampleDelay}}<dt>{{t $.lang "telemetry_sample_delay"}}</dt><dd><bdi>{{.SampleDelay}}</bdi></dd><dt>{{t $.lang "telemetry_sample_timeout"}}</dt><dd><bdi>{{.SampleTimeout}}</bdi></dd><dt>{{t $.lang "telemetry_buffer_budget"}}</dt><dd><bdi>{{.BufferBytes}} B</bdi></dd>{{end}}</dl>
+{{if .SampleDelay}}{{$fields:=telemetryConfigurationFields $.selection nil}}<dl>{{range telemetrySourceFields}}<dt>{{t $.lang .Label}}</dt><dd>{{t $.lang (printf "telemetry_source_%s" (index $fields .Key))}}{{if and (eq .Key "capability_mode") (eq (index $fields .Key) "enabled")}} · <bdi>{{index $fields "capability_interval"}}</bdi>{{end}}</dd>{{end}}</dl>{{end}}
+{{end}}{{else}}<p>{{t .lang "telemetry_source_inherit"}}</p>{{end}}
+{{end}}
+
+{{define "telemetry_source_select"}}
+<label>{{t .lang .label}}<span class="select-control"><select name="{{.key}}">
+{{range $mode:= (connectionOptions "inherit" "enabled" "disabled")}}<option value="{{$mode}}" {{if eq $.value $mode}}selected{{end}}>{{t $.lang (printf "telemetry_source_%s" $mode)}}</option>{{end}}
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{end}}
+
+{{define "monitoring_configuration"}}
+{{with .Ops.TelemetryConfiguration}}{{$v:=.}}
+<div class="page-head section-head"><div><a class="back-link" href="/monitoring?node={{.Node}}">{{template "panel_icon" "chevron-right"}}<bdi>{{.Node}}</bdi></a><h1>{{t $.Lang "monitoring_collection"}}</h1><p>{{t $.Lang "telemetry_configuration_intro"}}</p></div><a class="button" href="/monitoring/nodes/{{.Node}}/collection{{with .Operation}}?operation={{.Request.ID}}{{end}}">{{t $.Lang "refresh"}}</a></div>
+<section class="card"><h2>{{t $.Lang "telemetry_runtime_title"}}</h2>{{with .Runtime}}
+<dl><dt>{{t $.Lang "telemetry_configuration"}}</dt><dd>{{t $.Lang (printf "telemetry_config_%s" .Telemetry.Configuration)}}</dd><dt>{{t $.Lang "telemetry_collector"}}</dt><dd>{{t $.Lang (printf "telemetry_collector_%s" .Telemetry.Collector)}}</dd><dt>{{t $.Lang "telemetry_delivery"}}</dt><dd>{{t $.Lang (printf "telemetry_delivery_%s" .Telemetry.Delivery)}}</dd><dt>{{t $.Lang "telemetry_reported_at"}}</dt><dd><bdi>{{date .ReceivedAt}}</bdi></dd></dl>
+{{with .Telemetry.Settings}}<dl><dt>{{t $.Lang "telemetry_sample_delay"}}</dt><dd><bdi>{{.SampleDelay}}</bdi></dd><dt>{{t $.Lang "telemetry_sample_timeout"}}</dt><dd><bdi>{{.SampleTimeout}}</bdi></dd><dt>{{t $.Lang "telemetry_buffer_budget"}}</dt><dd><bdi>{{.BufferBytes}} B</bdi></dd>{{range telemetrySourceRows .Sources}}<dt>{{t $.Lang .Label}}</dt><dd>{{t $.Lang (printf "telemetry_source_%s" .State)}}</dd>{{end}}</dl>{{end}}
+<p class="sub">{{t $.Lang "telemetry_runtime_notice"}}</p>
+{{else}}<p>{{t $.Lang "telemetry_report_unknown"}}</p>{{end}}</section>
+<section class="card fields"><h2>{{t $.Lang "telemetry_configuration_edit"}}</h2>
+{{if .Review}}
+<div class="two-col"><div><h3>{{t $.Lang "telemetry_configuration_reviewed_previous"}}</h3>{{template "telemetry_configuration_values" (dict "lang" $.Lang "selection" .Review.TelemetryChange.Previous)}}</div><div><h3>{{t $.Lang "telemetry_configuration_reviewed_desired"}}</h3>{{template "telemetry_configuration_values" (dict "lang" $.Lang "selection" .Review.TelemetryChange.Desired)}}</div></div>
+<p class="alert">{{t $.Lang "telemetry_configuration_review_help"}}</p>
+{{if .Uncertain}}<p class="alert">{{t $.Lang "management_uncertain"}}</p><a href="/monitoring/nodes/{{.Node}}/collection?operation={{.AttemptID}}" class="button">{{t $.Lang "management_lookup"}} <bdi>{{.AttemptID}}</bdi></a>{{end}}
+<form method="post" action="/monitoring/nodes/{{.Node}}/collection" class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="apply"><input type="hidden" name="selection" value="{{.Raw}}"><input type="hidden" name="signature" value="{{.Signature}}"><div class="context-actions"><button class="primary">{{t $.Lang "telemetry_configuration_apply"}}</button><a class="button" href="/monitoring/nodes/{{.Node}}/collection">{{t $.Lang "management_new_review"}}</a></div></form>
+{{else if .CanEdit}}
+<form method="post" action="/monitoring/nodes/{{.Node}}/collection" class="fields"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="review"><input type="hidden" name="expected" value="{{.Expected}}">
+{{template "telemetry_source_select" (dict "lang" $.Lang "label" "telemetry_configuration_mode" "key" "mode" "value" (index .Fields "mode"))}}
+<p class="sub">{{t $.Lang "telemetry_configuration_modes"}}</p>
+<div class="two-col"><label>{{t $.Lang "telemetry_sample_delay"}}<input name="sample_delay" dir="ltr" value="{{index .Fields "sample_delay"}}" placeholder="5s"></label><label>{{t $.Lang "telemetry_sample_timeout"}}<input name="sample_timeout" dir="ltr" value="{{index .Fields "sample_timeout"}}" placeholder="3s"></label></div>
+<label>{{t $.Lang "telemetry_buffer_budget"}} (B)<input name="buffer_bytes" type="number" min="1" dir="ltr" value="{{index .Fields "buffer_bytes"}}"></label>
+<h3>{{t $.Lang "telemetry_selected_sources"}}</h3><div class="two-col">{{range telemetrySourceFields}}{{template "telemetry_source_select" (dict "lang" $.Lang "label" .Label "key" .Key "value" (index $v.Fields .Key))}}{{end}}</div>
+<label>{{t $.Lang "telemetry_capability_interval"}}<input name="capability_interval" dir="ltr" value="{{index .Fields "capability_interval"}}" placeholder="10m"></label>
+<p class="sub">{{t $.Lang "telemetry_configuration_sources_help"}}</p>
+<div class="context-actions"><button class="primary">{{t $.Lang "telemetry_configuration_review"}}</button></div></form>
+{{else}}<p>{{t $.Lang "telemetry_configuration_unavailable"}}</p>{{end}}</section>
+{{with .Operation}}
+<section class="card fields"><div class="section-head"><h2>{{t $.Lang "telemetry_configuration_operation"}}</h2><span class="status s-{{.State}}" data-telemetry-change-state="{{.State}}">{{t $.Lang (printf "management_status_%s" .State)}}</span></div>
+<dl><dt>{{t $.Lang "operation_id"}}</dt><dd><bdi>{{.Request.ID}}</bdi></dd><dt>{{t $.Lang "created"}}</dt><dd><bdi>{{date .CreatedAt}}</bdi></dd>{{with .FinishedAt}}<dt>{{t $.Lang "management_finished"}}</dt><dd><bdi>{{date .}}</bdi></dd>{{end}}{{with .Report}}{{if .Failure}}<dt>{{t $.Lang "management_reason"}}</dt><dd><bdi>{{.Failure}}</bdi></dd>{{end}}{{end}}</dl>
+<div class="two-col"><div><h3>{{t $.Lang "telemetry_configuration_reviewed_previous"}}</h3>{{template "telemetry_configuration_values" (dict "lang" $.Lang "selection" .Request.TelemetryChange.Previous)}}</div><div><h3>{{t $.Lang "telemetry_configuration_reviewed_desired"}}</h3>{{template "telemetry_configuration_values" (dict "lang" $.Lang "selection" .Request.TelemetryChange.Desired)}}</div></div>
+<p>{{t $.Lang "telemetry_configuration_status_help"}}</p>
+{{if $v.CanCancel}}<form method="post" action="/monitoring/nodes/{{$v.Node}}/collection" class="compact-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="operation" value="{{.Request.ID}}"><button>{{t $.Lang "management_cancel_queued"}}</button></form>{{end}}</section>{{end}}
+<section class="card fields"><h2>{{t $.Lang "management_recovery"}}</h2><p>{{t $.Lang "telemetry_configuration_recovery_help"}}</p>
+{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "telemetry-show" "label" "management_local_show" "command" "nodrix recovery node telemetry show" "rows" 2)}}
+{{if .RecoverySelection}}<details><summary>{{t $.Lang "telemetry_configuration_previous"}}</summary>{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "telemetry-selection" "label" "telemetry_configuration_previous" "command" .RecoverySelection "rows" 8)}}<pre dir="ltr">nodrix recovery node telemetry set -selection /path/to/selection.json
+nodrix recovery node telemetry activate</pre></details>{{end}}
+{{if .RequestJSON}}<details><summary>{{t $.Lang "management_recovery_request"}}</summary><p>{{t $.Lang "management_resolve_help"}}</p>{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "telemetry-request" "label" "management_recovery_request" "command" .RequestJSON "rows" 8)}}</details>{{end}}
+</section>
+{{else}}<h1>{{t .Lang "monitoring_collection"}}</h1><a href="/monitoring">{{t .Lang "monitoring"}}</a>{{end}}
+{{end}}

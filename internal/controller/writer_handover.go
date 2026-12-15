@@ -77,56 +77,6 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	if err := requireDurableCommit(ctx, tx); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.durability", err)
 	}
-	// A selected Agent may have retained the first lifecycle record after
-	// the source Controller snapshot. Activate the compatible marker in
-	// the same transaction as history/authority import, before eligibility.
-	// A failed admission rolls back the marker and history together.
-	materialHistory := journalVersion >= recovery.AgentJournalCreationMaterialBound
-	cleanupHistory := journalVersion >= recovery.AgentJournalCreationCleanupBound
-	stlQuickPairingHistory := journalVersion >= recovery.AgentJournalSTLQuickPairingBound
-	stlProtectedHistory := journalVersion >= recovery.AgentJournalSTLProtectedBound
-	stlTuningHistory := journalVersion >= recovery.AgentJournalSTLTuningBound
-	stlPlainHistory := journalVersion >= recovery.AgentJournalSTLPlainBound
-	certificateHistory := journalVersion >= recovery.AgentJournalCertificateApplicationBound
-	nativeBackhaulHistory := journalVersion >= recovery.AgentJournalNativeBackhaulBound
-	lifecycleHistory := journalVersion >= recovery.AgentJournalInstanceLifecycleBound
-	if materialHistory {
-		if err := s.requireCreationMaterialSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if cleanupHistory {
-		if err := s.requireCreationCleanupSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if stlQuickPairingHistory {
-		if err := s.requireSTLQuickPairingSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if stlProtectedHistory {
-		if err := s.requireSTLProtectedSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if stlTuningHistory {
-		if err := s.requireSTLTuningSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if stlPlainHistory {
-		if err := s.requireSTLPlainSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if certificateHistory {
-		if err := s.requireCertificateApplicationSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if nativeBackhaulHistory {
-		if err := s.requireNativeBackhaulSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	} else if lifecycleHistory {
-		if err := s.requireInstanceLifecycleSchema(ctx, tx); err != nil {
-			return out, err
-		}
-	}
 	var current string
 	if err := tx.QueryRow(ctx, "SELECT writer_generation FROM public.controller_identity WHERE singleton FOR SHARE").Scan(&current); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.current", err)
@@ -221,34 +171,6 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	out.State = "commit_unknown"
 	if err := tx.Commit(ctx); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.commit_unknown", err)
-	}
-	if lifecycleHistory {
-		s.instanceLifecycleSchema.Store(true)
-	}
-	if nativeBackhaulHistory {
-		s.nativeBackhaulSchema.Store(true)
-	}
-	if certificateHistory {
-		s.certificateApplicationSchema.Store(true)
-	}
-	if stlPlainHistory {
-		s.stlPlainSchema.Store(true)
-	}
-	if stlTuningHistory {
-		s.stlTuningSchema.Store(true)
-	}
-	if stlProtectedHistory {
-		s.stlProtectedSchema.Store(true)
-	}
-	if materialHistory {
-		s.creationMaterialSchema.Store(true)
-	}
-	if cleanupHistory {
-		s.creationCleanupSchema.Store(true)
-	}
-	if stlQuickPairingHistory {
-		s.stlQuickPairingSchema.Store(true)
-		s.humanAccessSchema.Store(true)
 	}
 	out.State, out.Enrolled = "admitted", enrolled
 	return out, nil

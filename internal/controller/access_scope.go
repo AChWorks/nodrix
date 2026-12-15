@@ -198,3 +198,13 @@ func (p accessPrincipal) authorityResult(op, node string, v map[string]any) erro
 	}
 	return nil
 }
+
+// A service selection by dependency Node still needs the service and all
+// other participants' grants; filter the catalog, not the grants.
+func (p accessPrincipal) serviceBrowse(q BrowseQuery) (BrowseQuery, error) {
+	node := q.Node
+	q.Node = ""
+	q, err := p.browse("services", q, false)
+	q.Node = node
+	return q, err
+}

@@ -24,9 +24,12 @@ import (
 )
 
 type SyncConfig struct {
-	URL, JoinFile                               string
+	URL, JoinFile, PrimaryAddress               string
 	AlternateAddresses                          []string
 	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
+	Telemetry                                   *TelemetryStatus
+	ManagementChanges                           bool
+	TelemetryChanges                            bool
 	HandleUpdate                                func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error)
 	RequestTimeout, PollInterval, EffectTimeout time.Duration
 	Parallelism                                 int
@@ -53,6 +56,11 @@ type Syncer struct {
 	// advertisement is not a new admission rule or a version lock.
 	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
 	peerAgentRuntime               bool
+	peerTelemetryRuntime           bool
+	peerTelemetryChanges           bool
+	peerManagementPaths            bool
+	peerManagementChanges          bool
+	managementPaths                protocol.ManagementPathSelection
 	peerAgentUpdate                bool
 	peerAgentUpdateResolution      bool
 	updateReady                    chan agentUpdateTicket
@@ -96,6 +104,8 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if c.RequestTimeout <= 0 || c.PollInterval <= 0 || c.EffectTimeout <= 0 || c.Parallelism <= 0 {
 		return nil, errors.New("positive sync configuration required")
 	}
+	paths := protocol.ManagementPathSelection{Node: j.node, Epoch: j.epoch, ControllerURL: c.URL,
+		ServerName: c.TLS.ServerName, Primary: c.PrimaryAddress, Alternates: slices.Clone(c.AlternateAddresses)}
 	c.URL = strings.TrimRight(c.URL, "/")
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
@@ -120,7 +130,11 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, handoffReady: make(chan handoffOpportunity), client: managementClient(tr, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
+	primary, err := ManagementRouteTransport(tr, c.PrimaryAddress)
+	if err != nil {
+		return nil, err
+	}
+	return &Syncer{j: j, c: c, managementPaths: paths, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -270,6 +284,10 @@ func (s *Syncer) session(ctx context.Context) error {
 
 	s.peerProtectedHandoff = v.ProtectedHandoff
 	s.peerAgentRuntime = v.AgentRuntime
+	s.peerTelemetryRuntime = v.AgentRuntime && v.TelemetryRuntime
+	s.peerTelemetryChanges = v.AgentUpdate && v.TelemetryRuntime && v.TelemetryChanges
+	s.peerManagementPaths = v.AgentRuntime && v.ManagementPaths
+	s.peerManagementChanges = v.AgentUpdate && v.ManagementChanges
 	s.peerAgentUpdate = v.AgentUpdate
 	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
 	s.peerProbeControl = v.ProbeControl
@@ -374,6 +392,8 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	}
 	report.ProtectedHandoff = s.peerProtectedHandoff && s.j.supportsHandoffDelivery()
 	report.Runtime = s.runtimeReport(ctx)
+	report.ManagementChanges = s.peerManagementChanges && s.c.ManagementChanges && s.c.HandleUpdate != nil
+	report.TelemetryChanges = s.peerTelemetryChanges && s.c.TelemetryChanges && s.c.HandleUpdate != nil
 	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
 	report.AgentUpdateResolution = s.peerAgentUpdateResolution && s.c.HandleUpdate != nil && report.Runtime == nil
 	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
@@ -524,15 +544,21 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	// No separate idle network poll; slow acquisition does not block
 	// ordinary management or telemetry. Never queue stale opportunities.
 	if (report.AgentUpdate || report.AgentUpdateResolution) && p.AgentUpdate != nil {
-		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil {
+		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil || (p.AgentUpdate.ManagementChange != nil && !report.ManagementChanges) || (p.AgentUpdate.TelemetryChange != nil && !report.TelemetryChanges) {
 			slog.WarnContext(ctx, "invalid Agent update scope", "node", s.j.node)
 		} else {
 			var runtime *protocol.AgentRuntimeIdentity
+			var paths *protocol.ManagementPathSelection
+			var selection *protocol.TelemetryConfiguration
 			if report.Runtime != nil {
 				runtime = &report.Runtime.Identity
+				paths = report.Runtime.ManagementPaths
+				if report.Runtime.Telemetry != nil {
+					selection = report.Runtime.Telemetry.Selection
+				}
 			}
 			select {
-			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: runtime, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
+			case s.updateReady <- agentUpdateTicket{Request: *p.AgentUpdate, Runtime: runtime, ManagementPaths: paths, Telemetry: selection, Route: int(s.activeRoute.Load()), ResolutionSupported: s.peerAgentUpdateResolution}:
 			default:
 			}
 		}

@@ -21,7 +21,7 @@ type InstallationDatabase struct {
 
 // ObserveInstallationDatabase uses the same DSN parser as startup and the
 // existing read-only recovery destination snapshot, not Store.Open (which
-// applies migrations). No fixed PostgreSQL version or new admission gate.
+// initializes a fresh database). No fixed PostgreSQL version or new admission gate.
 func ObserveInstallationDatabase(ctx context.Context, dsn, epoch string) (out InstallationDatabase, err error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {

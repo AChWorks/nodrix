@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"net"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -18,6 +17,12 @@ func connectionFormError(detail string) error {
 	return diagnostic.Known("connection.form", "validation", errors.New(detail))
 }
 
+const connectionExistingEndpointStage = "connection.form.existing_endpoint"
+
+func connectionExistingEndpointMissing(stage, class string) bool {
+	return class == "validation" && strings.HasSuffix(stage, connectionExistingEndpointStage)
+}
+
 func pairPrefixAddress(raw string) string {
 	if p, err := netip.ParsePrefix(raw); err == nil {
 		return p.Addr().String()
@@ -29,6 +34,10 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 	d := controller.PairCreationDraft{WorkflowID: v.Get("workflow_id"), Pair: controller.CreationPair{NodeA: v.Get("node_a"), NodeB: v.Get("node_b")}}
 	if !protocol.ValidID(d.WorkflowID) || !protocol.ValidID(d.Pair.NodeA) || !protocol.ValidID(d.Pair.NodeB) || d.Pair.NodeA == d.Pair.NodeB {
 		return d, connectionFormError("Select two distinct nodes.")
+	}
+	d.Name = v.Get("name")
+	if strings.TrimSpace(d.Name) == "" {
+		d.Name = d.Pair.NodeA + " / " + d.Pair.NodeB
 	}
 	switch v.Get("connectivity") {
 	case "direct":
@@ -80,28 +89,17 @@ func connectionFormDraft(v url.Values) (controller.PairCreationDraft, error) {
 	if transfer == "" || transfer == "none" {
 		return d, nil
 	}
-	serverSide, clientSide := "a", "b"
-	serverNode, clientNode := d.Pair.NodeA, d.Pair.NodeB
-	if v.Get("server_side") == "b" {
-		serverSide, clientSide, serverNode, clientNode = "b", "a", clientNode, serverNode
-	} else if v.Get("server_side") != "" && v.Get("server_side") != "a" {
+	endpoints := connectionTransferEndpoints(v)
+	if !endpoints.ValidSide {
 		return d, connectionFormError("Select the server endpoint.")
 	}
-	host := v.Get("server_host")
-	if host == "" && v.Get("connectivity") == "new" {
-		host = pairPrefixAddress(v.Get("prefix_" + serverSide))
-	}
-	if host == "" && v.Get("connectivity") == "direct" {
-		host = v.Get("underlay_" + serverSide)
-	}
-	bind, dial := v.Get("control_bind"), v.Get("control_dial")
-	if host != "" && v.Get("control_port") != "" {
-		if bind == "" {
-			bind = net.JoinHostPort(host, v.Get("control_port"))
-		}
-		if dial == "" {
-			dial = net.JoinHostPort(host, v.Get("control_port"))
-		}
+	serverSide, clientSide := endpoints.ServerSide, endpoints.ClientSide
+	serverNode, clientNode := endpoints.ServerNode, endpoints.ClientNode
+	bind, dial := endpoints.Bind, endpoints.Dial
+	// This is an actionable explanation of an already invalid missing
+	// endpoint, not a new constraint on explicitly selected bind/dial values.
+	if v.Get("connectivity") == "existing" && (bind == "" || dial == "") {
+		return d, diagnostic.Known(connectionExistingEndpointStage, "validation", errors.New("Select a reachable server host and control port for the existing path, or provide both bind and dial endpoints."))
 	}
 	serverCredential, clientCredential := v.Get("credential_"+serverSide), v.Get("credential_"+clientSide)
 	if serverCredential == "" {
@@ -217,7 +215,8 @@ func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode
 
 // Metadata-only pair selection has no side effects. Both human interfaces
 // build the same catalog change from the explicit pair and current writer.
-func connectionGroupDraft(d controller.PairCreationDraft, name, writer string) controller.ConnectionChange {
+func connectionGroupDraft(d controller.PairCreationDraft, writer string) controller.ConnectionChange {
+	name := d.Name
 	if strings.TrimSpace(name) == "" {
 		name = d.Pair.NodeA + " / " + d.Pair.NodeB
 	}

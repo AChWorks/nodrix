@@ -25,7 +25,7 @@ func TestFRPRegistrationDurableCompatibility(t *testing.T) {
 	c := cmd("registration-ensure", "ensure", v, 0)
 	c.Version = c.WireVersion()
 	execute(t, j, c, "remote", "verified")
-	assertSQLiteVersion(t, j.db, journalVersionedCommands)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	before, err := j.Outbox(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestFRPRegistrationDurableCompatibility(t *testing.T) {
 	if e != nil || p.Validate() != nil || p.ResourceFeature != protocol.ResourceFeatureFRPRegistration {
 		t.Fatal("wrong publication", e, p.ResourceFeature)
 	}
-	assertSQLiteVersion(t, sp.db, telemetryRegistration)
+	assertSQLiteVersion(t, sp.db, telemetryCurrent)
 	sp.Close()
 	sp, err = OpenTelemetrySpool(ctx, spPath, "node-a", "epoch-a", 1<<20)
 	if err != nil {

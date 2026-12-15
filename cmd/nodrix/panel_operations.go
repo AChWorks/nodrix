@@ -21,6 +21,8 @@ import (
 )
 
 type panelOperations struct {
+	ManagementPaths                                    *panelManagementPaths
+	TelemetryConfiguration                             *panelTelemetryConfiguration
 	NativeEdit                                         *nativeEditDraft
 	TargetResourceJSON                                 string
 	Connections                                        []controller.ConnectionSummary
@@ -28,6 +30,8 @@ type panelOperations struct {
 	ConnectionStatus                                   *controller.CreationOwnerStatus
 	ConnectionOwner                                    string
 	ConnectionDraft                                    *panelConnectionDraft
+	ConnectionRetirement                               *panelConnectionRetirement
+	ConnectionDelete                                   *panelConnectionDelete
 	CorrectionChoices                                  []panelConnectionChoice
 	CorrectionIncomplete                               bool
 	CorrectionValues                                   url.Values
@@ -57,12 +61,25 @@ type panelOperations struct {
 	BackhaulMappings                            []map[string]string
 	Discovery                                   *controller.NodeDiscovery
 	Overview                                    *controller.OperationalOverview
+	MonitoringOverview                          *controller.MonitoringOverview
+	MonitoringInstances                         *controller.MonitoringInstancePage
+	MonitoringIncidents                         *panelIncidentRead
+	OverviewLink                                string
+	OverviewLinkUnavailable                     bool
 	Nodes                                       []protocol.NodeInventory
 	Node                                        *protocol.NodeInventory
 	Resources                                   []controller.ResourceInventory
 	Jobs                                        []controller.OperationSummary
 	Job                                         *controller.Job
 	Monitoring                                  *humanMonitoringReads
+	MonitoringFleet                             *controller.MonitoringFleetPage
+	MonitoringCatalog                           *panelMonitoringCatalog
+	MonitoringNode                              *controller.MonitoringNodeSnapshot
+	MonitoringRates                             *controller.MonitoringRates
+	MonitoringRatesEnabled                      bool
+	MonitoringRateAnchor                        string
+	MonitoringHistoryCursor                     string
+	MonitoringFrom, MonitoringUntil             string
 	Streams                                     []controller.TelemetryStreamState
 	Capacity                                    []controller.CapacityObservation
 	History                                     []controller.TelemetryHistoryRow
@@ -95,9 +112,18 @@ func (p *panel) operationalRoutes() {
 		{"POST /node-onboarding/command", p.independentCreateAction("command")},
 		{"GET /node-onboarding/command/{id}", p.independentDetail("command", false)},
 		{"POST /node-onboarding/command/{id}", p.independentDetail("command", true)},
+		{"GET /node-onboarding/command/{id}/{member}/download", p.independentDownload("command")},
+		{"GET /node-onboarding/ssh", p.independentCreatePage("ssh")},
+		{"POST /node-onboarding/ssh", p.independentCreateAction("ssh")},
+		{"POST /node-onboarding/ssh/peer", p.onboardingPeerAction},
+		{"GET /node-onboarding/ssh/{id}", p.independentDetail("ssh", false)},
+		{"GET /node-onboarding/ssh/{id}/progress", p.independentSSHProgress},
+		{"POST /node-onboarding/ssh/{id}", p.independentDetail("ssh", true)},
+		{"GET /node-onboarding/ssh/{id}/{member}/download", p.independentDownload("ssh")},
 		{"GET /node-onboarding/offline", p.independentCreatePage("offline")},
 		{"POST /node-onboarding/offline", p.independentCreateAction("offline")},
 		{"GET /node-onboarding/offline/{id}", p.independentDetail("offline", false)},
+		{"GET /node-onboarding/offline/{id}/{member}/download", p.independentDownload("offline")},
 		{"POST /node-onboarding/offline/{id}", p.independentDetail("offline", true)},
 		{"POST /node-onboarding/bundles", p.onboardingCreateAction},
 		{"GET /node-onboarding/bundles/{selection}", p.onboardingDetailPage},
@@ -106,14 +132,21 @@ func (p *panel) operationalRoutes() {
 		{"GET /nodes/register", p.operationalRegisterPage},
 		{"POST /nodes/register", p.operationalRegister},
 		{"GET /nodes/{node}", p.operationalNode},
+		{"GET /nodes/{node}/management", p.operationalManagementPaths},
+		{"POST /nodes/{node}/management", p.operationalManagementPathsAction},
 		{"GET /nodes/{node}/capabilities", p.operationalCapabilities},
 		{"POST /nodes/{node}/revoke", p.operationalRevoke},
 		{"POST /nodes/{node}/metadata", p.operationalNodeMetadata},
 		{"GET /connectivity/connections", p.operationalConnections},
 		{"GET /connectivity/connections/new", p.operationalConnectionNew},
+		{"GET /connectivity/connections/node-options", p.connectionNodeOptions},
+		{"GET /connectivity/connections/credential-options", p.connectionCredentialOptions},
 		{"POST /connectivity/connections/preview", p.operationalConnectionPreview},
+		{"POST /connectivity/connections/suggest", p.operationalConnectionPreview},
 		{"POST /connectivity/connections/confirm", p.operationalConnectionConfirm},
 		{"POST /connectivity/connections/correction", p.operationalConnectionCorrection},
+		{"POST /connectivity/connections/workflow/{id}/retirement", p.operationalConnectionRetirement},
+		{"POST /connectivity/connections/workflow/{id}/delete", p.operationalConnectionDelete},
 		{"GET /connectivity/connections/{kind}/{id}", p.operationalConnectionDetail},
 		{"POST /connectivity/connections/group/save", p.operationalConnectionGroupSave},
 		{"GET /connectivity/services", p.operationalServices},
@@ -122,6 +155,10 @@ func (p *panel) operationalRoutes() {
 		{"GET /connectivity", p.operationalResources},
 		{"POST /connectivity/inspect", p.operationalInspect},
 		{"GET /monitoring", p.operationalMonitoring},
+		{"GET /monitoring/retention", p.telemetryRetentionPage},
+		{"GET /monitoring/nodes/{node}/collection", p.telemetryConfigurationPage},
+		{"POST /monitoring/nodes/{node}/collection", p.telemetryConfigurationAction},
+		{"POST /monitoring/retention", p.telemetryRetentionAction},
 		{"GET /monitoring/reachability", p.operationalProbes},
 		{"GET /monitoring/reachability/definitions", p.operationalProbeDefinitions},
 		{"GET /monitoring/reachability/definitions/new", p.operationalProbeDefinitionForm},
@@ -169,7 +206,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
-	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor")}
+	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor"), Dependency: values.Get("dependency"), Contact: values.Get("contact")}
 	if err != nil {
 		return attempted, controller.ErrBrowseQuery
 	}
@@ -181,7 +218,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	}
 	allowedEmpty := map[string]bool{"q": true}
 	if kind == "nodes" {
-		allowedEmpty["group"] = true
+		allowedEmpty["group"], allowedEmpty["contact"] = true, true
 	}
 	if kind == "resources" {
 		allowedEmpty["node"], allowedEmpty["engine"] = true, true
@@ -189,7 +226,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
 	}
-	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" {
+	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" || kind == "services" {
 		allowedEmpty["node"] = true
 	}
 	for k, v := range values {
@@ -227,15 +264,38 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	x, err := p.backup.store.ReadOperationalOverview(ctx)
+	x, err := p.backup.store.ReadMonitoringOverview(ctx)
 	if err != nil {
 		p.fail(w, r, v, "overview", err)
 		return
 	}
 	v.Ops.ReadComplete = true
-	v.Ops.Overview = &x
+	v.Ops.Overview = &x.OperationalOverview
+	v.Ops.MonitoringOverview = &x
 	v.Ops.Jobs = x.RecentJobs
 	v.Ops.AsOf = x.AsOf
+	// Read only the explicitly selected historical resource. The ordinary
+	// Overview request never scans link history. This projection has its
+	// own observation time and retains all native rate qualification.
+	node, resource, selected, err := overviewLinkQuery(r)
+	if err != nil {
+		p.fail(w, r, v, "overview.link", err)
+		return
+	}
+	if selected {
+		v.Ops.OverviewLink = node + "/" + resource
+		v.Ops.Query.Node, v.Ops.Resource = node, resource
+		values := url.Values{"resource": {resource}, "limit": {"25"}}
+		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, values.Encode(), "")
+		if e != nil {
+			v.Ops.OverviewLinkUnavailable = true
+			f := monitoringReadFailure(w, e)
+			v.RequestID = f.RequestID
+			v.FailureStage, v.FailureClass = f.Stage, f.Class
+		} else {
+			v.Ops.MonitoringRates = &rates
+		}
+	}
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -261,7 +321,9 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.ReadComplete = true
 	v.Ops.Nodes = x.Items
 	v.Ops.AsOf = x.AsOf
+	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -278,6 +340,7 @@ func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelS
 	}
 	v.Ops.Node = &x
 	v.Ops.NodeMetadata = metadataDraft(x)
+	p.loadNodeFleet(ctx, w, r, &v, s, []protocol.NodeInventory{x}, true)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -363,6 +426,10 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 	ops.Resource = resource
 	for k, v := range values {
 		switch k {
+		case "view":
+			if len(v) != 1 || v[0] != "nodes" {
+				queryErr = controller.ErrBrowseQuery
+			}
 		case "lang":
 			if len(v) != 1 || (v[0] != "fa" && v[0] != "en") {
 				queryErr = controller.ErrBrowseQuery
@@ -375,18 +442,106 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 			if len(v) != 1 || v[0] == "" {
 				queryErr = controller.ErrBrowseQuery
 			}
+		case "rates":
+			if len(v) != 1 || v[0] != "1" {
+				queryErr = controller.ErrBrowseQuery
+			}
+		case "anchor":
+			if len(v) != 1 || v[0] == "" {
+				queryErr = controller.ErrBrowseQuery
+			}
+		case "from", "until":
+			if len(v) != 1 || (node == "" && v[0] != "") {
+				queryErr = controller.ErrBrowseQuery
+			}
+		case "q", "group", "contact", "cursor", "limit":
+			if node != "" || len(v) != 1 || (k == "cursor" || k == "limit") && v[0] == "" {
+				queryErr = controller.ErrBrowseQuery
+			}
 		default:
 			queryErr = controller.ErrBrowseQuery
 		}
 	}
+	ops.MonitoringRatesEnabled = values.Get("rates") == "1"
+	ops.MonitoringRateAnchor, ops.MonitoringHistoryCursor = values.Get("anchor"), values.Get("history_cursor")
+	if ops.MonitoringRatesEnabled && (node == "" || !monitoringRateResource(resource)) || ops.MonitoringRateAnchor != "" && !ops.MonitoringRatesEnabled {
+		queryErr = controller.ErrBrowseQuery
+	}
+	// Native datetime-local form values are explicitly UTC. Exact links
+	// also accept RFC3339 offsets and normalize to the same received-time
+	// query consumed by the existing history and capacity endpoints.
+	ops.MonitoringFrom, ops.MonitoringUntil = values.Get("from"), values.Get("until")
+	if queryErr == nil {
+		from, e := monitoringTime(ops.MonitoringFrom)
+		until, e2 := monitoringTime(ops.MonitoringUntil)
+		if e != nil || e2 != nil || (!from.IsZero() && !until.IsZero() && !from.Before(until)) {
+			queryErr = controller.ErrBrowseQuery
+		} else {
+			for key, t := range map[string]time.Time{"from": from, "until": until} {
+				if t.IsZero() {
+					values.Del(key)
+					continue
+				}
+				values.Set(key, t.UTC().Format(time.RFC3339Nano))
+			}
+			if !from.IsZero() {
+				ops.MonitoringFrom = from.UTC().Format("2006-01-02T15:04:05.999999999")
+			}
+			if !until.IsZero() {
+				ops.MonitoringUntil = until.UTC().Format("2006-01-02T15:04:05.999999999")
+			}
+		}
+	}
+	if node == "" && queryErr == nil {
+		q := url.Values{"limit": {"25"}}
+		for _, key := range []string{"q", "group", "contact", "cursor", "limit"} {
+			if value := values.Get(key); value != "" {
+				q.Set(key, value)
+			}
+		}
+		ops.Query, queryErr = controller.ParseBrowseQuery("nodes", q.Encode())
+	}
 	return values, queryErr
 }
 
-func monitoringNext(node, resource, key, cursor string) string {
+func monitoringTime(raw string) (time.Time, error) {
+	if raw == "" {
+		return time.Time{}, nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", "2006-01-02T15:04"} {
+		if t, err := time.Parse(layout, raw); err == nil && !t.IsZero() {
+			return t.UTC(), nil
+		}
+	}
+	return time.Time{}, controller.ErrBrowseQuery
+}
+
+func monitoringTimeValues(q, values url.Values) {
+	for _, key := range []string{"from", "until"} {
+		if t := values.Get(key); t != "" {
+			q.Set(key, t)
+		}
+	}
+}
+
+func monitoringNext(node, resource, key, cursor string, values url.Values) string {
 	if cursor == "" {
 		return ""
 	}
 	q := url.Values{"node": {node}, key: {cursor}}
+	monitoringTimeValues(q, values)
+	if values.Get("rates") == "1" {
+		q.Set("rates", "1")
+		// Only history pagination chooses a new page/domain. Independent
+		// streams/capacity navigation retains the selected history page.
+		if key != "history_cursor" {
+			for _, name := range []string{"history_cursor", "anchor"} {
+				if value := values.Get(name); value != "" {
+					q.Set(name, value)
+				}
+			}
+		}
+	}
 	if resource != "" {
 		q.Set("resource", resource)
 	}
@@ -398,25 +553,34 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	if !ok {
 		return
 	}
+	if handled, err := monitoringCatalogQuery(r, v.Ops); handled {
+		p.renderMonitoringCatalog(w, r, s, v, err)
+		return
+	}
 	values, queryErr := monitoringQuery(r, v.Ops)
 	node, resource := v.Ops.Query.Node, v.Ops.Resource
 	if queryErr != nil {
 		p.fail(w, r, v, "monitoring.query", controller.ErrBrowseQuery)
 		return
 	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
 	if node == "" {
+		if err := p.loadMonitoringFleet(ctx, &v, s); err != nil {
+			p.fail(w, r, v, "monitoring.fleet", err)
+			return
+		}
 		p.render(w, r, v, 200)
 		return
 	}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
-	inv, err := p.backup.store.Inventory(ctx, node)
+	inv, err := p.backup.store.ReadMonitoringNode(ctx, node)
 	if err != nil {
 		p.fail(w, r, v, "monitoring.node", err)
 		return
 	}
-	v.Ops.Node = &inv
-	next := func(k, c string) string { return monitoringNext(node, resource, k, c) }
+	v.Ops.Node = &inv.Node
+	v.Ops.MonitoringNode = &inv
+	next := func(k, c string) string { return monitoringNext(node, resource, k, c, values) }
 	q := url.Values{"limit": {"25"}}
 	if cursor := values.Get("streams_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
@@ -429,6 +593,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	v.Ops.Streams = streams.Streams
 	v.Ops.StreamNext = next("streams_cursor", streams.NextCursor)
 	q.Del("cursor")
+	monitoringTimeValues(q, values)
 	if cursor := values.Get("capacity_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 	}
@@ -446,10 +611,21 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	if cursor := values.Get("history_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	history, err := p.backup.store.ListTelemetryHistory(ctx, node, q)
-	if err != nil {
-		p.fail(w, r, v, "monitoring.history", err)
-		return
+	var history controller.TelemetryHistoryPage
+	if v.Ops.MonitoringRatesEnabled {
+		report, e := p.backup.store.ReadMonitoringRates(ctx, node, q.Encode(), v.Ops.MonitoringRateAnchor)
+		if e != nil {
+			p.fail(w, r, v, "monitoring.rates", e)
+			return
+		}
+		v.Ops.MonitoringRates = &report
+		history = report.Page
+	} else {
+		history, err = p.backup.store.ListTelemetryHistory(ctx, node, q)
+		if err != nil {
+			p.fail(w, r, v, "monitoring.history", err)
+			return
+		}
 	}
 	v.Ops.ReadComplete = true
 	v.Ops.History = history.Observations
@@ -472,12 +648,44 @@ func (p *panel) operationalRegister(w http.ResponseWriter, r *http.Request, s pa
 	if !ok {
 		return
 	}
-	for _, k := range []string{"node", "certificate_sha256", "join_sha256", "expires_at"} {
-		v.Ops.Form[k] = r.PostForm.Get(k)
+	var x protocol.NodeRegistration
+	switch r.PostForm.Get("registration_input") {
+	case "document":
+		// The pasted document is untrusted and could contain accidentally
+		// pasted private material. Never retain or echo its raw contents.
+		if err := decodeConfig(strings.NewReader(r.PostForm.Get("registration_document")), &x); err != nil ||
+			!protocol.ValidID(x.Node) || !protocol.ValidDigest(x.CertificateSHA256) || !protocol.ValidDigest(x.JoinSHA256) {
+			p.fail(w, r, v, "register", panelError("registration.document", "Paste the registration JSON with the Node ID and SHA-256 digests only."))
+			return
+		}
+		if _, err := protocol.ParseRegistrationExpiry(x.ExpiresAt); err != nil {
+			p.fail(w, r, v, "register", panelError("registration.document", "The optional registration expiry must be an RFC3339 timestamp."))
+			return
+		}
+		// Retain only the validated typed, non-secret selection on error.
+		raw, err := json.MarshalIndent(x, "", "  ")
+		if err != nil {
+			p.fail(w, r, v, "register", err)
+			return
+		}
+		v.Ops.Form["registration_document"] = string(raw)
+	case "manual":
+		for _, k := range []string{"node", "certificate_sha256", "join_sha256", "expires_at", "registration_expiry_mode"} {
+			v.Ops.Form[k] = r.PostForm.Get(k)
+		}
+		v.Ops.Form["registration_input"] = "manual"
+		expiry, err := onboardingRegistrationExpiry(v.Ops.Form["registration_expiry_mode"], v.Ops.Form["expires_at"])
+		if err != nil {
+			p.fail(w, r, v, "register", err)
+			return
+		}
+		x = protocol.NodeRegistration{Node: v.Ops.Form["node"], CertificateSHA256: v.Ops.Form["certificate_sha256"], JoinSHA256: v.Ops.Form["join_sha256"], ExpiresAt: expiry}
+	default:
+		p.fail(w, r, v, "register", panelError("registration.input", "Select a registration document or manual digests."))
+		return
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	x := protocol.NodeRegistration{Node: v.Ops.Form["node"], CertificateSHA256: v.Ops.Form["certificate_sha256"], JoinSHA256: v.Ops.Form["join_sha256"], ExpiresAt: v.Ops.Form["expires_at"]}
 	if err := p.backup.store.Register(ctx, x); err != nil {
 		p.fail(w, r, v, "register", err)
 		return

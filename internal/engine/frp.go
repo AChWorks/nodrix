@@ -137,6 +137,12 @@ func (b FRP) EnsureCreated(ctx context.Context, v protocol.Resource) (proof Inst
 	return
 }
 func (b FRP) RemoveCreated(ctx context.Context, v protocol.Resource, selected InstanceObservation) error {
+	if selected.State != protocol.InstanceActive {
+		return NoEffect(ErrForeign)
+	}
+	return b.RemoveInstance(ctx, v, selected)
+}
+func (b FRP) RemoveInstance(ctx context.Context, v protocol.Resource, selected InstanceObservation) error {
 	i, err := b.instance(v)
 	if err != nil {
 		return NoEffect(err)

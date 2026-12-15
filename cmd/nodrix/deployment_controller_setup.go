@@ -95,10 +95,10 @@ func prepareControllerSetup(ctx context.Context, p localControllerSetupPlan) (ou
 		p.Socket = "/run/nodrix-controller/api.sock"
 	}
 	if p.RequestBytes == 0 {
-		p.RequestBytes = 1048576
+		p.RequestBytes = ordinaryRequestBytes
 	}
 	if p.RequestTimeout == 0 {
-		p.RequestTimeout = duration(5 * time.Second)
+		p.RequestTimeout = duration(ordinaryRequestTimeout)
 	}
 	if p.RequestBytes <= 0 || p.RequestTimeout <= 0 || !filepath.IsAbs(p.Socket) {
 		return out, setupError("configuration", "select valid Controller local socket and request settings")

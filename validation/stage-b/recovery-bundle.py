@@ -80,15 +80,9 @@ def setup(root, lives, pg, name, source_mode=None, destination_tls=False, schedu
             port = listener.getsockname()[1]
         # Exact owned foreground child, with only the private socket and
         # loopback TLS listener. Lifetime verifies shutdown before removal.
-        life.check()
-        life.pg_ctl = pg / "pg_ctl"
-        with (folder / "pg.log").open("ab") as log:
-            life.postgres = subprocess.Popen([
-                str(pg / "postgres"), "-D", str(data), "-h", "127.0.0.1",
-                "-p", str(port), "-k", str(sock), "-c", "ssl=on",
-                "-c", f"ssl_cert_file={cert}", "-c", f"ssl_key_file={key}"
-            ], stdout=log, stderr=log)
-        life.check()
+        life.start_postgres(pg, data, sock, host="127.0.0.1", port=port,
+                            options=("-c", "ssl=on", "-c", f"ssl_cert_file={cert}",
+                                     "-c", f"ssl_key_file={key}"))
     else:
         life.start_postgres(pg, data, sock)
 
@@ -394,26 +388,20 @@ def scenario(mode, pg, preview_only=False, schedule_only=False, history_only=Fal
                     env["NODRIX_TEST_RECOVERY_WRITER_STL_TUNING"] = "1"
                 if writer_stl_protected:
                     env["NODRIX_TEST_RECOVERY_WRITER_STL_PROTECTED"] = "1"
-                # Preserve only the explicitly opted-in, independently
-                # verified executable selection for this writer scenario.
-                for key in ("NODRIX_TEST_PRE_LIFECYCLE_BINARY",
-                            "NODRIX_TEST_PRE_LIFECYCLE_SHA256",
-                            "NODRIX_TEST_PRE_BACKHAUL_BINARY",
-                            "NODRIX_TEST_PRE_BACKHAUL_SHA256"):
-                    if key in os.environ:
-                        env[key] = os.environ[key]
             env["NODRIX_TEST_RECOVERY_MANAGEMENT_SOURCE_DSN"] = source_dsn
             # Full native socket image and compact native TLS image
             # exercise raw bytes and independently retained head proof.
             if mode == "tls":
                 env["NODRIX_TEST_RECOVERY_MANAGEMENT_COMPACT"] = "1"
+                if operator_only:
+                    env["NODRIX_TEST_RECOVERY_OPERATOR_ADVANCED"] = "1"
             env["LC_ALL"] = "C"
             if profile:
                 env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE"] = "fixture-native"
                 env["NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"] = str(profile)
             run_recovery_tests(source, lives, env, ["TestRestoredManagementCapture"], ["./internal/agent"])
             if operator_only and mode == "socket":
-                run_recovery_tests(source, lives, env, ["TestNativeRecoveryOperatorLegacyCapture"], ["./cmd/nodrix"])
+                run_recovery_tests(source, lives, env, ["TestNativeRecoveryOperatorUnsupportedCapture"], ["./cmd/nodrix"])
             source.close()
             lives.remove(source)
             if source.root.exists() or source.postgres.poll() != 0:

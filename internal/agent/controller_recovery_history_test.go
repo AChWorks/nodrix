@@ -175,35 +175,33 @@ func testNativeBackupHistoryScope(t *testing.T, ctx context.Context, cert tls.Ce
 			t.Fatal("proof validation mutated source", name)
 		}
 	}
-	// Inject valid-format but incorrect digest BEFORE the actual legacy
-	// migration. Copying metadata alone must never qualify this head.
+	// Matching but false persisted digests cannot qualify a compact backup.
 	wrongDigest := protocol.Digest([]byte("contradictory-fixture-payload"))
 	execSource("UPDATE telemetry_observations SET payload_sha256=$1 WHERE stream=$2 AND sequence=$3", wrongDigest, pending.Stream, pending.Sequence)
-	// Exercise the actual one-time migration on populated pre-proof data.
+	execSource("UPDATE telemetry_streams SET retained_head_sha256=$1 WHERE stream=$2", wrongDigest, pending.Stream)
 	s.Close()
-	execSource("ALTER TABLE telemetry_streams DROP COLUMN retained_head_sha256,DROP COLUMN retained_head_sequence")
 	s, err = controller.Open(ctx, sourceCfg.ConnString(), epoch)
 	if err != nil {
-		t.Fatal("legacy populated migration", err)
+		t.Fatal("current schema reopen", err)
 	}
 	var digest *string
 	var sequence *int64
 	if err := source.QueryRow(ctx, "SELECT retained_head_sha256,retained_head_sequence FROM telemetry_streams WHERE stream=$1", pending.Stream).Scan(&digest, &sequence); err != nil ||
 		digest == nil || *digest != wrongDigest || sequence == nil || *sequence != pending.Sequence {
-		t.Fatal("legacy migration did not copy stored head metadata", err)
+		t.Fatal("reopen altered retained head metadata", err)
 	}
-	rejectCompact("legacy-contradiction", s, source, material, native, true)
+	rejectCompact("contradictory-head", s, source, material, native, true)
 	// Fixture-only reconciliation; the product must not rewrite either
 	// field, fabricate a replacement proof or publish a compact archive.
 	execSource("UPDATE telemetry_observations SET payload_sha256=$1 WHERE stream=$2 AND sequence=$3", pending.PayloadSHA256, pending.Stream, pending.Sequence)
 	execSource("UPDATE telemetry_streams SET retained_head_sha256=$1 WHERE stream=$2", pending.PayloadSHA256, pending.Stream)
-	// A payload change after migration leaves both digest columns equal,
+	// A payload change leaves both digest columns equal,
 	// but invalidates the same independent byte-integrity obligation.
 	execSource("UPDATE telemetry_observations SET payload=$1 WHERE stream=$2 AND sequence=$3", []byte(first.Observation), pending.Stream, pending.Sequence)
 	rejectCompact("matching-stored-digests", s, source, material, native, false)
 	execSource("UPDATE telemetry_observations SET payload=$1 WHERE stream=$2 AND sequence=$3", []byte(pending.Observation), pending.Stream, pending.Sequence)
 	if err := source.QueryRow(ctx, "SELECT retained_head_sha256,retained_head_sequence FROM telemetry_streams WHERE stream=$1", pruned.Stream).Scan(&digest, &sequence); err != nil || digest != nil || sequence != nil {
-		t.Fatal("legacy migration invented pruned proof", err)
+		t.Fatal("reopen invented pruned proof", err)
 	}
 	// Representative management/fence/receipt/incident state, including
 	// active and unresolved evidence, is not an optional history table.

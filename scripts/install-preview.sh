@@ -66,7 +66,7 @@ main() {
     # This verified release supports native first-install domain ACME.
     # Keep capability selection bound to the exact published pin.
     local native_domain_setup=true
-    local ip stage observed domain port origin answer
+    local ip stage observed domain port origin answer method cert key
     local -a admin=()
     if [[ ${1:-} == --help ]]; then
         printf '%s\n' "NODRIX Controller Preview ($version)" \
@@ -75,9 +75,9 @@ main() {
             'Use -- -help for native setup options (no installation).' \
             'For Agent installation and existing deployments, see the Operations guide.'
         if [[ $native_domain_setup == true ]]; then
-            printf '%s\n' 'Domain HTTPS supports automatic TLS on public port 443 or an existing HTTPS ingress.'
+            printf '%s\n' 'Domain HTTPS supports automatic TLS on public port 443, an existing HTTPS ingress, or an existing certificate.'
         else
-            printf '%s\n' 'An optional domain uses an existing HTTPS ingress in this published Preview.'
+            printf '%s\n' 'An optional domain uses an existing HTTPS ingress or certificate in this published Preview.'
         fi
         return
     fi
@@ -113,30 +113,56 @@ main() {
             port=$((10#$port))
             origin="https://$domain"
             if [[ $port != 443 ]]; then origin="$origin:$port"; fi
-            if [[ $native_domain_setup != true || $port != 443 ]]; then
-                # Pins without native ACME and nonstandard public ports use the
-                # established ingress/certificate contracts.
-                printf '%s\n' 'This selection requires an existing HTTPS ingress or certificate.' >&2
-            fi
-            printf 'Selected public origin: %s\n' "$origin" >&2
-            read_choice 'Use existing same-host HTTPS ingress? [y/N]: ' answer || return 1
-            if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
-                printf '%s\n' 'Existing ingress backend: http://127.0.0.1:7788' >&2
-                set -- "$@" -panel-url "$origin" -panel-listen 127.0.0.1:7788
-            elif [[ $native_domain_setup == true && $port == 443 ]]; then
-                printf '%s\n' 'Automatic TLS requires the domain to reach this server on public TCP 443.' >&2
-                printf '%s\n' 'Certificate authority terms: https://letsencrypt.org/repository/' >&2
-                read_choice 'Accept CA terms for automatic TLS? [y/N]: ' answer || return 1
-                if [[ $answer == [yY] || $answer == [yY][eE][sS] ]]; then
-                    set -- "$@" -acme-domain "$domain" -accept-acme-terms
-                else
-                    printf '%s\n' 'Automatic TLS not selected. Run without a domain or use an existing HTTPS ingress/certificate.' >&2
-                    return 1
-                fi
+            printf '\nSelected dashboard URL: %s\n' "$origin" >&2
+            printf '%s\n' 'Choose how HTTPS is provided:' >&2
+            if [[ $native_domain_setup == true && $port == 443 ]]; then
+                printf '%s\n' '  1. Automatic TLS (recommended): NODRIX obtains a certificate; DNS and public TCP 443 must reach this server.' >&2
             else
-                printf '%s\n' 'Domain setup not applied. Run without a domain for direct IP HTTPS, or select verified native certificate options.' >&2
-                return 1
+                printf '%s\n' '  Automatic TLS is unavailable for the selected release/public port. Use public 443 with a supported release, or choose an existing certificate/ingress.' >&2
             fi
+            printf '%s\n' \
+                '  2. Existing HTTPS ingress: an already configured same-host reverse proxy handles public TLS.' \
+                '  3. Existing certificate: NODRIX serves HTTPS directly using your certificate and key.' >&2
+            if [[ $native_domain_setup == true && $port == 443 ]]; then
+                read_choice 'HTTPS method [1]: ' method || return 1
+                method=${method:-1}
+            else
+                read_choice 'HTTPS method [2/3]: ' method || return 1
+            fi
+            case "$method" in
+                1)
+                    if [[ $native_domain_setup != true || $port != 443 ]]; then
+                        printf '%s\n' 'Automatic TLS requires public TCP 443 and a supporting release. No installation applied.' >&2
+                        return 1
+                    fi
+                    printf '%s\n' 'Certificate authority terms: https://letsencrypt.org/repository/' >&2
+                    read_choice 'Accept CA terms for automatic TLS? [y/N]: ' answer || return 1
+                    if [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+                        printf '%s\n' 'Automatic TLS not selected. Run without a domain or use an existing HTTPS ingress/certificate.' >&2
+                        return 1
+                    fi
+                    set -- "$@" -acme-domain "$domain" -accept-acme-terms
+                    ;;
+                2)
+                    printf '%s\n' 'Existing ingress backend: http://127.0.0.1:7788' \
+                        'NODRIX does not configure that proxy or establish public HTTPS readiness.' >&2
+                    set -- "$@" -panel-url "$origin" -panel-listen 127.0.0.1:7788
+                    ;;
+                3)
+                    printf '%s\n' 'The certificate and private key must already be readable by the dedicated Controller service account.' >&2
+                    read_choice 'Certificate (absolute file path): ' cert || return 1
+                    read_choice 'Private key (absolute file path): ' key || return 1
+                    if [[ $cert != /* || $key != /* ]]; then
+                        printf '%s\n' 'Select absolute certificate and key paths. No installation applied.' >&2
+                        return 1
+                    fi
+                    set -- "$@" -panel-url "$origin" -panel-listen ":$port" -panel-cert "$cert" -panel-key "$key"
+                    ;;
+                *)
+                    printf '%s\n' 'Select a listed HTTPS method. No installation applied.' >&2
+                    return 1
+                    ;;
+            esac
         fi
     fi
     # Native help can be inspected without administrator privileges.

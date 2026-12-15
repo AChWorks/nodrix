@@ -32,6 +32,13 @@ type FreshCreationAdapter interface {
 	RemoveCreated(context.Context, protocol.Resource, InstanceObservation) error
 }
 
+// SelectedRemovalAdapter rechecks the inspected native incarnation at
+// the provider mutation boundary. Unlike automatic creation cleanup,
+// explicit removal also supports owned stopped or drifted instances.
+type SelectedRemovalAdapter interface {
+	RemoveInstance(context.Context, protocol.Resource, InstanceObservation) error
+}
+
 type InstanceLifecycleAdapter interface {
 	ObserveInstance(context.Context, protocol.Resource) (InstanceObservation, error)
 	ChangeInstance(context.Context, protocol.Resource, string, InstanceObservation) error

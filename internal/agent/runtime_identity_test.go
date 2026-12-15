@@ -31,8 +31,14 @@ func TestRuntimeReportNegotiationAndSingleObservation(t *testing.T) {
 		t.Fatal(got, calls)
 	}
 	s.activeRoute.Store(2)
-	if r := s.runtimeReport(ctx); r == nil || r.Identity != got.Identity || r.ManagementPath != 2 || calls != 2 {
+	s.managementPaths = protocol.ManagementPathSelection{Node: "test", Epoch: "fixture", ControllerURL: "https://controller.example:8443/", Primary: "relay.example:8443", Alternates: []string{"alternate.example:9443", "[::1]:8443"}}
+	s.peerManagementPaths = true
+	if r := s.runtimeReport(ctx); r == nil || r.Identity != got.Identity || r.ManagementPath != 2 || r.ManagementPaths == nil || r.ManagementPaths.Fingerprint() != s.managementPaths.Fingerprint() || calls != 2 {
 		t.Fatal("hash repeated or route stale", r, calls)
+	}
+	s.peerManagementPaths = false
+	if r := s.runtimeReport(ctx); r == nil || r.ManagementPaths != nil || r.ManagementPath != 2 {
+		t.Fatal("unnegotiated selection reported", r)
 	}
 	s.peerAgentRuntime = false
 	if s.runtimeReport(ctx) != nil || calls != 2 {

@@ -700,7 +700,7 @@ type NodeRegistration struct {
 	Node              string `json:"node"`
 	CertificateSHA256 string `json:"certificate_sha256"`
 	JoinSHA256        string `json:"join_sha256"`
-	ExpiresAt         string `json:"expires_at"`
+	ExpiresAt         string `json:"expires_at,omitempty" jsonschema:"Optional one-use enrollment deadline in RFC3339; omit for no deadline. Independent of TLS certificate validity."`
 }
 type Join struct {
 	WriterGeneration string `json:"writer_generation,omitempty"`
@@ -727,6 +727,10 @@ type JoinResult struct {
 	TypedRouteAttachment  bool     `json:"typed_route_attachment,omitempty"`
 	ResourceFeatures      []string `json:"resource_features,omitempty"`
 	AgentRuntime          bool     `json:"agent_runtime,omitempty"`
+	TelemetryRuntime      bool     `json:"telemetry_runtime,omitempty"`
+	TelemetryChanges      bool     `json:"telemetry_changes,omitempty"`
+	ManagementPaths       bool     `json:"management_paths,omitempty"`
+	ManagementChanges     bool     `json:"management_changes,omitempty"`
 	AgentUpdate           bool     `json:"agent_update,omitempty"`
 	AgentUpdateResolution bool     `json:"agent_update_resolution,omitempty"`
 	PathSTLNativeReport   bool     `json:"path_stl_native_report,omitempty"`
@@ -756,6 +760,8 @@ type PollRequest struct {
 	ResourceFeatures     []string            `json:"resource_features,omitempty"`
 	Runtime              *AgentRuntimeReport `json:"agent_runtime,omitempty"`
 	AgentUpdate          bool                `json:"agent_update,omitempty"`
+	ManagementChanges    bool                `json:"management_changes,omitempty"`
+	TelemetryChanges     bool                `json:"telemetry_changes,omitempty"`
 	// An Agent can reconcile a durable local resolution without runtime evidence.
 	AgentUpdateResolution bool        `json:"agent_update_resolution,omitempty"`
 	PathReady             []PathReady `json:"path_ready,omitempty"`

@@ -14,31 +14,6 @@ type migrationRowReader interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// Only exact prepared operations use the new tables. Empty additive
-// metadata is compatible with earlier readers; an admitted or rejected
-// command of the new action requires the data-dependent schema marker.
-func nativeMigrationNamespace(ctx context.Context, tx *sql.Tx, version int) (bool, error) {
-	present := 0
-	for _, name := range []string{"native_engine_migrations", "native_engine_selections"} {
-		var kind string
-		err := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name=? COLLATE NOCASE", name).Scan(&kind)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		if kind != "table" {
-			return false, errors.New("invalid native engine migration metadata object")
-		}
-		present++
-	}
-	if present == 1 || present == 0 && journalSchemaNativeMigration(version) {
-		return false, errors.New("native engine migration metadata is incomplete")
-	}
-	return present == 2, nil
-}
-
 func decodeNativeMigrationPlan(raw []byte, c protocol.Command) (engine.NativeMigrationPlan, error) {
 	var p engine.NativeMigrationPlan
 	if c.Action != protocol.EngineMigrateAction || c.EngineMigration == nil || c.Validate() != nil ||
@@ -193,33 +168,10 @@ func (j *Journal) nativeSelectionStatus(ctx context.Context, tx *sql.Tx, s resou
 }
 
 // Validate the new private records on both normal reopen and offline
-// capture/staging. Legacy journals without metadata remain restorable.
+// capture/staging. Current journals preserve native migration metadata.
 // Do not derive a missing plan from a visible owner marker or rewrite
 // pending/terminal evidence while checking structural integrity.
-func validateNativeMigrationState(ctx context.Context, tx *sql.Tx, version int) error {
-	present, err := nativeMigrationNamespace(ctx, tx, version)
-	if err != nil {
-		return err
-	}
-	if !journalSchemaNativeMigration(version) {
-		var incompatible bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM operations WHERE json_valid(CAST(command AS TEXT))
-AND json_extract(CAST(command AS TEXT),'$.action') IN (?,?,?))`, protocol.EngineMigrateAction, protocol.CertificateApplyAction, protocol.NativeConfigurationAction).Scan(&incompatible)
-		if err != nil {
-			return err
-		}
-		if present {
-			var rows bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM native_engine_migrations UNION ALL SELECT 1 FROM native_engine_selections)`).Scan(&rows); err != nil {
-				return err
-			}
-			incompatible = incompatible || rows
-		}
-		if incompatible {
-			return errors.New("native migration records exist in an incompatible declared journal schema")
-		}
-		return nil
-	}
+func validateNativeMigrationState(ctx context.Context, tx *sql.Tx) error {
 	// Check only engine migration history, not every historical operation.
 	// Also catch a plan incorrectly attached to a different action.
 	rows, err := tx.QueryContext(ctx, `SELECT o.id,o.source,o.fingerprint,o.command,o.state,m.plan,o.receipt
@@ -241,10 +193,6 @@ WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_e
 			rows.Close()
 			return errors.New("invalid retained native engine migration operation")
 		}
-		if c.IsSnapshotApplication() && version < journalCertificateApplication {
-			rows.Close()
-			return errors.New("certificate application history requires compatible journal schema")
-		}
 		if len(plan) == 0 {
 			if state != "rejected" {
 				rows.Close()
@@ -252,7 +200,7 @@ WHERE m.operation IS NOT NULL OR (json_valid(CAST(o.command AS TEXT)) AND json_e
 			}
 		} else if c.IsSnapshotApplication() {
 			p, e := decodeCertificatePlan(plan, c)
-			if e != nil || version < journalCertificateApplication || state == "verified" && p.Outcome != "target" || state == "rejected" && p.Outcome != "source" {
+			if e != nil || state == "verified" && p.Outcome != "target" || state == "rejected" && p.Outcome != "source" {
 				rows.Close()
 				return errors.Join(errors.New("invalid retained certificate application outcome"), e)
 			}

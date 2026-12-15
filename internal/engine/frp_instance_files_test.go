@@ -278,20 +278,15 @@ func TestNativeInstanceAndRemovalRejectChangedUnit(t *testing.T) {
 	}
 }
 
-// An omitted Resource used to render explicit retry. Keep the exact owned
-// historical snapshot without touching bytes, marker, material or spec.
-// A new omitted Resource uses the native default; explicit choices are
-// distinct and do not accept a different config as a historical default.
-func TestFRPLoginFailureNativeDefaultAndRetainedRendering(t *testing.T) {
+// Current snapshots preserve omitted and explicit native choices exactly.
+func TestFRPLoginFailureNativeDefaultAndExactRendering(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		value    *bool
-		retained bool
+		name  string
+		value *bool
 	}{
-		{"new-omitted", nil, false},
-		{"retained-omitted", nil, true},
-		{"explicit-retry", new(bool), false},
-		{"explicit-exit", func() *bool { v := true; return &v }(), false},
+		{"new-omitted", nil},
+		{"explicit-retry", new(bool)},
+		{"explicit-exit", func() *bool { v := true; return &v }()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -326,13 +321,6 @@ func TestFRPLoginFailureNativeDefaultAndRetainedRendering(t *testing.T) {
 				t.Fatal("native omission/explicit value lost")
 			}
 			original := expected
-			if tc.retained {
-				projection.LoginFailExit = new(bool)
-				original, err = renderFRPClient(projection)
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
 			id := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: protocol.Digest([]byte("original binary"))}
 			layout := frpLayout(refs, uint32(gid))
 			if err = publishFRPFiles(id, original, refs, credentials, dir, uid, gid, gid, ""); err != nil {
@@ -364,10 +352,10 @@ func TestFRPLoginFailureNativeDefaultAndRetainedRendering(t *testing.T) {
 				t.Fatal("retained config bytes rewritten", err)
 			}
 			// A different explicit choice, proxy, material or spec is never
-			// accepted by the omission compatibility check.
+			// accepted by exact owned configuration readback.
 			for _, change := range []func(*frpClientConfig){
 				func(c *frpClientConfig) {
-					x := true
+					x := false
 					if tc.value != nil {
 						x = !*tc.value
 					}

@@ -18,6 +18,7 @@ import (
 )
 
 type opsOptions struct {
+	address, replacement                                                                       string
 	group, serviceRevision                                                                     string
 	runID                                                                                      string
 	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
@@ -92,6 +93,16 @@ func (o opsOptions) request(action string) (string, string, error) {
 		if required(o.node) {
 			return get("/v1/nodes/" + node + "/inventory")
 		}
+	case "address-review":
+		if required(o.node) && required(o.address) {
+			add("address", o.address)
+			add("replacement", o.replacement)
+			add("cursor", o.cursor)
+			if o.limit > 0 {
+				q.Set("limit", fmt.Sprint(o.limit))
+			}
+			return get("/v1/nodes/" + node + "/address-review")
+		}
 	case "node-metadata-save":
 		return http.MethodPost, "/v1/nodes/metadata", nil
 	case "services":
@@ -104,11 +115,11 @@ func (o opsOptions) request(action string) (string, string, error) {
 		}
 	case "service-save":
 		return http.MethodPost, "/v1/services/save", nil
-	case "resources":
+	case "resources", "connection-credential-references":
 		list()
 		add("node", o.node)
 		add("engine", o.engine)
-		return get("/v1/resources")
+		return get("/v1/" + action)
 	case "jobs":
 		list()
 		add("node", o.node)
@@ -321,8 +332,9 @@ func (o opsOptions) request(action string) (string, string, error) {
 	case "connections":
 		list()
 		add("node", o.node)
+		add("state", o.state)
 		return get("/v1/connections")
-	case "connection-save", "connection-detail":
+	case "connection-save", "connection-detail", "connection-suggest", "connection-retirement-preview", "connection-retirement-confirm", "connection-delete-preview", "connection-delete-confirm":
 		return http.MethodPost, "/v1/connections/" + strings.TrimPrefix(action, "connection-"), nil
 	case "configuration-preview":
 		return http.MethodPost, "/v1/configuration/preview", nil
@@ -361,9 +373,11 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	var o opsOptions
 	f.StringVar(&o.socket, "socket", "", "absolute Controller or Agent owner socket")
 	f.StringVar(&o.node, "node", "", "node ID")
+	f.StringVar(&o.address, "address", "", "literal host or IP to review")
+	f.StringVar(&o.replacement, "replacement", "", "optional proposed host or IP")
 	f.StringVar(&o.resource, "resource", "", "exact resource key")
 	f.StringVar(&o.engine, "engine", "", "native engine")
-	f.StringVar(&o.state, "state", "", "job state")
+	f.StringVar(&o.state, "state", "", "job state or connection filter (active/retired/all)")
 	f.StringVar(&o.search, "q", "", "identity search")
 	f.StringVar(&o.group, "group", "", "node group ID")
 	f.StringVar(&o.serviceRevision, "service-revision", "", "exact historical service revision")
@@ -394,7 +408,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: handoff-status handoff-local-status connections creation-pairs creation-status access-list access-client human-accounts human-account human-connections agent-update-status overview nodes node services service resources jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: handoff-prepare handoff-source connection-detail connection-save instance-lifecycle-preview configuration-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke human-account-save human-connection-save agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central transfer/measurement/run: handoff-cancel cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: handoff-status handoff-local-status connections creation-pairs creation-status access-list access-client human-accounts human-account human-connections agent-update-status overview nodes node address-review services service resources connection-credential-references jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: handoff-prepare handoff-source connection-suggest connection-detail connection-save connection-retirement-preview connection-retirement-confirm connection-delete-preview connection-delete-confirm instance-lifecycle-preview configuration-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke human-account-save human-connection-save agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central transfer/measurement/run: handoff-cancel cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -457,7 +471,7 @@ func runOpsRequest(ctx context.Context, socket, action, method, path string, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "creation-preview" && action != "creation-pair-preview" && action != "creation-correction-preview" && action != "creation-evidence" && action != "connection-detail" && action != "instance-lifecycle-preview" && action != "configuration-preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank" && action != "path-preview"
+	mutating := method == http.MethodPost && action != "preview" && action != "creation-preview" && action != "creation-pair-preview" && action != "creation-correction-preview" && action != "creation-evidence" && action != "connection-detail" && action != "connection-suggest" && action != "instance-lifecycle-preview" && action != "configuration-preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank" && action != "path-preview"
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

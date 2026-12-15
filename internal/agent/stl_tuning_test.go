@@ -168,12 +168,12 @@ func TestSTLTuningJournal(t *testing.T) {
 	if a.states[other.Key()] != sibling {
 		t.Fatal("sibling changed")
 	}
-	assertSQLiteVersion(t, j.db, journalSTLTuning)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	j.Close()
 	gen := protocol.Digest([]byte("tuning-bound-writer"))
 	backup := filepath.Join(filepath.Dir(path), "bound-backup")
 	b, m, err := BindAndBackupWriterGeneration(ctx, path, "node-a", "epoch-a", backup, "", gen)
-	if err != nil || b.Generation != gen || m.Components[0].SchemaVersion != journalSTLTuningBound {
+	if err != nil || b.Generation != gen || m.Components[0].SchemaVersion != journalRecovered {
 		t.Fatal(b, m, err)
 	}
 	h, err := StageWriterHandover(ctx, backup, filepath.Join(filepath.Dir(path), "handover"), m)
@@ -181,7 +181,7 @@ func TestSTLTuningJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	j = reopen()
-	assertSQLiteVersion(t, j.db, journalSTLTuningBound)
+	assertSQLiteVersion(t, j.db, journalRecovered)
 	check(protocol.InstanceStopped)
 	if _, err = j.Execute(ctx, c, "remote", nil); err == nil {
 		t.Fatal("retired writer accepted")

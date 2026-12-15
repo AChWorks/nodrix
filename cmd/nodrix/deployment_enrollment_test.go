@@ -68,7 +68,11 @@ func TestLocalEnrollmentPreparationUsesExactAgentMaterial(t *testing.T) {
 			t.Fatal(err)
 		}
 		var fields map[string]json.RawMessage
-		if err = json.Unmarshal(out.Bytes(), &fields); err != nil || len(fields) != 4 {
+		expectedFields := 4
+		if p.RegistrationExpiresAt == "" {
+			expectedFields = 3
+		}
+		if err = json.Unmarshal(out.Bytes(), &fields); err != nil || len(fields) != expectedFields {
 			t.Fatal("unexpected registration output fields", err)
 		}
 		return got, nil
@@ -105,6 +109,26 @@ func TestLocalEnrollmentPreparationUsesExactAgentMaterial(t *testing.T) {
 	if _, err := run(bound); err == nil {
 		t.Fatal("different configuration admitted for registration")
 	}
+	// Ordinary export uses the same exact consumer without a plan.
+	var exported bytes.Buffer
+	if err := runEnrollmentCommand(context.Background(), []string{"export", "-config", f.config, "-epoch", "fixture-epoch"}, &exported, &exported); err != nil {
+		t.Fatal("ordinary registration export", err)
+	}
+	var document protocol.NodeRegistration
+	expected := want
+	expected.ExpiresAt = ""
+	if err := json.Unmarshal(exported.Bytes(), &document); err != nil || document != expected ||
+		bytes.Contains(exported.Bytes(), []byte(secret)) || bytes.Contains(exported.Bytes(), []byte("PRIVATE KEY")) ||
+		bytes.Contains(exported.Bytes(), []byte(f.dir)) || bytes.Contains(exported.Bytes(), []byte("expires_at")) {
+		t.Fatal("export differs from exact non-secret document", err)
+	}
+	exported.Reset()
+	if err := runEnrollmentCommand(context.Background(), []string{"export", "-config", f.config, "-expires-at", expiry}, &exported, &exported); err != nil {
+		t.Fatal("finite ordinary registration export", err)
+	}
+	if err := json.Unmarshal(exported.Bytes(), &document); err != nil || document != want {
+		t.Fatal("finite export differs", err)
+	}
 	// Expiration authority remains with the actual Controller; only
 	// syntax is checked on the disconnected Agent's local clock.
 	past := p
@@ -112,7 +136,14 @@ func TestLocalEnrollmentPreparationUsesExactAgentMaterial(t *testing.T) {
 	if _, err = run(past); err != nil {
 		t.Fatal("new local clock gate", err)
 	}
-	for _, expiry := range []string{"", "invalid"} {
+	selected := p
+	selected.RegistrationExpiresAt = ""
+	expected = want
+	expected.ExpiresAt = ""
+	if v, err := run(selected); err != nil || v != expected {
+		t.Fatal("no-expiry registration differs", err)
+	}
+	for _, expiry := range []string{"invalid", "infinity", "never", " "} {
 		bad := p
 		bad.RegistrationExpiresAt = expiry
 		if _, err = run(bad); err == nil {

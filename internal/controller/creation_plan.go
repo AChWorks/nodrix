@@ -22,6 +22,7 @@ type CreationPlannedStage struct {
 
 type CreationPlanSubmission struct {
 	WorkflowID            string                 `json:"workflow_id"`
+	Name                  string                 `json:"name,omitempty"`
 	ExpectedPlanRevision  int64                  `json:"expected_plan_revision"`
 	ExpectedStageRevision int64                  `json:"expected_stage_revision"`
 	Pair                  *CreationPair          `json:"pair,omitempty"`
@@ -33,6 +34,7 @@ type CreationPlanSubmission struct {
 // not a public read model, credential-transfer contract, or effect queue.
 type CreationPlanRecord struct {
 	WorkflowID          string                 `json:"workflow_id"`
+	Name                string                 `json:"name,omitempty"`
 	Revision            int64                  `json:"revision"`
 	BaseStageRevision   int64                  `json:"base_stage_revision"`
 	Epoch               string                 `json:"epoch"`
@@ -79,6 +81,9 @@ func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin
 	if !protocol.ValidID(p.WorkflowID) || p.ExpectedPlanRevision < 0 || p.ExpectedStageRevision < 0 || len(p.Stages) == 0 || actor == "" {
 		return r, diagnostic.Known("creation.plan.selection", "validation", errors.New("select exact workflow revision and reviewed stages"))
 	}
+	if p.Name != "" && (p.Pair == nil || !validConnectionName(p.Name)) {
+		return r, catalogInvalid("connection")
+	}
 	switch origin {
 	case creationDelegatedOrigin:
 		if binding != nil || !validDelegatedCreationIdentity(actor, authorityGeneration) {
@@ -93,7 +98,7 @@ func (s *Store) prepareCreationPlanBound(p CreationPlanSubmission, actor, origin
 			return r, creationPlanIntegrity()
 		}
 	}
-	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
+	r = CreationPlanRecord{WorkflowID: p.WorkflowID, Name: p.Name, Revision: p.ExpectedPlanRevision + 1, BaseStageRevision: p.ExpectedStageRevision,
 		Epoch: s.epoch, WriterGeneration: s.writerGeneration, Actor: actor, Origin: origin, AuthorityGeneration: authorityGeneration, HumanAuthority: binding, Pair: p.Pair, Stages: []CreationPlannedStage{}}
 	if r.Revision <= 0 {
 		return r, creationConflict("plan_revision")
@@ -150,7 +155,7 @@ func decodeCreationPlan(raw []byte, fp, id string, revision int64) (CreationPlan
 	// Validate against the recorded writer, not the current writer. Old
 	// reviews remain readable and must never be silently rebound.
 	historical := Store{epoch: r.Epoch, writerGeneration: r.WriterGeneration}
-	canonical, err := historical.prepareCreationPlanBound(CreationPlanSubmission{WorkflowID: id, ExpectedPlanRevision: revision - 1,
+	canonical, err := historical.prepareCreationPlanBound(CreationPlanSubmission{WorkflowID: id, Name: r.Name, ExpectedPlanRevision: revision - 1,
 		ExpectedStageRevision: r.BaseStageRevision, Pair: r.Pair, Stages: r.Stages}, r.Actor, r.Origin, r.AuthorityGeneration, r.HumanAuthority)
 	if err != nil {
 		return r, creationPlanIntegrity()
@@ -200,7 +205,7 @@ func validateCreationPlanHistory(plans []retainedCreationPlan, history CreationW
 	}
 	for i, plan := range plans {
 		if (plan.Pair != nil && i == 0 && base != 0) ||
-			(i > 0 && !equalCreationPair(plan.Pair, plans[i-1].Pair)) {
+			(i > 0 && (!equalCreationPair(plan.Pair, plans[i-1].Pair) || plan.Name != "")) {
 			return creationPlanIntegrity()
 		}
 		end := plan.AdmittedThrough
@@ -250,7 +255,7 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, history, err
 	}
-	rows, err := tx.Query(ctx, "SELECT revision,admitted_through,selection,selection_sha256 FROM creation_workflow_plans WHERE workflow_id=$1 ORDER BY revision", id)
+	rows, err := tx.Query(ctx, "SELECT revision,admitted_through,selection,selection_sha256,retirement,retirement_sha256,deletion,deletion_sha256 FROM creation_workflow_plans WHERE workflow_id=$1 ORDER BY revision", id)
 	if err != nil {
 		return nil, history, err
 	}
@@ -260,12 +265,30 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 		var revision, through int64
 		var raw []byte
 		var fp string
-		if err = rows.Scan(&revision, &through, &raw, &fp); err != nil {
+		var retirement []byte
+		var retirementFP *string
+		var deletion []byte
+		var deletionFP *string
+		if err = rows.Scan(&revision, &through, &raw, &fp, &retirement, &retirementFP, &deletion, &deletionFP); err != nil {
 			return nil, history, err
 		}
 		r, err := decodeCreationPlan(raw, fp, id, revision)
 		if err != nil {
 			return nil, history, err
+		}
+		if history.Retirement != nil || history.Deletion != nil {
+			return nil, history, creationPlanIntegrity()
+		}
+		history.Retirement, err = decodeConnectionRetirement(retirement, retirementFP, id, revision, through)
+		if err != nil {
+			return nil, history, err
+		}
+		history.Deletion, err = decodeConnectionDelete(deletion, deletionFP, id, revision, through)
+		if err != nil {
+			return nil, history, err
+		}
+		if history.Deletion == nil && history.Retirement != nil && history.Retirement.Mode == ConnectionRetirementDelete {
+			return nil, history, creationPlanIntegrity()
 		}
 		plans = append(plans, retainedCreationPlan{r, through})
 	}
@@ -274,6 +297,11 @@ func (s *Store) readCreationPlansFrom(ctx context.Context, tx pgx.Tx, id string)
 	}
 	if err = validateCreationPlanHistory(plans, history); err != nil {
 		return nil, history, err
+	}
+	if history.Deletion != nil {
+		if err = validateDeleteHistory(history); err != nil {
+			return nil, history, err
+		}
 	}
 	rows.Close()
 	if err = s.observeCreationFailure(ctx, tx, plans, &history); err != nil {
@@ -296,6 +324,9 @@ func creationHistoryMissing(history CreationWorkflowView) bool {
 // applies to correction of a partially applied logical stage, not to
 // ordinary explicitly chosen new stages or independent workflows.
 func validateCreationCorrection(plan CreationPlanRecord, history CreationWorkflowView) error {
+	if history.Retirement != nil || history.Deletion != nil {
+		return creationConflict("retired")
+	}
 	if history.terminalFailure != nil {
 		return diagnostic.Known("creation.correction.terminal_failure", "conflict", ErrConflict)
 	}
@@ -429,7 +460,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	}
 	if plan.Revision <= int64(len(plans)) {
 		if scopedCreationOrigin(plan.Origin) {
-			if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, nil, principal); err != nil {
+			if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, principal); err != nil {
 				return empty, err
 			}
 		}
@@ -442,6 +473,9 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	}
 	if plan.Revision != int64(len(plans))+1 || plan.BaseStageRevision != history.Revision {
 		return empty, creationConflict("plan_revision")
+	}
+	if err = s.lockCurrentWriter(ctx, tx); err != nil {
+		return empty, err
 	}
 	if err = validateCreationPairContinuation(plan, plans, history); err != nil {
 		return empty, err
@@ -458,16 +492,6 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err = validateCreationBindSelections(plan); err != nil {
 		return empty, err
 	}
-	if plan.hasCreationMaterial() {
-		if err = s.requireCreationMaterialSchema(ctx, tx); err != nil {
-			return empty, err
-		}
-	}
-	if plan.hasQuickPairing() {
-		if err = s.requireSTLQuickPairingSchema(ctx, tx); err != nil {
-			return empty, err
-		}
-	}
 	record, commands, waiting, err := s.resolveCreationStage(ctx, tx, plan, 0, history)
 	if err != nil {
 		return empty, err
@@ -476,17 +500,7 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 		return empty, errPairingWaiting
 	}
 	if scopedCreationOrigin(plan.Origin) {
-		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, commands, principal); err != nil {
-			return empty, err
-		}
-	}
-	for _, c := range commands {
-		if err = s.requireCommandSchema(ctx, tx, c); err != nil {
-			return empty, err
-		}
-	}
-	if plan.hasQuickPairing() {
-		if err = s.lockHandoffWriter(ctx, tx); err != nil {
+		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages, principal); err != nil {
 			return empty, err
 		}
 	}
@@ -545,19 +559,22 @@ func (s *Store) confirmCreationPlanWithAccess(ctx context.Context, plan Creation
 	if err = tx.Commit(ctx); err != nil {
 		return empty, diagnostic.Wrap("creation.plan.commit", err)
 	}
-	s.recordEnqueuedSchemas(commands)
-	if plan.hasCreationMaterial() {
-		s.recordCommandSchema(protocol.Command{Version: protocol.CommandCreationMaterialVersion})
-	}
-	if plan.hasQuickPairing() {
-		s.recordCommandSchema(protocol.Command{Version: protocol.CommandSTLQuickPairingVersion})
-	}
 	return plan, nil
 }
 
 func (s *Store) creationPlanProgress(plan CreationPlanRecord, history CreationWorkflowView) CreationPlanProgress {
 	out := CreationPlanProgress{WorkflowID: plan.WorkflowID, PlanRevision: plan.Revision, StageRevision: history.Revision}
 	switch {
+	case history.Retirement != nil:
+		out.State, out.Failure = "retired", history.terminalFailure
+	case history.Deletion != nil:
+		out.State = "deleting"
+		for _, step := range history.Deletion.Steps {
+			if step.State == deleteBlocked {
+				out.State = "delete_blocked"
+				break
+			}
+		}
 	case creationHistoryMissing(history):
 		out.State = "history_missing"
 	case history.terminalFailure != nil:
@@ -681,7 +698,7 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 		return out, nil
 	}
 	if scopedCreationOrigin(plan.Origin) {
-		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages[i:i+1], commands, nil); err != nil {
+		if err = s.checkDelegatedCreationAdmission(ctx, tx, plan, plan.Stages[i:i+1], nil); err != nil {
 			return out, err
 		}
 	} else if err = authorizeCreationStage(ctx, authorize, plan.Stages[i]); err != nil {
@@ -717,7 +734,6 @@ func (s *Store) advanceCreationPlan(ctx context.Context, id, actor string, revis
 	if err = tx.Commit(ctx); err != nil {
 		return out, diagnostic.Wrap("creation.plan.advance_commit", err)
 	}
-	s.recordEnqueuedSchemas(commands)
 	out.State, out.StageRevision, out.NextStageID = "admitted", record.Revision, ""
 	return out, nil
 }

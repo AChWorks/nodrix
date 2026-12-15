@@ -206,7 +206,7 @@ func TestNativeMultipartRecovery(t *testing.T) {
 	operatorJSON(t, ctx, false, "apply", "-archive", archive, "-config", cont, "-plan", plan, "-confirm", "-scratch", root)
 	var actualEpoch, actualGeneration string
 	var schema int
-	if err = target.QueryRow(ctx, "SELECT epoch,schema_version,writer_generation FROM controller_identity WHERE singleton").Scan(&actualEpoch, &schema, &actualGeneration); err != nil || actualEpoch != epoch || schema != 2 || actualGeneration != generation {
+	if err = target.QueryRow(ctx, "SELECT epoch,schema_version,writer_generation FROM controller_identity WHERE singleton").Scan(&actualEpoch, &schema, &actualGeneration); err != nil || actualEpoch != epoch || schema != controller.ControllerSchemaRecovered || actualGeneration != generation {
 		t.Fatal("restored selected writer", diagnostic.Describe(err))
 	}
 	records, err := target.Query(ctx, "SELECT sequence,payload,payload_sha256 FROM telemetry_observations ORDER BY sequence")

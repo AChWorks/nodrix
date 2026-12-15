@@ -8,7 +8,6 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
-	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -157,7 +156,7 @@ func newSSHOnboarding(ctx context.Context, selected sshOnboardingSelection) (ssh
 		!protocol.ValidID(selected.ControllerEpoch) || e.RegistrationEpoch != selected.ControllerEpoch {
 		return sshOnboarding{}, onboardingError("selection", "select one first-install Agent, retained worker, node and exact shared configuration/account")
 	}
-	if _, err := time.Parse(time.RFC3339, e.RegistrationExpiresAt); err != nil {
+	if _, err := protocol.ParseRegistrationExpiry(e.RegistrationExpiresAt); err != nil {
 		return sshOnboarding{}, onboardingError("selection", "select the ordinary registration expiry")
 	}
 	target, err := onboardingTarget(p)

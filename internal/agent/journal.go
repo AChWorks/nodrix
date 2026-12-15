@@ -21,18 +21,6 @@ import (
 //go:embed schema.sql
 var schema string
 
-//go:embed probe_schema.sql
-var probeSchema string
-
-//go:embed update_schema.sql
-var updateSchema string
-
-//go:embed update_resolution_schema.sql
-var updateResolutionSchema string
-
-//go:embed native_migration_schema.sql
-var nativeMigrationSchema string
-
 type held struct {
 	mu   sync.RWMutex
 	refs int
@@ -102,32 +90,19 @@ func (j *Journal) init(ctx context.Context) error {
 	}
 	if version == 0 {
 		var count int
-		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").Scan(&count); e != nil {
+		if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").Scan(&count); e != nil {
 			return e
 		}
 		if count != 0 {
 			return errors.New("unowned existing database schema")
 		}
-	}
-	if _, e = nativeMigrationNamespace(ctx, tx, version); e != nil {
-		return e
-	}
-	if _, e = tx.ExecContext(ctx, schema+probeSchema+updateSchema+updateResolutionSchema+nativeMigrationSchema); e != nil {
-		return e
-	}
-	if version == 1 {
-		if e = migrateJournalKeys(ctx, tx); e != nil {
+		if _, e = tx.ExecContext(ctx, journalDefinition(journalCurrent)+schemaVersionStatement(journalCurrent)); e != nil {
 			return e
 		}
-	}
-	if version == 0 || version == 1 {
-		if _, e = tx.ExecContext(ctx, "PRAGMA user_version=2"); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?)", j.node, j.epoch); e != nil {
 			return e
 		}
-	}
-
-	if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?) ON CONFLICT DO NOTHING", j.node, j.epoch); e != nil {
-		return e
+		version = journalCurrent
 	}
 	if e = validateJournalIdentity(ctx, tx, j.node, j.epoch); e != nil {
 		return e
@@ -137,10 +112,10 @@ func (j *Journal) init(ctx context.Context) error {
 		return e
 	}
 	j.writerGeneration = binding.Generation
-	if e = validateNativeMigrationState(ctx, tx, version); e != nil {
+	if e = validateNativeMigrationState(ctx, tx); e != nil {
 		return e
 	}
-	if e = validateVersionedCommandStorage(ctx, tx, version); e != nil {
+	if e = validateVersionedCommandStorage(ctx, tx); e != nil {
 		return e
 	}
 	pending, e := readUnresolvedOperations(ctx, tx, false)
@@ -187,7 +162,7 @@ func (j *Journal) init(ctx context.Context) error {
 			}
 			continue
 		}
-		state, e := unresolvedResourceState(ctx, tx, op, 2)
+		state, e := unresolvedResourceState(ctx, tx, op)
 		if e != nil {
 			return e
 		}
@@ -203,23 +178,6 @@ func (j *Journal) init(ctx context.Context) error {
 		}
 	}
 	return tx.Commit()
-}
-
-// Version 1 used one flat identifier namespace. Preserve wire IDs,
-// commands, receipts, claims and pending references when moving to V2+.
-func migrateJournalKeys(ctx context.Context, tx *sql.Tx) error {
-	var missing int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM resources r LEFT JOIN operations o ON o.id=r.pending WHERE r.pending IS NOT NULL AND o.id IS NULL").Scan(&missing); err != nil {
-		return err
-	}
-	if missing != 0 {
-		return errors.New("inconsistent pending operation during journal migration")
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE resources SET pending=(SELECT source||':'||id FROM operations WHERE id=resources.pending) WHERE pending IS NOT NULL"); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, "UPDATE operations SET id=source||':'||id")
-	return err
 }
 
 // Shared read-only checks for the existing restart reconciliation path.
@@ -266,15 +224,12 @@ func readUnresolvedOperations(ctx context.Context, tx *sql.Tx, includeUncertain 
 	return pending, rows.Err()
 }
 
-func unresolvedResourceState(ctx context.Context, tx *sql.Tx, op unresolvedOperation, version int) (resourceState, error) {
+func unresolvedResourceState(ctx context.Context, tx *sql.Tx, op unresolvedOperation) (resourceState, error) {
 	state, err := readState(ctx, tx, op.command.Resource.Key())
 	if err != nil {
 		return state, err
 	}
-	key := op.command.ID
-	if version != 1 {
-		key = operationKey(op.source, key)
-	}
+	key := operationKey(op.source, op.command.ID)
 	if state.Pending.String != key {
 		return state, diagnostic.Known("journal.pending_resource", "validation", errors.New("inconsistent pending resource journal"))
 	}
@@ -419,56 +374,6 @@ func insertOperation(ctx context.Context, tx *sql.Tx, c protocol.Command, source
 	b, e := json.Marshal(c)
 	if e != nil {
 		return e
-	}
-	if c.Version == protocol.CommandCreationMaterialVersion {
-		if e = requireCreationMaterialJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandCreationCleanupVersion {
-		if e = requireCreationCleanupJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLQuickPairingVersion || c.Version == protocol.CommandNativeConfigurationVersion {
-		if e = requireSTLQuickPairingJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLProtectedVersion {
-		if e = requireSTLProtectedJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLTuningVersion {
-		if e = requireSTLTuningJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandSTLPlainVersion {
-		if e = requireSTLPlainJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandCertificateApplicationVersion {
-		if e = requireCertificateApplicationJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandNativeBackhaulVersion {
-		if e = requireNativeBackhaulJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandInstanceLifecycleVersion {
-		if e = requireInstanceLifecycleJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.Version == protocol.CommandFRPRegistrationVersion {
-		if e = requireVersionedCommandJournal(ctx, tx); e != nil {
-			return e
-		}
-	}
-	if c.Action == protocol.EngineMigrateAction {
-		if e = requireNativeMigrationJournal(ctx, tx); e != nil {
-			return e
-		}
-	} else if c.RequiresExtendedStorage() {
-		if e = requireTypedJournal(ctx, tx); e != nil {
-			return e
-		}
 	}
 	_, e = tx.ExecContext(ctx, "INSERT INTO operations(id,source,fingerprint,command,state) VALUES(?,?,?,?,?)", operationKey(source, c.ID), source, c.Fingerprint(), b, state)
 	return e
@@ -688,7 +593,7 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if c.QuickPairing != nil && c.Action == "ensure" {
 		return j.executeQuickPairing(ctx, tx, c, source, s, a, authorize)
 	}
-	if c.InstanceLifecycle != nil {
+	if c.InstanceLifecycle != nil && c.Action != "remove" {
 		return j.executeInstanceLifecycle(ctx, tx, c, source, s, a, authorize)
 	}
 	if s.Lifecycle == protocol.InstanceStopped && (c.Action == "ensure" || c.Action == "repair" || c.Action == protocol.EngineMigrateAction || c.Action == "adopt") {
@@ -777,6 +682,15 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if c.Action == "remove" && !s.Managed {
 		return reject("resource is not NODRIX-owned; explicit adopt required")
 	}
+	if c.Action == "remove" && c.InstanceLifecycle != nil {
+		revision, err := j.ownershipRevision(ctx, tx, c.Resource.Key(), s)
+		if err != nil {
+			return empty, err
+		}
+		if revision == "" || revision != c.InstanceLifecycle.Revision {
+			return reject("instance ownership revision changed; inspect before removal")
+		}
+	}
 	if c.Resource.Route != nil && (c.Action == "ensure" || c.Action == "adopt") {
 		pending, err := pendingResourceDependency(ctx, tx, c.Resource.Route.Attachment().Key())
 		if err != nil {
@@ -814,14 +728,17 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	o, observeErr := a.Inspect(ctx, c.Resource)
 	var selectedNative engine.InstanceObservation
 	var selectionErr error
-	if c.CreationCleanup != nil {
+	if c.CreationCleanup != nil || c.Action == "remove" && c.InstanceLifecycle != nil {
 		selectedNative, selectionErr = observeCreationNative(ctx, a, c.Resource)
 	}
 	// A paused native configuration may not satisfy an active inspection.
 	// Its exact saved ownership still permits explicit removal.
 	if c.Action == "remove" && s.Lifecycle == protocol.InstanceStopped {
 		if lifecycle, ok := a.(engine.InstanceLifecycleAdapter); ok {
-			native, err := lifecycle.ObserveInstance(ctx, c.Resource)
+			native, err := selectedNative, selectionErr
+			if c.InstanceLifecycle == nil {
+				native, err = lifecycle.ObserveInstance(ctx, c.Resource)
+			}
 			if err == nil && native.Owned && native.State == protocol.InstanceStopped {
 				o, observeErr = engine.Observation{Present: true, Owned: true, Detail: "exact stopped native configuration"}, nil
 			}
@@ -850,6 +767,11 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	}
 	if guard := c.CreationCleanup; guard != nil && (selectionErr != nil || !o.Exact || !o.Present || !o.Owned || !selectedNative.Owned || selectedNative.State != protocol.InstanceActive || selectedNative.Identity != guard.NativeIdentity || selectedNative.Revision != guard.NativeRevision) {
 		return reject("automatic cleanup skipped: exact native creation identity or activation changed; inspect and choose ordinary removal if still appropriate")
+	}
+	if guard := c.InstanceLifecycle; c.Action == "remove" && guard != nil {
+		if reason := selectedRemovalRejection(*guard, selectedNative, o, selectionErr); reason != "" {
+			return reject(reason)
+		}
 	}
 	if c.Action == "inspect" {
 		if !o.Exact {
@@ -997,6 +919,12 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 					e = provider.RemoveCreated(ctx, c.Resource, selectedNative)
 				} else {
 					e = engine.NoEffect(errors.New("exact native cleanup capability unavailable; inspect and select ordinary removal"))
+				}
+			} else if c.InstanceLifecycle != nil {
+				if provider, ok := a.(engine.SelectedRemovalAdapter); ok {
+					e = provider.RemoveInstance(ctx, c.Resource, selectedNative)
+				} else {
+					e = engine.NoEffect(errors.New("exact native removal capability unavailable"))
 				}
 			} else {
 				e = a.Remove(ctx, c.Resource)

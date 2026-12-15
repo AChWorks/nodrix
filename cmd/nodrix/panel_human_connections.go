@@ -15,6 +15,9 @@ func (p *panel) humanConnections(w http.ResponseWriter, r *http.Request, s panel
 		return
 	}
 	q, err := opQuery(r, "connections")
+	if q.State == "" {
+		q.State = "active"
+	}
 	v.Ops.Query = q
 	if err != nil {
 		setHumanCatalogFailure(&v, localCatalogFailure(err))

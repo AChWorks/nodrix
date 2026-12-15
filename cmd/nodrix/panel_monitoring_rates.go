@@ -1,0 +1,190 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func monitoringRateResource(resource string) bool {
+	kind := protocol.TelemetryKind(resource)
+	return kind == protocol.TelemetryNode || kind == protocol.TelemetrySTL
+}
+
+// Reuse receipt filters and history position when selecting another domain
+// on the exact page. A link from a mixed resource page starts a new
+// exact-resource browse; it cannot reuse an incompatible cursor.
+func monitoringRateURL(v panelPage, resource, anchor string, samePage bool) string {
+	base := "/monitoring"
+	if v.Human {
+		base = "/human/monitoring"
+	}
+	q := url.Values{"node": {v.Ops.Query.Node}, "resource": {resource}, "rates": {"1"}}
+	for k, raw := range map[string]string{"from": v.Ops.MonitoringFrom, "until": v.Ops.MonitoringUntil} {
+		if t, err := monitoringTime(raw); err == nil && !t.IsZero() {
+			q.Set(k, t.Format(time.RFC3339Nano))
+		}
+	}
+	if samePage && v.Ops.MonitoringHistoryCursor != "" {
+		q.Set("history_cursor", v.Ops.MonitoringHistoryCursor)
+	}
+	if anchor != "" {
+		q.Set("anchor", anchor)
+	}
+	return base + "?" + q.Encode() + "#monitoring-rates"
+}
+
+func panelCountTotal(counts []controller.OperationalCount) int64 {
+	var total int64
+	for _, c := range counts {
+		total += c.Count
+	}
+	return total
+}
+
+func panelMonitoringBitrate(v *float64) string {
+	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
+		return "—"
+	}
+	value := *v * 8
+	units := []string{"bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"}
+	unit := 0
+	for value >= 1000 && unit < len(units)-1 {
+		value /= 1000
+		unit++
+	}
+	return fmt.Sprintf("%.3g %s", value, units[unit])
+}
+
+// Use the existing gauge chart projection with nil points for excluded
+// intervals. Keep receipt-axis presentation separate from derivation.
+func panelMonitoringCPUSeries(report *controller.MonitoringRates) panelCapacityTrend {
+	if report == nil {
+		return panelCapacityTrend{}
+	}
+	var samples []panelPercentSample
+	for _, row := range report.Rows {
+		v := panelPercentSample{At: row.To.ReceivedAt}
+		if row.CPU != nil && row.CPU.Reading != nil {
+			v.Fraction = row.CPU.Reading.ExecutionFraction
+		}
+		samples = append(samples, v)
+	}
+	return panelPercentSeries("monitoring_rate_cpu", samples)
+}
+
+// Both directions share one rate axis. The retained interval projection
+// provides the rate; receipt time merely locates each observation.
+// Missing or invalid intervals are omitted, including across clock
+// discontinuities. A measured zero remains a real point.
+type panelLinkRatePoint struct {
+	X, Y float64
+	Rate *float64
+	At   time.Time
+}
+type panelLinkRateTrend struct {
+	From, Until     time.Time
+	Max             *float64
+	Ingress, Egress []panelLinkRatePoint
+}
+
+func panelMonitoringLinkSeries(report *controller.MonitoringRates) panelLinkRateTrend {
+	var out panelLinkRateTrend
+	if report == nil || protocol.TelemetryKind(report.Resource) != protocol.TelemetrySTL {
+		return out
+	}
+	valid := func(v *float64) bool { return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v >= 0 }
+	max := 0.0
+	for _, row := range report.Rows {
+		at := row.To.ReceivedAt
+		if at.IsZero() {
+			continue
+		}
+		if out.From.IsZero() || at.Before(out.From) {
+			out.From = at
+		}
+		if at.After(out.Until) {
+			out.Until = at
+		}
+		if row.Link == nil || row.Link.Reading == nil {
+			continue
+		}
+		for _, v := range []*float64{row.Link.Reading.Ingress.Bytes.PerSecond, row.Link.Reading.Egress.Bytes.PerSecond} {
+			if valid(v) && *v > max {
+				max = *v
+			}
+		}
+	}
+	for _, row := range report.Rows {
+		at := row.To.ReceivedAt
+		if at.IsZero() || row.Link == nil || row.Link.Reading == nil {
+			continue
+		}
+		x := 204.0
+		if out.Until.After(out.From) {
+			x = 60 + 288*float64(at.Sub(out.From))/float64(out.Until.Sub(out.From))
+		}
+		for i, v := range []*float64{row.Link.Reading.Ingress.Bytes.PerSecond, row.Link.Reading.Egress.Bytes.PerSecond} {
+			if !valid(v) {
+				continue
+			}
+			y := 112.0
+			if max > 0 {
+				y -= 100 * (*v / max)
+			}
+			point := panelLinkRatePoint{X: x, Y: y, Rate: v, At: at}
+			if i == 0 {
+				out.Ingress = append(out.Ingress, point)
+			} else {
+				out.Egress = append(out.Egress, point)
+			}
+		}
+	}
+	if len(out.Ingress)+len(out.Egress) > 0 {
+		out.Max = &max
+	}
+	return out
+}
+
+// Overview selects an exact STL history identity, not a catalog mutation
+// or a requirement that the selected key remain on the preview page.
+func overviewLinkQuery(r *http.Request) (node, resource string, selected bool, err error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return "", "", false, controller.ErrBrowseQuery
+	}
+	if !q.Has("link") || len(q["link"]) == 1 && q.Get("link") == "" {
+		return "", "", false, nil
+	}
+	if len(q["link"]) != 1 {
+		return "", "", false, controller.ErrBrowseQuery
+	}
+	node, resource, ok := strings.Cut(q.Get("link"), "/")
+	if !ok || !protocol.ValidID(node) || protocol.TelemetryKind(resource) != protocol.TelemetrySTL {
+		return "", "", false, controller.ErrBrowseQuery
+	}
+	return node, resource, true, nil
+}
+func panelOverviewLinkChoices(v panelPage) []string {
+	var out []string
+	if v.Ops.MonitoringOverview != nil {
+		for _, link := range v.Ops.MonitoringOverview.Links.Items {
+			out = append(out, link.Node+"/"+link.Resource)
+		}
+	}
+	if v.Ops.OverviewLink != "" {
+		for _, id := range out {
+			if id == v.Ops.OverviewLink {
+				return out
+			}
+		}
+		out = append(out, v.Ops.OverviewLink)
+	}
+	return out
+}

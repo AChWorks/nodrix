@@ -12,7 +12,7 @@ import (
 )
 
 func TestStageOfflineTelemetry(t *testing.T) {
-	for _, mode := range []string{"legacy", "retained", "evicted-conflicted", "status-pending", "invalid-head"} {
+	for _, mode := range []string{"no-pending", "retained", "evicted-conflicted", "status-pending", "invalid-head"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			root := t.TempDir()
@@ -42,10 +42,6 @@ func TestStageOfflineTelemetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch mode {
-			case "legacy":
-				if _, err := s.db.ExecContext(ctx, "DROP TABLE telemetry_delivery; PRAGMA user_version=1"); err != nil {
-					t.Fatal(err)
-				}
 			case "retained", "evicted-conflicted":
 				p, fresh, send, err := s.prepareDelivery(ctx, protocol.TelemetryPosition{})
 				if err != nil || !fresh || !send {
@@ -89,17 +85,17 @@ func TestStageOfflineTelemetry(t *testing.T) {
 					t.Fatal("missing saved spool evidence", obs.Telemetry)
 				}
 				switch mode {
-				case "legacy":
-					if v.SchemaVersion != 1 || v.Pending != nil || v.Next.Sequence != 1 {
-						t.Fatal("legacy evidence invented", v)
+				case "no-pending":
+					if v.SchemaVersion != telemetryCurrent || v.Pending != nil || v.Next.Sequence != 1 {
+						t.Fatal("pending evidence invented", v)
 					}
 				case "retained":
-					if v.SchemaVersion != 2 || v.Pending == nil || v.Pending.Position != pending.TelemetryPosition ||
+					if v.SchemaVersion != telemetryCurrent || v.Pending == nil || v.Pending.Position != pending.TelemetryPosition ||
 						v.Next != pending.TelemetryPosition || v.Pending.Conflicted || v.Pending.QueueState != "matching_retained_digest" {
 						t.Fatal("retained pending attempt identity", v)
 					}
 				case "evicted-conflicted":
-					if v.SchemaVersion != 2 || v.Pending == nil || v.Pending.Position != pending.TelemetryPosition || !v.Pending.Conflicted || v.Pending.QueueState != "not_retained" || v.Next.Sequence != 2 || v.Next.Dropped != 1 {
+					if v.SchemaVersion != telemetryCurrent || v.Pending == nil || v.Pending.Position != pending.TelemetryPosition || !v.Pending.Conflicted || v.Pending.QueueState != "not_retained" || v.Next.Sequence != 2 || v.Next.Dropped != 1 {
 						t.Fatal("lost conflicted evicted attempt", v)
 					}
 				case "status-pending":

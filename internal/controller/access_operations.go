@@ -70,17 +70,19 @@ type accessResourceSelection struct {
 	Resource string `json:"resource"`
 }
 type accessBrowse struct {
-	Node   string `json:"node,omitempty"`
-	Engine string `json:"engine,omitempty"`
-	State  string `json:"state,omitempty"`
-	Search string `json:"q,omitempty"`
-	Group  string `json:"group,omitempty"`
-	Cursor string `json:"cursor,omitempty"`
-	Limit  int64  `json:"limit,omitempty"`
+	Node       string `json:"node,omitempty"`
+	Engine     string `json:"engine,omitempty"`
+	State      string `json:"state,omitempty"`
+	Search     string `json:"q,omitempty"`
+	Group      string `json:"group,omitempty"`
+	Dependency string `json:"dependency,omitempty"`
+	Contact    string `json:"contact,omitempty"`
+	Cursor     string `json:"cursor,omitempty"`
+	Limit      int64  `json:"limit,omitempty"`
 }
 
 func (q accessBrowse) browse() BrowseQuery {
-	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit}
+	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit, Dependency: q.Dependency, Contact: q.Contact}
 }
 
 type accessQuery struct {
@@ -284,14 +286,21 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		return s.SaveNodeMetadata(ctx, v, p.actor())
 	}))
 	add(addAccess(reg, "services", "Browse logical services authorized across all selected participants.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ServiceSummary], error) {
-		q, e := p.browse("services", v.browse(), false)
+		// Filtering by a dependency Node must not discard grants for
+		// the logical service or its other participants. The SQL predicate
+		// still checks the full scope before pagination.
+		q, e := p.serviceBrowse(v.browse())
 		if e != nil {
 			return BrowsePage[ServiceSummary]{}, e
 		}
-		return s.ListServices(ctx, q)
+		return s.listServices(ctx, q, func(pairs []accessPair) error { return p.requirePairs("service", "", pairs) })
 	}))
 	add(addAccess(reg, "service", "Read exact logical service and binding revision; no live health claim.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v ServiceSelection) (ServiceView, error) {
-		r, e := s.readServiceView(ctx, v.ID, v.Revision, func(pairs []accessPair) error { return p.requirePairs("service", "", pairs) })
+		var monitor func(InspectSelection) bool
+		if v.Monitoring {
+			monitor = func(sel InspectSelection) bool { return p.require("diagnosis", sel.Node, sel.Resource, "") == nil }
+		}
+		r, e := s.readServiceView(ctx, v.ID, v.Revision, func(pairs []accessPair) error { return p.requirePairs("service", "", pairs) }, monitor)
 		return r, p.recordError("service", e)
 	}))
 	add(addAccess(reg, "service_save", "Create or revise logical service and explicit endpoint/resource associations; no native effect.", "service and old/new dependencies", true, func(ctx context.Context, p accessPrincipal, v ServiceChange) (ServiceRecord, error) {
@@ -636,6 +645,9 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		r, e := s.AgentUpdate(ctx, v.ID)
 		if e != nil {
 			return AgentUpdateStatus{}, p.recordError("agent_update_status", e)
+		}
+		if r.Request.ManagementChange != nil || r.Request.TelemetryChange != nil {
+			return AgentUpdateStatus{}, diagnostic.Known("agent_update_status", "denied", ErrDenied)
 		}
 		return r, p.require("agent_update_status", r.Request.Node, "*", "")
 	}))

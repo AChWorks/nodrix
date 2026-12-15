@@ -339,11 +339,21 @@ func (c *TelemetryCollector) sourceAnchor() protocol.SourceAnchor {
 }
 
 func (c *TelemetryCollector) Run(ctx context.Context) {
+	c.RunObserved(ctx, nil)
+}
+
+// Report only results of the existing scheduler; no additional acquisition.
+func (c *TelemetryCollector) RunObserved(ctx context.Context, status *TelemetryStatus) {
+	status.Collector("running")
+	defer status.Collector("stopped")
 	var after string
 	var reportedLoss bool
 	for ctx.Err() == nil {
 		next, stats, lost, err := c.step(ctx, after)
 		after = next
+		if ctx.Err() == nil {
+			status.recordCollection(stats, lost, err)
+		}
 		if err != nil && ctx.Err() == nil {
 			attrs := []any{"node", c.j.node, "resource", next}
 			slog.WarnContext(ctx, "telemetry collection or buffering unavailable", append(attrs, diagnostic.Describe(err).Attrs()...)...)

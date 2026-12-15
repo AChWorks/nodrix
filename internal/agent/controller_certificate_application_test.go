@@ -171,7 +171,7 @@ func testCertificateApplicationMTLS(t *testing.T, ctx context.Context, s *contro
 		t.Fatal(e)
 	}
 	checkDesired(fourth, protocol.InstanceActive)
-	assertFixtureControllerSchema(t, ctx, schemaBefore, 7)
+	assertFixtureControllerSchema(t, ctx, schemaBefore)
 	// Independently reopen the actual database and project the same
 	// verified receipt, source history and selected target.
 	reopened, e := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), n.j.epoch)

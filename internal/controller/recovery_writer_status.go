@@ -28,7 +28,7 @@ type RecoveryNodeStatus struct {
 }
 
 // ObserveRecoveryWriter uses the existing restore identity and transition
-// evidence. In particular it never opens a Store (which can migrate or
+// evidence. In particular it never opens a Store (which can
 // initialize a database), prepares a writer, or changes a node.
 func ObserveRecoveryWriter(ctx context.Context, recordPath string, target *pgx.ConnConfig, generation, predecessor string) (out RecoveryWriterStatus, err error) {
 	out.State = "unobserved"
@@ -71,13 +71,14 @@ func ObserveRecoveryWriter(ctx context.Context, recordPath string, target *pgx.C
 				return out, diagnostic.Wrap("recovery.writer.status_identity", err)
 			}
 			result.State = "identity_different"
-			if epoch == record.Intent.Source.Snapshot.Epoch {
-				switch version {
-				case 1:
+			if epoch == record.Intent.Source.Snapshot.Epoch && SupportsControllerSchema(version) {
+				// Observe current ordinary or explicitly recovered writer identity.
+				switch {
+				case !controllerSchemaBound(version):
 					if version == record.Intent.Source.Snapshot.SchemaVersion {
 						result.State = "not_prepared"
 					}
-				case 2:
+				default:
 					var operation, previous *string
 					if err := tx.QueryRow(ctx, `SELECT i.writer_generation,t.restore_operation,t.predecessor_key
 FROM public.controller_identity i LEFT JOIN public.writer_transitions t ON t.generation=i.writer_generation WHERE singleton`).Scan(&result.Generation, &operation, &previous); err != nil {

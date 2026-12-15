@@ -19,10 +19,16 @@ import (
 // payloads and native configuration. An absent snapshot is not "absent".
 type BrowseQuery struct {
 	Node, Engine, State, Search, Cursor, Group string
-	Limit                                      int64
+	// Exact declared PathRun dependency (canonical JSON); path_runs only.
+	Dependency string
+	// Contact is an advisory authenticated-contact filter, not an outage.
+	Contact string
+	Limit   int64
 	// Private authorization projection; never accepted from query/JSON input.
 	accessScope   []accessPair
 	accessBinding string
+	// Internal Monitoring view: exclude non-native resource families before paging.
+	nativeOnly bool
 }
 
 type BrowsePage[T any] struct {
@@ -43,12 +49,13 @@ type ResourceSnapshot struct {
 	ProbeRevision    string     `json:"probe_revision,omitempty"`
 }
 type ResourceInventory struct {
-	Node           string            `json:"node"`
-	Resource       string            `json:"resource"`
-	Fence          int64             `json:"fence"`
-	LocalAuthority bool              `json:"local_authority"`
-	CentralDesired *ResourceSnapshot `json:"central_desired,omitempty"`
-	ReturnedState  *ResourceSnapshot `json:"returned_state,omitempty"`
+	Node                string            `json:"node"`
+	Resource            string            `json:"resource"`
+	Fence               int64             `json:"fence"`
+	LocalAuthority      bool              `json:"local_authority"`
+	CentralDesired      *ResourceSnapshot `json:"central_desired,omitempty"`
+	ReturnedState       *ResourceSnapshot `json:"returned_state,omitempty"`
+	credentialReference string            // private, only populated by the scoped connection picker
 }
 type OperationSummary struct {
 	ID            string     `json:"id"`
@@ -78,6 +85,9 @@ type browsePosition struct {
 	LastNode, LastResource                                  string
 	LastSequence                                            int64
 	AccessBinding                                           string `json:",omitempty"`
+	Dependency                                              string `json:",omitempty"`
+	Contact                                                 string `json:",omitempty"`
+	NativeOnly                                              bool   `json:",omitempty"`
 }
 
 var ErrBrowseQuery = errors.New("invalid operational list query")
@@ -86,9 +96,14 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	names := []string{"cursor", "limit", "q"}
 	switch kind {
 	case "nodes":
-		names = append(names, "group")
+		names = append(names, "group", "contact")
 	case "services":
-	case "probe_definitions", "path_runs", "creation_pairs", "connections":
+		names = append(names, "node")
+	case "connections":
+		names = append(names, "node", "state")
+	case "path_runs":
+		names = append(names, "node", "dependency")
+	case "probe_definitions", "creation_pairs":
 		names = append(names, "node")
 	case "resources":
 		names = append(names, "node", "engine")
@@ -105,14 +120,25 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	if err != nil {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
-	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit}
+	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit, Contact: v.Get("contact")}
+	if q.Contact != "" && !slices.Contains([]string{"recent", "stale", "unknown", "revoked", "not_enrolled"}, q.Contact) {
+		return BrowseQuery{}, ErrBrowseQuery
+	}
+	if v.Has("dependency") {
+		d, err := ParsePathDependency(v.Get("dependency"))
+		if err != nil {
+			return BrowseQuery{}, err
+		}
+		raw, _ := json.Marshal(d)
+		q.Dependency = string(raw)
+	}
 	return q, nil
 }
 
 // BrowseValues provides a common query contract to local API, CLI and panel.
 func (q BrowseQuery) Values() url.Values {
 	v := url.Values{}
-	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor} {
+	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor, "dependency": q.Dependency, "contact": q.Contact} {
 		if x != "" {
 			v.Set(k, x)
 		}
@@ -127,10 +153,10 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 	// Reuse the same caller-selected pagination semantics as history.
 	parsed, err := ParseBrowseQuery(kind, q.Values().Encode())
 	if err != nil || q.Limit < 0 || (parsed.Node != "" && !protocol.ValidID(parsed.Node)) || (parsed.Group != "" && !protocol.ValidID(parsed.Group)) || (parsed.Engine != "" && !protocol.ValidID(parsed.Engine)) ||
-		(parsed.State != "" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State)) {
+		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
-	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding}
+	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency, Contact: parsed.Contact, NativeOnly: q.nativeOnly}
 	if q.Cursor != "" {
 		var c browsePosition
 		if err := cursorDecode(q.Cursor, &c); err != nil {
@@ -163,24 +189,29 @@ func beginBrowse(ctx context.Context, s *Store) (pgx.Tx, time.Time, error) {
 
 func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
 	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []protocol.NodeInventory{}}
-	p, limit, err := s.browsePosition("nodes", q)
-	if err != nil {
-		return out, err
-	}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	out.AsOf = at
+	return s.listNodesFrom(ctx, tx, at, q)
+}
+
+func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
+	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, AsOf: at, Items: []protocol.NodeInventory{}}
+	p, limit, err := s.browsePosition("nodes", q)
+	if err != nil {
+		return out, err
+	}
 	rows, err := tx.Query(ctx, `SELECT id,enrolled,revoked,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN last_seen END,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime, `+nodeMetadataJSON+`
        FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id>$2
        AND ($3='' OR strpos(lower(id),lower($3))>0 OR EXISTS(SELECT 1 FROM jsonb_each_text(m.labels) l WHERE strpos(lower(l.key),lower($3))>0 OR strpos(lower(l.value),lower($3))>0) OR EXISTS(SELECT 1 FROM unnest(m.groups) g WHERE strpos(lower(g),lower($3))>0))
        AND ($6='' OR m.groups @> ARRAY[$6]::text[])
+       AND ($7='' OR (`+managementContactStateSQL("$1", "$8", "$9")+`)=$7)
  AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
- ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Group)
+ ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
 	if err != nil {
 		return out, diagnostic.Wrap("operations.nodes.query", err)
 	}
@@ -220,36 +251,54 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 }
 
 func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[ResourceInventory], error) {
+	return s.listResources(ctx, q, false)
+}
+
+func (s *Store) listResources(ctx context.Context, q BrowseQuery, credentialReferences bool) (BrowsePage[ResourceInventory], error) {
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return BrowsePage[ResourceInventory]{}, err
+	}
+	defer tx.Rollback(ctx)
+	return s.listResourcesFrom(ctx, tx, at, q, credentialReferences)
+}
+
+func (s *Store) listResourcesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery, credentialReferences bool) (BrowsePage[ResourceInventory], error) {
 	out := BrowsePage[ResourceInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ResourceInventory{}}
 	p, limit, err := s.browsePosition("resources", q)
 	if err != nil {
 		return out, err
 	}
-	tx, at, err := beginBrowse(ctx, s)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback(ctx)
 	out.AsOf = at
 	rows, err := tx.Query(ctx, `SELECT a.node,a.resource,a.fence,a.local_authority,
         CASE WHEN d.node IS NOT NULL THEN jsonb_build_object('fence',d.verified_fence,'present',d.present,'operation_id',d.operation_id,'at',j.finished_at,'probe_revision',j.receipt->>'probe_revision','desired_lifecycle',j.receipt->>'desired_lifecycle','native_lifecycle',j.receipt->>'native_lifecycle') END,
         CASE WHEN r.node IS NOT NULL THEN jsonb_build_object('fence',r.fence,'present',r.present,'operation_id',r.operation_id,'at',r.received_at,'probe_revision',le.receipt->>'probe_revision','desired_lifecycle',le.receipt->>'desired_lifecycle','native_lifecycle',le.receipt->>'native_lifecycle') END
+        , cred.reference
         FROM resource_authority a LEFT JOIN desired d ON d.node=a.node AND d.resource=a.resource
         LEFT JOIN jobs j ON j.id=d.operation_id
         LEFT JOIN returned_state r ON r.node=a.node AND r.resource=a.resource
         LEFT JOIN local_evidence le ON le.node=r.node AND le.id=r.operation_id
+        CROSS JOIN LATERAL (
+          SELECT coalesce(CASE WHEN $8::boolean THEN
+            CASE WHEN d.verified_fence=a.fence THEN
+              CASE WHEN d.present THEN d.spec->split_part(a.resource,':',1)->>'credential' END
+            WHEN r.fence=a.fence AND r.present THEN r.spec->split_part(a.resource,':',1)->>'credential' END
+          END,'') AS reference
+        ) cred
         WHERE (a.node,a.resource)>($1,$2) AND ($3='' OR a.node=$3)
         AND ($4='' OR split_part(a.resource,':',1)=$4)
-        AND ($5='' OR strpos(lower(a.resource),lower($5))>0)
+        AND ($5='' OR strpos(lower(a.resource),lower($5))>0 OR ($8 AND strpos(lower(cred.reference),lower($5))>0))
+        AND (NOT $8 OR cred.reference<>'')
+        AND (NOT $9::boolean OR split_part(a.resource,':',1) IN ('stl','backhaul','frp'))
         AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=a.node) AND (g.resource='*' OR g.resource=a.resource)))
- ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1, accessSQLScope(q.accessScope))
+ ORDER BY a.node,a.resource LIMIT $6`, p.LastNode, p.LastResource, q.Node, q.Engine, q.Search, limit+1, accessSQLScope(q.accessScope), credentialReferences, q.nativeOnly)
 	if err != nil {
 		return out, diagnostic.Wrap("operations.resources.query", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var n ResourceInventory
-		if err = rows.Scan(&n.Node, &n.Resource, &n.Fence, &n.LocalAuthority, &n.CentralDesired, &n.ReturnedState); err != nil {
+		if err = rows.Scan(&n.Node, &n.Resource, &n.Fence, &n.LocalAuthority, &n.CentralDesired, &n.ReturnedState, &n.credentialReference); err != nil {
 			return out, diagnostic.Wrap("operations.resources.decode", err)
 		}
 		if int64(len(out.Items)) == limit {
@@ -331,12 +380,21 @@ func readOperationalJobRows(rows pgx.Rows, limit int64) ([]OperationSummary, int
 	return out, next, nil
 }
 func (s *Store) ReadOperationalOverview(ctx context.Context) (OperationalOverview, error) {
-	out := OperationalOverview{Epoch: s.epoch}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
-		return out, err
+		return OperationalOverview{}, err
 	}
 	defer tx.Rollback(ctx)
+	out, err := s.readOperationalOverviewFrom(ctx, tx, at)
+	if err != nil {
+		return OperationalOverview{}, err
+	}
+	return out, diagnostic.Wrap("operations.overview.commit", tx.Commit(ctx))
+}
+
+func (s *Store) readOperationalOverviewFrom(ctx context.Context, tx pgx.Tx, at time.Time) (OperationalOverview, error) {
+	out := OperationalOverview{Epoch: s.epoch}
+	var err error
 	out.AsOf = at
 	for _, x := range []struct {
 		target *[]OperationalCount

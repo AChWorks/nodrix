@@ -35,11 +35,20 @@ type AgentRuntimeReport struct {
 	// Index into the Agent's locally configured management paths, not a
 	// peer address or remote capability/authority. Zero is the primary.
 	ManagementPath int `json:"management_path"`
+	// The exact loaded dial selection, only when negotiated. This is
+	// historical authenticated runtime evidence, not current reachability.
+	ManagementPaths   *ManagementPathSelection `json:"management_paths,omitempty"`
+	ManagementChanges bool                     `json:"management_changes,omitempty"`
+	Telemetry         *TelemetryRuntimeReport  `json:"telemetry,omitempty"`
+	TelemetryChanges  bool                     `json:"telemetry_changes,omitempty"`
 }
 
 func (v AgentRuntimeReport) Validate() error {
 	if v.ManagementPath < 0 {
 		return errors.New("invalid management path index")
+	}
+	if p := v.ManagementPaths; p != nil && (p.Validate() != nil || v.ManagementPath > len(p.Alternates)) {
+		return errors.New("invalid reported management path selection")
 	}
 	return v.Identity.Validate()
 }

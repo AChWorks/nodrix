@@ -57,12 +57,12 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// list readback (for inspection failures). Never embed raw telemetry,
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
-			ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			ManagementPaths: o.ManagementPaths, TelemetryConfiguration: o.TelemetryConfiguration, ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
 			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
 			Query: o.Query, QueryAttempt: o.QueryAttempt,
-			ConnectionDraft: o.ConnectionDraft, NodeMetadata: o.NodeMetadata, Service: o.Service, ServiceDraft: o.ServiceDraft, ServiceAttach: o.ServiceAttach, ServiceAttachment: o.ServiceAttachment,
+			ConnectionDraft: o.ConnectionDraft, ConnectionRetirement: o.ConnectionRetirement, ConnectionDelete: o.ConnectionDelete, NodeMetadata: o.NodeMetadata, Service: o.Service, ServiceDraft: o.ServiceDraft, ServiceAttach: o.ServiceAttach, ServiceAttachment: o.ServiceAttachment,
 		}
 		if o.InspectSelection != nil {
 			ops.ReadComplete, ops.Resources, ops.AsOf, ops.Next = o.ReadComplete, o.Resources, o.AsOf, o.Next
@@ -103,9 +103,19 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		p.fillAccessContext(v.Access)
 	}
 	v.Error, v.FailureStage, v.FailureClass, v.RequestID = view.Error, view.Stage, view.Class, view.RequestID
+	if key := serviceValidationKey(v.FailureStage, v.FailureClass); key != "" {
+		v.Error = panelText(v.Lang, key)
+	}
+	if connectionExistingEndpointMissing(v.FailureStage, v.FailureClass) {
+		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
+	}
 	if v.PolicyAttempt != nil {
-		v.Catalogs = p.catalogs()
-		p.fillPolicies(&v)
+		if v.Page == "monitoring_retention" {
+			p.fillTelemetryRetention(&v)
+		} else {
+			v.Catalogs = p.catalogs()
+			p.fillPolicies(&v)
+		}
 		v.PolicyAttempt.SameRevision = v.Revision == v.PolicyAttempt.OriginalRevision
 	}
 	if p.backup != nil && v.Ops != nil {
@@ -125,6 +135,9 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 }
 
 func viewFailureGuidance(v panelPage) string {
+	if connectionExistingEndpointMissing(v.FailureStage, v.FailureClass) {
+		return panelText(v.Lang, "connection_endpoint_help_existing")
+	}
 	if v.Access != nil && v.Access.Outcome != "" {
 		if v.Access.Outcome == "submission_rejected" {
 			return panelText(v.Lang, "ops_guidance_rejected")
@@ -142,6 +155,9 @@ func viewFailureGuidance(v panelPage) string {
 		}
 	} else if v.FailureClass == "denied" || v.FailureClass == "conflict" {
 		key = "ops_guidance_authority"
+	} else if v.Page == "service_edit" && v.Ops.ServiceDraft != nil && strings.HasPrefix(v.FailureStage, "panel.service.save") &&
+		(v.FailureClass == "validation" || v.FailureClass == "invalid_json" || v.FailureClass == "configuration") {
+		key = "catalog_input_help"
 	} else if (strings.Contains(v.FailureStage, "preview") || v.Page == "register" || v.Page == "node" || v.Page == "probe_definition_form") &&
 		(v.FailureClass == "validation" || v.FailureClass == "invalid_json" || v.FailureClass == "configuration") {
 		key = "ops_guidance_spec"

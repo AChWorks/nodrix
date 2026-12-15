@@ -58,6 +58,9 @@ type CreationOwnerReview struct {
 	Digest                     string                `json:"digest"`
 	BindFindings               []CreationBindFinding `json:"bind_findings,omitempty"`
 	BindObservationUnavailable bool                  `json:"bind_observation_unavailable,omitempty"`
+	// RetainedJobs records already admitted exact commands in the review snapshot.
+	// Presentation only; confirmation rechecks the signed plan independently.
+	RetainedJobs map[string]string `json:"retained_jobs,omitempty"`
 }
 
 func creationOwnerUID(actor string) (uint32, bool) {
@@ -122,6 +125,9 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	if scopedCreationOrigin(origin) && !ownsScopedCreation(plans, history, actor, origin) {
 		return out, accessDenied()
 	}
+	if history.Retirement != nil || history.Deletion != nil {
+		return out, creationConflict("retired")
+	}
 	if p.ExpectedPlanRevision != int64(len(plans)) || p.ExpectedStageRevision != history.Revision {
 		return out, creationConflict("plan_revision")
 	}
@@ -129,6 +135,12 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	// silently relabel an existing workflow or adopt a third server.
 	if p.Pair == nil && len(plans) > 0 {
 		p.Pair = plans[len(plans)-1].Pair
+	}
+	if len(plans) > 0 && p.Name != "" {
+		if p.Name != plans[0].Name {
+			return out, creationConflict("connection_name_changed")
+		}
+		p.Name = "" // The initial name is retained once; corrections are native intent only.
 	}
 	if err = checkCreationPairNodes(ctx, tx, p.Pair); err != nil {
 		return out, err
@@ -141,6 +153,7 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 	}
 	stages := make([]CreationPlannedStage, 0, len(p.Stages))
 	earlier := map[string]protocol.Command{}
+	retainedJobs := map[string]string{}
 	for _, stage := range p.Stages {
 		v := CreationPlannedStage{ID: stage.ID, Commands: []protocol.Command{}, Dependencies: []InspectSelection{}}
 		for _, c := range stage.Commands {
@@ -154,6 +167,7 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 					return out, err
 				}
 				c = j.Command
+				retainedJobs[c.ID] = j.State
 			case errors.Is(err, pgx.ErrNoRows):
 				if err = checkMissingCreationJob(ctx, tx, c.ID); err != nil {
 					return out, err
@@ -232,7 +246,7 @@ func (s *Store) previewHumanCreationFrom(ctx context.Context, tx pgx.Tx, p Creat
 		return out, err
 	}
 	findings, available := observeCreationBindSelections(ctx, tx, plan)
-	return CreationOwnerReview{Plan: plan, Digest: fp, BindFindings: findings, BindObservationUnavailable: !available}, nil
+	return CreationOwnerReview{Plan: plan, Digest: fp, BindFindings: findings, BindObservationUnavailable: !available, RetainedJobs: retainedJobs}, nil
 }
 
 // Confirmation consumes exactly the reviewed record. The digest detects a

@@ -216,14 +216,3 @@ func retainCreationMaterial(ctx context.Context, tx pgx.Tx, c protocol.Command) 
 	}
 	return nil
 }
-
-func (p CreationPlanRecord) hasCreationMaterial() bool {
-	for _, stage := range p.Stages {
-		for _, c := range stage.Commands {
-			if c.CreationMaterial != nil {
-				return true
-			}
-		}
-	}
-	return false
-}

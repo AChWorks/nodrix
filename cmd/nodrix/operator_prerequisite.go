@@ -51,6 +51,7 @@ func (c *operatorConsole) controllerTrust() error {
 }
 
 func (c *operatorConsole) issueIdentity() error {
+	c.line("Use the authorized account that owns the selected Controller configuration and issuer files; for a service-owned installation, use the Controller service account without changing file permissions.", "از حساب کاربری دارای مجوز که مالک پیکربندی کنترلر و فایل‌های صادرکننده انتخابی است استفاده کنید؛ در نصب سرویس، از حساب سرویس کنترلر بدون تغییر مجوز فایل‌ها استفاده کنید.")
 	var p localClientIssuePlan
 	var err error
 	p.Directory, err = c.absPath("New private issuance directory (or original exact selection)", "پوشه خصوصی صدور (یا انتخاب دقیق اصلی)", "")

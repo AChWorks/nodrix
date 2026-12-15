@@ -10,9 +10,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-// Version 3 is used only when explicitly rebinding an owned journal.
-// Older binaries cannot silently ignore the durable generation pin.
-// No ordinary V1/V2 journal is upgraded to V3 by startup.
+// The recovered layout is created only by explicit writer handover.
 const writerBindingSchema = `
 CREATE TABLE writer_bindings (
  seq integer PRIMARY KEY AUTOINCREMENT,
@@ -33,14 +31,13 @@ func writerBindingConflict(detail string) error {
 
 func readWriterBinding(ctx context.Context, tx *sql.Tx, version int) (out WriterBinding, err error) {
 	if !journalSchemaBound(version) {
-		// A declared old journal cannot quietly discard a newer
-		// binding table. This is schema consistency, not a new policy.
+		// An unbound journal must never silently discard a writer binding.
 		var exists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='writer_bindings' COLLATE NOCASE)").Scan(&exists); err != nil {
 			return out, sqliteFailure("agent.writer_binding.inspect", err)
 		}
 		if exists {
-			return out, writerBindingConflict("writer binding exists in a journal declared to use an older schema")
+			return out, writerBindingConflict("writer binding exists in a journal declared unbound")
 		}
 		return out, nil
 	}
@@ -122,49 +119,7 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 		return out, writerBindingConflict("selected predecessor differs from durable writer binding")
 	}
 	if !journalSchemaBound(version) {
-		if version == 1 {
-			if err := migrateJournalKeys(ctx, tx); err != nil {
-				return out, sqliteFailure("agent.writer_binding.migrate_keys", err)
-			}
-		}
-		statement := writerBindingSchema + "PRAGMA user_version=3;"
-		if version == journalTyped {
-			statement = writerBindingSchema + "PRAGMA user_version=5;"
-		}
-		if version == journalNativeMigration {
-			statement = writerBindingSchema + "PRAGMA user_version=7;"
-		}
-		if version == journalVersionedCommands {
-			statement = writerBindingSchema + "PRAGMA user_version=9;"
-		}
-		if version == journalInstanceLifecycle {
-			statement = writerBindingSchema + "PRAGMA user_version=11;"
-		}
-		if version == journalNativeBackhaul {
-			statement = writerBindingSchema + "PRAGMA user_version=13;"
-		}
-		if version == journalCertificateApplication {
-			statement = writerBindingSchema + "PRAGMA user_version=15;"
-		}
-		if version == journalSTLPlain {
-			statement = writerBindingSchema + "PRAGMA user_version=17;"
-		}
-		if version == journalSTLTuning {
-			statement = writerBindingSchema + "PRAGMA user_version=19;"
-		}
-		if version == journalSTLProtected {
-			statement = writerBindingSchema + "PRAGMA user_version=21;"
-		}
-		if version == journalSTLQuickPairing {
-			statement = writerBindingSchema + "PRAGMA user_version=23;"
-		}
-		if version == journalCreationCleanup {
-			statement = writerBindingSchema + "PRAGMA user_version=25;"
-		}
-		if version == journalCreationMaterial {
-			statement = writerBindingSchema + "PRAGMA user_version=27;"
-		}
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
+		if _, err := tx.ExecContext(ctx, writerBindingSchema+schemaVersionStatement(journalRecovered)); err != nil {
 			return out, sqliteFailure("agent.writer_binding.create", err)
 		}
 	}

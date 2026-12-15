@@ -374,15 +374,14 @@ func TestRecoveryDependencyVersionsAndUnavailable(t *testing.T) {
 			if err := json.Unmarshal(b, &manifest); err != nil {
 				t.Fatal(err)
 			}
-			manifest.Version = LegacyFormatVersion
+			manifest.Version = 1
 			manifest.Snapshot.Dependencies = nil
 			b, _ = json.Marshal(manifest)
 		}
 		return n, b, true
 	}, "")
-	got, err := Inspect(ctx, legacy)
-	if err != nil || got.Version != LegacyFormatVersion || got.Snapshot.Dependencies != nil {
-		t.Fatal("historical bundle was rejected or invented inventory", err)
+	if _, err := Inspect(ctx, legacy); err == nil {
+		t.Fatal("superseded archive format admitted")
 	}
 	partial := *s.Dependencies
 	partial.Catalog = nil
@@ -393,7 +392,7 @@ func TestRecoveryDependencyVersionsAndUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = Inspect(ctx, path)
+	got, err := Inspect(ctx, path)
 	if err != nil || !reflect.DeepEqual(want, got) || got.Snapshot.Dependencies.Catalog != nil ||
 		got.Snapshot.Dependencies.CatalogUnavailable.SQLState != "42501" {
 		t.Fatal("unavailable catalog did not roundtrip", err)
@@ -404,7 +403,7 @@ func TestRecoveryDependencyVersionsAndUnavailable(t *testing.T) {
 		change  func(*DependencyInventory) *DependencyInventory
 	}{
 		{"v2_missing", FormatVersion, func(*DependencyInventory) *DependencyInventory { return nil }},
-		{"v1_present", LegacyFormatVersion, func(d *DependencyInventory) *DependencyInventory { return d }},
+		{"v1_present", 1, func(d *DependencyInventory) *DependencyInventory { return d }},
 		{"no_observation", FormatVersion, func(d *DependencyInventory) *DependencyInventory { d.Catalog = nil; return d }},
 		{"both_observations", FormatVersion, func(d *DependencyInventory) *DependencyInventory {
 			d.CatalogUnavailable = &InventoryFailure{Class: "database_error"}

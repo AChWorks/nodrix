@@ -111,7 +111,7 @@ func (p independentNodeProfile) validate(directory string) ([]byte, agentConfig,
 	if !protocol.ValidID(p.ID) || p.Directory != directory || !identityDirectory(directory) || p.Version == "" || !exactArtifact(p.Artifact) || !exactArtifact(p.Configuration) {
 		return nil, cfg, onboardingError("profile", "invalid selected independent Agent profile")
 	}
-	if _, err := time.Parse(time.RFC3339, p.RegistrationExpiresAt); err != nil {
+	if _, err := protocol.ParseRegistrationExpiry(p.RegistrationExpiresAt); err != nil {
 		return nil, cfg, onboardingError("profile", "select the ordinary registration expiry")
 	}
 	for _, ca := range [][]byte{p.ServerCA, p.ClientCA} {
@@ -219,8 +219,8 @@ func issueIndependentNode(ctx context.Context, p independentNodeProfile, issuer 
 	if err != nil || !bytes.Equal(trust, p.ClientCA) || g.config.Epoch != r.Request.Epoch {
 		return out, onboardingError("identity", "running Controller epoch or client trust differs from selected profile")
 	}
-	expiry, err := time.Parse(time.RFC3339, p.RegistrationExpiresAt)
-	if err != nil || !expiry.After(time.Now()) {
+	expiry, err := protocol.ParseRegistrationExpiry(p.RegistrationExpiresAt)
+	if err != nil || expiry.ExpiredAt(time.Now()) {
 		return out, onboardingError("identity", "selected registration has expired")
 	}
 	if !protocol.ValidDigest(issuer.SHA256) {
@@ -271,4 +271,33 @@ func readIndependentDocument(path string, result any) error {
 	}
 	defer f.Close()
 	return decodeConfig(f, result)
+}
+
+// withManagementDial selects the runtime route independently of enrollment.
+// Preserve all other selected template fields and bind the new exact
+// configuration before CSR preparation and admission.
+func (p independentNodeProfile) withManagementDial(address string) (independentNodeProfile, error) {
+	if address == "" {
+		return p, nil
+	}
+	if err := protocol.ValidateManagementAddress(address); err != nil {
+		return p, onboardingError("profile", err.Error())
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(p.Template, &fields); err != nil {
+		return p, err
+	}
+	fields["controller_dial_address"], _ = json.Marshal(address)
+	var err error
+	p.Template, err = json.Marshal(fields)
+	if err != nil {
+		return p, err
+	}
+	config, _, err := renderNodeIdentityConfig(p.Template, p.Directory)
+	if err != nil {
+		return p, err
+	}
+	p.Configuration = bundleIdentity(config)
+	_, _, err = p.validate(p.Directory)
+	return p, err
 }

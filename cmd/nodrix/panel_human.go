@@ -41,21 +41,31 @@ type panelHumanView struct {
 	Credential           string
 	// Navigation is a presentation hint. All effects/readbacks use
 	// the native shared authorization adapter, never these hints.
-	CanNodes, CanResources, CanJobs                           bool
-	CanMonitoring                                             bool
-	CanServices, CanServiceSave, CanConnections               bool
-	CanConnectionNew, CanConnectionSave, CanConnectionCorrect bool
-	Epoch, WriterGeneration                                   string
-	Nodes                                                     []protocol.NodeInventory
-	Resources                                                 []controller.ResourceInventory
-	Jobs                                                      []controller.OperationSummary
-	Node                                                      *protocol.NodeInventory
-	Job                                                       *controller.Job
-	Query                                                     controller.BrowseQuery
-	Observed                                                  bool
-	AsOf                                                      time.Time
-	Metadata                                                  *nodeMetadataDraft
-	MetadataNode                                              string
+	CanNodes, CanResources, CanJobs                            bool
+	CanMonitoring                                              bool
+	CanMonitorConnections, CanMonitorServices, CanMonitorPaths bool
+	CanMonitorIncidents                                        bool
+	CanServices, CanServiceSave, CanConnections                bool
+	CanConnectionNew, CanConnectionSave, CanConnectionCorrect  bool
+	Epoch, WriterGeneration                                    string
+	Nodes                                                      []protocol.NodeInventory
+	Resources                                                  []controller.ResourceInventory
+	Jobs                                                       []controller.OperationSummary
+	Node                                                       *protocol.NodeInventory
+	Job                                                        *controller.Job
+	Query                                                      controller.BrowseQuery
+	Observed                                                   bool
+	AsOf                                                       time.Time
+	Metadata                                                   *nodeMetadataDraft
+	MetadataNode                                               string
+}
+
+// CanEditService matches the existing service draft presentation rule.
+// The native save adapter still authorizes every submitted effect.
+func (v *panelHumanView) CanEditService(view *controller.ServiceView) bool {
+	return v != nil && v.Selected != nil && view != nil &&
+		view.Record.Revision == view.CurrentRevision &&
+		v.Selected.Allows("service_save", "*", "service:"+view.Record.ID, "")
 }
 
 func (p *panel) humanRoutes() {
@@ -82,7 +92,10 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("POST /human/jobs/{id}/configuration-preview", p.withHuman(p.humanConfigurationPreview))
 	p.mux.HandleFunc("GET /human/connections", p.withHuman(p.humanConnections))
 	p.mux.HandleFunc("GET /human/connections/new", p.withHuman(p.humanConnectionNew))
+	p.mux.HandleFunc("GET /human/connections/node-options", p.withHuman(p.connectionNodeOptions))
+	p.mux.HandleFunc("GET /human/connections/credential-options", p.withHuman(p.connectionCredentialOptions))
 	p.mux.HandleFunc("POST /human/connections/preview", p.withHuman(p.humanConnectionPreview))
+	p.mux.HandleFunc("POST /human/connections/suggest", p.withHuman(p.humanConnectionPreview))
 	p.mux.HandleFunc("POST /human/connections/confirm", p.withHuman(p.humanConnectionConfirm))
 	p.mux.HandleFunc("POST /human/connections/correction", p.withHuman(p.humanConnectionCorrection))
 	p.mux.HandleFunc("POST /human/connections/group/save", p.withHuman(p.humanConnectionGroupSave))
@@ -151,6 +164,9 @@ func (p *panel) humanFailure(w http.ResponseWriter, r *http.Request, v panelPage
 	p.render(w, r, v, 422)
 }
 func humanNav(v *panelHumanView, a controller.HumanAccount) {
+	if a.Allows("incidents", "*", "*", "") {
+		v.CanMonitorIncidents, v.CanMonitoring = true, true
+	}
 	for _, g := range a.Grants {
 		// These are navigation hints only, including action-scoped grants.
 		if g.Operation == "creation_pair_preview" || g.Operation == "*" {
@@ -169,10 +185,19 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 			v.CanNodes = true
 		}
 		if g.Operation == "resources" || g.Operation == "*" {
-			v.CanResources = true
+			v.CanResources, v.CanMonitoring = true, true
 		}
 		if g.Operation == "capacity" || g.Operation == "streams" || g.Operation == "history" || g.Operation == "*" {
 			v.CanMonitoring = true
+		}
+		if g.Operation == "connections" || g.Operation == "connection_detail" || g.Operation == "*" {
+			v.CanMonitorConnections, v.CanMonitoring = true, true
+		}
+		if g.Operation == "services" || g.Operation == "service" || g.Operation == "*" {
+			v.CanMonitorServices, v.CanMonitoring = true, true
+		}
+		if g.Operation == "path_runs" || g.Operation == "path_run" || g.Operation == "*" {
+			v.CanMonitorPaths, v.CanMonitoring = true, true
 		}
 		if g.Operation == "jobs" || g.Operation == "*" {
 			v.CanJobs = true
@@ -563,6 +588,8 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 	switch x := result.Result.(type) {
 	case controller.BrowsePage[protocol.NodeInventory]:
 		h.Nodes, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
+		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
+		p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
 	case controller.BrowsePage[controller.ResourceInventory]:
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
@@ -599,6 +626,7 @@ func (p *panel) humanDetail(w http.ResponseWriter, r *http.Request, s panelSessi
 	switch x := result.Result.(type) {
 	case protocol.NodeInventory:
 		h.Node = &x
+		p.loadNodeFleet(ctx, w, r, &v, s, []protocol.NodeInventory{x}, true)
 		if h.Selected.Allows("node_metadata_save", x.Node, "*", "") {
 			h.Metadata, h.MetadataNode = metadataDraft(x), x.Node
 		}

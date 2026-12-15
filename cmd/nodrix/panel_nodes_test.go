@@ -1,0 +1,223 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+func inventoryPresentationFixture() (time.Time, []protocol.NodeInventory) {
+	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	last := at.Add(-20 * time.Second)
+	old := at.Add(-10 * time.Minute)
+	n := protocol.NodeInventory{Node: "fixture-node", Enrolled: true, LastSeen: &last, WriterGeneration: "fixture-writer", ControllerWriterGeneration: "fixture-writer", ConfiguredAdapters: []string{"stl", "backhaul", "frp"}, Metadata: &protocol.NodeMetadata{Revision: 1, Labels: map[string]string{"name": "Example Tehran", "location": "تهران", "purpose": "edge"}, Groups: []string{"fixture-group"}}}
+	n.LastRuntime = &protocol.AgentRuntimeObservation{WriterGeneration: n.WriterGeneration, ReceivedAt: last, AgentRuntimeReport: protocol.AgentRuntimeReport{ManagementPath: 1, Identity: protocol.AgentRuntimeIdentity{OS: "linux", Arch: "amd64"}, ManagementPaths: &protocol.ManagementPathSelection{Node: n.Node, Epoch: "fixture-epoch", ControllerURL: "https://controller.example.invalid:7790", Primary: "", Alternates: []string{"192.0.2.17:7790"}}}}
+	stale := protocol.NodeInventory{Node: "fixture-stale", Enrolled: true, LastSeen: &old, WriterGeneration: n.WriterGeneration, ControllerWriterGeneration: n.ControllerWriterGeneration, ConfiguredAdapters: []string{}}
+	unknown := protocol.NodeInventory{Node: "fixture-unknown", Enrolled: true, WriterGeneration: n.WriterGeneration, ControllerWriterGeneration: n.ControllerWriterGeneration}
+	historic := protocol.NodeInventory{Node: "fixture-historical", Enrolled: true, WriterGeneration: "old-writer", ControllerWriterGeneration: n.ControllerWriterGeneration}
+	return at, []protocol.NodeInventory{n, stale, unknown, historic}
+}
+
+func TestNodeInventoryContactAndRoutePresentation(t *testing.T) {
+	at, nodes := inventoryPresentationFixture()
+	n := nodes[0]
+	if panelNodeName(n) != "Example Tehran" || panelNodeLocation(n) != "تهران" || panelNodeName(nodes[1]) != nodes[1].Node {
+		t.Fatal("metadata display did not retain stable fallback")
+	}
+	for i, want := range []string{"recent", "stale", "unknown", "unknown"} {
+		if got := panelNodeContact(nodes[i], "fixture-epoch", at); got != want {
+			t.Fatalf("node %d: contact %q want %q", i, got, want)
+		}
+	}
+	for _, n := range []protocol.NodeInventory{{Node: "revoked", Enrolled: true, Revoked: true}, {Node: "pending"}} {
+		if panelNodeContact(n, "fixture-epoch", at) != "" {
+			t.Fatal("administrative state shown as contact health")
+		}
+	}
+	future := at.Add(time.Second)
+	n.LastSeen = &future
+	if panelNodeContact(n, "fixture-epoch", at) != "unknown" || panelNodeReportedRoute(n) != nil {
+		t.Fatal("future or unrelated report qualified")
+	}
+	n = nodes[0]
+	r := panelNodeReportedRoute(n)
+	if r == nil || r.Index != 1 || r.Label != "node_route_alternate" || r.Locator != "192.0.2.17:7790" {
+		t.Fatal("wrong exact alternate", r)
+	}
+	r0 := *n.LastRuntime
+	n.LastRuntime = &r0
+	r0.ManagementPath = 0
+	if r := panelNodeReportedRoute(n); r == nil || r.Label != "management_direct" || r.Locator != r0.ManagementPaths.ControllerURL {
+		t.Fatal("wrong canonical route", r)
+	}
+	r0.ManagementPath = 2
+	if panelNodeReportedRoute(n) != nil {
+		t.Fatal("invalid route index projected")
+	}
+	r0.ManagementPath = 0
+	r0.ManagementPaths = nil
+	if r := panelNodeReportedRoute(n); r == nil || r.Label != "node_route_index" || r.Locator != "" {
+		t.Fatal("missing selection inferred direct endpoint", r)
+	}
+	if panelNodeContact(n, "fixture-epoch", time.Time{}) != "unknown" {
+		t.Fatal("missing evaluation time qualified")
+	}
+}
+
+func TestNodeInventorySharedScopedPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, kind := range []string{"nodes", "human_nodes", "node", "human_node"} {
+			v := panelPresentationFixture(lang, kind)
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			raw := b.String()
+			for _, want := range []string{"Example Tehran", "fixture-node", "تهران", "192.0.2.17:7790", "linux / amd64", "STL", "Backhaul", "FRP"} {
+				if !strings.Contains(raw, want) {
+					t.Fatalf("%s/%s missing %s", lang, kind, want)
+				}
+			}
+			if strings.Contains(kind, "nodes") {
+				for _, want := range []string{`data-contact-state="recent"`, `data-contact-state="stale"`, `data-contact-state="unknown"`, "fixture-historical"} {
+					if !strings.Contains(raw, want) {
+						t.Fatalf("%s/%s missing %s", lang, kind, want)
+					}
+				}
+				if strings.Contains(raw, `data-contact-state="historical_writer"`) {
+					t.Fatal("historical writer used as freshness")
+				}
+			}
+			if strings.HasPrefix(kind, "human") {
+				if strings.Contains(raw, `href="/nodes/fixture-node`) || strings.Contains(raw, `href="/human/nodes/fixture-stale`) {
+					t.Fatal("wrong scope or owner link")
+				}
+				if !strings.Contains(raw, `href="/human/nodes/fixture-node#node-metadata"`) && kind == "human_nodes" {
+					t.Fatal("authorized metadata edit missing")
+				}
+			}
+		}
+	}
+	// Detail/metadata permissions are independent of the scoped list. An
+	// inventory-only user sees already-authorized data without a dead link.
+	v := panelPresentationFixture("en", "human_nodes")
+	v.HumanView.Selected = &controller.HumanAccount{ID: "fixture", Enabled: true}
+	v.NodeFleet = nil
+	var b bytes.Buffer
+	if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Example Tehran") || strings.Contains(b.String(), `href="/human/nodes/fixture-node`) {
+		t.Fatal("list-only display or permission hint changed")
+	}
+}
+
+func TestNodeInventoryEmptyStates(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, human := range []bool{false, true} {
+			for _, complete := range []bool{false, true} {
+				v := panelPresentationFixture(lang, "nodes")
+				v.Human = human
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "node_inventory_table", map[string]any{"page": v, "nodes": []protocol.NodeInventory{}, "complete": complete}); err != nil {
+					t.Fatal(err)
+				}
+				want := "read_unavailable"
+				if complete {
+					want = "no_operational_records"
+					if !human {
+						want = "ui_nodes_empty"
+					}
+				}
+				if !strings.Contains(b.String(), panelText(lang, want)) || strings.Contains(b.String(), `href="/node-onboarding"`) != (complete && !human) {
+					t.Fatalf("wrong empty state: lang=%s human=%t complete=%t", lang, human, complete)
+				}
+			}
+		}
+	}
+}
+
+func nodeFleetPresentationFixture(human, detail bool) *controller.NodeFleetSnapshot {
+	at, _ := inventoryPresentationFixture()
+	obs := controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "unique_retained"}, Source: &evidence.SourceFreshness{State: "stale"}, Receipt: &evidence.ReceiptFreshness{State: "recent", ReceivedAt: at}}
+	discovery := &controller.NodeFleetDiscovery{NodeFleetObservation: obs, Report: &evidence.CapabilityEvidence{
+		TelemetryIdentity: evidence.TelemetryIdentity{ObservedAt: at.Add(-time.Hour)},
+		Network:           &engine.ConnectionNetwork{AddressState: "observed", Addresses: []engine.ConnectionAddress{{Interface: "eth-fixture", Prefix: "192.0.2.11/24", Candidate: true}, {Interface: "eth-fixture", Prefix: "2001:db8::11/64", Candidate: true}, {Interface: "lo", Prefix: "127.0.0.1/8"}}},
+		Adapters:          []engine.AdapterCapability{{Adapter: "stl", Qualification: "unknown", Artifact: &engine.ArtifactEvidence{Version: "fixture-v1"}}, {Adapter: "frp", Qualification: "unknown", RoleArtifacts: []engine.RoleArtifactEvidence{{Role: "server", Artifact: engine.ArtifactEvidence{Version: "fixture-frps-v2"}}}}},
+	}}
+	used := evidence.CapacityUsage{State: "observed", TotalBytes: opsPtr(uint64(100000000)), RemainingBytes: opsPtr(uint64(70000000)), UsedBytes: opsPtr(uint64(30000000)), UsedFraction: opsPtr(.3)}
+	entry := &controller.NodeFleetEntry{Discovery: discovery, Connections: &controller.NodeConnectionCounts{Connections: 3, Peers: 2}, Instances: &controller.NodeInstanceCounts{Present: 1, Unqualified: 2}}
+	if detail {
+		entry.ConnectionPreview = []controller.NodeFleetConnection{{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture-link", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"frp"}, Members: 2}, CanDetail: true, Peers: []controller.NodeFleetPeer{{ID: "fixture-peer", Name: "Fixture peer", CanDetail: !human}}}}
+		entry.Services = &controller.BrowsePage[controller.ServiceSummary]{Items: []controller.ServiceSummary{{ID: "fixture-svc", Name: "Fixture service", Endpoints: 1, Bindings: 2, CanDetail: true}}}
+		entry.Paths = &controller.BrowsePage[controller.PathRunSummary]{Items: []controller.PathRunSummary{{ID: "fixture-run", Sender: "fixture-node", Receiver: "fixture-peer", Children: 2, Finished: 1, CreatedAt: at}}}
+		entry.Resources = &controller.NodeFleetResources{NodeFleetObservation: obs, CapacityAllowed: true, ObservedAt: at, Capacity: &controller.CapacityObservation{Filesystems: []string{"/fixture-data"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: used, SwapUsed: evidence.CapacityUsage{State: "unknown"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: used}}}}, HistoryAllowed: !human}
+		if !human {
+			entry.Resources.LogicalCPUs = opsPtr(uint64(4))
+			entry.Resources.Interfaces = []evidence.NodeInterfaceReading{{Name: "eth-fixture-counters", State: "observed", Ingress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(123456))}}, Egress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(0))}}}}
+		}
+	}
+	out := &controller.NodeFleetSnapshot{AsOf: at, Nodes: map[string]*controller.NodeFleetEntry{"fixture-node": entry, "fixture-stale": {}, "fixture-unknown": {}, "fixture-historical": {}}}
+	if !human {
+		out.Nodes["fixture-stale"] = &controller.NodeFleetEntry{Connections: &controller.NodeConnectionCounts{}, Instances: &controller.NodeInstanceCounts{}, Discovery: &controller.NodeFleetDiscovery{NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "partial_retained"}}}}
+	}
+	return out
+}
+
+func TestNodeFleetSupplementPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, kind := range []string{"nodes", "node", "human_nodes", "human_node"} {
+			v := panelPresentationFixture(lang, kind)
+			var b bytes.Buffer
+			if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			raw := b.String()
+			for _, want := range []string{"192.0.2.11/24", "2001:db8::11/64", "eth-fixture", `data-node-count="connections"><bdi>3</bdi>`, `data-node-count="peers"><bdi>2</bdi>`, panelText(lang, "node_address_notice"), panelText(lang, "node_fleet_notice")} {
+				if !strings.Contains(raw, want) {
+					t.Fatalf("%s/%s missing %s", lang, kind, want)
+				}
+			}
+			if kind == "node" || kind == "human_node" {
+				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data", "Fixture connection", "Fixture peer", "Fixture service", "fixture-run", "node-connection-evidence", "node-path-evidence"} {
+					if !strings.Contains(raw, want) {
+						t.Fatalf("%s/%s missing %s", lang, kind, want)
+					}
+				}
+				if strings.Contains(raw, "eth-fixture-counters") != (kind == "node") {
+					t.Fatal("history projection mismatch")
+				}
+			} else if !strings.Contains(raw, `data-node-count="connections">—`) {
+				t.Fatal("unavailable count became zero")
+			}
+		}
+	}
+	v := panelPresentationFixture("en", "nodes")
+	v.NodeFleet = nil
+	v.NodeFleetFailed = true
+	var b bytes.Buffer
+	if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Example Tehran") || !strings.Contains(b.String(), panelText("en", "node_fleet_unavailable")) || strings.Contains(b.String(), "192.0.2.11/24") {
+		t.Fatal("supplement failure replaced inventory or retained stale data")
+	}
+}

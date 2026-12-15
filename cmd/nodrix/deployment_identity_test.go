@@ -25,6 +25,28 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+func TestLocalIdentityControllerConfigReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"owner", errUnexpectedConfigOwner, "selected Controller configuration belongs to another account; run issuance as its authorized configuration owner"},
+		{"missing", os.ErrNotExist, "selected Controller configuration unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := identityControllerConfigReadFailure(tc.err)
+			d := diagnostic.Describe(err)
+			if d.Stage != "deployment.identity.controller" || d.Class != "configuration" || d.Cause != tc.want {
+				t.Fatalf("unexpected diagnostic: %+v", d)
+			}
+			if !errors.Is(err, tc.err) {
+				t.Fatal("original error not preserved")
+			}
+		})
+	}
+}
+
 type identityFixture struct {
 	binary                                                                                        string
 	t                                                                                             *testing.T

@@ -3,9 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/base64"
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,7 +16,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, serverCert tls.Certificate, caDER []byte) {
+func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
 	t.Helper()
 	a := &fakeEngine{state: map[string]bool{}}
 	n.registry["stl"] = a
@@ -55,26 +53,6 @@ func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Stor
 			t.Fatal("deferred job altered", j, e)
 		}
 	}
-	if binary := os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER"); binary != "" {
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), binary, os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER_SHA256"), serverCert, caDER)
-		currentURL := n.sync.c.URL
-		n.sync.c.URL = url
-		if err = n.sync.cycle(ctx); err != nil {
-			stop()
-			t.Fatal(err)
-		}
-		if a.count != 0 || n.adapter.count != 1 {
-			stop()
-			t.Fatal("legacy Controller executed FOU or blocked sibling", a.count, n.adapter.count)
-		}
-		job, e := s.Job(ctx, first.ID)
-		if e != nil || job.Receipt != nil || job.Command.Fingerprint() != first.Fingerprint() {
-			stop()
-			t.Fatal("old Controller changed exact job", job, e)
-		}
-		n.sync.c.URL = currentURL
-		stop()
-	}
 	for i, c := range []protocol.Command{first, second, sibling} {
 		if err = n.sync.cycle(ctx); err != nil {
 			t.Fatal(err)
@@ -84,7 +62,7 @@ func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Stor
 			t.Fatal(i, job, e, a.count, n.adapter.count)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalTyped)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	// An earlier unsupported extended command cannot disappear from a
 	// resource queue when another feature filter excludes it.
 	measure := enqueue("fou-measure-block", "measure", fou)
@@ -102,7 +80,7 @@ func testGREFouNegotiation(t *testing.T, ctx context.Context, s *controller.Stor
 	}
 }
 
-func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, serverCert tls.Certificate, caDER []byte) {
+func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
 	t.Helper()
 	a := &frpFixtureAdapter{routeFixtureEngine{state: map[string]bool{}}}
 	n.registry["frp"] = a
@@ -135,21 +113,6 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 			t.Fatal("FRP queue changed", job, e)
 		}
 	}
-	if binary := os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER"); binary != "" {
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), binary, os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER_SHA256"), serverCert, caDER)
-		current := n.sync.c.URL
-		n.sync.c.URL = url
-		err = n.sync.cycle(ctx)
-		n.sync.c.URL = current
-		stop()
-		if err != nil || a.count != 0 || n.adapter.count != 1 {
-			t.Fatal("legacy controller executed FRP or blocked sibling", err, a.count, n.adapter.count)
-		}
-		job, e := s.Job(ctx, first.ID)
-		if e != nil || job.Receipt != nil || job.Command.Fingerprint() != first.Fingerprint() {
-			t.Fatal("legacy controller changed FRP intent", job, e)
-		}
-	}
 	for _, c := range []protocol.Command{first, second, sibling} {
 		if err = n.sync.cycle(ctx); err != nil {
 			t.Fatal(err)
@@ -159,7 +122,7 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 			t.Fatal("FRP negotiated receipt", job, e)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalTyped)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	sample, err := n.j.ObserveManagedFRP(ctx, v)
 	if err != nil || sample.Reading == nil || sample.Fence == nil || sample.SpecSHA256 == "" {
 		t.Fatal("FRP local evidence", sample, err)
@@ -269,72 +232,6 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 			t.Fatal("FRP catalog lost exact dependency", form, err)
 		}
 	}
-	if binary := os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER"); binary != "" {
-		before, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
-		if err != nil || before.ReportAt == nil || before.Actual == nil || before.Actual.Effective == nil {
-			t.Fatal("missing retained catalog", err)
-		}
-		proof := n.sync.catalogProof.Load()
-		if proof == nil || proof.digest == "" || !proof.usesFRP {
-			t.Fatal("missing exact catalog proof")
-		}
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), binary, os.Getenv("NODRIX_TEST_TYPED_ROUTE_LEGACY_CONTROLLER_SHA256"), serverCert, caDER)
-		current := n.sync.c.URL
-		n.sync.c.URL = url
-		defer func() { n.sync.c.URL = current; stop() }()
-		sibling := enqueue("frp-catalog-independent-legacy", "inspect", n.spec)
-		if err = n.sync.cycle(ctx); err != nil {
-			t.Fatal("legacy independent management", err)
-		}
-		old, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
-		if err != nil || old.ReportAt == nil || old.Actual == nil || old.Actual.Effective == nil {
-			t.Fatal("missing legacy retained catalog", err)
-		}
-		if !old.ReportAt.Equal(*before.ReportAt) || n.sync.catalogTicket.digest != "" {
-			t.Fatalf("FRP_CATALOG_LEGACY_FALSE_FRESHNESS before=%s after=%s confirmed=%t", before.ReportAt.UTC(), old.ReportAt.UTC(), n.sync.catalogTicket.digest != "")
-		}
-		if err = n.sync.publishProbeCatalog(ctx, n.sync.catalogTicket); err == nil {
-			t.Fatal("unsupported whole catalog publication not distinguished")
-		}
-		// A capability change after the ticket was issued must not turn a
-		// full FRP snapshot into a successful legacy acknowledgement.
-		cfg := n.j.probeControl.Load()
-		defs, err := n.j.listProbeConfigurations(ctx, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		catalog := protocol.ProbeCatalog{Version: protocol.Version, Node: n.id, Epoch: n.j.epoch, WriterGeneration: n.j.writerGeneration, Known: cfg.known, Sampling: cfg.sampling, Definitions: defs}
-		if catalog.Digest() != proof.digest {
-			t.Fatal("retained catalog changed before legacy codec check")
-		}
-		var ack struct {
-			Digest string `json:"digest"`
-		}
-		if err = n.sync.request(ctx, "POST", "/v1/probe-catalog", protocol.ProbeCatalogPublication{PollSequence: n.sync.catalogTicket.sequence, Catalog: catalog}, &ack); !errors.Is(err, httpStatus(403)) {
-			t.Fatal("legacy Controller accepted incompatible full catalog", err, ack)
-		}
-		row, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
-		if err != nil || row.ReportAt == nil || !row.ReportAt.Equal(*before.ReportAt) || row.Actual == nil || !reflect.DeepEqual(row.Actual, before.Actual) {
-			t.Fatal("unsupported snapshot modified", err)
-		}
-		job, err := s.Job(ctx, sibling.ID)
-		if err != nil || job.State != "verified" || job.Receipt == nil || !job.Receipt.Match(sibling) {
-			t.Fatal("optional catalog blocked independent operation", job, err)
-		}
-		n.sync.c.URL = current
-		stop()
-		if err = n.sync.cycle(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if n.sync.catalogTicket.digest != proof.digest {
-			t.Fatal("compatible Controller did not confirm retained exact catalog")
-		}
-		returned, err := s.ReadProbeDefinition(ctx, n.id, "frp-probe-singular")
-		if err != nil || returned.ReportAt == nil || !returned.ReportAt.After(*before.ReportAt) || !reflect.DeepEqual(returned.Actual, before.Actual) {
-			t.Fatal("compatible catalog recovery", err)
-		}
-		t.Log("FRP_CATALOG_LEGACY_COMPATIBILITY_PASS exact catalog retained without false freshness, independent management, compatible confirmation restored")
-	}
 	t.Log("FRP_DEPENDENT_PROBE_NEGOTIATION_PASS both dependency forms, exact current catalog, independent queue progress")
 }
 
@@ -399,7 +296,7 @@ func testSTLWireGuardNegotiation(t *testing.T, ctx context.Context, s *controlle
 			t.Fatal("compatible peer did not preserve exact WG receipt", job, e)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalTyped)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	measure := enqueue("wg-measure-block", "measure", v)
 	successor := enqueue("wg-inspect-block", "inspect", legacy)
 	sibling = enqueue("wg-independent-inspect", "inspect", n.spec)
@@ -467,13 +364,13 @@ func testBackhaulTransportNegotiation(t *testing.T, ctx context.Context, s *cont
 			t.Fatal("Backhaul negotiated receipt", job, err, a.count, n.adapter.count)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalNativeBackhaul)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	n.reopen(t, ctx)
 	if err = n.sync.cycle(ctx); err != nil || a.count != 1 {
 		t.Fatal("reopen replayed or lost native intent", err, a.count)
 	}
 	dsn := os.Getenv("NODRIX_TEST_PG_DSN")
-	assertFixtureControllerSchema(t, ctx, schemaBefore, 5)
+	assertFixtureControllerSchema(t, ctx, schemaBefore)
 	reopened, err := controller.Open(ctx, dsn, "epoch-a")
 	if err != nil {
 		t.Fatal(err)

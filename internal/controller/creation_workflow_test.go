@@ -323,7 +323,7 @@ func TestNativeQuickPairingProductBackupRestore(t *testing.T) {
 	defer original.Close()
 	var schemaVersion int
 	must(original.db.QueryRow(ctx, "SELECT schema_version FROM public.controller_identity WHERE singleton").Scan(&schemaVersion))
-	if schemaVersion != 17 {
+	if schemaVersion != ControllerSchemaCurrent {
 		t.Fatal("expected generated-result schema in unbound fixture", schemaVersion)
 	}
 	type snapshot struct {

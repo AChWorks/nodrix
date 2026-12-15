@@ -10,11 +10,11 @@ import (
 )
 
 // Validate required native table structure against the runtime's actual
-// version-specific DDL, using a transient empty in-memory reference. Do
+// current DDL, using a transient empty in-memory reference. Do
 // not duplicate schema definitions or compare formatting of CREATE SQL.
 // Column order matters for existing positional INSERTs. Require canonical
 // column/PK layout, unique keys and foreign keys; additional indexes need
-// not match. Ordinary runtime startup and schema migration are unchanged.
+// not match. Ordinary runtime startup uses the same canonical definition.
 // This is structural compatibility, not replay of historical operations.
 func validateOfflineStructure(ctx context.Context, actual *sql.Tx, definition string) (err error) {
 	ref, err := sql.Open("sqlite", ":memory:")
@@ -97,61 +97,11 @@ func schemaFacts(ctx context.Context, q schemaFactQuery, query string, args ...a
 	return result, rows.Err()
 }
 
-// The monitoring metadata was introduced additively. Historical journals
-// without it remain restorable if they never contained a managed probe.
-// A present object must have the canonical structure, not merely its name.
-func journalOfflineDefinition(ctx context.Context, tx *sql.Tx, version int) (string, error) {
+// Fresh initialization and offline verification use one complete definition.
+func journalDefinition(version int) string {
 	definition := schema
-	present, err := nativeMigrationNamespace(ctx, tx, version)
-	if err != nil {
-		return "", err
-	}
-	if present {
-		definition += nativeMigrationSchema
-	}
 	if journalSchemaBound(version) {
 		definition += writerBindingSchema
 	}
-	// An older journal can legitimately lack the optional remote-update
-	// metadata. A present object must have the canonical structure.
-	var updateKind string
-	updateErr := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='agent_update_admissions' COLLATE NOCASE").Scan(&updateKind)
-	if updateErr == nil {
-		if updateKind != "table" {
-			return "", diagnostic.Known("agent.recovery.update_metadata", "validation", errors.New("remote update metadata object is not a table"))
-		}
-		definition += updateSchema
-	} else if !errors.Is(updateErr, sql.ErrNoRows) {
-		return "", updateErr
-	}
-	// Optional additive resolution metadata requires its parent admission.
-	var resolutionKind string
-	resolutionErr := tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='agent_update_resolutions' COLLATE NOCASE").Scan(&resolutionKind)
-	if resolutionErr == nil {
-		if resolutionKind != "table" || updateErr != nil {
-			return "", diagnostic.Known("agent.recovery.update_resolution", "validation", errors.New("remote update resolution lacks its canonical admission metadata"))
-		}
-		definition += updateResolutionSchema
-	} else if !errors.Is(resolutionErr, sql.ErrNoRows) {
-		return "", resolutionErr
-	}
-	var kind string
-	err = tx.QueryRowContext(ctx, "SELECT type FROM sqlite_schema WHERE name='probe_config_state' COLLATE NOCASE").Scan(&kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		var count int
-		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM resources WHERE key>=? AND key<? AND (managed=1 OR spec IS NOT NULL)", "probe:", "probe;").Scan(&count); err != nil {
-			return "", err
-		}
-		if count != 0 {
-			return "", diagnostic.Known("agent.recovery.probe_metadata", "validation", errors.New("managed probe history lacks configuration metadata"))
-		}
-		return definition, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if kind != "table" {
-		return "", diagnostic.Known("agent.recovery.probe_metadata", "validation", errors.New("monitoring metadata object is not a table"))
-	}
-	return definition + probeSchema, nil
+	return definition
 }

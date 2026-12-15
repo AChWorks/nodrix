@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"os"
 	"slices"
@@ -16,16 +15,8 @@ import (
 // Actual PostgreSQL, TLS handlers, sync client and SQLite Journal. The
 // deterministic adapter isolates protocol/authority/recovery from service
 // availability; the installed FRP/Backhaul qualification is separate.
-func testNativeEngineMigrationMTLS(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode, serverCert tls.Certificate, caDER []byte) {
+func testNativeEngineMigrationMTLS(t *testing.T, ctx context.Context, s *controller.Store, n *fixtureNode) {
 	t.Helper()
-	currentURL := n.sync.c.URL
-	legacyURL := ""
-	if binary := os.Getenv("NODRIX_TEST_PRE_MIGRATION_CONTROLLER"); binary != "" {
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), binary, os.Getenv("NODRIX_TEST_PRE_MIGRATION_CONTROLLER_SHA256"), serverCert, caDER)
-		defer stop()
-		legacyURL = url
-	}
-	defer func() { n.sync.c.URL = currentURL }()
 	backhaul := migrationResource("migration-backhaul", "39721")
 	frp := frpServerResource("migration-frp", "127.0.0.1:39722", "127.0.0.2", protocol.FRPPortRange{Start: 39723, End: 39724})
 	for _, v := range []protocol.Resource{backhaul, frp} {
@@ -116,28 +107,10 @@ func testNativeEngineMigrationMTLS(t *testing.T, ctx context.Context, s *control
 				report.ResourceFeatures = slices.DeleteFunc(protocol.ResourceFeatures(), func(feature string) bool { return feature == protocol.ResourceFeatureFRP })
 				pollIndependent()
 			}
-			if legacyURL != "" {
-				n.sync.c.URL = legacyURL
-				cycle()
-				n.sync.c.URL = currentURL
-				// A previous Controller can dispatch the opaque action
-				// after decoding away its fields; it may mark dispatched,
-				// but must not change the retained command or apply it.
-				j, err := s.Job(ctx, head.ID)
-				if err != nil || (j.State != "queued" && j.State != "dispatched") || j.Receipt != nil ||
-					j.Command.Fingerprint() != head.Fingerprint() || a.control.prepared != 0 || a.control.applied != 0 {
-					t.Fatal("legacy Controller altered migration intent or caused an effect", j, err, a.control)
-				}
-				job(successor, "queued")
-				job(sibling, "verified")
-				t.Log("PRE_MIGRATION_CONTROLLER_COMMAND_DEFERRED", v.Engine)
-			} else {
-				// Complete the independent job selected by the real
-				// legacy-shaped poll before injecting a lost migration ACK.
-				execute(t, n.j, polled.Commands[0], "remote", "verified")
-				if err := n.sync.flush(ctx); err != nil {
-					t.Fatal(err)
-				}
+			// Complete independent work before injecting the lost receipt.
+			execute(t, n.j, polled.Commands[0], "remote", "verified")
+			if err := n.sync.flush(ctx); err != nil {
+				t.Fatal(err)
 			}
 
 			// The Controller commits the receipt, then the response is
@@ -156,17 +129,6 @@ func testNativeEngineMigrationMTLS(t *testing.T, ctx context.Context, s *control
 			retained := outbox(1)[0]
 			if retained.Command.Fingerprint() != head.Fingerprint() || !retained.Receipt.Equal(*committed.Receipt) {
 				t.Fatal("lost ACK changed retained evidence", retained)
-			}
-			if legacyURL != "" {
-				n.sync.c.URL = legacyURL
-				cycle()
-				n.sync.c.URL = currentURL
-				still := outbox(1)[0]
-				if !still.Receipt.Equal(retained.Receipt) || still.Command.Fingerprint() != head.Fingerprint() {
-					t.Fatal("legacy Controller discarded incompatible receipt", still)
-				}
-				job(successor, "verified")
-				t.Log("PRE_MIGRATION_CONTROLLER_RECEIPT_RETAINED", v.Engine)
 			}
 			cycle()
 			outbox(0)
@@ -208,15 +170,6 @@ func testNativeEngineMigrationMTLS(t *testing.T, ctx context.Context, s *control
 			offline := migration("local-migrate", 1, true)
 			offline.WriterGeneration = ""
 			r := local(offline)
-			if legacyURL != "" {
-				n.sync.c.URL = legacyURL
-				cycle()
-				n.sync.c.URL = currentURL
-				o := outbox(1)[0]
-				if o.Source != "local" || o.Command.Fingerprint() != offline.Fingerprint() || !o.Receipt.Equal(r) {
-					t.Fatal("legacy Controller changed local migration evidence", o)
-				}
-			}
 			local(command("release", "release", 1))
 			cycle()
 			outbox(0)

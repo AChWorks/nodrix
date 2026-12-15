@@ -136,16 +136,14 @@ func testHistoryRetention(t *testing.T, ctx context.Context, s *controller.Store
 	}
 	streamB := originalB.Observations[0].Stream
 
-	// Reconstruct the immediately preceding populated telemetry schema,
-	// not an empty database. Actual migration must retain every raw row.
-	exec("DROP INDEX telemetry_retention_time,telemetry_node_history; ALTER TABLE telemetry_streams DROP COLUMN pruned_count,DROP COLUMN last_pruned_at")
+	// Reopening the current schema must preserve every retained observation.
 	upgraded, err := controller.Open(ctx, dsn, "epoch-a")
 	if err != nil {
 		t.Fatal(err)
 	}
 	upgraded.Close()
 	if !reflect.DeepEqual(original, history(a.id, "")) || !reflect.DeepEqual(originalB, history(b.id, "")) || !reflect.DeepEqual(oldA, streams(a.id)) {
-		t.Fatal("populated telemetry migration changed historical data")
+		t.Fatal("current reopen changed historical data")
 	}
 	allow.Store(false)
 	get(path(a.id, "history"), 403, nil)

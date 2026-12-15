@@ -24,9 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Several negotiation fixtures share this disposable database. Each feature
-// must activate its required reader without downgrading an earlier feature
-// or losing the existing writer-binding parity.
+// Current operations must never change the database layout or writer binding.
 func fixtureControllerSchema(t *testing.T, ctx context.Context) int {
 	t.Helper()
 	conn, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
@@ -41,14 +39,10 @@ func fixtureControllerSchema(t *testing.T, ctx context.Context) int {
 	return version
 }
 
-func assertFixtureControllerSchema(t *testing.T, ctx context.Context, before, minimum int) {
+func assertFixtureControllerSchema(t *testing.T, ctx context.Context, before int) {
 	t.Helper()
-	want := max(before, minimum)
-	if before%2 == 0 && want%2 != 0 {
-		want++
-	}
-	if got := fixtureControllerSchema(t, ctx); got != want {
-		t.Fatalf("Controller schema: before=%d required=%d got=%d want=%d", before, minimum, got, want)
+	if got := fixtureControllerSchema(t, ctx); got != before {
+		t.Fatalf("Controller schema changed: before=%d got=%d", before, got)
 	}
 }
 
@@ -344,11 +338,6 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	t.Run("multi_node_fault_matrix", func(t *testing.T) {
 		testMultiNodeFaultMatrix(t, ctx, s, server.URL, pool, now, issue, serverCert, caDER)
 	})
-	if legacy := os.Getenv("NODRIX_TEST_LEGACY_CONTROLLER"); legacy != "" {
-		t.Run("native_diagnosis_legacy_rollback", func(t *testing.T) {
-			testNativeDiagnosisDowngrade(t, ctx, s, server.URL, dsn, legacy, os.Getenv("NODRIX_TEST_LEGACY_CONTROLLER_SHA256"), pool, issue(t, 11, x509.ExtKeyUsageClientAuth), serverCert, caDER)
-		})
-	}
 	if os.Getenv("NODRIX_TEST_RECOVERY_HISTORY_SOURCE_DSN") != "" {
 		t.Run("native_history_scope", func(t *testing.T) { testNativeBackupHistoryScope(t, ctx, serverCert, caDER) })
 	}

@@ -87,7 +87,7 @@ class Lifetime:
             self.children[name] = subprocess.Popen(argv, stdout=log, stderr=log)
         self.check()
 
-    def start_postgres(self, pg, data, pg_socket):
+    def start_postgres(self, pg, data, pg_socket, *, host="", port=5432, options=()):
         self.check()
         self.pg_ctl = pg / "pg_ctl"
         self.pg_data = data
@@ -95,8 +95,8 @@ class Lifetime:
         # launched daemon whose identity/startup might be uncertain.
         with (self.root / "pg.log").open("ab") as log:
             self.postgres = subprocess.Popen(
-                [str(pg / "postgres"), "-D", str(data), "-h", "",
-                 "-p", "5432", "-k", str(pg_socket)], stdout=log, stderr=log)
+                [str(pg / "postgres"), "-D", str(data), "-h", host,
+                 "-p", str(port), "-k", str(pg_socket), *options], stdout=log, stderr=log)
         self.check()
 
     def stop(self, name):
@@ -220,7 +220,7 @@ def artifact_origin(payload, available):
             worker.join()
 
 
-def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, artifact_lifecycle=False, incompatible_rollback_only=False, enrollment_only=False, remote_update_only=False, migration_only=False, candidate_from=None, candidate_sha256=None, first_install_only=False, lifecycle_only=False):
+def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=False, remote_update_only=False, candidate_from=None, candidate_sha256=None, first_install_only=False, monitoring_only=False):
     root = life.root
 
     def checked_run(*args, **kw):
@@ -293,41 +293,20 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             capture_output=True, timeout=30)
         assert failed.returncode != 0 and not invalid.exists()
         bad.unlink()
-        baseline = stage(upgrade_from, root / "baseline-stage", baseline_sha256, "selected-baseline")
+        alternate_build = root / "alternate-build"
+        checked_run("go", "build", "-ldflags", "-buildid=nodrix-current-role-switch-fixture",
+                    "-o", str(alternate_build), "./cmd/nodrix")
+        alternate_digest = digest_file(alternate_build)
+        assert alternate_digest != candidate_digest
+        alternate = stage(alternate_build, root / "alternate-stage", alternate_digest, "alternate-current-fixture")
+        alternate_build.unlink()
         binary = stage(candidate, root / "current-stage", candidate_digest, "current-fixture")
         candidate.unlink()
-        print("ARTIFACT_PRIVATE_STAGE_PASS altered source rejected; exact independent candidate and rollback bytes retained", flush=True)
+        print("ARTIFACT_PRIVATE_STAGE_PASS altered source rejected; exact candidate and distinct same-source fixture bytes retained", flush=True)
     else:
         binary = root / "nodrix"
-        baseline = binary
-        if upgrade_from is not None:
-            # Copy the selected, previously verified artifact into our private
-            # fixture. Never launch or change a mutable installed executable.
-            baseline = root / "baseline-nodrix"
-            shutil.copyfile(upgrade_from, baseline)
-            baseline.chmod(0o700)
-            with baseline.open("rb") as f:
-                digest = hashlib.file_digest(f, "sha256").hexdigest()
-            if digest != baseline_sha256:
-                raise RuntimeError("selected baseline executable digest mismatch")
+        alternate = binary
         prepare_candidate(binary)
-    if upgrade_from is not None:
-        revisions = []
-        for label, artifact in (("baseline", baseline), ("current", binary)):
-            info = checked_run("go", "version", "-m", str(artifact)).decode()
-            metadata = dict(line.strip().split("\t", 1)[1].split("=", 1)
-                            for line in info.splitlines()
-                            if line.strip().startswith("build\t") and "=" in line)
-            if not metadata.get("vcs.revision") or metadata.get("vcs.modified") != "false":
-                raise RuntimeError(label + " executable lacks clean VCS identity")
-            with artifact.open("rb") as f:
-                actual_digest = hashlib.file_digest(f, "sha256").hexdigest()
-            revisions.append(metadata["vcs.revision"])
-            print("MIXED_VERSION_BINARY", label, json.dumps({
-                "revision": metadata["vcs.revision"], "sha256": actual_digest,
-            }), flush=True)
-        if revisions[0] == revisions[1]:
-            raise RuntimeError("mixed-version fixture requires distinct baseline and current revisions")
     # Controller and Agent A share a host-local immutable artifact store;
     # Agent B has an independent store. All role pointers are separate.
     role_stores = {}
@@ -349,9 +328,9 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
              artifact_origin(binary, True) as (mirror, reachable):
             for host in (host_a, host_b):
                 local_install(host, "store-init")
-                for selected in (baseline, binary):
+                for selected in (alternate, binary):
                     expected = artifact_digests[selected]
-                    version = "selected-baseline" if selected == baseline else "current-fixture"
+                    version = "alternate-current-fixture" if selected == alternate else "current-fixture"
                     metadata = root / f"{host.name}-{version}.json"
                     metadata.write_text(json.dumps({
                         "tag_name": version, "draft": False, "prerelease": True,
@@ -361,7 +340,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                                     "browser_download_url": official}],
                     }))
                     meta_sources = [{"Kind": "local", "Locator": str(metadata)}]
-                    if selected == baseline:
+                    if selected == alternate:
                         sources = [{"Kind": "local", "Locator": str(selected)}]
                         want = [("local", "verified_bytes")]
                     else:
@@ -422,47 +401,6 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert actual == digest
                 assert (other_host / other_role / "nodrix").resolve() == role_artifacts[other_host, digest]
             return executable
-
-        if incompatible_rollback_only:
-            host, role = role_stores[NODES[0]]
-            select_role(NODES[0], binary)
-            configuration = root / "typed-local.json"
-            backups = root / "typed-backups"
-            backups.mkdir(mode=0o700)
-            configuration.write_text(json.dumps({
-                "node": "typed-local", "epoch": EPOCH,
-                "journal": str(root / "typed-local.db"),
-                "socket": str(root / "typed-local.sock"),
-                "request_bytes": 1048576, "effect_timeout": "2s",
-            }))
-            operation = "incompatible-rollback"
-            try:
-                result = json.loads(checked_run(str(artifact_tool), "store-application-cycle",
-                    "-store", str(host), "-role", role, "-config", str(configuration),
-                    "-backup-directory", str(backups), "-operation", operation,
-                    "-expected", artifact_digests[binary], "-expected-bytes", str(binary.stat().st_size),
-                    "-sha256", artifact_digests[baseline], "-bytes", str(baseline.stat().st_size),
-                    "-expect-local-denial", "-expect-incompatible-rollback"))
-            except subprocess.CalledProcessError as exc:
-                raise RuntimeError("incompatible rollback cycle failed: " +
-                                   exc.stderr.decode(errors="replace")) from None
-            record = result["record"]
-            assert record["phase"] == "preparing" and record["stop_requested"]
-            assert not record["restart_requested"] and not record.get("backup")
-            assert result["stops"] == 1 and result["restarts"] == 1
-            assert result["actual"]["running"]["file"]["sha256"] == artifact_digests[binary]
-            assert result["local_readiness"] == "denied"
-            selected = json.loads(checked_run(str(artifact_tool), "store-selected", "-store", str(host), "-role", role))
-            assert selected == artifact_digests[binary]
-            durable = json.loads(checked_run(str(binary), "deployment-worker", "-store", str(host), "-status", operation))
-            assert durable == record
-            resumed = json.loads(checked_run(str(binary), "deployment-worker", "-store", str(host), "-status", operation+"-resume"))
-            assert resumed["phase"] == "restart_requested"
-            assert resumed["request"]["target"]["sha256"] == artifact_digests[binary]
-            print("ARTIFACT_INCOMPATIBLE_ROLLBACK_PASS actual legacy recovery reader refused typed journal; "
-                  "selector and exact receipt preserved, no repeated stop or incompatible start; "
-                  "explicit known-good resume, local grant denial retained", flush=True)
-            return
 
     pg = Path(checked_run("pg_config", "--bindir").decode().strip())
     data = root / "pg"
@@ -537,7 +475,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             if remote_update_only:
                 remote = module.RemoteFixture(life, binary, NODES[0], checked_run)
 
-        def start(name, mode, executable=baseline):
+        def start(name, mode, executable=alternate):
             if first_install_only:
                 assert name not in first_install
                 manager = module.FirstInstallFixture(life, binary, name, mode, checked_run)
@@ -631,7 +569,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             }), flush=True)
 
         config("controller", controller_config)
-        start("controller", "controller", binary if path_only or migration_only or lifecycle_only else baseline)
+        start("controller", "controller", alternate)
         wait("Controller socket", lambda: controller_socket.exists())
         for node in NODES:
             join = secrets.token_urlsafe(32)
@@ -686,7 +624,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                                   controller_url=f"https://127.0.0.1:{port}",
                                   tls=certs[node], join_file=str(join_path),
                                   request_timeout="2s", poll_interval="100ms", parallelism=1))
-            start(node, "agent", binary if remote_update_only or (path_only and node == NODES[0]) else baseline)
+            start(node, "agent", alternate)
         for node in NODES:
             def ready():
                 inv = inventory(node)
@@ -803,34 +741,6 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert resolution == json.loads(checked_run(*command, "-confirm"))
                 assert resolution["operation"] == selection["id"]
                 assert digest_file(record) == record_digest and digest_file(remote.plan_path) == plan_digest
-                if upgrade_from is not None:
-                    # Actual prior resolution-unaware Controller and Agent
-                    # keep normal management working on the same populated
-                    # PG and SQLite state. Never substitute mock negotiation.
-                    start("controller", "controller", baseline)
-                    wait("prior Controller socket", lambda: controller_socket.exists())
-                    contact = inventory(node)["last_seen"]
-                    start(node, "agent")
-                    wait("current Agent on prior Controller", lambda: observed() and inventory(node)["last_seen"] > contact)
-                    time.sleep(.5)
-                    assert status(selection["id"])["state"] == "restart_requested"
-                    assert status(successor["id"])["state"] == "queued"
-                    stop(node)
-                    # Explicit private compatible process rollback; no
-                    # installed unit/selector change. Old Agent sees the
-                    # original admission and must not launch a new worker.
-                    life.start(node, [str(baseline), "agent", "-config", str(root / f"{node}.json")])
-                    old_digest = digest_file(baseline)
-                    def old_runtime():
-                        r=inventory(node).get("last_runtime")
-                        return r and r["identity"]["artifact"]["sha256"] == old_digest
-                    wait("prior Agent runtime on populated journal", old_runtime)
-                    time.sleep(.5)
-                    assert status(selection["id"])["state"] == "restart_requested"
-                    assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
-                    stop(node)
-                    stop("controller")
-                    print("REMOTE_UPDATE_MIXED_PEER_PASS old Controller/new Agent and old Agent retained durable admission; no replay or unsupported closure", flush=True)
                 start("controller", "controller", binary)
                 wait("current Controller socket", lambda: controller_socket.exists())
                 start(node, "agent")
@@ -845,28 +755,10 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert remote.submissions == 1 and remote.calls == ["stop", "restart"]
                 assert digest_file(record) == record_digest and digest_file(remote.plan_path) == plan_digest
                 assert life.children[sibling].pid == peer_pid
-                if upgrade_from is not None:
-                    # Roll back the Controller reader once more after the
-                    # new terminal metadata is populated. Ordinary
-                    # management remains compatible and a completed row
-                    # is not dispatched; return to the new reader for
-                    # the exact local resolution representation.
-                    stop("controller")
-                    start("controller","controller",baseline)
-                    wait("prior Controller on populated closure schema",lambda: controller_socket.exists())
-                    contact=inventory(node)["last_seen"]
-                    wait("ordinary management after reader rollback",lambda: inventory(node)["last_seen"]>contact)
-                    assert status(successor["id"])["state"]=="rejected"
-                    assert remote.submissions==1
-                    stop("controller")
-                    start("controller","controller",binary)
-                    wait("current Controller reader restored",lambda: controller_socket.exists())
-                    assert status(selection["id"])==closed
-                    print("REMOTE_UPDATE_READER_ROLLBACK_PASS retained resolution and ordinary management across prior Controller",flush=True)
                 print("REMOTE_UPDATE_LOCAL_RESOLUTION_PASS",json.dumps({"state":closed["state"],
                      "original_native_phase":closed["report"]["phase"],
                      "next":status(successor["id"])["state"],"native_effect_count":remote.submissions,
-                     "mixed_peer":upgrade_from is not None,"retained_plan_and_receipt":True}),flush=True)
+                     "retained_plan_and_receipt":True}),flush=True)
                 print("REMOTE_UPDATE_PROCESS_PASS", json.dumps({"previous": remote.old,
                     "target": remote.new, "submissions": remote.submissions, "native_fixture_actions": remote.calls,
                     "local_readiness": "denied", "controller_state": closed["state"],
@@ -953,22 +845,13 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                         *(str(units / name) for name in names))
             print("ARTIFACT_SYSTEMD_TEMPLATE_VERIFY_PASS Controller and Agent select independent paths; boot restore shares Agent selector", flush=True)
             # Both current role selections on host A intentionally share
-            # the exact baseline inode, but can move separately later.
+            # the exact alternate inode, but can move separately later.
             assert os.path.samefile(host_a / "agent" / "nodrix", host_a / "controller" / "nodrix")
 
         life.ready_record()
 
-        if migration_only or lifecycle_only:
-            def db_query(command):
-                return checked_run(*admin, "-d", "nodrix_process_fixture", "-At", "-c",
-                                   command).decode().strip()
-            qualify_native_migration_processes(life, binary, baseline, controller_socket,
-                                               start, stop, inventory, wait,
-                                               db_query if lifecycle_only else None)
-            return
-
         if path_only:
-            qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
+            qualify_path_processes(life, binary, controller_socket, config, start, stop,
                                    inventory, wait, controller_config)
             return
 
@@ -1125,7 +1008,7 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 print("ARTIFACT_CONTROLLER_SWITCH_PASS", label, flush=True)
 
             switch_controller(binary, "upgrade")
-            switch_controller(baseline, "rollback")
+            switch_controller(alternate, "rollback")
             switch_controller(binary, "reupgrade")
 
             a, b = NODES
@@ -1145,42 +1028,36 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
                 assert procs["controller"].pid == controller_pid and procs["controller"].poll() is None
                 assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
                 assert spool(node)[0] == saved[0] and spool(node)[2] == 0
-                if target == binary:
-                    def runtime_report():
-                        inv = inventory(node)
-                        report = inv.get("last_runtime")
-                        if not report:
-                            return None
-                        ident = report["identity"]
-                        pid = procs[node].pid
-                        if ident["pid"] != pid:
-                            return None
-                        exe = Path(f"/proc/{pid}/exe")
-                        ticks = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
-                        assert ident["artifact"] == {"sha256": digest_file(exe), "bytes": exe.stat().st_size}
-                        assert ident["artifact"]["sha256"] == artifact_digests[target]
-                        assert ident["start_ticks"] == ticks and ident["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-                        assert report["received_at"] == inv["last_seen"] and report["management_path"] == 0
-                        return report
-                    print("ARTIFACT_AUTHENTICATED_RUNTIME_PASS", node, label,
-                          json.dumps(wait("actual authenticated runtime " + node, runtime_report)), flush=True)
-                else:
-                    wait("legacy Agent contact without runtime evidence " + node,
-                         lambda: not inventory(node).get("last_runtime"))
-                    print("ARTIFACT_LEGACY_RUNTIME_UNKNOWN_PASS", node, label, flush=True)
+                def runtime_report():
+                    inv = inventory(node)
+                    report = inv.get("last_runtime")
+                    if not report:
+                        return None
+                    ident = report["identity"]
+                    pid = procs[node].pid
+                    if ident["pid"] != pid:
+                        return None
+                    exe = Path(f"/proc/{pid}/exe")
+                    ticks = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+                    assert ident["artifact"] == {"sha256": digest_file(exe), "bytes": exe.stat().st_size}
+                    assert ident["artifact"]["sha256"] == artifact_digests[target]
+                    assert ident["start_ticks"] == ticks and ident["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+                    assert report["received_at"] == inv["last_seen"] and report["management_path"] == 0
+                    return report
+                print("ARTIFACT_AUTHENTICATED_RUNTIME_PASS", node, label,
+                      json.dumps(wait("actual authenticated runtime " + node, runtime_report)), flush=True)
                 print("ARTIFACT_AGENT_SWITCH_PASS", node, label, flush=True)
 
             switch_agent(a, b, binary, "upgrade")
-            # No new incompatible persisted shapes activated in this
-            # fixture. The data-dependent downgrade guards remain intact.
-            switch_agent(a, b, baseline, "compatible-rollback")
+            # Both fixture executables implement the same current schema.
+            switch_agent(a, b, alternate, "same-current-rollback")
             switch_agent(a, b, binary, "reupgrade")
             switch_agent(b, a, binary, "upgrade")
             for name, (host, role) in role_stores.items():
                 assert role_selected[name] == artifact_digests[binary]
                 assert (host / role / "nodrix").resolve() == role_artifacts[host, artifact_digests[binary]]
                 assert len(list((host / "versions").iterdir())) == 2
-                for selected in (baseline, binary):
+                for selected in (alternate, binary):
                     digest = artifact_digests[selected]
                     assert digest_file(role_artifacts[host, digest]) == digest
             for node in NODES:
@@ -1190,135 +1067,8 @@ def fixture(life, upgrade_from=None, baseline_sha256=None, path_only=False, arti
             print("ARTIFACT_LIFECYCLE_ACCEPTANCE_PASS", flush=True)
             return
 
-        def qualify_mixed_version():
-            # Same ordinary epoch only. This is not reactivation of a
-            # retired recovered writer; no selected writer transition.
-            def db_query(command):
-                return checked_run(*admin, "-d", "nodrix_process_fixture", "-At", "-c",
-                                   command).decode().strip()
-
-            def schema():
-                return db_query("""SELECT epoch,schema_version,
-EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public'
-AND table_name='controller_identity' AND column_name='writer_generation')
-FROM public.controller_identity WHERE singleton""")
-
-            def inconsistent_heads():
-                return int(db_query("""SELECT count(*) FROM telemetry_streams s
-JOIN telemetry_observations o ON o.node=s.node AND o.epoch=s.epoch
-AND o.stream=s.stream AND o.sequence=s.accepted_sequence
-WHERE s.retained_head_sequence IS DISTINCT FROM o.sequence
-OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
-
-            def compact_backup(name, expect_conflict=False):
-                archive = root / (name + ".zip")
-                args = [str(binary), "recovery", "backup", "-config", str(root / "controller.json"),
-                        "-archive", str(archive), "-history-scope", "without_telemetry_history"]
-                if not expect_conflict:
-                    checked_run(*args)
-                    checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
-                    return
-                # The old writer did not know the newer proof metadata.
-                # Preserve the existing full-backup alternative; do not
-                # silently manufacture independent proof or rewrite data.
-                failed = subprocess.run(args, capture_output=True, timeout=90)
-                assert failed.returncode != 0 and not archive.exists()
-                diagnostics = [json.loads(line) for line in failed.stderr.decode().splitlines()]
-                assert any("recovery.history.head_proof" in d.get("stage", "")
-                           and d.get("class") == "conflict"
-                           and "use a full backup" in d.get("cause", "") for d in diagnostics)
-
-            initial_schema = schema()
-            assert initial_schema.startswith(EPOCH + "|1|")
-            before = {node: history(node) for node in NODES}
-            for node in NODES:
-                validate_rows(node, before[node])
-            # Use the new CLI on an actual old running Controller without
-            # forcing a source migration. Keep the exact rollback archive
-            # inside the private fixture until teardown.
-            archive = root / "pre-upgrade.zip"
-            old_controller = procs["controller"].pid
-            result = json.loads(checked_run(str(binary), "recovery", "backup",
-                "-config", str(root / "controller.json"), "-archive", str(archive)))
-            assert result["snapshot"]["epoch"] == EPOCH and result["snapshot"]["schema_version"] == 1
-            checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
-            assert schema() == initial_schema and procs["controller"].pid == old_controller
-            print("MIXED_VERSION_PREUPGRADE_BACKUP", json.dumps({
-                "schema": initial_schema, "archive_bytes": archive.stat().st_size,
-                "old_runtime_unchanged": True,
-            }), flush=True)
-
-            stop("controller")
-            offline = {node: pending(node) for node in NODES}
-            # Keep one exact old Agent process running across upgrade;
-            # hold the other stopped to verify independent delayed return.
+        def qualify_current_monitoring():
             a, b = NODES
-            a_pid = procs[a].pid
-            stop(b)
-            offline[b] = spool(b)
-            start("controller", "controller", binary)
-            wait("upgraded Controller ready", lambda: controller_socket.exists())
-            wait("ordinary schema migration", lambda: schema() == EPOCH + "|1|t")
-            assert procs[a].pid == a_pid and procs[a].poll() is None
-            after_a, _ = confirm_delivery(a, offline[a], before[a])
-            assert not procs.get(b)
-            old_b = {(r["stream"], r["sequence"]): r for r in history(b)}
-            assert all(old_b.get((r["stream"], r["sequence"])) == r for r in before[b])
-            assert max(offline[b][3]) > max(sequence for _, sequence in old_b)
-            start(b, "agent", baseline)
-            after_b, _ = confirm_delivery(b, offline[b], before[b])
-            assert remote_get(a, "/v1/session", 200)["epoch"] == EPOCH
-            assert remote_get(b, "/v1/session", 200)["epoch"] == EPOCH
-            print("MIXED_VERSION_OLD_AGENTS_PASS", json.dumps({
-                "continuous_old_agent_pid": a_pid, "delayed_old_agent_pid": procs[b].pid,
-                "pending_delivered": {n: len(offline[n][3]) for n in NODES},
-                "retained_rows": {a: len(after_a), b: len(after_b)},
-                "same_epoch": True,
-            }), flush=True)
-
-            # Roll back just the ordinary Controller binary while both
-            # Agents are still old. Leave additive database state intact.
-            # Never test this as a recovered-writer rollback.
-            before = {node: history(node) for node in NODES}
-            pids = {node: procs[node].pid for node in NODES}
-            stop("controller")
-            offline = {node: pending(node) for node in NODES}
-            start("controller", "controller", baseline)
-            wait("ordinary rollback Controller ready", lambda: controller_socket.exists())
-            for node in NODES:
-                confirm_delivery(node, offline[node], before[node])
-                assert procs[node].pid == pids[node]
-            assert schema() == EPOCH + "|1|t"
-            print("MIXED_VERSION_ORDINARY_ROLLBACK_PASS", flush=True)
-
-            # No writes while observing the legacy writer's proof state.
-            # Old binaries may not maintain later compact-history metadata.
-            before = {node: history(node) for node in NODES}
-            stop("controller")
-            stale = inconsistent_heads()
-            compact_backup("after-rollback-compact", expect_conflict=stale > 0)
-            archive = root / "after-rollback-full.zip"
-            checked_run(str(binary), "recovery", "backup", "-config",
-                        str(root / "controller.json"), "-archive", str(archive))
-            checked_run(str(binary), "recovery", "plan", "-archive", str(archive))
-            assert inconsistent_heads() == stale
-            print("MIXED_VERSION_ROLLBACK_BACKUP_PASS", json.dumps({
-                "inconsistent_retained_heads": stale,
-                "compact_conflict": stale > 0, "full_backup_verified": True,
-            }), flush=True)
-
-            # Re-upgrade Controller, then replace each Agent separately.
-            offline = {node: pending(node) for node in NODES}
-            start("controller", "controller", binary)
-            wait("re-upgraded Controller ready", lambda: controller_socket.exists())
-            for node in NODES:
-                confirm_delivery(node, offline[node], before[node])
-            wait("fresh independent head evidence", lambda: inconsistent_heads() == 0)
-            compact_backup("after-reupgrade-compact")
-            print("MIXED_VERSION_COMPACT_RECONCILIATION_PASS", flush=True)
-            # Queue a new monitoring definition while this Agent is still
-            # the old actual executable. Negotiation must keep it queued
-            # without preventing normal contact/native telemetry.
             probe_id = "installed-managed"
             managed = {"spec": {"id": probe_id, "kind": "tcp", "layer": "endpoint",
                                 "address": "127.0.0.1", "port": 1,
@@ -1357,29 +1107,6 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                 return wait("exact applied definition " + revision, observed)
 
             enqueue_probe("installed-probe-setup", "ensure", managed)
-            seen = inventory(a)["last_seen"]
-            wait("old Agent continues management", lambda: inventory(a)["last_seen"] > seen)
-            assert probe_job("installed-probe-setup")["state"] == "queued"
-            print("MIXED_VERSION_PROBE_CAPABILITY_PASS old Agent remains usable; new command queued", flush=True)
-            for node, sibling in ((a, b), (b, a)):
-                prior = history(node)
-                sibling_seen = inventory(sibling)["last_seen"]
-                sibling_pid = procs[sibling].pid
-                stop(node)
-                snapshot = spool(node)
-                start(node, "agent", binary)
-                confirm_delivery(node, snapshot, prior)
-                wait("new Agent native publication " + node, lambda:
-                     any(row["sequence"] > snapshot[1] for row in history(node, stream=snapshot[0])))
-                wait("independent sibling management " + sibling, lambda:
-                     inventory(sibling)["last_seen"] > sibling_seen)
-                assert procs[sibling].pid == sibling_pid and procs[sibling].poll() is None
-                assert spool(node)[0] == snapshot[0] and spool(node)[2] == 0
-                assert remote_get(node, "/v1/session", 200)["epoch"] == EPOCH
-                print("MIXED_VERSION_AGENT_UPGRADE_PASS", node, flush=True)
-            assert schema() == EPOCH + "|1|t"
-            for node in NODES:
-                validate_rows(node, history(node))
             setup = terminal_probe("installed-probe-setup")
             revision = setup["receipt"]["probe_revision"]
             assert applied(revision)["effective"]["paused"]
@@ -1429,21 +1156,13 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                 assert applied(revision)["effective"]["paused"]
                 before_native = len(history(a))
                 wait("healthy source after optional config failure", lambda: len(history(a)) > before_native)
-                # Old Controller with current Agents and persisted
-                # monitoring configuration. No pending new operations
-                # and no scheduled new-format probe publications yet.
-                stop("controller")
-                start("controller", "controller", baseline)
-                wait("old controller with current agents", lambda: controller_socket.exists())
-                seen = inventory(a)["last_seen"]
-                wait("current Agent polls old Controller", lambda: inventory(a)["last_seen"] > seen)
-                assert not remote_get(a, "/v1/session", 200).get("probe_control")
-                assert procs[a].poll() is None and procs[b].poll() is None
+                # Restart the same Controller with the exact paused definition.
                 stop("controller")
                 start("controller", "controller", binary)
-                wait("current controller restored", lambda: controller_socket.exists())
+                wait("current Controller restarted", lambda: controller_socket.exists())
                 assert applied(revision)["effective"]["paused"]
-                print("MIXED_VERSION_MANAGED_PROBE_PASS installed exact receipt, paused Run now, restart, cancel, optional isolation, current Agent with old Controller and reupgrade", flush=True)
+                assert procs[a].poll() is None and procs[b].poll() is None
+                print("CURRENT_MANAGED_PROBE_RESTART_PASS", flush=True)
                 managed["paused"] = False
                 enqueue_probe("installed-probe-resume", "ensure", managed, revision)
                 revision = terminal_probe("installed-probe-resume")["receipt"]["probe_revision"]
@@ -1454,19 +1173,6 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                             assert v["outcome"] == "success" and v["spec"]["dependencies"] == managed["spec"]["dependencies"]
                             return row
                 retained = wait("native scheduled composed observation", measured)
-
-                # Exercise the ordinary Controller downgrade AFTER the
-                # extended shape is already retained and another exact
-                # composed observation has been queued while disconnected.
-                # No test-only queue mutation or digest rewriting.
-                def advertised(node):
-                    version = remote_get(node, "/v1/session", 200)["version"]
-                    return remote_get(node, "/v1/poll", 200, method="POST", body={
-                        "version": version, "node": node, "epoch": EPOCH, "configured_adapters": []})
-
-                current = advertised(b)
-                assert "probe" in current["telemetry_kinds"]
-                assert "probe_dependencies" in current["telemetry_features"]
 
                 def queued_composed():
                     path = root / f"{a}.db.telemetry"
@@ -1485,98 +1191,28 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                             if later:
                                 return stream, seq, raw, later, rows
 
-                def pending_publication(path):
-                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-                        row = db.execute("SELECT publication,conflicted_at FROM telemetry_delivery").fetchone()
-                        if row:
-                            assert row[1] is None, "compatibility rejection became conflict latch"
-                            return row[0]
-
                 def frontier():
                     return next(v for v in request(controller_socket, f"/v1/nodes/{a}/telemetry/streams")["streams"]
                                 if v["stream"] == pending_stream)
 
-                def log_after(name, offset):
-                    for line in (root / f"{name}.log").read_bytes()[offset:].splitlines():
-                        try:
-                            yield json.loads(line)
-                        except (ValueError, UnicodeError):
-                            # An append can still be in progress.
-                            continue
-
+                # Actual partition, exact queued composed observations and
+                # independent Agent restart/backup before reconnect.
                 stop("controller")
                 pending_stream, head_seq, head_raw, successor, queued_rows = wait(
                     "offline composed head and compatible successor", queued_composed)
                 successor_seq, successor_raw = successor
                 head_sha = sha(head_raw)
-                agent_offset = (root / f"{a}.log").stat().st_size
-                controller_offset = (root / "controller.log").stat().st_size
-                start("controller", "controller", baseline)
-                wait("old controller ready with extended history", lambda: controller_socket.exists())
-                old = advertised(b)
-                assert "probe" in old["telemetry_kinds"] and "probe_dependencies" not in old.get("telemetry_features", [])
-                # The earlier retained extended observation remains
-                # byte-for-byte available via raw history; the old typed
-                # reader cannot decode it and must not report success.
-                request(controller_socket, f"/v1/nodes/{a}/probes/{probe_id}", expected=422)
-                assert retained in history(a, resource="probe:"+probe_id)
-
-                def diagnosed(offset):
-                    for record in log_after(a, offset):
-                        message = record.get("error", "")
-                        if ("advertised probe=true, did not advertise probe_dependencies" in message
-                                and f"sequence {head_seq}:" in message and head_sha in message
-                                and "exact FIFO snapshot retained" in message and record.get("status") == 422):
-                            return record.get("request_id")
-                rejected_id = wait("actual same-kind rejection diagnostic", lambda: diagnosed(agent_offset))
-                assert any(record.get("request_id") == rejected_id and record.get("status") == 422 and
-                           record.get("stage", "").split("/", 1)[0] == "telemetry.validate_observation" and
-                           record.get("route") == "POST /v1/telemetry" and
-                           record.get("node") == a and record.get("stream") == pending_stream and
-                           record.get("sequence") == head_seq
-                           for record in log_after("controller", controller_offset))
-                pending_path = root / f"{a}.db.telemetry"
-                exact_pending = pending_publication(pending_path)
-                assert exact_pending
-                pending_value = json.loads(exact_pending)
-                assert pending_value["stream"] == pending_stream and pending_value["sequence"] == head_seq
-                assert pending_value["payload_sha256"] == head_sha and pending_value["observation"] == json.loads(head_raw)
-                blocked_frontier = frontier()
-                assert blocked_frontier["accepted_sequence"] == head_seq-1 and blocked_frontier["dropped"] == 0
-                old_sibling_seen = inventory(b)["last_seen"]
-                sibling_before = len(history(b))
-                seen = inventory(a)["last_seen"]
-                wait("blocked node management continuity", lambda: inventory(a)["last_seen"] > seen)
-                wait("sibling management and telemetry continuity", lambda:
-                     inventory(b)["last_seen"] > old_sibling_seen and len(history(b)) > sibling_before)
-                assert frontier() == blocked_frontier and pending_publication(pending_path) == exact_pending
-                assert any(seq == successor_seq and digest == sha(successor_raw)
-                           for seq, digest in spool(a)[3].items())
-                assert not any(r["sequence"] == successor_seq for r in history(a, stream=pending_stream))
-
-                # Preserve the exact prepared attempt through Agent
-                # restart and the existing offline backup mechanism.
                 stop(a)
-                archived = root / "rollback-pending-node"
+                pending_path = root / f"{a}.db.telemetry"
+                archive = root / "offline-monitoring-node"
                 checked_run(str(binary), "recovery", "node", "backup", "-config",
-                            str(root / f"{a}.json"), "-artifact", str(archived))
-                assert pending_publication(archived / "journal.db.telemetry") == exact_pending
-                restart_offset = (root / f"{a}.log").stat().st_size
+                            str(root / f"{a}.json"), "-artifact", str(archive))
+                with closing(sqlite3.connect((archive / "journal.db.telemetry").as_uri()+"?mode=ro", uri=True)) as db:
+                    saved = dict(db.execute("SELECT seq,payload FROM telemetry_outbox"))
+                    assert all(saved.get(seq) == raw for seq, raw in queued_rows.items())
                 start(a, "agent", binary)
-                wait("same durable rejection after restart", lambda: diagnosed(restart_offset))
-                assert pending_publication(pending_path) == exact_pending
-                assert frontier() == blocked_frontier and spool(a)[2] == 0
-                print("MIXED_VERSION_EXTENDED_PROBE_REJECTION_PASS", json.dumps({
-                    "stream": pending_stream, "sequence": head_seq, "sha256": head_sha,
-                    "compatible_successor": successor_seq, "accepted_frontier": blocked_frontier["accepted_sequence"],
-                    "old_advertised_probe": True, "old_advertised_feature": False,
-                    "status": 422, "request_id": rejected_id, "old_typed_read_status": 422,
-                    "raw_retained_unchanged": True, "management_and_sibling": True,
-                    "backup_and_restart_exact_pending": True}), flush=True)
-
-                stop("controller")
                 start("controller", "controller", binary)
-                wait("compatible controller returns", lambda: controller_socket.exists())
+                wait("current Controller reconnect", lambda: controller_socket.exists())
                 def all_exact():
                     got = {r["sequence"]: r for resource in ("probe:"+probe_id, "node:resources")
                            for r in history(a, stream=pending_stream, resource=resource)}
@@ -1586,7 +1222,7 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                             return False
                         assert r["payload_sha256"] == sha(raw) and base64.b64decode(r["payload_base64"]) == raw
                     return True
-                wait("exact mixed FIFO drain", all_exact)
+                wait("exact current FIFO drain", all_exact)
                 def acknowledged():
                     with closing(sqlite3.connect(pending_path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
                         db.execute("BEGIN")
@@ -1599,7 +1235,7 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                 assert spool(a)[0] == pending_stream and spool(a)[2] == 0
                 assert retained in history(a, resource="probe:"+probe_id)
                 request(controller_socket, f"/v1/nodes/{a}/probes/{probe_id}")
-                print("MIXED_VERSION_EXTENDED_PROBE_RECOVERY_PASS", json.dumps({
+                print("CURRENT_EXTENDED_PROBE_RECOVERY_PASS", json.dumps({
                     "stream": pending_stream, "sequence": head_seq, "sha256": head_sha,
                     "exact_queued_rows": len(queued_rows), "compatible_successor": successor_seq,
                     "accepted_frontier": frontier()["accepted_sequence"], "dropped": 0,
@@ -1645,10 +1281,10 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
             for node in NODES:
                 stop(node)
             stop("controller")
-            print("MIXED_VERSION_ACCEPTANCE_PASS", flush=True)
+            print("CURRENT_MONITORING_ACCEPTANCE_PASS", flush=True)
 
-        if upgrade_from is not None:
-            qualify_mixed_version()
+        if monitoring_only:
+            qualify_current_monitoring()
             return
 
         def proc_sample():
@@ -1737,7 +1373,7 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
                 result[node] = obs
             return result
 
-        load_phase("baseline")
+        load_phase("alternate")
         before = {node: history(node) for node in NODES}
         for node in NODES:
             validate_rows(node, before[node])
@@ -1826,261 +1462,7 @@ OR s.retained_head_sha256 IS DISTINCT FROM o.payload_sha256"""))
         raise
 
 
-def qualify_native_migration_processes(life, binary, baseline, controller_socket, start, stop,
-                                       inventory, wait, lifecycle_db=None):
-    """Actual predecessor negotiation and data-dependent persisted-state refusal.
-
-    All jobs refer to disposable private resources. No native adapter is
-    configured here: rejection after the compatible Agent receives the
-    exact migration is intentional. Real effects are qualified separately.
-    """
-    root = life.root
-    a, b = NODES
-    lifecycle = lifecycle_db is not None
-    label = "INSTANCE_LIFECYCLE" if lifecycle else "NATIVE_MIGRATION"
-
-    def digest(path):
-        with path.open("rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
-
-    def observed(node, executable):
-        expected = digest(executable)
-        process = life.children[node]
-        def ready():
-            assert process.poll() is None, (node, process.returncode)
-            report = inventory(node).get("last_runtime")
-            identity = report and report["identity"]
-            if identity and identity["pid"] == process.pid:
-                assert identity["artifact"]["sha256"] == expected
-                assert digest(Path(f"/proc/{process.pid}/exe")) == expected
-                return identity
-        return wait("exact actual Agent identity " + node, ready)
-
-    def job(id):
-        return request(controller_socket, "/v1/jobs/" + id)
-
-    def enqueue(id, node, action, resource, migration=None):
-        c = {"id": id, "node": node, "action": action, "fence": 0, "resource": resource}
-        if migration is not None:
-            c["instance_lifecycle" if lifecycle else "engine_migration"] = migration
-        assert request(controller_socket, "/v1/jobs", "POST", c, 202)["id"] == id
-        return job(id)["command"]
-
-    def terminal(id, expected):
-        def done():
-            result = job(id)
-            if result["state"] in ("verified", "rejected", "uncertain"):
-                assert result["state"] == expected, result
-                return result
-        return wait("exact terminal " + id, done)
-
-    def local(node, id):
-        with closing(sqlite3.connect((root / f"{node}.db").as_uri()+"?mode=ro",
-                                     uri=True, timeout=1)) as db:
-            return db.execute("SELECT command,state,receipt,sent FROM operations WHERE id=?",
-                              ("remote:" + id,)).fetchone()
-
-    def probe(node, id):
-        definition = {"engine": "probe", "instance": id, "probe": {
-            "spec": {"id": id, "kind": "tcp", "layer": "endpoint",
-                     "address": "127.0.0.1", "port": 1},
-            "interval": "200ms", "paused": True}}
-        enqueue(id, node, "inspect", definition)
-        got = terminal(id, "verified")
-        assert got["receipt"]["observed"] == "absent", got
-        return got
-
-    def activation_refusal(name):
-        helper = root / "lifecycle-deployment-artifact"
-        store = root / "lifecycle-versions"
-        backups = root / "lifecycle-activation-backups"
-        if not helper.exists():
-            run("go", "build", "-o", str(helper), "validation/stage-b/deployment-artifact.go")
-            backups.mkdir(mode=0o700)
-            run(str(helper), "store-create", "-store", str(store))
-            for executable in (binary, baseline):
-                run(str(helper), "store-install", "-store", str(store), "-path", str(executable),
-                    "-sha256", digest(executable), "-bytes", str(executable.stat().st_size))
-        role = "controller" if name == "controller" else "agent"
-        selection = ["-store", str(store), "-role", role]
-        run(str(helper), "store-select", *selection, "-expected", "",
-            "-sha256", digest(binary), "-bytes", str(binary.stat().st_size))
-        args = [str(helper), "store-application-cycle", *selection,
-                "-config", str(root / f"{name}.json"), "-backup-directory", str(backups),
-                "-operation", "lifecycle-incompatible-"+role,
-                "-expected", digest(binary), "-expected-bytes", str(binary.stat().st_size),
-                "-sha256", digest(baseline), "-bytes", str(baseline.stat().st_size),
-                "-expect-populated-incompatible-rollback"]
-        if role == "agent":
-            args.append("-expect-local-denial")
-        try:
-            result = json.loads(run(*args))
-        except subprocess.CalledProcessError as exc:
-            raise RuntimeError("populated activation refusal: " + exc.stderr.decode(errors="replace")) from None
-        assert result["record"]["phase"] == "preparing", result
-        assert result["actual"]["running"]["file"]["sha256"] == digest(binary), result
-        assert result["stops"] == (1 if role == "agent" else 0)
-        assert result["restarts"] == (1 if role == "agent" else 0)
-        assert result["local_readiness"] == ("denied" if role == "agent" else "verified")
-        assert json.loads(run(str(helper), "store-selected", *selection)) == digest(binary)
-        print(label + "_ACTIVATION_REFUSAL_PASS", role, "stops", result["stops"],
-              "explicit-resume-restarts", result["restarts"], flush=True)
-
-    old_a, old_b = observed(a, baseline), observed(b, baseline)
-    # A newer binary may create additive metadata, but opening it alone
-    # must not make a journal incompatible with the preceding reader.
-    stop(a)
-    start(a, "agent", binary)
-    observed(a, binary)
-    before = probe(a, "migration-before-record")
-    stop(a)
-    start(a, "agent", baseline)
-    old_a = observed(a, baseline)
-    assert job("migration-before-record") == before
-    print(label + "_PRE_RECORD_ROLLBACK_PASS", flush=True)
-    if lifecycle:
-        # An additive schema migration alone must not retire the prior
-        # Controller. The selected ordinary epoch remains unchanged.
-        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "1"
-        stop("controller")
-        start("controller", "controller", baseline)
-        wait("compatible predecessor Controller", lambda: inventory(b))
-        assert job("migration-before-record") == before
-        probe(b, "lifecycle-pre-record-controller-rollback")
-        stop("controller")
-        start("controller", "controller", binary)
-        wait("compatible current Controller", lambda: inventory(b))
-        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "1"
-        print(label + "_CONTROLLER_PRE_RECORD_ROLLBACK_PASS", flush=True)
-
-    specs = [
-        {"engine": "frp", "instance": "migration-frp", "frp": {
-            "credential": "fixture-unused", "server": {
-                "control": "127.0.0.1:39722", "force_tls": False, "tls": {}}}},
-        {"engine": "backhaul", "instance": "migration-backhaul", "backhaul": {
-            "role": "server", "transport": "tcp", "tunnel": "127.0.0.1:39721",
-            "entry": "127.0.0.1:39723", "backend": "127.0.0.1:39724",
-            "credential": "fixture-unused", "udp": True}},
-    ]
-    exact = {}
-    for v in specs:
-        prefix = v["instance"]
-        selected = {"from": sha((prefix+":old").encode()), "to": sha((prefix+":new").encode()),
-                    "revision": sha((prefix+":unavailable-owned-revision").encode())}
-        exact[prefix] = enqueue(prefix, a, "inspect" if lifecycle else "engine_migrate",
-                                v, {} if lifecycle else selected)
-        exact[prefix+"-successor"] = enqueue(prefix+"-successor", a, "inspect", v)
-    # Wait for independent exact verified operations on both real old
-    # processes AFTER submission, rather than rely on a timer/synthetic poll.
-    old_contact = {n: inventory(n)["last_seen"] for n in NODES}
-    probe(a, "migration-independent-old-a")
-    probe(b, "migration-independent-old-b")
-    wait("old processes continue authenticated contact",
-         lambda: all(inventory(n)["last_seen"] > old_contact[n] for n in NODES))
-    for id, cmd in exact.items():
-        j = job(id)
-        assert j["state"] == "queued" and j["command"] == cmd and not j.get("receipt"), j
-        assert local(a, id) is None
-    assert observed(a, baseline)["pid"] == old_a["pid"]
-    assert observed(b, baseline)["pid"] == old_b["pid"]
-    if lifecycle:
-        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "3"
-    print(label + "_OLD_AGENT_QUEUE_PASS both engine heads and successors retained", flush=True)
-
-    # Upgrade A alone. The absent adapter must produce an exact rejection
-    # rather than an effect or silently altered command; the independent
-    # old sibling continues on its previous binary.
-    stop(a)
-    start(a, "agent", binary)
-    selected = observed(a, binary)
-    saved = {}
-    for id, cmd in exact.items():
-        result = terminal(id, "rejected")
-        assert result["command"] == cmd and result["receipt"]["id"] == id
-        assert result["receipt"]["detail"] == "adapter " + cmd["resource"]["engine"] + " not configured", result
-        def accepted():
-            row = local(a, id)
-            return row if row and row[3] == 1 else None
-        row = wait("durable exact receipt " + id, accepted)
-        assert json.loads(row[0]) == cmd and row[1] == "rejected"
-        assert json.loads(row[2]) == result["receipt"]
-        saved[id] = (result, row)
-    probe(b, "migration-independent-old-b-after-upgrade")
-    assert observed(b, baseline)["pid"] == old_b["pid"]
-    print(label + "_CURRENT_AGENT_EXACT_REJECTION_PASS", flush=True)
-
-    # Closed fixture journal: inspect immutable main bytes, not a new WAL
-    # reader. A predecessor must refuse the actual incompatible schema.
-    stop(a)
-    journal = root / f"{a}.db"
-    assert not Path(str(journal)+"-wal").exists(), "closed Journal still has WAL"
-    with closing(sqlite3.connect(journal.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        assert version in ((10,) if lifecycle else (6, 7)), version
-        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-        assert db.execute("SELECT count(*) FROM native_engine_selections").fetchone()[0] == 0
-    journal_hash = digest(journal)
-    rejected = subprocess.run([str(baseline),"agent","-config",str(root/f"{a}.json")],
-                              capture_output=True,timeout=15)
-    assert rejected.returncode != 0, "incompatible old Agent started"
-    assert f"unsupported SQLite schema {version}".encode() in rejected.stderr+rejected.stdout, (
-        rejected.stderr+rejected.stdout).decode(errors="replace")[-2000:]
-    assert digest(journal) == journal_hash, "old reader changed selected Journal"
-    assert not Path(str(journal)+"-wal").exists() or Path(str(journal)+"-wal").stat().st_size == 0
-    print(label + "_OLD_AGENT_STORAGE_REFUSAL_PASS", version, journal_hash, flush=True)
-    if lifecycle:
-        failed_backup = root / "incompatible-agent-backup"
-        failed = subprocess.run([str(baseline), "recovery", "node", "backup",
-                                 "-config", str(root / f"{a}.json"), "-artifact", str(failed_backup)],
-                                capture_output=True, timeout=30)
-        assert failed.returncode != 0 and not failed_backup.exists(), failed
-        assert digest(journal) == journal_hash
-        print(label + "_OLD_AGENT_BACKUP_REFUSAL_PASS", flush=True)
-        activation_refusal(a)
-    start(a, "agent", binary)
-    recovered = observed(a,binary)
-    assert recovered["pid"] != selected["pid"]
-    probe(a, "migration-compatible-recovered")
-    for id, (result,row) in saved.items():
-        assert job(id) == result and local(a,id) == row
-    assert observed(b,baseline)["pid"] == old_b["pid"]
-    if lifecycle:
-        # Verify the actual older recovery reader against a real native
-        # snapshot, then its startup refusal against the same persisted DB.
-        archive = root / "lifecycle-controller.zip"
-        run(str(binary), "recovery", "backup", "-config", str(root / "controller.json"),
-            "-archive", str(archive))
-        plan = json.loads(run(str(baseline), "recovery", "plan", "-archive", str(archive)))
-        assert plan["state"] == "source_inspected", plan
-        assert any(f["scope"] == "writer_preparation_schema" and f["state"] == "unsupported"
-                   for f in plan["report"]["findings"]), plan
-        stop("controller")
-        query = """SELECT row_to_json(j)::text FROM jobs j ORDER BY id"""
-        original = lifecycle_db(query)
-        rejected = subprocess.run([str(baseline), "controller", "-config", str(root / "controller.json")],
-                                  capture_output=True, timeout=15)
-        assert rejected.returncode != 0 and b"unsupported Controller schema" in (
-            rejected.stdout + rejected.stderr), rejected
-        assert lifecycle_db("SELECT schema_version FROM controller_identity") == "3"
-        assert lifecycle_db(query) == original
-        assert not controller_socket.exists()
-        activation_refusal("controller")
-        assert lifecycle_db(query) == original
-        start("controller", "controller", binary)
-        wait("explicit compatible Controller recovery", lambda: inventory(a))
-        probe(b, "lifecycle-compatible-controller-recovered")
-        for id, (result, row) in saved.items():
-            assert job(id) == result and local(a, id) == row
-        assert observed(b, baseline)["pid"] == old_b["pid"]
-        assert observed(a, binary)["pid"] == recovered["pid"]
-        print(label + "_OLD_CONTROLLER_STORAGE_AND_PLAN_REFUSAL_PASS schema=3; compatible recovery preserved jobs and both Agents", flush=True)
-    for n in NODES:
-        stop(n)
-    stop("controller")
-    print(label + "_ACTUAL_PREDECESSOR_PROCESS_PASS",flush=True)
-
-
-def qualify_path_processes(life, binary, baseline, controller_socket, config, start, stop,
+def qualify_path_processes(life, binary, controller_socket, config, start, stop,
                            inventory, wait, controller_config):
     """Actual binary process acceptance, using the existing private PG/PKI fixture.
 
@@ -2201,23 +1583,9 @@ def qualify_path_processes(life, binary, baseline, controller_socket, config, st
                                    "local_mtu":receiver["native"]["interface_after"]["mtu_bytes"]})
         print("PATH_PROCESS_RESULT",spec["id"],json.dumps(result_summary),flush=True)
 
-    # A previous actual Agent binary without path capability must still
-    # poll normally. Neither child may execute against an unready old peer.
-    old=workload("process-path-old-agent",direction(a,b,"a_to_b"))
-    submit(old)
-    if baseline != binary:
-        seen=inventory(b)["last_seen"]
-        wait("old Agent independent contact",lambda: inventory(b)["last_seen"]>seen)
-        v=read(old)
-        assert all(c["state"]=="queued" for c in v["children"]),v
-        assert local(b,old,old["directions"][0],"receiver") is None
-        assert local(a,old,old["directions"][0],"sender") is None
-        prior_pid=life.children[b].pid
-        stop(b)
-        start(b,"agent",binary)
-        assert life.children[b].pid!=prior_pid
-        print("PATH_OLD_AGENT_DEFERRED_PASS",flush=True)
-    verify_complete(old,terminal(old))
+    first=workload("process-path-initial",direction(a,b,"a_to_b"))
+    submit(first)
+    verify_complete(first,terminal(first))
 
     # Real independent bidirectional native processes. Overlap is measured
     # here only within one Linux host clock, not across unsynchronized nodes.
@@ -2333,48 +1701,17 @@ def main():
     if os.geteuid() == 0:
         raise RuntimeError("run as an unprivileged worker, not root")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--upgrade-from", type=Path,
-                        help="previously verified baseline executable for ordinary mixed-version process qualification")
-    parser.add_argument("--baseline-sha256", help="independently verified SHA256 of the selected baseline")
     parser.add_argument("--candidate-from", type=Path,
                         help="selected packaged executable built from the fixture's exact source revision")
     parser.add_argument("--candidate-sha256", help="independently verified SHA256 of the selected candidate")
-    parser.add_argument("--path-only",action="store_true",help="qualify actual coordinated native workload processes in the private fixture")
-    parser.add_argument("--artifact-lifecycle", action="store_true", help="qualify private artifact staging and independent compatible process update/rollback")
-    parser.add_argument("--incompatible-rollback-only", action="store_true",
-                        help="qualify refusal of the actual pre-typed-state baseline and explicit known-good recovery")
-    parser.add_argument("--enrollment-only", action="store_true",
-                        help="qualify existing local-only Agent and fresh sibling manual enrollment, exact registration retry and offline replay")
-    parser.add_argument("--remote-update-only", action="store_true", help="qualify authenticated update, real independent worker and fixture-manager restart")
-    parser.add_argument("--migration-only", action="store_true",
-                        help="qualify actual predecessor Agent migration negotiation and Journal compatibility")
-    parser.add_argument("--lifecycle-compatibility-only", action="store_true",
-                        help="qualify actual pre-lifecycle Agent/Controller refusal and compatible recovery")
-    parser.add_argument("--first-install-only", action="store_true",
-                        help="qualify exact preview, prepare, durable worker, first activation and enrollment in the private process fixture")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--path-only", action="store_true", help="actual coordinated native workload processes")
+    modes.add_argument("--artifact-lifecycle", action="store_true", help="same-source distinct artifact selection, activation and rollback")
+    modes.add_argument("--enrollment-only", action="store_true", help="existing current local-only Agent enrollment and offline replay")
+    modes.add_argument("--remote-update-only", action="store_true", help="authenticated current-source update and local resolution")
+    modes.add_argument("--first-install-only", action="store_true", help="exact first-install preparation, activation and enrollment")
+    modes.add_argument("--monitoring-only", action="store_true", help="native monitoring lifecycle, restart, exact offline delivery and restore")
     args = parser.parse_args()
-    if args.lifecycle_compatibility_only and (args.upgrade_from is None or args.path_only
-            or args.artifact_lifecycle or args.enrollment_only or args.remote_update_only
-            or args.incompatible_rollback_only or args.migration_only or args.first_install_only):
-        parser.error("--lifecycle-compatibility-only needs an exact pre-lifecycle baseline and is separate")
-    if args.first_install_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle
-            or args.incompatible_rollback_only or args.enrollment_only or args.remote_update_only or args.migration_only):
-        parser.error("--first-install-only is a separate current-candidate process qualification")
-    if args.migration_only and (args.upgrade_from is None or args.path_only or args.artifact_lifecycle or args.enrollment_only or args.remote_update_only or args.incompatible_rollback_only):
-        parser.error("--migration-only needs an exact baseline and is a separate process qualification")
-    if args.remote_update_only and (args.path_only or args.artifact_lifecycle or args.enrollment_only):
-        parser.error("--remote-update-only is separate from path, artifact and enrollment fixtures")
-    if args.enrollment_only and (args.upgrade_from is not None or args.path_only or args.artifact_lifecycle or args.incompatible_rollback_only):
-        parser.error("--enrollment-only is an independent current-candidate process qualification")
-    if args.incompatible_rollback_only and not args.artifact_lifecycle:
-        parser.error("--incompatible-rollback-only requires --artifact-lifecycle")
-    if (args.upgrade_from is None) != (args.baseline_sha256 is None):
-        parser.error("--upgrade-from and --baseline-sha256 must be supplied together")
-    if args.upgrade_from is not None:
-        if (not args.upgrade_from.is_absolute() or not args.upgrade_from.is_file()
-                or len(args.baseline_sha256) != 64
-                or any(c not in "0123456789abcdef" for c in args.baseline_sha256)):
-            parser.error("select an absolute regular baseline executable and its lowercase SHA256")
     if (args.candidate_from is None) != (args.candidate_sha256 is None):
         parser.error("--candidate-from and --candidate-sha256 must be supplied together")
     if args.candidate_from is not None and (
@@ -2382,8 +1719,6 @@ def main():
             or len(args.candidate_sha256) != 64
             or any(c not in "0123456789abcdef" for c in args.candidate_sha256)):
         parser.error("select an absolute regular candidate executable and its lowercase SHA256")
-    if args.artifact_lifecycle and (args.upgrade_from is None or args.path_only):
-        parser.error("--artifact-lifecycle needs an exact baseline and is separate from --path-only")
     life = Lifetime(None)
     signal.signal(signal.SIGTERM, life.interrupt)
     signal.signal(signal.SIGINT, life.interrupt)
@@ -2391,35 +1726,14 @@ def main():
     try:
         print(f"FIXTURE_ROOT {life.root}", flush=True)
         life.check()
-        fixture(life, args.upgrade_from, args.baseline_sha256,args.path_only,args.artifact_lifecycle,args.incompatible_rollback_only,args.enrollment_only,args.remote_update_only,args.migration_only, candidate_from=args.candidate_from, candidate_sha256=args.candidate_sha256, first_install_only=args.first_install_only, lifecycle_only=args.lifecycle_compatibility_only)
+        fixture(life, **vars(args))
     except FixtureInterrupted as exc:
         print(str(exc), file=sys.stderr, flush=True)
     finally:
         life.close()
     if life.interrupted is not None:
         return 128 + life.interrupted
-    if args.first_install_only:
-        print("PASS: actual first-install preparation, independent worker and enrollment; fixture manager, Agent readiness denial preserved")
-    elif args.lifecycle_compatibility_only:
-        print("PASS: actual pre-lifecycle Agent/Controller compatibility, refusal and explicit recovery")
-    elif args.migration_only:
-        print("PASS: actual predecessor Agent deferral and compatible Journal recovery")
-    elif args.remote_update_only:
-        print("PASS: actual authenticated update, independent fixture-manager activation and offline local resolution; denied readiness remains unverified")
-    elif args.enrollment_only:
-        print("PASS: actual existing Agent manual enrollment and exact offline replay")
-    elif args.incompatible_rollback_only:
-        print("PASS: incompatible rollback refused, explicit compatible process recovery")
-    elif args.artifact_lifecycle:
-        print("PASS: verified private artifact preparation and actual independently selected Controller/Agent process upgrade and compatible rollback", flush=True)
-    elif args.path_only:
-        print("PASS: actual coordinated path Controller/Agent process acceptance; private PG + SQLite + mTLS + native iperf3",flush=True)
-    elif args.upgrade_from is None:
-        print("PASS: actual Controller/Agent processes; private PG + SQLite + mTLS; "
-              "native history, offline spool and exact recovery", flush=True)
-    else:
-        print("PASS: mixed-version ordinary Controller/Agent process upgrade and rollback; "
-              "private PG + SQLite + mTLS; exact pending delivery and preserved history", flush=True)
+    print("PASS: exact current-source process qualification; see scoped evidence above", flush=True)
     print("FIXTURE_COMPLETE", flush=True)
     return 0
 

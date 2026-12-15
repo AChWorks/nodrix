@@ -76,9 +76,28 @@ func validateIdentityClient(chain [][]byte, leaf *x509.Certificate, csr *x509.Ce
 		return identityFailure("certificate", "integrity", "selected client certificate does not match the Node request", nil)
 	}
 	if err := verifyRecoveryChain(chain, roots, "", x509.ExtKeyUsageClientAuth, now); err != nil {
+		// Preserve strict verification at the Node's actual time. The
+		// typed error identifies the certificate that failed validity,
+		// including an issuer; never infer clock skew from other errors.
+		var invalid x509.CertificateInvalidError
+		if errors.As(err, &invalid) && invalid.Reason == x509.Expired && invalid.Cert != nil {
+			if now.Before(invalid.Cert.NotBefore) {
+				return identityFailure(deployment.SSHInstallCertificateNotYetValid, "validation", "a client trust certificate is not yet valid at the local verification time; check Controller and Node system clocks and retry the original enrollment", err)
+			}
+			if now.After(invalid.Cert.NotAfter) {
+				return identityFailure(deployment.SSHInstallCertificateExpired, "validation", "a client trust certificate has expired at the local verification time; check system clocks and the selected certificate validity", err)
+			}
+		}
 		return identityFailure("certificate_trust", "validation", "client certificate is not valid under the selected Controller client trust", err)
 	}
 	return nil
+}
+
+func identityControllerConfigReadFailure(err error) error {
+	if errors.Is(err, errUnexpectedConfigOwner) {
+		return identityFailure("controller", "configuration", "selected Controller configuration belongs to another account; run issuance as its authorized configuration owner", err)
+	}
+	return identityFailure("controller", "configuration", "selected Controller configuration unavailable", err)
 }
 
 func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clientIssueResult, err error) {
@@ -91,7 +110,7 @@ func issueLocalNodeClient(ctx context.Context, p localClientIssuePlan) (out clie
 	}
 	cfgRaw, err := readConfigBytes(p.ControllerConfig)
 	if err != nil {
-		return out, identityFailure("controller", "configuration", "selected Controller configuration unavailable", err)
+		return out, identityControllerConfigReadFailure(err)
 	}
 	cfg, err := decodeControllerRuntimeConfig(cfgRaw)
 	if err != nil {
@@ -291,7 +310,7 @@ func finalizeLocalNodeIdentity(ctx context.Context, p localNodeFinalizePlan) (ou
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	if _, err = time.Parse(time.RFC3339, p.RegistrationExpiresAt); err != nil {
+	if _, err = protocol.ParseRegistrationExpiry(p.RegistrationExpiresAt); err != nil {
 		return out, identityFailure("registration_expiry", "validation", "select ordinary registration expiry", err)
 	}
 	node, err := readLocalNodeIdentity(p.Directory)
@@ -313,7 +332,7 @@ func finalizeSelectedNodeIdentity(ctx context.Context, directory, registrationEx
 	if err = ctx.Err(); err != nil {
 		return
 	}
-	if _, err = time.Parse(time.RFC3339, registrationExpiry); err != nil {
+	if _, err = protocol.ParseRegistrationExpiry(registrationExpiry); err != nil {
 		return out, identityFailure("registration_expiry", "validation", "select ordinary registration expiry", err)
 	}
 	chain, leaf, canonical, err := identityCertificateChain(raw)

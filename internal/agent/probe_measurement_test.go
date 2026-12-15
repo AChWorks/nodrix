@@ -133,7 +133,7 @@ func TestExplicitMeasurementExactRevisionAndRecovery(t *testing.T) {
 	t.Log("EXPLICIT_MEASUREMENT_PASS exact completed/canceled/rejected/uncertain results, paused and offline execution, concurrent config mutation, replay, backup, independent staged restore and reopen")
 }
 
-func TestPreMonitoringJournalBackup(t *testing.T) {
+func TestMissingMonitoringSchemaRejectsBackup(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	j, err := Open(ctx, path, "node-a", "epoch-a", engine.Registry{})
@@ -145,18 +145,13 @@ func TestPreMonitoringJournalBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	j.Close()
-	if _, err = BackupOfflineState(ctx, path, "node-a", "epoch-a", filepath.Join(t.TempDir(), "backup")); err != nil {
-		t.Fatal("historical native backup must stay readable", err)
+	before := fileDigest(t, path)
+	if _, err = BackupOfflineState(ctx, path, "node-a", "epoch-a", filepath.Join(t.TempDir(), "backup")); err == nil {
+		t.Fatal("incomplete current schema admitted")
 	}
-	j, err = Open(ctx, path, "node-a", "epoch-a", engine.Registry{})
-	if err != nil {
-		t.Fatal(err)
+	if fileDigest(t, path) != before {
+		t.Fatal("rejected backup changed source")
 	}
-	defer j.Close()
-	j.ConfigureProbeControl(nil, true, true)
-	v := probeResource("new-probe", 80)
-	probeReceipt(t, j, probeCommand("new-managed", "ensure", v, 0, ""), "remote", "verified")
-	t.Log("PRE_MONITORING_BACKUP_PASS prior journal without additive metadata, native backup and startup migration")
 }
 
 func TestMonitoringBackupRejectsInconsistentMetadata(t *testing.T) {

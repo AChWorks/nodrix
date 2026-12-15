@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"crypto/tls"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -15,7 +13,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.Store, n, remote *fixtureNode, serverCert tls.Certificate, caDER []byte) {
+func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.Store, n, remote *fixtureNode) {
 	t.Helper()
 	a := &frpFixtureAdapter{routeFixtureEngine{state: map[string]bool{}}}
 	n.registry["frp"] = a
@@ -51,22 +49,6 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 	if err != nil || len(p.Commands) != 1 || p.Commands[0].ID != sibling.ID {
 		t.Fatal("predecessor feature deferral", p, err)
 	}
-	legacy := os.Getenv("NODRIX_TEST_PRE_REGISTRATION_CONTROLLER")
-	if legacy != "" {
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), legacy, os.Getenv("NODRIX_TEST_PRE_REGISTRATION_CONTROLLER_SHA256"), serverCert, caDER)
-		current := n.sync.c.URL
-		n.sync.c.URL = url
-		err = n.sync.cycle(ctx)
-		n.sync.c.URL = current
-		stop()
-		if err != nil || a.count != 0 || n.adapter.count != 1 {
-			t.Fatal("predecessor Controller altered effect or blocked sibling", err, a.count, n.adapter.count)
-		}
-		j, e := s.Job(ctx, head.ID)
-		if e != nil || j.Receipt != nil || j.Command.Fingerprint() != head.Fingerprint() {
-			t.Fatal("lost exact intent", e)
-		}
-	}
 	for _, c := range []protocol.Command{head, next, sibling} {
 		if err = n.sync.cycle(ctx); err != nil {
 			t.Fatal(err)
@@ -76,7 +58,7 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal("negotiated receipt", j, e)
 		}
 	}
-	assertSQLiteVersion(t, n.j.db, journalVersionedCommands)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	client := frpClientResource("registry-client", "", "127.0.0.1:8080")
 	client.FRP.Client.Server = v.FRP.Server.Control
 	client.FRP.Client.User, client.FRP.Client.ClientID = "fixture", "stable"
@@ -150,24 +132,6 @@ func testFRPRegistrationMTLS(t *testing.T, ctx context.Context, s *controller.St
 	initial, err := sp.publication(ctx)
 	if err != nil || initial.ResourceFeature != protocol.ResourceFeatureFRPRegistration {
 		t.Fatal(err)
-	}
-	if legacy != "" {
-		url, stop := startFixtureController(t, ctx, os.Getenv("NODRIX_TEST_PG_DSN"), legacy, os.Getenv("NODRIX_TEST_PRE_REGISTRATION_CONTROLLER_SHA256"), serverCert, caDER)
-		current := n.sync.c.URL
-		n.sync.c.URL = url
-		n.sync.telemetryAllowed.Store(true)
-		// Simulate a stale positive capability after actual Controller rollback.
-		n.sync.telemetryCapabilities.Store(&telemetryPeerCapabilities{kinds: protocol.TelemetryKinds(), features: protocol.TelemetryFeatures()})
-		ack, e := n.sync.publishTelemetry(ctx, sp, protocol.TelemetryPosition{})
-		n.sync.c.URL = current
-		stop()
-		if e == nil || ack.Sequence != 0 {
-			t.Fatal("unsupported observation acknowledged", ack, e)
-		}
-		pending, conflict, exists, e := readDelivery(ctx, sp.db)
-		if e != nil || conflict || !exists || !reflect.DeepEqual(pending, initial) {
-			t.Fatal("retained observation changed", e)
-		}
 	}
 	if err = n.sync.cycle(ctx); err != nil {
 		t.Fatal(err)

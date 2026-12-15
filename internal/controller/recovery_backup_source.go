@@ -11,7 +11,7 @@ import (
 
 // BackupSelectedRecoverySource consumes the operator-selected coherent
 // configuration/material and existing initialized database. It does not
-// start a Controller or run schema migration. The caller chooses actual
+// start a Controller or initialize its schema. The caller chooses actual
 // source configuration; this does not attest to another process's loaded
 // configuration. The existing exported snapshot revalidates generation.
 func BackupSelectedRecoverySource(ctx context.Context, dsn, epoch, destination string, material recovery.Material, options BackupOptions) (recovery.Manifest, error) {

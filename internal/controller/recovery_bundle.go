@@ -42,19 +42,12 @@ type BackupOptions struct {
 	HistoryScope recovery.BackupHistoryScope
 }
 
-// Read the optional additive writer column without executing a schema
-// migration. Older initialized version-1 databases legitimately lack it;
-// a recovered version-2 identity must still carry its selected generation.
-// This expression is shared by the selected-source observation and the
-// actual exported snapshot, so a missing column cannot force an upgrade.
-const backupWriterColumn = "to_jsonb(i)->>'writer_generation'"
+// Current database layouts always carry the writer identity.
+const backupWriterColumn = "i.writer_generation"
 
 func backupWriterIdentity(version int, selected *string) (string, error) {
 	if selected == nil {
-		if !controllerSchemaBound(version) {
-			return "", nil
-		}
-		return "", writerConflict("backup_generation", "selected Controller schema lacks its required writer identity")
+		return "", writerConflict("backup_generation", "selected database has no writer identity")
 	}
 	generation := *selected
 	if !protocol.ValidWriterGeneration(generation) || (!controllerSchemaBound(version) && generation != "") || (controllerSchemaBound(version) && generation == "") {

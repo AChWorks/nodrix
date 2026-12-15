@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -15,7 +16,7 @@ import (
 // No parallel state table or boot-time reconciliation executor.
 const instanceIntentSQL = `SELECT coalesce(json_extract(CAST(receipt AS TEXT),'$.desired_lifecycle'),'')
 FROM operations WHERE state='verified' AND json_valid(CAST(command AS TEXT))
-AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch','engine_migrate','certificate_apply','stl_tune','start','stop','restart','detach')
+AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','takeover','release','reconcile','route_switch','engine_migrate','certificate_apply','configuration_apply','stl_tune','start','stop','restart','detach')
 AND (json_extract(CAST(command AS TEXT),'$.resource.engine') || ':' || json_extract(CAST(command AS TEXT),'$.resource.instance'))=?
 AND json_extract(CAST(command AS TEXT),'$.action') IN ('ensure','adopt','remove','start','stop','restart','detach')
 ORDER BY seq DESC LIMIT 1`
@@ -84,6 +85,41 @@ func lifecycleReceipt(c protocol.Command, s resourceState, native engine.Instanc
 
 func exactLifecycleObservation(o engine.InstanceObservation) bool {
 	return o.State == protocol.InstanceAbsent && !o.Owned && o.Identity == "" && o.Revision == "" || o.Owned && protocol.ValidDigest(o.Identity) && protocol.ValidDigest(o.Revision) && (o.State == protocol.InstanceActive || o.State == protocol.InstanceStopped || o.State == protocol.InstanceDrifted)
+}
+
+// Preserve the independent native-incarnation and ordinary readback guards.
+// A failed or contradictory observation is not proof of a changed identity.
+// Keep the rejection actionable without disclosing arbitrary provider errors.
+func selectedRemovalRejection(guard protocol.InstanceLifecycleSelection, native engine.InstanceObservation, observed engine.Observation, err error) string {
+	const inspect = "; inspect before removal"
+	if err != nil {
+		return "native instance observation unavailable (" + diagnostic.Describe(err).String() + ")" + inspect
+	}
+	if !exactLifecycleObservation(native) {
+		return "native instance identity or activation not qualified" + inspect
+	}
+	if guard.NativeState == protocol.InstanceAbsent {
+		if native.State != protocol.InstanceAbsent {
+			return "native instance is no longer absent" + inspect
+		}
+		if !observed.Exact || observed.Present {
+			return "native absence not independently verified" + inspect
+		}
+		return ""
+	}
+	if !native.Owned {
+		return "selected native instance is no longer present" + inspect
+	}
+	if native.Identity != guard.NativeIdentity {
+		return "native instance identity changed" + inspect
+	}
+	if native.Revision != guard.NativeRevision {
+		return "native instance revision changed (current activation: " + native.State + ")" + inspect
+	}
+	if !observed.Present || !observed.Owned {
+		return "native ownership not independently verified by resource readback" + inspect
+	}
+	return ""
 }
 
 func (j *Journal) executeInstanceLifecycle(ctx context.Context, tx *sql.Tx, c protocol.Command, source string, s resourceState, a engine.Adapter, authorize func(protocol.Command) error) (protocol.Receipt, error) {

@@ -33,7 +33,10 @@ type ActivationRequest struct {
 	// and backup policy. Quiesce requests a native offline capture, not a
 	// product-wide requirement to stop every service for an upgrade.
 	Preparation string `json:"preparation,omitempty"`
-	Quiesce     bool   `json:"quiesce,omitempty"`
+	// Explicit restart of the selected service, even when the running bytes
+	// already match (for example, to load a changed route configuration).
+	Restart bool `json:"restart,omitempty"`
+	Quiesce bool `json:"quiesce,omitempty"`
 	// Ordinary first installation may require verified persistent service enablement.
 	EnableOnBoot bool `json:"enable_on_boot,omitempty"`
 }
@@ -171,7 +174,8 @@ func readActivation(root *os.Root, name string) (ActivationRecord, error) {
 	case "verified":
 		if out.VerifiedAt == nil || out.VerifiedProcess == nil || out.VerifiedProcess.State != "observed" ||
 			out.VerifiedProcess.PID <= 0 || out.VerifiedProcess.StartTicks == "" ||
-			out.VerifiedProcess.File == nil || out.VerifiedProcess.File.Identity != out.Request.Target {
+			out.VerifiedProcess.File == nil || out.VerifiedProcess.File.Identity != out.Request.Target ||
+			(out.Request.Restart && (!out.RestartRequested || sameProcessIncarnation(out.PreviousProcess, out.VerifiedProcess))) {
 			return ActivationRecord{}, activationError("record", "integrity", "inconsistent activation receipt")
 		}
 	default:
@@ -285,11 +289,15 @@ func inspectActivationProcess(ctx context.Context, path string, runtime Activati
 	return o, nil
 }
 
-func sameActivationProcess(a, b *ProcessEvidence) bool {
+func sameProcessIncarnation(a, b *ProcessEvidence) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return a.PID == b.PID && a.StartTicks == b.StartTicks && a.BootID != "" && a.BootID == b.BootID && a.File != nil && b.File != nil && *a.File == *b.File
+	return a.PID == b.PID && a.StartTicks == b.StartTicks && a.BootID != "" && a.BootID == b.BootID
+}
+
+func sameActivationProcess(a, b *ProcessEvidence) bool {
+	return sameProcessIncarnation(a, b) && (a == nil || a.File != nil && b.File != nil && *a.File == *b.File)
 }
 
 func exactActivated(o Observation, target artifact.Identity) bool {
@@ -553,7 +561,7 @@ func (s VersionStore) resumePreparedActivation(ctx context.Context, root *os.Roo
 	if err != nil {
 		return record, err
 	}
-	if selected == p.Target.SHA256 && exactActivated(before, p.Target) {
+	if !p.Restart && selected == p.Target.SHA256 && exactActivated(before, p.Target) {
 		return s.finishActivation(ctx, root, name, record, executable, runtime)
 	}
 	expected := record.PreviousProcess
@@ -599,7 +607,7 @@ func (s VersionStore) applyPreparedActivation(ctx context.Context, root *os.Root
 	if err != nil {
 		return record, err
 	}
-	if exactActivated(after, p.Target) {
+	if !p.Restart && exactActivated(after, p.Target) {
 		return s.finishActivation(ctx, root, name, record, executable, runtime)
 	}
 	if !sameActivationProcess(expected, after.Running) {
@@ -694,6 +702,12 @@ func (s VersionStore) finishActivation(ctx context.Context, root *os.Root, name 
 	process, err := verifyActivatedProcess(ctx, root, record.Request, executable, runtime)
 	if err != nil {
 		return record, err
+	}
+	// Exact executable identity and local readiness alone cannot establish
+	// a requested same-version restart. An unsuccessful or lost restart
+	// that left the original process alive remains unresolved.
+	if record.Request.Restart && (!record.RestartRequested || sameProcessIncarnation(record.PreviousProcess, &process)) {
+		return record, activationError("restart", "unknown", "selected service restart not observed; inspect the current process before another explicit action")
 	}
 	if record.Request.EnableOnBoot {
 		if err = runtime.enableBoot(ctx, process); err != nil {

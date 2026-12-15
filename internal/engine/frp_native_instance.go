@@ -319,17 +319,17 @@ func (i frpNativeInstance) removeWithSelection(ctx context.Context, selected *In
 	if err != nil {
 		return NoEffect(err)
 	}
+	if selected != nil {
+		current, e := i.observeInstance(ctx)
+		if e != nil || current != *selected || !current.Owned {
+			return NoEffect(errors.New("native FRP incarnation changed; inspect before removal"))
+		}
+	}
 	if !o.Present {
 		return nil
 	}
 	if !o.Owned {
 		return NoEffect(ErrForeign)
-	}
-	if selected != nil {
-		current, e := i.observeInstance(ctx)
-		if e != nil || current != *selected || !current.Owned || current.State != protocol.InstanceActive {
-			return NoEffect(errors.New("native FRP creation incarnation changed; inspect before removal"))
-		}
 	}
 	if !nativeUnitStopped(s.unit) {
 		if err = i.service.stop(ctx, i.unit, i.dir); err != nil {
@@ -348,7 +348,7 @@ func (i frpNativeInstance) removeWithSelection(ctx context.Context, selected *In
 	if selected != nil {
 		current, e := nativeActivationIdentity(i.dir)
 		if e != nil || current != selected.Identity {
-			return errors.New("native FRP creation incarnation changed during removal; reconcile before mutation")
+			return errors.New("native FRP incarnation changed during removal; reconcile before mutation")
 		}
 	}
 	if !s.removing {

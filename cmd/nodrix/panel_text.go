@@ -308,12 +308,15 @@ var panelMessageCatalogs = []map[string][2]string{
 	panelMessages,
 	panelEvidenceMessages,
 	panelOperationMessages,
+	panelMonitoringMessages,
+	panelTelemetryMessages,
 	panelConnectionMessages,
 	panelFRPMessages,
 	panelCapabilityMessages,
 	panelProbeMessages,
 	panelPathMessages,
 	panelOnboardingMessages,
+	panelManagementMessages,
 }
 
 func panelText(lang, key string) string {

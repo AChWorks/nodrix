@@ -65,7 +65,7 @@ func TestOperationIdentitySeparateSources(t *testing.T) {
 	}
 }
 
-func TestOperationIdentityMigrationAndPendingReconcile(t *testing.T) {
+func TestOperationIdentityRestartAndPendingReconcile(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	a := &fakeEngine{state: map[string]bool{}, fail: true}
@@ -73,9 +73,8 @@ func TestOperationIdentityMigrationAndPendingReconcile(t *testing.T) {
 	v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
 	prior := cmd("legacy-pending", "ensure", v, 0)
 	execute(t, j, prior, "remote", "uncertain")
-	// Reconstruct the exact v1 on-disk representation including a pending
-	// operation before its terminal receipt, simulating interruption.
-	if _, err := j.db.ExecContext(ctx, "UPDATE operations SET id=substr(id,instr(id,':')+1),state='pending',receipt=NULL; UPDATE resources SET pending='legacy-pending'; PRAGMA user_version=1"); err != nil {
+	// Simulate an interruption before its terminal receipt.
+	if _, err := j.db.ExecContext(ctx, "UPDATE operations SET state='pending',receipt=NULL"); err != nil {
 		t.Fatal(err)
 	}
 	j.Close()
@@ -92,11 +91,11 @@ func TestOperationIdentityMigrationAndPendingReconcile(t *testing.T) {
 	execute(t, j, local, "local", "verified")
 	r := execute(t, j, prior, "remote", "verified")
 	if r.Observed != "present" || a.count != 1 {
-		t.Fatal("migration repeated or lost original effect", r)
+		t.Fatal("restart repeated or lost original effect", r)
 	}
 	out, err := j.Outbox(ctx)
 	if err != nil || len(out) != 2 {
-		t.Fatal("migration lost either evidence", out, err)
+		t.Fatal("restart lost either evidence", out, err)
 	}
 	if out[0].Source != "remote" || out[0].Command.ID != prior.ID || out[1].Source != "local" || out[1].Command.ID != prior.ID {
 		t.Fatal("wrong evidence identity", out)
@@ -109,7 +108,7 @@ func TestOperationIdentityMigrationAndPendingReconcile(t *testing.T) {
 	}
 }
 
-func TestOperationIdentityMigrationPreservesReceiptsAndClaims(t *testing.T) {
+func TestOperationIdentityRestartPreservesReceiptsAndClaims(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "journal.db")
 	a := &fakeEngine{state: map[string]bool{}}
@@ -126,22 +125,19 @@ func TestOperationIdentityMigrationPreservesReceiptsAndClaims(t *testing.T) {
 	if err = j.MarkSent(ctx, out[0]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = j.db.ExecContext(ctx, "UPDATE operations SET id=substr(id,instr(id,':')+1); PRAGMA user_version=1"); err != nil {
-		t.Fatal(err)
-	}
 	j.Close()
 	j = open(t, path, a)
 	defer j.Close()
 	out, err = j.Outbox(ctx)
 	if err != nil || len(out) != 1 || out[0].Receipt != inspected || out[0].Source != "local" {
-		t.Fatal("migration changed outbox", out, err)
+		t.Fatal("restart changed outbox", out, err)
 	}
 	if execute(t, j, create, "remote", "verified") != created || execute(t, j, inspect, "local", "verified") != inspected || a.count != 1 {
-		t.Fatal("migration changed terminal receipts or duplicated effect")
+		t.Fatal("restart changed terminal receipts or duplicated effect")
 	}
 	conflict := link("22222222222222222222222222222222", "10.0.0.1/30", "10.0.0.2/30")
 	execute(t, j, cmd("conflicting", "ensure", conflict, 0), "remote", "rejected")
 	if a.count != 1 {
-		t.Fatal("migration lost existing claim")
+		t.Fatal("restart lost existing claim")
 	}
 }

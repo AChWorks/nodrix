@@ -21,11 +21,240 @@ function bindFieldDescriptions(root) {
     }
   }
 }
+// Observing a negotiated host key never selects/trusts it automatically.
+// Keep the draft and operation-only credentials in the existing form;
+// send only the exact fields needed by the owner-authorized action.
+function bindSSHPeerSelection(form, listen, signal) {
+  const value = name => form.elements.namedItem(name)?.value || "";
+  const peerValues = (prefix, withPin) => ["host", "port", "user", ...(withPin ? ["host_key"] : [])].map(key => value(prefix + "_" + key));
+  const observeKey = prefix => JSON.stringify([
+    ...peerValues(prefix, false),
+    ...(prefix === "target" ? [value("jump_enabled"), ...(value("jump_enabled") === "yes" ? peerValues("jump", true) : [])] : [])
+  ]);
+  const choicesKey = prefix => JSON.stringify(peerValues(prefix, true));
+  function parameters(prefix, action) {
+    const params = new URLSearchParams({csrf:value("csrf"), peer:prefix, action});
+    const add = names => names.forEach(name => params.set(name, value(name)));
+    add([prefix + "_host", prefix + "_port", prefix + "_user", prefix + "_host_key"]);
+    if (action === "observe" && prefix === "target" && value("jump_enabled") === "yes") {
+      add(["jump_enabled", "jump_host", "jump_port", "jump_user", "jump_host_key", "jump_mode"]);
+      const names = {password:["jump_password"], key:["jump_key","jump_passphrase"], saved:["jump_saved"]};
+      add(names[value("jump_mode")] || []);
+    }
+    return params;
+  }
+  for (const group of form.querySelectorAll("[data-ssh-peer]")) {
+    const prefix = group.dataset.sshPeer;
+    const status = group.querySelector("[data-ssh-result]");
+    const observe = group.querySelector("[data-ssh-observe]");
+    const use = group.querySelector("[data-ssh-use-key]");
+    const saved = group.querySelector("[data-ssh-find-saved]");
+    const pin = form.elements.namedItem(prefix + "_host_key");
+    let observation = null, observedSelection = "", listedSelection = choicesKey(prefix), serial = 0;
+    const lists = [form.elements.namedItem(prefix + "_saved"), form.elements.namedItem(prefix + "_replace")].filter(Boolean);
+    function setChoices(items) {
+      for (const list of lists) {
+        const selected = list.value;
+        while (list.options.length > 1) list.remove(1);
+        for (const item of items) {
+          const option = document.createElement("option");
+          option.value = item.id + ":" + item.revision;
+          option.textContent = item.id;
+          list.appendChild(option);
+        }
+        if ([...list.options].some(option => option.value === selected)) list.value = selected;
+      }
+    }
+    const invalidate = () => {
+      if (observation && observedSelection !== observeKey(prefix)) {
+        observation = null;
+        use.hidden = true;
+        status.textContent = "";
+      }
+      const current = choicesKey(prefix);
+      if (listedSelection !== current) {
+        setChoices([]);
+        listedSelection = current;
+        if (!observation) status.textContent = "";
+      }
+    };
+    listen(form, "input", invalidate);
+    listen(form, "change", invalidate);
+    async function request(action) {
+      const seq = ++serial;
+      const key = action === "observe" ? observeKey(prefix) : choicesKey(prefix);
+      if (action === "observe") {
+        observation = null;
+        use.hidden = true;
+      }
+      const payload = parameters(prefix, action);
+      status.textContent = group.dataset.working;
+      observe.disabled = true;
+      if (saved) saved.disabled = true;
+      try {
+        const response = await fetch("/node-onboarding/ssh/peer", {
+          method:"POST", credentials:"same-origin", cache:"no-store", body:payload, signal
+        });
+        const data = await response.json();
+        if (signal.aborted || seq !== serial) return;
+        if (key !== (action === "observe" ? observeKey(prefix) : choicesKey(prefix))) {
+          status.textContent = "";
+          return;
+        }
+        if (!response.ok || data.error) {
+          status.textContent = group.dataset.failed + (data.error ? " " + data.error : "");
+          return;
+        }
+        if (action === "observe") {
+          const result = data.observation;
+          if (!result?.peer?.host_key_sha256) throw new Error("missing observation");
+          observation = result;
+          observedSelection = key;
+          status.textContent = group.dataset.observed + " — " + result.algorithm + " · " + result.peer.host_key_sha256;
+          use.hidden = false;
+        } else {
+          const choices = data.credentials || [];
+          setChoices(choices);
+          listedSelection = key;
+          status.textContent = choices.length ? group.dataset.savedFound : group.dataset.savedEmpty;
+        }
+      } catch (_) {
+        if (!signal.aborted && seq === serial) status.textContent = group.dataset.failed;
+      } finally {
+        if (!signal.aborted && seq === serial) {
+          observe.disabled = false;
+          if (saved) saved.disabled = false;
+        }
+      }
+    }
+    listen(observe, "click", () => request("observe"));
+    listen(saved, "click", () => request("credentials"));
+    listen(use, "click", () => {
+      if (!observation || observedSelection !== observeKey(prefix)) return;
+      pin.value = observation.peer.host_key_sha256;
+      observation = null;
+      pin.dispatchEvent(new Event("input", {bubbles:true}));
+      status.textContent = group.dataset.selected;
+      use.hidden = true;
+      pin.focus();
+    });
+  }
+}
+
+// A native disclosure and ordinary buttons remain keyboard/touch operable.
+// The read endpoint uses current session scope and the existing browse cursor.
+function bindNodePickers(listen, signal) {
+  for (const field of document.querySelectorAll("[data-node-picker]")) {
+    const value = field.querySelector("input[name]");
+    const disclosure = field.querySelector("[data-node-disclosure]");
+    const summary = disclosure.querySelector("summary");
+    const search = field.querySelector("[data-node-search]");
+    const status = field.querySelector("[data-node-status]");
+    const results = field.querySelector("[data-node-results]");
+    const more = field.querySelector("[data-node-more]");
+    let next = "", serial = 0, timer, request;
+    disclosure.hidden = false;
+    value.removeAttribute("list");
+    function cancel() {
+      ++serial;
+      clearTimeout(timer);
+      request?.abort();
+      next = "";
+      more.hidden = true;
+    }
+    function reset() {
+      cancel();
+      results.replaceChildren();
+      status.textContent = "";
+    }
+    function select(id) {
+      value.value = id;
+      value.dispatchEvent(new Event("input", {bubbles:true}));
+      value.dispatchEvent(new Event("change", {bubbles:true}));
+      disclosure.open = false;
+      value.focus();
+    }
+    async function read(cursor = "") {
+      if (!disclosure.open || signal.aborted) return;
+      const current = ++serial;
+      request?.abort();
+      request = new AbortController();
+      more.hidden = true;
+      if (!cursor) results.replaceChildren();
+      status.textContent = field.dataset.loading;
+      const url = new URL(field.dataset.nodeOptions, window.location.href);
+      url.searchParams.set("q", search.value.trim());
+      if (cursor) url.searchParams.set("cursor",cursor);
+      try {
+        const response = await fetch(url, {
+          credentials:"same-origin", cache:"no-store", signal:request.signal
+        });
+        if (!response.ok || response.redirected) throw new Error("read unavailable");
+        const page = await response.json();
+        if (signal.aborted || current !== serial || !disclosure.open) return;
+        if (!cursor) results.replaceChildren();
+        for (const item of page.items) {
+          const id = typeof item === "string" ? item : item.reference;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.nodeChoice = id;
+          button.textContent = typeof item === "string" ? id : id+" — "+item.resource;
+          button.dir = "auto";
+          if (id === value.value) button.setAttribute("aria-current","true");
+          results.appendChild(button);
+        }
+        next = page.next_cursor || "";
+        more.hidden = !next;
+        status.textContent = results.childElementCount ? "" : field.dataset.empty;
+        if (cursor && page.items.length && (document.activeElement === more || document.activeElement === document.body))
+          results.children[results.childElementCount-page.items.length].focus();
+      } catch (_) {
+        if (signal.aborted || current !== serial || !disclosure.open) return;
+        reset();
+        status.textContent = field.dataset.failed;
+        search.focus();
+      }
+    }
+    listen(disclosure,"toggle", () => {
+      reset();
+      if (!disclosure.open) return;
+      for (const other of document.querySelectorAll("[data-node-disclosure][open]"))
+        if (other !== disclosure) other.open = false;
+      search.value = "";
+      search.focus();
+      read();
+    });
+    listen(search,"input", () => {
+      reset();
+      status.textContent = field.dataset.loading;
+      timer = setTimeout(() => read(), 180);
+    });
+    listen(results,"click", event => {
+      const button = event.target.closest("[data-node-choice]");
+      if (button && results.contains(button)) select(button.dataset.nodeChoice);
+    });
+    listen(more,"click", () => { if (next) read(next); });
+    listen(disclosure,"keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        disclosure.open = false;
+        summary.focus();
+      } else if (event.target === search && event.key === "Enter") {
+        event.preventDefault();
+        clearTimeout(timer);
+        read();
+      }
+    });
+    signal.addEventListener("abort", cancel, {once:true});
+  }
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
   bindFieldDescriptions(document);
+  bindNodePickers(listen, viewBindings.signal);
   listen(document.getElementById("theme"),"click", () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -46,12 +275,19 @@ function bindPanelView() {
       message.className = "working-msg"; message.setAttribute("role", "status");
       message.textContent = form.dataset.working || "";
       form.appendChild(message);
-      for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) button.disabled = true;
+      for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) {
+        // Preserve the native submitter's formaction and form data on
+        // the unified Connection draft. dataset.submitted still blocks
+        // duplicate submissions.
+        if (form.hasAttribute("data-connection-selection") && button===event.submitter) continue;
+        button.disabled = true;
+      }
     });
   }
   listen(window,"pageshow", event => {
     if (!event.persisted) return;
     for (const form of document.querySelectorAll(".busy-form")) {
+      if (form.hasAttribute("data-install-outcome-unknown")) continue;
       delete form.dataset.submitted;
       for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) button.disabled = false;
       form.querySelector(".working-msg")?.remove();
@@ -135,6 +371,29 @@ function bindPanelView() {
     update();
   }
 
+  for (const form of document.querySelectorAll("[data-ssh-selection]")) {
+    bindSSHPeerSelection(form, listen, viewBindings.signal);
+  }
+
+  // Copy exact textarea bytes on explicit user action. Never persist a
+  // command/invitation in browser storage or send it to another endpoint.
+  for (const button of document.querySelectorAll("[data-copy-target]")) {
+    const field = document.getElementById(button.dataset.copyTarget);
+    const status = button.closest("[data-copy-field]")?.querySelector("[data-copy-status]");
+    if (!field || !status) continue;
+    button.hidden = false;
+    listen(button, "click", async () => {
+      try {
+        await navigator.clipboard.writeText(field.value);
+        status.textContent = button.dataset.copySuccess;
+      } catch (_) {
+        field.focus();
+        field.select();
+        status.textContent = button.dataset.copyManual;
+      }
+    });
+  }
+
   // Presentation only: the server still receives and validates the same values.
   // Hidden optional controls keep their values when a user switches back.
   for (const section of document.querySelectorAll("[data-display-when]")) {
@@ -155,26 +414,75 @@ function bindPanelView() {
   }
 
   // A configured draft belongs to the submitted endpoint/path selection.
+  // Both selection and settings now live in the same native POST form:
+  // reconfigure carries user values without browser storage or GET URLs.
   for (const form of document.querySelectorAll("[data-connection-selection]")) {
-    const configuration = document.querySelector("[data-connection-configuration]");
-    const notice = document.querySelector("[data-selection-changed]");
+    const configuration = form.querySelector("[data-connection-configuration]");
+    const notice = form.querySelector("[data-selection-changed]");
     if (!configuration || !notice) continue;
-    const key = values => {
-      return JSON.stringify(["node_a", "node_b", "connectivity", "transfer",
-        ...(values.get("connectivity") === "new" ? ["mode"] : [])].map(name => values.get(name)));
+    const fields = ["node_a", "node_b", "connectivity", "transfer", "mode"];
+    const key = values => JSON.stringify(fields.filter(name =>
+      name !== "mode" || values.get("connectivity") === "new").map(name=>values.get(name)));
+    const starting = new FormData(form);
+    const initial = key(new URLSearchParams(fields.map(name=>[name,starting.get("configured_"+name)||""])));
+    const composition = form.querySelector("[data-connection-composition]");
+    // A display-only projection of the draft; exact typed address parsing
+    // and native validation remain on the server. Invalid/nonempty inputs
+    // are never represented as an observed or validated connection.
+    const prefixHost = raw => {
+      const match = /^([^/]+)\/(\d+)$/.exec(raw);
+      if (!match) return "";
+      const [,host,bits] = match;
+      if (host.includes(":")) {
+        if (Number(bits)>128 || host.includes("%")) return "";
+        try { new URL("http://["+host+"]/"); } catch (_) { return ""; }
+      } else {
+        const parts=host.split(".");
+        if (Number(bits)>32 || parts.length!==4 ||
+            parts.some(p=>!/^(0|[1-9]\d{0,2})$/.test(p)||Number(p)>255)) return "";
+      }
+      return host;
     };
-    const draftForm = configuration.querySelector("form");
-    if (!draftForm) continue;
-    const initial = key(new FormData(draftForm));
     const update = () => {
-      const changed = initial !== key(new FormData(form));
+      const values = new FormData(form), get = name => String(values.get(name)||"");
+      const changed = initial !== key(values);
       configuration.hidden = changed;
       notice.hidden = !changed;
+      for (const origin of configuration.querySelectorAll("[data-connection-origin]")) {
+        const field=origin.dataset.connectionOrigin, value=get(field);
+        origin.textContent=!value ? origin.dataset.empty :
+          value===get("suggested_"+field) ? origin.dataset.automatic : origin.dataset.custom;
+      }
+      if (!composition || changed) return;
+      for (const value of composition.querySelectorAll("[data-connection-value]"))
+        value.textContent=get(value.dataset.connectionValue)||"—";
+      const server = get("server_side")==="b" ? "b" : "a";
+      for (const role of composition.querySelectorAll("[data-connection-role]"))
+        role.textContent=role.dataset.connectionRole===server ? composition.dataset.roleServer : composition.dataset.roleClient;
+      let host=get("server_host");
+      if (!host) {
+        if (get("connectivity")==="new") host=prefixHost(get("prefix_"+server));
+        else if (get("connectivity")==="direct") host=get("underlay_"+server);
+      }
+      const port=get("control_port");
+      const automatic=host&&port ? (host.includes(":")?"["+host+"]":host)+":"+port : "";
+      for (const endpoint of composition.querySelectorAll("[data-connection-effective]")) {
+        const kind=endpoint.dataset.connectionEffective, manual=get("control_"+kind);
+        endpoint.textContent=manual||automatic||composition.dataset.empty;
+        const source=composition.querySelector('[data-connection-endpoint-source="'+kind+'"]');
+        if (source) source.textContent=manual?composition.dataset.sourceCustom:composition.dataset.sourceDerived;
+      }
+      const credential=composition.querySelector("[data-connection-credentials]");
+      if (credential) credential.textContent=get("credential_a")||get("credential_b") ?
+        composition.dataset.credentialsExisting:composition.dataset.credentialsAuto;
     };
     listen(form,"input", update);
     listen(form,"change", update);
     listen(window,"pageshow", update);
-    update();
+    // Preserve the exact server-rendered initial effective values,
+    // including native IP canonicalization. Live changes are advisory.
+    configuration.hidden=initial!==key(starting);
+    notice.hidden=!configuration.hidden;
   }
 }
 function focusPanelView() {
@@ -220,7 +528,7 @@ function enableReadNavigation() {
   };
   const changed = form => {
     for (const el of form.elements) {
-      if (el.name==="confirm" || el.type==="hidden") continue;
+      if (el.name==="confirm" || el.type==="hidden" || el.hasAttribute("data-node-search")) continue;
       if (el instanceof HTMLSelectElement) {
         const initial=originalSelections.get(el);
         if(initial && (el.options.length!==initial.length || [...el.options].some((o,i)=>o.selected!==initial[i]))) return true;
@@ -239,7 +547,7 @@ function enableReadNavigation() {
     return false;
   };
   captureDraftStructure();
-  let pending = null, leaving = false, replaying = false;
+  let pending = null, installation = null, leaving = false, replaying = false;
   const currentMain = () => document.getElementById("main");
   const stateIndex = () => history.state?.nodrixView === group ? history.state.index : null;
   const state = index => ({nodrixView:group,index});
@@ -253,7 +561,7 @@ function enableReadNavigation() {
   document.querySelector(".topbar").after(feedback);
 
   const beforeUnload = event => {
-    if (leaving || ![...dirty].some(form=>form.isConnected&&changed(form))) return;
+    if (leaving || (!installation && ![...dirty].some(form=>form.isConnected&&changed(form)))) return;
     event.preventDefault();
     event.returnValue = "";
   };
@@ -261,8 +569,11 @@ function enableReadNavigation() {
     dirty.clear();
     removeEventListener("beforeunload",beforeUnload);
   };
-  const canLeave = except => ![...draftForms()].some(form => form !== except && changed(form)) ||
-    window.confirm(document.body.dataset.navDiscard);
+  const canLeave = except => {
+    if (installation && installation.form !== except && !window.confirm(installation.region.dataset.leave)) return false;
+    return ![...draftForms()].some(form => form !== except && changed(form)) ||
+      window.confirm(document.body.dataset.navDiscard);
+  };
   const samePage = (a,b) => {
     const x=new URL(a,location.href),y=new URL(b,location.href);
     x.hash=y.hash="";
@@ -311,7 +622,7 @@ function enableReadNavigation() {
     }
   }
   for (const name of ["input","change"]) document.addEventListener(name,event=>{
-    if (event.target.matches?.("input:not([type=hidden]):not([name=confirm]),select,textarea")) markEdited(event.target.form);
+    if (event.target.matches?.("input:not([type=hidden]):not([name=confirm]):not([data-node-search]),select,textarea")) markEdited(event.target.form);
   });
   document.addEventListener("click",event=>{
     const edit=event.target.closest?.("[data-repeat-add],[data-repeat-remove],[data-add-probe-dependency],[data-remove-probe-dependency]");
@@ -324,6 +635,11 @@ function enableReadNavigation() {
       !url.username && !url.password && !url.hash &&
       !url.pathname.startsWith("/assets/") && url.pathname!=="/login" &&
       url.pathname!=="/logout" && !url.pathname.endsWith("/download") ? url : null;
+  }
+  // Named controls (e.g. the SSH retry's hidden action) can shadow
+  // form.action. Resolve the actual native destination attributes instead.
+  function formDestination(form, submitter) {
+    return eligibleURL((submitter?.getAttribute("formaction") ?? form.getAttribute("action")) || location.href);
   }
   function adoptView(next) {
     // Retain the shell roots. Refresh permission-sensitive and locale
@@ -342,13 +658,133 @@ function enableReadNavigation() {
     document.documentElement.dir=next.documentElement.dir;
     document.title=next.title;
     for (const name of ["navLoading","navError","navRetry","navDiscard"])
-      document.body.dataset[name]=next.body.dataset[name];
+      if (next.body.dataset[name] !== undefined) document.body.dataset[name]=next.body.dataset[name];
     clearDirty();
     bindPanelView();
     captureDraftStructure();
   }
+  // Only the already approved ordinary SSH installation form uses a
+  // live POST observation. The same server action, CSRF, selection lock,
+  // response markup and native no-JS POST remain authoritative. Never
+  // retry a mutation on a lost response or convert it to a second job.
+  function stopInstallation(interrupted=false) {
+    if (!installation) return;
+    const job=installation;
+    installation=null;
+    clearTimeout(job.timer);
+    job.poll?.abort();
+    job.controller.abort();
+    if (interrupted) {
+      job.form.setAttribute("data-install-outcome-unknown","");
+      job.region.querySelector("[data-progress-status]").textContent=job.region.dataset.unknown;
+      job.region.querySelector("[data-progress-receipt]").hidden=false;
+      for (const el of job.form.elements) {
+        if (el.type==="password"||el.name==="target_key"||el.name==="jump_key") el.value="";
+      }
+      clearDirty();
+    }
+    removeEventListener("beforeunload",beforeUnload);
+    if (dirty.size) addEventListener("beforeunload",beforeUnload);
+  }
+  async function submitSSHInstallation(form, submitter) {
+    const region=form.querySelector("[data-ssh-live]");
+    if (!region || installation) return;
+    if (!canLeave(form)) return;
+    const url=formDestination(form,submitter), statusURL=eligibleURL(region.dataset.statusUrl);
+    if (!url || !statusURL) return;
+    let values;
+    try { values=new URLSearchParams(new FormData(form,submitter || undefined)); }
+    catch (_) { return; }
+    url.searchParams.set("lang",document.documentElement.lang);
+    statusURL.searchParams.set("lang",document.documentElement.lang);
+    cancelPending();
+    rememberPosition();
+    const job={form,region,controller:new AbortController(),poll:null,timer:null};
+    installation=job;
+    addEventListener("beforeunload",beforeUnload);
+    form.dataset.submitted="true";
+    for(const el of form.elements) el.disabled=true;
+    region.hidden=false;
+    const status=region.querySelector("[data-progress-status]");
+    const details=region.querySelector("[data-progress-details]");
+    const value=(selector,v)=>{region.querySelector(selector).textContent=v || "—";};
+    const fmt=n=>Number.isSafeInteger(n)&&n>=0?new Intl.NumberFormat("en-US").format(n)+" B":"—";
+    const file=(n,total)=>n==null?"—":fmt(n)+" / "+fmt(total);
+    let lastAttempt=Number(region.dataset.priorAttempt||0);
+    let lastObservation="";
+    async function poll() {
+      if (installation!==job) return;
+      job.poll=new AbortController();
+      try {
+        const response=await fetch(statusURL,{credentials:"same-origin",cache:"no-store",signal:job.poll.signal,headers:{Accept:"application/json"}});
+        if (installation!==job) return;
+        if (response.ok && (response.headers.get("Content-Type")||"").includes("application/json")) {
+          const result=await response.json();
+          if (installation!==job) return;
+          if (result.Attempt>lastAttempt && result.Progress) {
+            details.hidden=false;
+            const v=result.Progress;
+            if (result.ObservedAt!==lastObservation || status.textContent===region.dataset.unavailable) {
+              lastObservation=result.ObservedAt;
+              status.textContent=result.Stage || result.State;
+            }
+            value("[data-progress-source]",result.Source);
+            value("[data-progress-unavailable-source]",result.UnavailableSource);
+            value("[data-progress-stage]",result.Stage);
+            value("[data-progress-launcher]",file(v.LauncherBytes,v.ExpectedLauncherBytes));
+            value("[data-progress-artifact]",file(v.ArtifactBytes,v.ExpectedArtifactBytes));
+            value("[data-progress-read]",fmt(v.SSHReadBytes));
+            value("[data-progress-written]",fmt(v.SSHWrittenBytes));
+            value("[data-progress-elapsed]",result.Elapsed);
+            value("[data-progress-observed]",result.ObservedAt);
+          }
+        } else if (response.status!==404 || lastObservation) status.textContent=region.dataset.unavailable;
+      } catch (_) {
+        if (installation===job) status.textContent=region.dataset.unavailable;
+      } finally {
+        if (installation===job) job.timer=setTimeout(poll,1000);
+      }
+    }
+    try {
+      const result=fetch(url,{method:"POST",body:values,credentials:"same-origin",cache:"no-store",signal:job.controller.signal,headers:{Accept:"text/html"}});
+      poll();
+      const response=await result;
+      if (installation!==job) return;
+      const finalURL=new URL(response.url);
+      const type=response.headers.get("Content-Type")||"";
+      if (finalURL.origin!==location.origin || !type.includes("text/html") || ![200,422].includes(response.status)) throw Error("unconfirmed");
+      const next=new DOMParser().parseFromString(await response.text(),"text/html");
+      if (installation!==job) return;
+      const required=[".topbar","#navigation","#nav-toggle",".skip","#main"];
+      if (required.some(selector=>!next.querySelector(selector)) ||
+        next.querySelector(".owner-label bdi")?.textContent!==document.querySelector(".owner-label bdi")?.textContent ||
+        next.documentElement.lang!==document.documentElement.lang) throw Error("unconfirmed");
+      // Only the exact selected receipt may become the canonical detail
+      // URL. The POST response may contain the one-time invitation after
+      // a failure, so do not discard it by issuing an extra GET.
+      const detail=next.querySelector("[data-ssh-receipt-url]")?.dataset.sshReceiptUrl;
+      const canonical=detail===region.dataset.receiptUrl ? eligibleURL(detail) : finalURL;
+      if (!canonical) throw Error("unconfirmed");
+      canonical.searchParams.set("lang",document.documentElement.lang);
+      stopInstallation();
+      const index=samePage(activeURL,canonical.href)?activeIndex:activeIndex+1;
+      if(index===activeIndex)history.replaceState(state(index),"",canonical.href);
+      else history.pushState(state(index),"",canonical.href);
+      activeIndex=index;activeURL=canonical.href;
+      try { adoptView(next); } catch (_) { nativeNavigate(canonical.href,true); return; }
+      hideFeedback();
+      focusPanelView();
+      if(!document.getElementById("panel-error"))scrollTo({top:0,left:0});
+    } catch (_) {
+      if (installation!==job) return;
+      // Preserve the last observation and offer only an explicit receipt
+      // lookup. No automatic replay and no browser persistence of secrets.
+      stopInstallation(true);
+    }
+  }
   async function navigate(url, popIndex=null) {
     const pop=popIndex!==null;
+    stopInstallation(true);
     cancelPending();
     rememberPosition();
     const job={controller:new AbortController()};
@@ -434,7 +870,7 @@ function enableReadNavigation() {
     const target=submitter?.getAttribute("formtarget") || form.target;
     if(target && target!=="_self") return;
     if(method==="get" && form.closest("[data-panel-navigation]") && !form.hasAttribute("data-native-navigation")) {
-      const url=eligibleURL(submitter?.getAttribute("formaction") || form.action || location.href);
+      const url=formDestination(form,submitter);
       if(url) {
         let data;
         try { data=new FormData(form,submitter || undefined); } catch (_) { return; }
@@ -448,8 +884,14 @@ function enableReadNavigation() {
         }
       }
     }
+    if(method==="post" && form.hasAttribute("data-ssh-install-progress") && form.querySelector("[data-ssh-live]")) {
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (!installation && form.dataset.submitted!=="true") submitSSHInstallation(form,submitter);
+      return;
+    }
     // Preserve the native POST/redirect, signed review and download behavior.
     if(!canLeave(form)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    stopInstallation(true);
     cancelPending();
     leaving=true;
     queueMicrotask(()=>{if(event.defaultPrevented) leaving=false;});
@@ -467,7 +909,7 @@ function enableReadNavigation() {
     }
     navigate(location.href,index);
   });
-  addEventListener("pagehide",cancelPending);
+  addEventListener("pagehide",()=>{stopInstallation(true);cancelPending();});
   addEventListener("pageshow",()=>{leaving=false;});
 }
 enableReadNavigation();

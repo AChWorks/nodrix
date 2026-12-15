@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -79,28 +80,56 @@ type ServiceBindingState struct {
 	Node     string `json:"node"`
 	Resource string `json:"resource"`
 	State    string `json:"state"`
+	// Supplemental local evidence only for explicit Monitoring reads and
+	// independently authorized native diagnostic scope.
+	Runtime       *RuntimeSelection `json:"runtime,omitempty"`
+	RuntimeState  string            `json:"runtime_state,omitempty"`
+	RuntimeReason string            `json:"runtime_reason,omitempty"`
 }
 type ServiceSelection struct {
-	ID       string `json:"id"`
-	Revision int64  `json:"revision,omitempty"`
+	ID         string `json:"id"`
+	Revision   int64  `json:"revision,omitempty"`
+	Monitoring bool   `json:"monitoring,omitempty"`
 }
 type ServiceView struct {
+	AsOf                       time.Time             `json:"as_of"`
 	Record                     ServiceRecord         `json:"record"`
 	ControllerWriterGeneration string                `json:"controller_writer_generation"`
 	CurrentRevision            int64                 `json:"current_revision"`
 	Bindings                   []ServiceBindingState `json:"binding_states"`
 }
 
+// Service validation reports the affected field, without reflecting caller data.
+func serviceValidation(field, detail string) error {
+	return diagnostic.Known("service.validation."+field, "validation", errors.New(detail))
+}
+
 func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
-	if !v.CatalogEdit.valid() || !protocol.ValidID(v.ID) || strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) ||
-		v.Endpoints == nil || v.Bindings == nil || v.PathRunIDs == nil {
-		return v, catalogInvalid("service")
+	if !v.CatalogEdit.valid() {
+		return v, serviceValidation("revision", "select a valid service revision and writer")
+	}
+	if !protocol.ValidID(v.ID) {
+		return v, serviceValidation("id", "enter a valid service ID")
+	}
+	if strings.TrimSpace(v.Name) == "" || strings.ContainsRune(v.Name, 0) {
+		return v, serviceValidation("name", "enter a valid service name")
+	}
+	if v.Endpoints == nil || v.Bindings == nil || v.PathRunIDs == nil {
+		return v, serviceValidation("collections", "select endpoints, bindings and path runs; empty lists are allowed")
 	}
 	ids := map[string]bool{}
 	for _, e := range v.Endpoints {
-		if !protocol.ValidID(e.ID) || ids[e.ID] || strings.TrimSpace(e.Address) == "" || strings.ContainsRune(e.Address, 0) || !protocol.ValidID(e.Protocol) ||
-			((e.Protocol == "tcp" || e.Protocol == "udp") && e.Port == 0) {
-			return v, catalogInvalid("service")
+		if !protocol.ValidID(e.ID) || ids[e.ID] {
+			return v, serviceValidation("endpoint_id", "each endpoint needs a valid, unique ID")
+		}
+		if strings.TrimSpace(e.Address) == "" || strings.ContainsRune(e.Address, 0) {
+			return v, serviceValidation("endpoint_address", "enter a valid address for each endpoint")
+		}
+		if !protocol.ValidID(e.Protocol) {
+			return v, serviceValidation("endpoint_protocol", "enter a valid protocol for each endpoint")
+		}
+		if (e.Protocol == "tcp" || e.Protocol == "udp") && e.Port == 0 {
+			return v, serviceValidation("endpoint_port", "TCP and UDP endpoints need a nonzero port")
 		}
 		ids[e.ID] = true
 	}
@@ -113,13 +142,13 @@ func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
 		key := accessPair{sel.Node, sel.Resource}
 		if sel.ID != "" || !protocol.ValidID(sel.Node) || !accessResource(sel.Resource) || !protocol.ValidID(sel.OperationID) || sel.Fence < 0 ||
 			(sel.Source != "central" && sel.Source != "returned") || b.Endpoints == nil || seen[key] {
-			return v, catalogInvalid("service")
+			return v, serviceValidation("binding", "select each resource once using its exact retained record and an explicit endpoint list")
 		}
 		seen[key] = true
 		b.Endpoints = append([]string{}, b.Endpoints...)
 		for _, id := range b.Endpoints {
 			if !ids[id] {
-				return v, catalogInvalid("service")
+				return v, serviceValidation("binding_endpoint", "a resource binding references an endpoint ID not defined in this service")
 			}
 		}
 		slices.Sort(b.Endpoints)
@@ -129,7 +158,7 @@ func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
 	paths := map[string]bool{}
 	for _, id := range v.PathRunIDs {
 		if !protocol.ValidID(id) || paths[id] {
-			return v, catalogInvalid("service")
+			return v, serviceValidation("path", "each associated path run needs a valid, unique ID")
 		}
 		paths[id] = true
 	}
@@ -188,7 +217,10 @@ func (s *Store) SaveService(ctx context.Context, v ServiceChange, actor string) 
 }
 func (s *Store) saveService(ctx context.Context, v ServiceChange, actor string, allow serviceAuthorize) (out ServiceRecord, err error) {
 	v, err = normalizeServiceChange(v)
-	if err != nil || actor == "" {
+	if err != nil {
+		return out, err
+	}
+	if actor == "" {
 		return out, catalogInvalid("service")
 	}
 	if err = serviceAllowed(allow, []accessPair{{"*", "service:" + v.ID}}); err != nil {
@@ -327,16 +359,20 @@ func (s *Store) saveService(ctx context.Context, v ServiceChange, actor string, 
 }
 
 func (s *Store) ReadService(ctx context.Context, id string, revision int64) (ServiceView, error) {
-	return s.readServiceView(ctx, id, revision, nil)
+	return s.readServiceView(ctx, id, revision, nil, nil)
 }
-func (s *Store) readServiceView(ctx context.Context, id string, revision int64, allow serviceAuthorize) (out ServiceView, err error) {
+
+func (s *Store) ReadServiceMonitoring(ctx context.Context, id string, revision int64) (ServiceView, error) {
+	return s.readServiceView(ctx, id, revision, nil, func(InspectSelection) bool { return true })
+}
+func (s *Store) readServiceView(ctx context.Context, id string, revision int64, allow serviceAuthorize, monitor func(InspectSelection) bool) (out ServiceView, err error) {
 	if !protocol.ValidID(id) || revision < 0 {
 		return out, catalogInvalid("service")
 	}
 	if err = serviceAllowed(allow, []accessPair{{"*", "service:" + id}}); err != nil {
 		return out, err
 	}
-	tx, _, err := beginBrowse(ctx, s)
+	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
 	}
@@ -349,13 +385,17 @@ func (s *Store) readServiceView(ctx context.Context, id string, revision int64, 
 		return ServiceView{}, err
 	}
 	out.ControllerWriterGeneration = s.writerGeneration
+	out.AsOf = at
 	if err = tx.QueryRow(ctx, "SELECT revision FROM services WHERE id=$1", id).Scan(&out.CurrentRevision); err != nil {
 		return out, err
 	}
 	out.Bindings = []ServiceBindingState{}
+	var expectations []evidence.RuntimeExpectation
+	var indices []int
 	for _, b := range out.Record.Bindings {
 		sel := b.Selection
 		state := "historical_writer"
+		var current inspectionRecord
 		if sel.Epoch == s.epoch && sel.WriterGeneration == s.writerGeneration {
 			record, e := s.readInspectionRecordFrom(ctx, tx, sel)
 			if errors.Is(e, ErrConflict) {
@@ -363,6 +403,7 @@ func (s *Store) readServiceView(ctx context.Context, id string, revision int64, 
 			} else if e != nil {
 				return ServiceView{}, e
 			} else {
+				current = record
 				raw, e := json.Marshal(record.Spec)
 				if e != nil {
 					return ServiceView{}, e
@@ -373,7 +414,57 @@ func (s *Store) readServiceView(ctx context.Context, id string, revision int64, 
 				}
 			}
 		}
-		out.Bindings = append(out.Bindings, ServiceBindingState{sel.Node, sel.Resource, state})
+		row := ServiceBindingState{Node: sel.Node, Resource: sel.Resource, State: state}
+		if monitor != nil {
+			row.RuntimeState, row.RuntimeReason = "unknown", state
+			switch {
+			case !monitor(sel):
+				row.RuntimeState, row.RuntimeReason = "not_read", "monitoring_diagnosis_scope"
+			case state != "retained_match":
+			case current.RecordedFence != sel.Fence:
+				row.RuntimeReason = "selection_changed"
+			case current.DesiredLifecycle == protocol.InstanceStopped:
+				row.RuntimeReason = "intentionally_stopped"
+			case current.DesiredLifecycle == protocol.InstanceDetached:
+				row.RuntimeReason = "detached"
+			case !current.Present:
+				row.RuntimeReason = "managed_configuration_absent"
+			default:
+				switch protocol.TelemetryKind(sel.Resource) {
+				case protocol.TelemetrySTL, protocol.TelemetryBackhaul, protocol.TelemetryFRP:
+					// Reuse exact current-record selection, including writer
+					// and central/returned precedence. A service reference
+					// must never silently adopt a later native revision.
+					member := CreationPairMember{Selection: sel}
+					if e := s.readPairMemberRecord(ctx, tx, &member); e != nil {
+						return ServiceView{}, e
+					}
+					row.RuntimeReason = member.RecordState
+					if member.RecordState == "retained_match" && member.Current != nil && member.Current.Present {
+						expectation, e := runtimeExpectationForRecord(sel, current)
+						if e != nil {
+							return ServiceView{}, e
+						}
+						expectations = append(expectations, expectation)
+						indices = append(indices, len(out.Bindings))
+					}
+				default:
+					row.RuntimeReason = "native_runtime_observation_not_applicable"
+				}
+			}
+		}
+		out.Bindings = append(out.Bindings, row)
+	}
+	if monitor != nil {
+		runtime, e := s.readNativeRuntimeBatch(ctx, tx, at, DefaultDiscoveryPolicy(), expectations)
+		if e != nil {
+			return ServiceView{}, e
+		}
+		for i, selection := range runtime {
+			row := &out.Bindings[indices[i]]
+			row.Runtime = &selection
+			row.RuntimeState, row.RuntimeReason = selectedLocalRuntime(selection)
+		}
 	}
 	return out, diagnostic.Wrap("service.read.commit", tx.Commit(ctx))
 }
@@ -385,37 +476,49 @@ type ServiceSummary struct {
 	Retired   bool   `json:"retired"`
 	Endpoints int    `json:"endpoints"`
 	Bindings  int    `json:"bindings"`
+	// Presentation-only independent detail-read hint, not a public API field.
+	CanDetail bool `json:"-"`
 }
 
 // Scoped list authorization covers every participant before sorting and
 // paging. A cursor remains bound to the current grant revision/query.
 func (s *Store) ListServices(ctx context.Context, q BrowseQuery) (BrowsePage[ServiceSummary], error) {
+	return s.listServices(ctx, q, nil)
+}
+func (s *Store) listServices(ctx context.Context, q BrowseQuery, allowDetail connectionAuthorize) (BrowsePage[ServiceSummary], error) {
 	out := BrowsePage[ServiceSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ServiceSummary{}}
-	p, limit, err := s.browsePosition("services", q)
-	if err != nil {
-		return out, err
-	}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback(ctx)
+	return s.listServicesFrom(ctx, tx, at, q, allowDetail)
+}
+
+func (s *Store) listServicesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery, allowDetail connectionAuthorize) (BrowsePage[ServiceSummary], error) {
+	out := BrowsePage[ServiceSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ServiceSummary{}}
+	p, limit, err := s.browsePosition("services", q)
+	if err != nil {
+		return out, err
+	}
 	out.AsOf = at
-	rows, err := tx.Query(ctx, `SELECT s.id,s.revision,r.document->>'name',(r.document->>'retired')::boolean,jsonb_array_length(r.document->'endpoints'),jsonb_array_length(r.document->'bindings')
+	rows, err := tx.Query(ctx, `SELECT s.id,s.revision,r.document->>'name',(r.document->>'retired')::boolean,jsonb_array_length(r.document->'endpoints'),jsonb_array_length(r.document->'bindings'),r.scope
 FROM services s JOIN service_revisions r ON r.service=s.id AND r.revision=s.revision
 WHERE s.id>$1 AND ($2='' OR strpos(lower(s.id),lower($2))>0 OR strpos(lower(r.document->>'name'),lower($2))>0)
+AND ($5='' OR EXISTS (SELECT 1 FROM jsonb_to_recordset(r.scope) AS dep(node text,resource text) WHERE dep.node=$5))
 AND ($4::jsonb IS NULL OR NOT EXISTS (
  SELECT 1 FROM jsonb_to_recordset(r.scope) AS required(node text,resource text)
  WHERE NOT EXISTS(SELECT 1 FROM jsonb_to_recordset($4::jsonb) AS g(node text,resource text)
  WHERE (g.node='*' OR g.node=required.node) AND (g.resource='*' OR g.resource=required.resource))))
-ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope))
+ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Node)
 	if err != nil {
 		return out, diagnostic.Wrap("service.list", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v ServiceSummary
-		if err = rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Retired, &v.Endpoints, &v.Bindings); err != nil {
+		var scopeRaw []byte
+		if err = rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Retired, &v.Endpoints, &v.Bindings, &scopeRaw); err != nil {
 			return out, err
 		}
 		if int64(len(out.Items)) == limit {
@@ -426,6 +529,11 @@ ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessS
 			}
 			break
 		}
+		var scope []accessPair
+		if json.Unmarshal(scopeRaw, &scope) != nil || len(scope) == 0 {
+			return out, catalogInvalid("service.scope")
+		}
+		v.CanDetail = allowDetail == nil || allowDetail(scope) == nil
 		out.Items = append(out.Items, v)
 	}
 	rows.Close()

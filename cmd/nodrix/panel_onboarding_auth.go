@@ -126,15 +126,21 @@ func (p *panel) resolveOnboardingAccess(ctx context.Context, auth panelOnboardin
 }
 
 func (p *panel) connectOnboarding(ctx context.Context, r *http.Request, o sshOnboarding) (panelOnboardingAuth, error) {
+	return p.connectOnboardingPeers(ctx, r, o.selected.TargetPeer, o.selected.JumpPeer)
+}
+
+// Both the prepared-bundle recovery path and the ordinary shared
+// Installer use the exact same peer/credential selection.
+func (p *panel) connectOnboardingPeers(ctx context.Context, r *http.Request, targetPeer deployment.SSHPeer, jumpPeer *deployment.SSHPeer) (panelOnboardingAuth, error) {
 	var out panelOnboardingAuth
-	target, err := parseOnboardingAuth(r, "target", o.selected.TargetPeer)
+	target, err := parseOnboardingAuth(r, "target", targetPeer)
 	if err != nil {
 		return out, err
 	}
 	var jump *onboardingAuthInput
 	v := controller.SSHBootstrapAccessSelection{Target: target.Login}
-	if o.selected.JumpPeer != nil {
-		input, err := parseOnboardingAuth(r, "jump", *o.selected.JumpPeer)
+	if jumpPeer != nil {
+		input, err := parseOnboardingAuth(r, "jump", *jumpPeer)
 		if err != nil {
 			return out, err
 		}
@@ -174,8 +180,9 @@ func (p *panel) connectOnboarding(ctx context.Context, r *http.Request, o sshOnb
 	if err != nil {
 		return out, err
 	}
-	if err = o.validateAccess(access); err != nil {
-		return out, err
+	if access.Target.Peer() != targetPeer || (access.Jump == nil) != (jumpPeer == nil) ||
+		(access.Jump != nil && access.Jump.Peer() != *jumpPeer) {
+		return out, onboardingError("selection", "SSH endpoint or jump differs from selected onboarding peer")
 	}
 	if err = deployment.VerifySSHAccess(ctx, access); err != nil {
 		return out, err

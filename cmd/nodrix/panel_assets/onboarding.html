@@ -8,15 +8,15 @@
 {{define "onboarding_fields"}}
 <fieldset><legend>{{t .lang .label}}</legend>
 <label>{{t .lang "onboarding_auth_mode"}}<span class="select-control"><select name="{{.prefix}}_mode">
-<option value="password">{{t .lang "password"}}</option><option value="key">{{t .lang "onboarding_private_key"}}</option>{{if and .keyConfigured .choices}}<option value="saved">{{t .lang "onboarding_saved"}}</option>{{end}}
+<option value="password">{{t .lang "password"}}</option><option value="key">{{t .lang "onboarding_private_key"}}</option>{{if and .keyConfigured (or .choices .dynamicChoices)}}<option value="saved">{{t .lang "onboarding_saved"}}</option>{{end}}
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="{{.prefix}}_mode:password"><label>{{t .lang "password"}}<input type="password" name="{{.prefix}}_password" autocomplete="new-password" data-required-when-active></label></fieldset>
 <fieldset data-auth-when="{{.prefix}}_mode:key"><label>{{t .lang "onboarding_private_key"}}<textarea rows="4" name="{{.prefix}}_key" dir="ltr" spellcheck="false" autocomplete="off" data-required-when-active></textarea></label>
 <label>{{t .lang "onboarding_passphrase"}}<input type="password" name="{{.prefix}}_passphrase" autocomplete="new-password"></label></fieldset>
-{{if and .keyConfigured .choices}}<fieldset data-auth-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<span class="select-control"><select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label></fieldset>{{end}}
+{{if and .keyConfigured (or .choices .dynamicChoices)}}<fieldset data-auth-when="{{.prefix}}_mode:saved"><label>{{t .lang "onboarding_saved"}}<span class="select-control"><select name="{{.prefix}}_saved" data-required-when-active><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label></fieldset>{{end}}
 {{if .keyConfigured}}<fieldset data-auth-when="{{.prefix}}_mode:password,key"><legend>{{t .lang "onboarding_optional_save"}}</legend><p class="sub">{{t .lang "onboarding_save_help"}}</p>
 <label>{{t .lang "onboarding_save_id"}}<input name="{{.prefix}}_save_id" dir="ltr" autocomplete="off"></label>
-{{if .choices}}<label>{{t .lang "onboarding_replace"}}<span class="select-control"><select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}</fieldset>{{end}}
+{{if or .choices .dynamicChoices}}<label>{{t .lang "onboarding_replace"}}<span class="select-control"><select name="{{.prefix}}_replace"><option value="">—</option>{{range .choices}}<option value="{{.ID}}:{{.Revision}}">{{.ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}</fieldset>{{end}}
 </fieldset>
 {{end}}
 {{define "onboarding_hidden"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="manifest" value="{{.Onboarding.Manifest}}"><input type="hidden" name="revision" value="{{.Onboarding.Revision}}">{{end}}
@@ -37,9 +37,24 @@
 </form>{{end}}
 {{end}}
 {{define "onboarding_profile_peer"}}
-<label>{{t .lang "onboarding_endpoint"}}<input name="{{.prefix}}_address" value="{{.peer.Address}}" dir="ltr" placeholder="host:22" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+{{if .observe}}<div class="fields" data-ssh-peer="{{.prefix}}" data-observed="{{t .lang "onboarding_observed_key"}}" data-selected="{{t .lang "onboarding_key_selected"}}" data-failed="{{t .lang "onboarding_peer_lookup_failed"}}" data-saved-found="{{t .lang "onboarding_saved_found"}}" data-saved-empty="{{t .lang "onboarding_saved_empty"}}" data-working="{{t .lang "working"}}">{{end}}
+{{if .observe}}{{$endpoint := sshEndpointView .peer.Address}}
+<div class="inline-form">
+<label>{{t .lang "onboarding_ssh_host"}}<input name="{{.prefix}}_host" value="{{$endpoint.Host}}" dir="ltr" placeholder="host.example.com" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+<label>{{t .lang "onboarding_ssh_port"}}<input name="{{.prefix}}_port" value="{{$endpoint.Port}}" dir="ltr" inputmode="numeric" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+</div>
+{{else}}<label>{{t .lang "onboarding_endpoint"}}<input name="{{.prefix}}_address" value="{{.peer.Address}}" dir="ltr" placeholder="host:22" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>{{end}}
 <label>{{t .lang "onboarding_account"}}<input name="{{.prefix}}_user" value="{{.peer.User}}" dir="ltr" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
 <label>{{t .lang "onboarding_host_key"}}<input name="{{.prefix}}_host_key" value="{{.peer.HostKeySHA256}}" dir="ltr" placeholder="SHA256:…" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
+{{if .observe}}
+<small class="field-help">{{t .lang "onboarding_observe_key_help"}}</small>
+<div class="context-actions">
+<button type="button" data-ssh-observe>{{t .lang "onboarding_observe_key"}}</button>
+{{if .keyConfigured}}<button type="button" data-ssh-find-saved>{{t .lang "onboarding_find_saved"}}</button>{{end}}
+</div>
+<p class="sub" role="status" aria-live="polite" data-ssh-result></p>
+<button type="button" data-ssh-use-key hidden>{{t .lang "onboarding_select_key"}}</button>
+</div>{{end}}
 {{end}}
 {{define "onboarding_profile_create"}}
 <section class="card"><h2>{{t .Lang "onboarding_create"}}</h2>
@@ -55,7 +70,7 @@
 <label>{{t .Lang "onboarding_route"}}<span class="select-control"><select name="jump_enabled"><option value="no" {{if ne $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_direct"}}</option><option value="yes" {{if eq $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_jump"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="jump_enabled:yes"><legend>{{t .Lang "onboarding_jump"}}</legend>{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "jump" "peer" $form.Jump "optional" true)}}</fieldset>
 <p class="sub">{{t .Lang "onboarding_peer_help"}}</p>
-<label>{{t .Lang "onboarding_registration_expiry"}}<input name="registration_expiry" type="datetime-local" dir="ltr" value="{{$form.RegistrationExpiry}}" required></label>
+{{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $form.RegistrationExpiryMode "value" $form.RegistrationExpiry)}}
 <label>{{t .Lang "onboarding_issuance"}}<span class="select-control"><select name="issuer_mode"><option value="manual" {{if ne $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_external_issuer"}}</option><option value="dedicated" {{if eq $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_dedicated_issuer"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset data-auth-when="issuer_mode:dedicated"><p class="sub">{{t .Lang "onboarding_issuer_help"}}</p><label>{{t .Lang "onboarding_certificate_expiry"}}<input name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$form.CertificateExpiry}}" data-required-when-active></label></fieldset>
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_create_confirm"}}</label>
@@ -69,11 +84,11 @@
 <div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
 {{if not .Offline}}<div class="workspace-grid option-grid">
 <section class="card option-card"><h2>{{t .Lang "onboarding_command"}}</h2><p>{{t .Lang "onboarding_command_help"}}</p><a class="button primary" href="/node-onboarding/command">{{t .Lang "onboarding_command_create"}}</a></section>
-<section class="card option-card"><h2>{{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "onboarding_ssh_help"}}</p><a class="button" href="/node-onboarding/bundles">{{t .Lang "onboarding_choose_bundle"}}</a></section>
+<section class="card option-card"><h2>{{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "onboarding_ssh_help"}}</p><a class="button" href="/node-onboarding/ssh">{{t .Lang "onboarding_ssh_install"}}</a></section>
 <section class="card option-card"><h2>{{t .Lang "onboarding_existing"}}</h2><p>{{t .Lang "register_help"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
 <section class="card option-card"><h2>{{t .Lang "onboarding_offline"}}</h2><p>{{t .Lang "onboarding_offline_help"}}</p><a class="button" href="/node-onboarding/offline">{{t .Lang "onboarding_choose_bundle"}}</a></section>
 </div>{{end}}
-{{else if or (eq .Page "onboarding_command") (eq .Page "onboarding_offline")}}
+{{else if or (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline")}}
 {{template "onboarding_independent" .}}
 {{else if eq .Page "onboarding_catalog"}}
 <div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang "onboarding_catalog"}}</h1><p>{{t .Lang "onboarding_catalog_help"}}</p></div>
@@ -156,37 +171,169 @@
 {{end}}
 
 {{define "onboarding_independent"}}
-<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang .Page}}</h1><p>{{if eq .Page "onboarding_command"}}{{t .Lang "onboarding_command_help"}}{{else}}{{t .Lang "onboarding_offline_help"}}{{end}}</p></div>
+<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang .Page}}</h1><p>{{if eq .Page "onboarding_command"}}{{t .Lang "onboarding_command_help"}}{{else if eq .Page "onboarding_ssh"}}{{t .Lang "onboarding_ssh_help"}}{{else}}{{t .Lang "onboarding_offline_help"}}{{end}}</p></div>
 {{if and (not .Offline) .Onboarding.Independent}}
 {{$i := .Onboarding.Independent}}
 {{if not $i.State}}
 <section class="card"><p>{{t .Lang "onboarding_independent_help"}}</p>
 {{if .Onboarding.ProfilesUnavailable}}<p class="alert">{{t .Lang "onboarding_profiles_unavailable"}}</p>{{end}}
 {{if .Onboarding.Profiles}}
-<form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}">
+<form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}" {{if eq $i.Mode "ssh"}}data-ssh-selection data-ssh-install-progress{{end}}>
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$i.ID}}">
 <label>{{t .Lang "node"}}<input name="node" value="{{$i.Node}}" dir="ltr" required></label>
 <label>{{t .Lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .Onboarding.Profiles}}<option value="{{.Selection}}" {{if or (eq $i.Profile .Selection) (and (not $i.Profile) (eq .ID "default"))}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.Lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
-<label>{{t .Lang "onboarding_registration_expiry"}}<input name="registration_expiry" type="datetime-local" dir="ltr" value="{{$i.RegistrationExpiry}}" required></label>
+{{if ne $i.Mode "offline"}}
+<div class="field"><label for="independent-mirror">{{t .Lang "onboarding_mirror"}}</label><input id="independent-mirror" name="mirror_url" type="url" dir="ltr" value="{{$i.MirrorURL}}" placeholder="https://mirror.example.com/nodrix" aria-describedby="independent-mirror-help"><small id="independent-mirror-help" class="field-help">{{t .Lang "onboarding_mirror_help"}}</small></div>
+<div class="field"><label for="independent-enrollment-route">{{t .Lang "onboarding_enrollment_route"}}</label><input id="independent-enrollment-route" name="enrollment_dial_address" dir="ltr" value="{{$i.EnrollmentDialAddress}}" placeholder="relay.example.com:443" aria-describedby="independent-enrollment-route-help"><small id="independent-enrollment-route-help" class="field-help">{{t .Lang "onboarding_enrollment_route_help"}}</small></div>
+{{end}}
+<div class="field"><label for="independent-management-route">{{t .Lang "onboarding_management_route"}}</label><input id="independent-management-route" name="management_dial_address" dir="ltr" value="{{$i.ManagementDialAddress}}" placeholder="relay.example.com:7790" aria-describedby="independent-management-route-help"><small id="independent-management-route-help" class="field-help">{{t .Lang "onboarding_management_route_help"}}</small></div>
+{{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $i.RegistrationExpiryMode "value" $i.RegistrationExpiry)}}
 <div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$i.CertificateExpiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>
-<button class="primary" type="submit">{{if eq $i.Mode "command"}}{{t .Lang "onboarding_command_create"}}{{else}}{{t .Lang "onboarding_independent_create"}}{{end}}</button>
+{{if eq $i.Mode "ssh"}}
+<fieldset><legend>{{t .Lang "onboarding_target"}}</legend>
+{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "target" "peer" $i.Target "optional" false "observe" true "keyConfigured" .Onboarding.KeyConfigured)}}
+{{template "onboarding_fields" (dict "lang" .Lang "prefix" "target" "label" "onboarding_auth_mode" "keyConfigured" .Onboarding.KeyConfigured "dynamicChoices" true "choices" .Onboarding.TargetChoices)}}
+</fieldset>
+<label>{{t .Lang "onboarding_route"}}<span class="select-control"><select name="jump_enabled"><option value="no" {{if ne $i.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_direct"}}</option><option value="yes" {{if eq $i.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_jump"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset data-auth-when="jump_enabled:yes"><legend>{{t .Lang "onboarding_jump"}}</legend>
+{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "jump" "peer" $i.Jump "optional" true "observe" true "keyConfigured" .Onboarding.KeyConfigured)}}
+{{template "onboarding_fields" (dict "lang" .Lang "prefix" "jump" "label" "onboarding_auth_mode" "keyConfigured" .Onboarding.KeyConfigured "dynamicChoices" true "choices" .Onboarding.JumpChoices)}}
+</fieldset>
+<p class="sub">{{t .Lang "onboarding_ssh_privilege_help"}}</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_create_confirm"}}</label>
+{{end}}
+{{if eq $i.Mode "ssh"}}{{template "ssh_live_progress" (dict "lang" .Lang "id" $i.ID "attempt" 0)}}{{end}}
+<button class="primary" type="submit">{{if eq $i.Mode "ssh"}}{{t .Lang "onboarding_ssh_install"}}{{else if eq $i.Mode "command"}}{{t .Lang "onboarding_command_create"}}{{else}}{{t .Lang "onboarding_independent_create"}}{{end}}</button>
 </form>
 {{else}}<p class="empty">{{t .Lang "onboarding_profiles_empty"}}</p>{{end}}
-<p><a href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#prepare-a-new-node-identity-localindependent-issuer">{{t .Lang "onboarding_manual_guide"}}</a></p></section>
-{{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · <bdi>{{.Expiry}}</bdi></a></li>{{end}}</ul></section>{{end}}
+{{if eq $i.Mode "ssh"}}<p><a href="/node-onboarding/bundles">{{t .Lang "onboarding_ssh_advanced"}}</a></p>{{end}}<p><a href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#prepare-a-new-node-identity-localindependent-issuer">{{t .Lang "onboarding_manual_guide"}}</a></p></section>
+{{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
-<section class="card"><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>
-<dl><dt>{{t .Lang "node"}}</dt><dd><bdi>{{$i.Node}}</bdi></dd><dt>{{t .Lang "id"}}</dt><dd><bdi>{{$i.ID}}</bdi></dd><dt>{{t .Lang "onboarding_version"}}</dt><dd><bdi>{{$i.Version}}</bdi></dd><dt>{{t .Lang "onboarding_registration_expiry"}}</dt><dd><bdi>{{$i.RegistrationExpiry}}</bdi></dd><dt>{{t .Lang "onboarding_certificate_expiry"}}</dt><dd><bdi>{{$i.CertificateExpiry}}</bdi></dd></dl>
-<p>{{t .Lang "onboarding_registration_wait"}}</p><div class="context-actions"><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}">{{t .Lang "refresh"}}</a>{{if eq $i.State "enrolled"}}<a class="button" href="/nodes/{{$i.Node}}">{{t .Lang "node"}}</a>{{end}}</div></section>
-{{if eq $i.Mode "command"}}
-{{if $i.Command}}<section class="card fields"><p>{{t .Lang "onboarding_command_once"}}</p><label>{{t .Lang "onboarding_command"}}<textarea readonly rows="4" dir="ltr" spellcheck="false">{{$i.Command}}</textarea></label><details><summary>{{t .Lang "onboarding_command_local"}}</summary><textarea readonly aria-label="{{t .Lang "onboarding_command_local"}}" rows="4" dir="ltr" spellcheck="false">{{$i.LocalCommand}}</textarea></details></section>
-{{else if eq $i.State "onboarding_new"}}<section class="card"><p>{{t .Lang "onboarding_command_lost"}}</p></section>{{end}}
-{{else if ne $i.State "onboarding_cancelled"}}
-<section class="card fields"><p>{{t .Lang "onboarding_offline_prepare"}}</p><label>{{t .Lang "onboarding_profile_json"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ProfileJSON}}</textarea></label><pre dir="ltr" class="mono">{{$i.PrepareCommand}}</pre>
-{{if not $i.ResponseJSON}}{{if eq $i.State "onboarding_new"}}<form method="post" action="/node-onboarding/offline/{{$i.ID}}" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "onboarding_offline_request"}}<textarea name="request" rows="6" dir="ltr" spellcheck="false" required></textarea></label><button class="primary" name="action" value="issue">{{t .Lang "onboarding_offline_issue"}}</button></form>{{end}}
-{{else}}<p>{{t .Lang "onboarding_offline_finish"}}</p><label>{{t .Lang "onboarding_offline_response"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ResponseJSON}}</textarea></label><pre dir="ltr" class="mono">{{$i.FinishCommand}}</pre>{{end}}</section>
+<section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>
+<dl><dt>{{t .Lang "node"}}</dt><dd><bdi>{{$i.Node}}</bdi></dd><dt>{{t .Lang "id"}}</dt><dd><bdi>{{$i.ID}}</bdi></dd><dt>{{t .Lang "onboarding_version"}}</dt><dd><bdi>{{$i.Version}}</bdi></dd>{{if ne $i.Mode "offline"}}<dt>{{t .Lang "onboarding_mirror"}}</dt><dd>{{if $i.MirrorURL}}<bdi>{{$i.MirrorURL}}</bdi>{{else}}{{t .Lang "onboarding_official_source"}}{{end}}</dd><dt>{{t .Lang "onboarding_enrollment_route"}}</dt><dd>{{if $i.EnrollmentDialAddress}}<bdi>{{$i.EnrollmentDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_direct_route"}}{{end}}</dd>{{end}}<dt>{{t .Lang "onboarding_management_route"}}</dt><dd>{{if $i.ManagementDialAddress}}<bdi>{{$i.ManagementDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_profile_route"}}{{end}}</dd><dt>{{t .Lang "onboarding_registration_expiry"}}</dt><dd>{{template "registration_expiry_display" (dict "lang" .Lang "value" $i.RegistrationExpiry)}}</dd><dt>{{t .Lang "onboarding_certificate_expiry"}}</dt><dd><bdi>{{$i.CertificateExpiry}}</bdi></dd></dl>
+{{if and $i.Cancelled (ne $i.State "onboarding_cancelled")}}<p class="sub">{{t .Lang "onboarding_invitation_cancelled"}}</p>{{end}}<p>{{t .Lang "onboarding_registration_wait"}}</p><div class="context-actions"><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}">{{t .Lang "refresh"}}</a>{{if eq $i.State "enrolled"}}<a class="button" href="/nodes/{{$i.Node}}">{{t .Lang "node"}}</a>{{end}}</div></section>
+{{if ne $i.Mode "offline"}}
+{{if eq $i.Mode "ssh"}}
+<section class="card"><h2>{{t .Lang "onboarding_ssh_status"}}</h2>
+{{template "onboarding_peer" (dict "lang" .Lang "peer" $i.Target)}}
+{{if eq $i.JumpEnabled "yes"}}<h3>{{t .Lang "onboarding_jump"}}</h3>{{template "onboarding_peer" (dict "lang" .Lang "peer" $i.Jump)}}{{end}}
+{{if $i.SSHResult}}<dl><dt>{{t .Lang "status"}}</dt><dd>{{t .Lang $i.SSHResult.State}}</dd><dt>{{t .Lang "onboarding_ssh_attempt"}}</dt><dd>{{$i.SSHResult.Attempt}}</dd>{{if $i.SSHResult.StartedAt}}<dt>{{t .Lang "onboarding_ssh_started"}}</dt><dd><bdi>{{$i.SSHResult.StartedAt}}</bdi></dd>{{end}}{{if $i.SSHResult.FinishedAt}}<dt>{{t .Lang "onboarding_ssh_finished"}}</dt><dd><bdi>{{$i.SSHResult.FinishedAt}}</bdi></dd>{{end}}{{if $i.SSHResult.Elapsed}}<dt>{{t .Lang "onboarding_ssh_elapsed"}}</dt><dd><bdi>{{$i.SSHResult.Elapsed}}</bdi></dd>{{end}}
+{{with $i.SSHResult.Progress}}{{if .Source}}<dt>{{t $.Lang "onboarding_progress_source"}}</dt><dd>{{t $.Lang (printf "onboarding_source_%s" .Source)}}</dd>{{end}}{{if .UnavailableSource}}<dt>{{t $.Lang "onboarding_source_unavailable"}}</dt><dd>{{t $.Lang (printf "onboarding_source_%s" .UnavailableSource)}} · {{t $.Lang (printf "onboarding_progress_%s" .UnavailableStage)}} ({{.AcquisitionExit}})</dd>{{end}}{{if .Stage}}<dt>{{t $.Lang "onboarding_progress_stage"}}</dt><dd>{{t $.Lang (printf "onboarding_progress_%s" .Stage)}}</dd>{{end}}{{end}}
+{{if $i.SSHResult.LauncherProgress}}<dt>{{t .Lang "onboarding_progress_launcher"}}</dt><dd><bdi>{{$i.SSHResult.LauncherProgress}}</bdi></dd>{{end}}
+{{if $i.SSHResult.ArtifactProgress}}<dt>{{t .Lang "onboarding_progress_artifact"}}</dt><dd><bdi>{{$i.SSHResult.ArtifactProgress}}</bdi></dd>{{end}}
+{{if $i.SSHResult.Progress.Stage}}<dt>{{t .Lang "onboarding_progress_read"}}</dt><dd><bdi>{{$i.SSHResult.Progress.SSHReadBytes}} B</bdi></dd><dt>{{t .Lang "onboarding_progress_written"}}</dt><dd><bdi>{{$i.SSHResult.Progress.SSHWrittenBytes}} B</bdi></dd>{{end}}
+{{if $i.SSHResult.ObservedAt}}<dt>{{t .Lang "onboarding_progress_observed"}}</dt><dd><bdi>{{$i.SSHResult.ObservedAt}}</bdi></dd>{{end}}
+{{if $i.SSHResult.FailureStage}}<dt>{{t .Lang "onboarding_ssh_failure"}}</dt><dd><bdi>{{$i.SSHResult.FailureStage}} / {{$i.SSHResult.FailureClass}}</bdi>{{with $i.SSHResult.IdentityFailureReason}}<p>{{t $.Lang (printf "onboarding_ssh_%s" .)}}</p>{{end}}</dd>{{end}}</dl>{{else}}<p>{{t .Lang "onboarding_ssh_not_started"}}</p>{{end}}
+<p class="sub">{{t .Lang "onboarding_progress_help"}}</p></section>
+{{if and (not $i.Cancelled) (ne $i.State "onboarding_cancelled") (or (not $i.SSHResult) (ne $i.SSHResult.State "onboarding_ssh_completed"))}}
+<section class="card"><h2>{{t .Lang "onboarding_ssh_retry"}}</h2><p>{{t .Lang "onboarding_ssh_retry_help"}}</p>
+{{if .Onboarding.SSHChoicesUnavailable}}<p class="sub" role="status">{{t .Lang "onboarding_saved_unavailable"}}</p>{{end}}
+<form method="post" action="/node-onboarding/ssh/{{$i.ID}}" class="fields busy-form" data-working="{{t .Lang "working"}}" data-ssh-install-progress>
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="ssh-install">
+<label>{{t .Lang "onboarding_ssh_invitation"}}<input type="password" name="invitation" value="{{$i.Invitation}}" dir="ltr" autocomplete="off" required></label>
+{{template "onboarding_fields" (dict "lang" .Lang "prefix" "target" "label" "onboarding_target" "keyConfigured" .Onboarding.KeyConfigured "choices" .Onboarding.TargetChoices)}}
+{{if eq $i.JumpEnabled "yes"}}{{template "onboarding_fields" (dict "lang" .Lang "prefix" "jump" "label" "onboarding_jump" "keyConfigured" .Onboarding.KeyConfigured "choices" .Onboarding.JumpChoices)}}{{end}}
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_confirm_effect"}}</label>
+{{if $i.SSHResult}}{{template "ssh_live_progress" (dict "lang" .Lang "id" $i.ID "attempt" $i.SSHResult.Attempt)}}{{else}}{{template "ssh_live_progress" (dict "lang" .Lang "id" $i.ID "attempt" 0)}}{{end}}
+<button class="primary" type="submit">{{t .Lang "onboarding_ssh_retry"}}</button></form></section>
 {{end}}
-{{if ne $i.State "onboarding_cancelled"}}<section class="card"><p class="sub">{{t .Lang "onboarding_cancel_help"}}</p><form method="post" action="/node-onboarding/{{$i.Mode}}/{{$i.ID}}" class="compact-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="cancel">{{t .Lang "onboarding_cancel_invitation"}}</button></form></section>{{end}}
+{{end}}
+{{if $i.Command}}<section class="card fields"><p>{{t .Lang "onboarding_command_once"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "join-command" "label" "onboarding_command" "command" $i.Command)}}<details><summary>{{t .Lang "onboarding_command_local"}}</summary><div class="fields">{{if $i.LocalBundleJoinCommand}}<p>{{t .Lang "onboarding_connected_bundle_help"}}</p><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}/bundle.zip/download" download>{{t .Lang "onboarding_offline_bundle"}}</a><p class="sub"><bdi dir="ltr">{{$i.OfflineBundleName}}</bdi></p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-command" "label" "onboarding_command_local" "command" $i.LocalBundleJoinCommand "rows" 9)}}<details><summary>{{t .Lang "onboarding_connected_separate_files"}}</summary><p>{{t .Lang "onboarding_connected_separate_help"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-files-command" "label" "onboarding_command_local" "command" $i.LocalCommand "rows" 4)}}</details>{{else}}<p>{{t .Lang "onboarding_connected_separate_help"}}</p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "local-join-command" "label" "onboarding_command_local" "command" $i.LocalCommand "rows" 4)}}{{end}}</div></details></section>
+{{else if and (eq $i.Mode "command") (eq $i.State "onboarding_new")}}<section class="card"><p>{{t .Lang "onboarding_command_lost"}}</p></section>{{end}}
+{{if and $i.RecoveryPrepareCommand (or (not $i.Cancelled) $i.RecoveryResponseAvailable)}}
+<section class="card fields"><details data-identity-recovery><summary>{{t .Lang "onboarding_recovery_title"}}</summary>
+<div class="fields"><p>{{t .Lang "onboarding_recovery_help"}}</p>
+{{if eq $i.State "enrolled"}}<p class="sub">{{t .Lang "onboarding_recovery_enrolled"}}</p>{{end}}
+{{if or (eq $i.State "onboarding_new") $i.RecoveryResponseAvailable}}
+{{if not $i.RecoveryResponseAvailable}}
+<p>{{t .Lang "onboarding_recovery_request_help"}}</p>
+{{template "onboarding_copy_command" (dict "lang" .Lang "id" "recovery-request-command" "label" "onboarding_offline_prepare_command" "command" $i.RecoveryPrepareCommand "rows" 11)}}
+<p class="sub">{{t .Lang "onboarding_offline_upload_path"}} <bdi dir="ltr">{{$i.RecoveryRequestPath}}</bdi></p>
+{{template "independent_request_upload" .}}
+<details><summary>{{t .Lang "onboarding_recovery_profile"}}</summary><div class="fields">
+{{if $i.OfflineBundleAvailable}}<p>{{t .Lang "onboarding_recovery_bundle_help"}}</p><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}/bundle.zip/download" download>{{t .Lang "onboarding_offline_bundle"}}</a><p class="sub"><bdi dir="ltr">{{$i.OfflineBundleName}}</bdi></p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "recovery-local-prepare-command" "label" "onboarding_offline_prepare_command" "command" $i.PrepareCommand "rows" 11)}}{{end}}
+<p>{{t .Lang "onboarding_recovery_profile_help"}}</p><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}/profile.json/download" download>{{t .Lang "onboarding_offline_profile_download"}}</a></div></details>
+{{else}}
+<p>{{t .Lang "onboarding_recovery_response_help"}}</p>
+{{if and (ne $i.State "pending") (ne $i.State "enrolled")}}<p class="sub">{{t .Lang "onboarding_recovery_registration_help"}}</p>{{end}}
+<a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}/response.json/download" download>{{t .Lang "onboarding_offline_response_download"}}</a>
+<p class="sub">{{t .Lang "onboarding_offline_response_path"}} <bdi dir="ltr">{{$i.RecoveryResponsePath}}</bdi></p>
+{{template "onboarding_copy_command" (dict "lang" .Lang "id" "recovery-finish-command" "label" "onboarding_recovery_finish" "command" $i.RecoveryFinishCommand "rows" 3)}}
+{{if $i.OfflineBundleAvailable}}<details><summary>{{t .Lang "onboarding_recovery_local_binary"}}</summary><div class="fields"><p>{{t .Lang "onboarding_recovery_bundle_help"}}</p><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}/bundle.zip/download" download>{{t .Lang "onboarding_offline_bundle"}}</a><p class="sub"><bdi dir="ltr">{{$i.OfflineBundleName}}</bdi></p>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "recovery-local-finish-command" "label" "onboarding_recovery_finish" "command" $i.RecoveryLocalFinishCommand "rows" 9)}}</div></details>{{end}}
 {{end}}
 {{end}}
+</div></details></section>{{end}}
+{{else if not $i.Cancelled}}
+<section class="card fields"><h2>{{t .Lang "onboarding_offline_prepare_title"}}</h2><p>{{t .Lang "onboarding_offline_prepare"}}</p>
+<div class="context-actions">{{if $i.OfflineBundleAvailable}}<a class="button primary" href="/node-onboarding/offline/{{$i.ID}}/bundle.zip/download" download>{{t .Lang "onboarding_offline_bundle"}}</a>{{end}}<a class="button" href="/node-onboarding/offline/{{$i.ID}}/profile.json/download" download>{{t .Lang "onboarding_offline_profile_download"}}</a></div>
+{{if $i.OfflineBundleAvailable}}
+<p>{{t .Lang "onboarding_offline_bundle_help"}}</p>
+<p class="sub"><bdi dir="ltr">{{$i.OfflineBundleName}}</bdi></p>
+{{template "onboarding_copy_command" (dict "lang" .Lang "id" "offline-prepare-command" "label" "onboarding_offline_extract_command" "command" $i.PrepareCommand "rows" 12)}}
+<details><summary>{{t .Lang "onboarding_offline_manual_files"}}</summary>
+{{template "offline_manual_files" (dict "lang" .Lang "view" $i)}}
+</details>
+{{else}}
+{{template "offline_manual_files" (dict "lang" .Lang "view" $i)}}
+{{end}}
+<p class="sub">{{t .Lang "onboarding_offline_directory"}}: <bdi dir="ltr">{{$i.OfflineWorkDirectory}}/</bdi></p>
+<details><summary>{{t .Lang "onboarding_profile_json"}}</summary><label>{{t .Lang "onboarding_profile_json"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ProfileJSON}}</textarea></label></details>
+{{if not $i.ResponseJSON}}{{if eq $i.State "onboarding_new"}}<h3>{{t .Lang "onboarding_offline_request"}}</h3><p>{{t .Lang "onboarding_offline_upload_path"}} <bdi dir="ltr">{{$i.OfflineWorkDirectory}}/request.json</bdi></p>
+{{template "independent_request_upload" .}}{{end}}
+{{else}}<h3>{{t .Lang "onboarding_offline_finish_title"}}</h3><p>{{t .Lang "onboarding_offline_finish"}}</p><p>{{t .Lang "onboarding_offline_response_path"}} <bdi dir="ltr">{{$i.OfflineWorkDirectory}}/response.json</bdi></p><div class="context-actions"><a class="button primary" href="/node-onboarding/offline/{{$i.ID}}/response.json/download" download>{{t .Lang "onboarding_offline_response_download"}}</a></div>{{template "onboarding_copy_command" (dict "lang" .Lang "id" "offline-finish-command" "label" "onboarding_offline_finish_command" "command" $i.FinishCommand "rows" 6)}}<details><summary>{{t .Lang "onboarding_offline_response"}}</summary><label>{{t .Lang "onboarding_offline_response"}}<textarea readonly rows="6" dir="ltr" spellcheck="false">{{$i.ResponseJSON}}</textarea></label></details>{{end}}</section>
+{{end}}
+{{if not $i.Cancelled}}<section class="card"><p class="sub">{{t .Lang "onboarding_cancel_help"}}</p><form method="post" action="/node-onboarding/{{$i.Mode}}/{{$i.ID}}" class="compact-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><button name="action" value="cancel">{{t .Lang "onboarding_cancel_invitation"}}</button></form></section>{{end}}
+{{end}}
+{{end}}
+{{end}}
+
+
+{{define "independent_request_upload"}}
+<form method="post" enctype="multipart/form-data" action="/node-onboarding/{{.Onboarding.Independent.Mode}}/{{.Onboarding.Independent.ID}}" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "onboarding_offline_request_file"}}<input type="file" name="request_file" accept=".json,application/json" required></label><button class="primary" type="submit">{{t .Lang "onboarding_offline_issue"}}</button></form>
+<details><summary>{{t .Lang "onboarding_offline_paste"}}</summary><form method="post" action="/node-onboarding/{{.Onboarding.Independent.Mode}}/{{.Onboarding.Independent.ID}}" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="issue"><label>{{t .Lang "onboarding_offline_request"}}<textarea name="request" rows="6" dir="ltr" spellcheck="false" required></textarea></label><button class="primary" type="submit">{{t .Lang "onboarding_offline_issue"}}</button></form></details>
+{{end}}
+
+{{define "offline_manual_files"}}
+<div class="fields"><p>{{t .lang "onboarding_offline_manual_help"}}</p>
+<p><bdi dir="ltr">{{.view.OfflineWorkDirectory}}/</bdi></p>
+<p><bdi dir="ltr">profile.json</bdi> · <bdi dir="ltr">{{.view.OfflineLauncherName}}</bdi> · <bdi dir="ltr">{{.view.OfflineArtifactName}}</bdi></p>
+{{template "onboarding_copy_command" (dict "lang" .lang "id" "offline-manual-prepare-command" "label" "onboarding_offline_prepare_command" "command" .view.ManualPrepareCommand "rows" 9)}}
+</div>
+{{end}}
+
+{{define "onboarding_copy_command"}}
+<div class="fields" data-copy-field>
+<label>{{t .lang .label}}<textarea id="{{.id}}" readonly rows="{{if .rows}}{{.rows}}{{else}}4{{end}}" dir="ltr" spellcheck="false">{{.command}}</textarea></label>
+<div class="context-actions"><button type="button" hidden data-copy-target="{{.id}}" data-copy-success="{{t .lang "onboarding_copied"}}" data-copy-manual="{{t .lang "onboarding_copy_manual"}}">{{template "panel_icon" "copy"}}{{t .lang "onboarding_copy"}}</button><span class="sub" role="status" aria-live="polite" data-copy-status></span></div>
+</div>
+{{end}}
+
+{{define "registration_expiry_fields"}}
+{{$choice := registrationExpiryForm .mode .value}}
+<div class="fields">
+<label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode"><option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset data-auth-when="registration_expiry_mode:date"><label>{{t .lang "onboarding_registration_expiry"}}<input name="{{.name}}" type="datetime-local" step="any" dir="ltr" value="{{$choice.Date}}" data-required-when-active></label></fieldset>
+<small class="field-help">{{t .lang "onboarding_expiry_help"}}</small>
+</div>
+{{end}}
+{{define "registration_expiry_display"}}{{if eq .value ""}}{{t .lang "onboarding_never_expires"}}{{else}}<bdi>{{.value}}</bdi>{{end}}{{end}}
+
+{{define "ssh_live_progress"}}
+<div hidden class="fields" data-ssh-live data-status-url="/node-onboarding/ssh/{{.id}}/progress" data-receipt-url="/node-onboarding/ssh/{{.id}}" data-prior-attempt="{{.attempt}}" data-waiting="{{t .lang "onboarding_progress_waiting"}}" data-unavailable="{{t .lang "onboarding_progress_unavailable"}}" data-unknown="{{t .lang "onboarding_progress_unknown"}}" data-leave="{{t .lang "onboarding_progress_leave"}}">
+<h3>{{t .lang "onboarding_progress_heading"}}</h3>
+<p role="status" aria-live="polite" data-progress-status>{{t .lang "onboarding_progress_waiting"}}</p>
+<dl hidden data-progress-details>
+<dt>{{t .lang "onboarding_progress_source"}}</dt><dd data-progress-source>—</dd>
+<dt>{{t .lang "onboarding_source_unavailable"}}</dt><dd data-progress-unavailable-source>—</dd>
+<dt>{{t .lang "onboarding_progress_stage"}}</dt><dd data-progress-stage>—</dd>
+<dt>{{t .lang "onboarding_progress_launcher"}}</dt><dd><bdi data-progress-launcher>—</bdi></dd>
+<dt>{{t .lang "onboarding_progress_artifact"}}</dt><dd><bdi data-progress-artifact>—</bdi></dd>
+<dt>{{t .lang "onboarding_progress_read"}}</dt><dd><bdi data-progress-read>—</bdi></dd>
+<dt>{{t .lang "onboarding_progress_written"}}</dt><dd><bdi data-progress-written>—</bdi></dd>
+<dt>{{t .lang "onboarding_ssh_elapsed"}}</dt><dd><bdi data-progress-elapsed>—</bdi></dd>
+<dt>{{t .lang "onboarding_progress_observed"}}</dt><dd><bdi data-progress-observed>—</bdi></dd>
+</dl>
+<p class="sub">{{t .lang "onboarding_progress_help"}}</p>
+<a class="button" hidden data-progress-receipt href="/node-onboarding/ssh/{{.id}}">{{t .lang "onboarding_progress_open"}}</a>
+</div>
 {{end}}

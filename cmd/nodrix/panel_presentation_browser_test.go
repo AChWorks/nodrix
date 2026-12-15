@@ -3,26 +3,235 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "nodes", "node", "capabilities", "register", "connectivity", "monitoring", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_detail", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+
+// Synthetic component states for bilingual responsive rendering only.
+func monitoringRuntimePresentationFixture(sel controller.InspectSelection, at time.Time) *controller.RuntimeSelection {
+	return &controller.RuntimeSelection{
+		Expectation:       evidence.RuntimeExpectation{Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, Fence: sel.Fence, SpecSHA256: protocol.Digest([]byte("fixture-revision"))},
+		RetainedSelection: controller.RetainedSelection{SnapshotAt: at, State: "unique_retained", Reason: "serial_acquisition_order"},
+		Candidate: &controller.RuntimeObservationHealth{
+			SourceObservationAssessment: controller.SourceObservationAssessment{Reference: controller.CounterObservationRef{ReceivedAt: at}, Source: evidence.SourceFreshness{State: "recent"}, Receipt: evidence.ReceiptFreshness{State: "recent", ReceivedAt: at}},
+			Local: evidence.LocalRuntimeAssessment{State: "unknown", Reason: "local_readiness_unverified", Components: []evidence.RuntimeComponent{
+				{Name: "interface_presence", Observed: "verified", State: "satisfied", Reason: "local_requirement_observed"},
+				{Name: "interface_admin", Observed: "up", State: "satisfied", Reason: "local_requirement_observed"},
+				{Name: "interface_oper", Observed: "UNKNOWN", State: "unknown", Reason: "local_component_unverified"},
+			}},
+		},
+	}
+}
 
 func panelPresentationFixture(lang, page string) panelPage {
 	v := operationalTemplateFixture(lang, page)
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "overview":
+		v.Ops.MonitoringRates = monitoringRatesPresentationFixture(true)
+		v.Ops.OverviewLink = "fixture-node/" + v.Ops.MonitoringRates.Resource
+		v.Ops.Query.Node = "fixture-node"
+		at, nodes := inventoryPresentationFixture()
+		v.Ops.MonitoringOverview = &controller.MonitoringOverview{
+			OperationalOverview: *v.Ops.Overview,
+			Connections:         []controller.OperationalCount{{State: "group", Count: 5}, {State: "workflow", Count: 2}},
+			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
+			Contacts:            []controller.OperationalCount{{State: "recent", Count: 3}, {State: "unknown", Count: 1}, {State: "stale", Count: 2}},
+			IncidentDomains:     2,
+			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
+			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
+		}
+	case "monitoring_engines":
+		v.Page = "monitoring"
+		v.Ops.MonitoringCatalog = &panelMonitoringCatalog{View: "engines", CanList: true}
+		at := v.Ops.Overview.AsOf
+		sel := controller.InspectSelection{Node: "fixture-node", Resource: "stl:lnk_11111111111111111111111111111111", OperationID: "fixture-ensure", Source: "central", Epoch: "fixture-epoch", WriterGeneration: "fixture-writer", Fence: 1}
+		v.Ops.MonitoringInstances = &controller.MonitoringInstancePage{BrowsePage: controller.BrowsePage[controller.MonitoringInstance]{AsOf: at, Items: []controller.MonitoringInstance{
+			{Node: sel.Node, Resource: sel.Resource, Fence: 1, RecordState: "retained_match", LocalState: "unknown", LocalReason: "local_readiness_unverified", Selection: &sel, Runtime: monitoringRuntimePresentationFixture(sel, at), CanDiagnose: true, CanHistory: true, CanPaths: true},
+			{Node: "fixture-peer", Resource: "backhaul:fixture", RecordState: "unobserved", LocalState: "unknown", LocalReason: "unobserved"},
+			{Node: "fixture-peer", Resource: "frp:fixture", RecordState: "retained_match", LocalState: "not_read"},
+		}}}
+	case "monitoring_incidents", "monitoring_incident_timeline":
+		v.Page = "monitoring"
+		v.Ops.MonitoringCatalog = &panelMonitoringCatalog{View: "incidents", CanList: true}
+		at := v.Ops.Overview.AsOf
+		d := controller.IncidentDomainReport{PolicyID: "fixture-policy", Revision: "r1", DomainKey: protocol.Digest([]byte("domain")), Fingerprint: protocol.Digest([]byte("policy")), EvidenceMode: "historical", Checkpoint: controller.IncidentCheckpoint{ActiveID: "fixture-incident", ActiveState: "open", EventSequence: 1}}
+		d.Definition.Node, d.Definition.Resource, d.Definition.Epoch = "fixture-node", "stl:lnk_11111111111111111111111111111111", "fixture-epoch"
+		x := &panelIncidentRead{}
+		v.Ops.MonitoringIncidents = x
+		if page == "monitoring_incidents" {
+			x.Domains = &controller.BrowsePage[controller.IncidentDomainReport]{AsOf: at, Items: []controller.IncidentDomainReport{d}}
+		} else {
+			x.Timeline = &controller.IncidentTimeline{AsOf: at, Domain: d, Events: []controller.IncidentTimelineEvent{{Sequence: 1, Event: controller.IncidentTransition{IncidentID: "fixture-incident", State: "open", Reason: "condition_confirmed", EvidenceMode: "historical", SnapshotAt: at}}}}
+		}
+	case "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail":
+		v.Page = "monitoring"
+		c := &panelMonitoringCatalog{CanList: true}
+		v.Ops.MonitoringCatalog = c
+		switch page {
+		case "monitoring_connections":
+			c.View = "connections"
+			v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl"}, Members: 2}}
+		case "monitoring_services":
+			c.View = "services"
+		case "monitoring_paths":
+			c.View = "paths"
+			c.Dependency = &protocol.ProbeDependency{Node: "fixture-node", Epoch: "fixture-epoch", Resource: "stl:lnk_11111111111111111111111111111111", Fence: 1, SpecSHA256: protocol.Digest([]byte("fixture-revision"))}
+			raw, _ := json.Marshal(c.Dependency)
+			v.Ops.Query.Dependency = string(raw)
+			v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
+		case "monitoring_connection_detail":
+			c.View, c.Kind, c.ID = "connections", "group", "fixture-connection"
+			d := panelPresentationFixture(lang, "connection_detail")
+			v.Ops.Connection = d.Ops.Connection
+			member := &v.Ops.Connection.Evidence.Members[0]
+			member.RuntimeState, member.RuntimeReason = "unknown", "local_readiness_unverified"
+			member.Runtime = monitoringRuntimePresentationFixture(member.Current.Selection, v.Ops.Connection.Evidence.AsOf)
+			member.Runtime.Candidate.Local.Components = []evidence.RuntimeComponent{{Name: "configuration", Observed: "verified", State: "satisfied", Reason: "local_requirement_observed"}, {Name: "unit_active", Observed: "active", State: "satisfied", Reason: "local_requirement_observed"}, {Name: "process", State: "unknown", Reason: "local_component_unverified"}}
+		case "monitoring_service_detail":
+			c.View, c.ID = "services", "svc"
+			at := v.Ops.Overview.AsOf
+			sel := controller.InspectSelection{Node: "fixture-node", Resource: "stl:lnk_11111111111111111111111111111111", OperationID: "fixture-ensure", Source: "central", Epoch: "fixture-epoch", WriterGeneration: "fixture-writer", Fence: 1}
+			runtime := monitoringRuntimePresentationFixture(sel, at)
+			binding := controller.ServiceBinding{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: sel, Endpoints: []string{"fixture-entry"}}, RecordedFence: sel.Fence, SpecSHA256: runtime.Expectation.SpecSHA256, Present: true}
+			v.Ops.Service = &controller.ServiceView{AsOf: at, Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "fixture-entry", Address: "192.0.2.1", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{binding}, Paths: []controller.ServicePathEvidence{{RunID: "fixture-path", PlanID: "fixture-plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: sel.Node, Resource: sel.Resource, State: "retained_match", Runtime: runtime, RuntimeState: "unknown", RuntimeReason: "local_readiness_unverified"}}}
+		case "monitoring_path_detail":
+			c.View, c.ID = "paths", "fixture-path"
+			d := panelPresentationFixture(lang, "path_detail")
+			v.Ops.PathRun = d.Ops.PathRun
+			c.Dependency = &protocol.ProbeDependency{Node: "fixture-node", Epoch: "fixture-epoch", Resource: "stl:lnk_11111111111111111111111111111111", Fence: 1, SpecSHA256: protocol.Digest([]byte("fixture-revision"))}
+			c.PathMatches = []string{"a_to_b"}
+		}
+	case "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable":
+		v.Page = "monitoring_collection"
+		at, nodes := inventoryPresentationFixture()
+		n := nodes[0]
+		r := monitoringTelemetryFixture()
+		prior := protocol.TelemetryConfiguration{Node: n.Node, Epoch: "fixture-epoch", BaseSHA256: protocol.Digest([]byte("base"))}
+		desired := prior.Clone()
+		enable := true
+		desired.Override = &protocol.TelemetryOverride{Enabled: true, SampleDelay: "5s", SampleTimeout: "3s", BufferBytes: 1048576, NodeResources: &enable}
+		r.Selection = &prior
+		n.LastRuntime.Telemetry = &r
+		n.LastRuntime.TelemetryChanges = true
+		if page == "monitoring_collection_unavailable" {
+			n.LastRuntime.Telemetry.Selection = nil
+		}
+		identity := n.LastRuntime.Identity
+		sel := protocol.AgentUpdateSelection{ID: "fixture-collection-change", Node: n.Node, OS: identity.OS, Arch: identity.Arch, Artifact: identity.Artifact, TelemetryChange: &protocol.TelemetryConfigurationChange{Previous: prior, Desired: desired}}
+		var op *controller.AgentUpdateStatus
+		if page == "monitoring_collection_pending" {
+			op = &controller.AgentUpdateStatus{Request: protocol.AgentUpdateRequest{AgentUpdateSelection: sel, Epoch: prior.Epoch, Version: protocol.Version, WriterGeneration: n.WriterGeneration, Actor: "fixture"}, State: "queued", CreatedAt: at}
+		}
+		d := telemetryConfigurationView(controller.MonitoringNodeSnapshot{Node: n, Epoch: prior.Epoch, AsOf: at}, op)
+		if page == "monitoring_collection_review" {
+			d.Review = &sel
+			raw, _ := json.Marshal(sel)
+			d.Raw = string(raw)
+			d.Signature = "fixture-signed-review"
+		}
+		v.Ops.TelemetryConfiguration = d
+	case "monitoring_retention":
+		v.Ops = nil
+		v.TelemetryRetention = &panelTelemetryRetentionView{State: "configured", MaxAge: "720h0m0s", SweepInterval: "1h0m0s", BatchRows: "1000", BatchTimeout: "5s"}
+		v.Revision = "fixture-config-revision"
+		v.ConfigWritable = true
+	case "monitoring_runtime", "human_monitoring_runtime":
+		v.Page, v.Human = "monitoring", page == "human_monitoring_runtime"
+		at, nodes := inventoryPresentationFixture()
+		r := monitoringTelemetryFixture()
+		nodes[0].LastRuntime.Telemetry = &r
+		v.Ops.MonitoringNode = &controller.MonitoringNodeSnapshot{Node: nodes[0], Epoch: "fixture-epoch", AsOf: at}
+		v.Ops.Query.Node = nodes[0].Node
+		if v.Human {
+			v.HumanView = &panelHumanView{CanMonitoring: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}}
+			v.Ops.Monitoring = &humanMonitoringReads{}
+		} else {
+			v.Ops.Node = &nodes[0]
+			v.Ops.ReadComplete = true
+		}
+	case "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates":
+		v.Page, v.Human = "monitoring", page == "human_monitoring_rates"
+		if v.Human {
+			v.HumanView = &panelHumanView{CanMonitoring: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}}
+			v.Ops.Monitoring = &humanMonitoringReads{}
+		}
+		v.Ops.Query.Node = "fixture-node"
+		v.Ops.MonitoringRatesEnabled = true
+		v.Ops.MonitoringRates = monitoringRatesPresentationFixture(page == "monitoring_link_rates")
+		v.Ops.Resource = v.Ops.MonitoringRates.Resource
+		v.Ops.History = v.Ops.MonitoringRates.Page.Observations
+	case "monitoring_fleet", "human_monitoring_fleet":
+		v.Page, v.Human = "monitoring", page == "human_monitoring_fleet"
+		at, nodes := inventoryPresentationFixture()
+		r := monitoringTelemetryFixture()
+		nodes[0].LastRuntime.Telemetry = &r
+		disabled := loadedTelemetryRuntime(nil, nil)
+		nodes[1].LastRuntime = &protocol.AgentRuntimeObservation{AgentRuntimeReport: protocol.AgentRuntimeReport{Telemetry: &disabled}, ReceivedAt: *nodes[1].LastSeen, WriterGeneration: nodes[1].WriterGeneration}
+		v.Ops.Node, v.Ops.ReadComplete = nil, false
+		v.Ops.AsOf = at
+		v.Ops.MonitoringFleet = &controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(v.Human, true).Nodes["fixture-node"].Resources, "fixture-stale": {NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "partial_retained"}}, CapacityAllowed: true}}, Links: map[string]*controller.MonitoringFleetLink{"fixture-node": {}, "fixture-stale": {Resource: protocol.TelemetryNodeResource}}}
+		v.Ops.Next = "?cursor=fixture-next"
+		if v.Human {
+			v.HumanView = &panelHumanView{CanMonitoring: true, CanNodes: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}}
+		} else {
+			v.Ops.MonitoringFleet.Resources["fixture-unknown"] = &controller.NodeFleetResources{NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "no_retained"}}, CapacityAllowed: true}
+			v.Ops.MonitoringFleet.Links["fixture-unknown"] = &controller.MonitoringFleetLink{}
+		}
+	case "nodes", "node":
+		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
+		v.Ops.Epoch = "fixture-epoch"
+		v.Ops.Node = &v.Ops.Nodes[0]
+		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
+		v.NodeFleet = nodeFleetPresentationFixture(false, page == "node")
+	case "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review":
+		v.Page = "node_management"
+		n := v.Ops.Node
+		n.WriterGeneration, n.ControllerWriterGeneration = "fixture-writer", "fixture-writer"
+		paths := protocol.ManagementPathSelection{Node: n.Node, Epoch: "fixture-epoch", ControllerURL: "https://controller.example.invalid:7443", Primary: "192.0.2.18:7443", Alternates: []string{"[2001:db8::20]:17443"}}
+		identity := protocol.AgentRuntimeIdentity{Artifact: artifact.Identity{Bytes: 123456, SHA256: protocol.Digest([]byte("fixture-candidate"))}, OS: "linux", Arch: "amd64", PID: 123, BootID: "fixture-boot", StartTicks: "123456"}
+		if page != "node_management_unavailable" {
+			n.LastRuntime = &protocol.AgentRuntimeObservation{AgentRuntimeReport: protocol.AgentRuntimeReport{Identity: identity, ManagementPaths: &paths, ManagementPath: 1, ManagementChanges: true}, ReceivedAt: time.Now().UTC()}
+		}
+		desired := paths
+		desired.Primary = "relay.example.invalid:7443"
+		sel := protocol.AgentUpdateSelection{ID: "fixture-route-change", Node: n.Node, OS: identity.OS, Arch: identity.Arch, Artifact: identity.Artifact, ManagementChange: &protocol.ManagementPathChange{Previous: paths, Desired: desired}}
+		var op *controller.AgentUpdateStatus
+		if page == "node_management_pending" {
+			op = &controller.AgentUpdateStatus{Request: protocol.AgentUpdateRequest{AgentUpdateSelection: sel, Epoch: paths.Epoch, Version: protocol.Version, WriterGeneration: n.WriterGeneration, Actor: "fixture"}, State: "queued", CreatedAt: time.Now().UTC()}
+		}
+		view := managementPathsView(*n, op)
+		if page == "node_management_review" {
+			view.Review = &sel
+			raw, _ := json.Marshal(sel)
+			view.Raw = string(raw)
+			view.Signature = "fixture-signed-review"
+		}
+		if page == "node_management_address_review" {
+			view.Address, view.Replacement = "192.0.2.18", "192.0.2.19"
+			view.AddressReview = &controller.AddressReviewPage{Node: n.Node, Address: view.Address, Replacement: view.Replacement, AsOf: time.Now().UTC(), Scope: "retained_literal_references", Items: []controller.AddressReferenceRecord{
+				{Kind: "native", Node: n.Node, Object: "frp:fixture-native-instance", Record: "fixture-exact-operation", State: "central", References: []controller.AddressReference{{Field: "frp.server.control", Role: "bind", Match: "current"}}},
+				{Kind: "operation", Node: "fixture-peer", Object: "frp:fixture-peer-instance", Record: "fixture-uncertain-operation", State: "uncertain", References: []controller.AddressReference{{Field: "resource.frp.client.server", Role: "dial", Match: "current"}, {Field: "target.frp.client.server", Role: "dial", Match: "replacement"}}},
+			}}
+			view.AddressNext = managementPathsURL(n.Node, "") + "?address=192.0.2.18&replacement=192.0.2.19&address_cursor=fixture#address-review"
+		}
+		v.Ops.ManagementPaths = view
 	case "login":
 		v.CSRF = ""
 		v.Ops = nil
@@ -67,8 +276,93 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.Human = true
 			v.HumanView = &panelHumanView{CanConnectionNew: true}
 		}
-	case "connection_detail":
-		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "Fixture connection"}}}
+	case "connection_review":
+		review, err := connectionReviewFixture()
+		if err != nil {
+			panic(err)
+		}
+		raw, err := json.Marshal(review)
+		if err != nil {
+			panic(err)
+		}
+		v.Page = "connection_new"
+		v.Ops.ConnectionDraft = &panelConnectionDraft{Review: &review, Raw: string(raw), Signature: "fixture-exact-review"}
+	case "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done":
+		v.Page = "connection_detail"
+		selection := controller.ConnectionRetirementSelection{WorkflowID: "fixture", PlanRevision: 1, StageRevision: 1, WriterGeneration: "fixture-writer"}
+		review := controller.ConnectionDeleteReview{Selection: selection, Actor: "panel-owner:fixture-owner", Targets: []controller.ConnectionDeleteTarget{
+			{Origin: controller.CreationOperationRef{ID: "fixture-create-a"}, Node: "fixture-node", Resource: "frp:fixture-a", Disposition: "waiting"},
+			{Origin: controller.CreationOperationRef{ID: "fixture-create-b"}, Node: "fixture-peer", Resource: "frp:fixture-b", Disposition: "preserved", Reason: "shared_or_reused"},
+		}}
+		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "workflow", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, CurrentWriterGeneration: selection.WriterGeneration}
+		if page == "connection_delete_review" || page == "connection_delete_retry_review" {
+			if page == "connection_delete_retry_review" {
+				review.RetryOf = strings.Repeat("a", 64)
+				review.Targets = review.Targets[:1]
+			}
+			raw, _ := json.Marshal(review)
+			v.Ops.ConnectionDelete = &panelConnectionDelete{Review: review, Raw: string(raw), Signature: "fixture-signed-review"}
+		} else {
+			status := &controller.CreationOwnerStatus{}
+			status.Plan.WorkflowID = "fixture"
+			status.Plan.Pair = &controller.CreationPair{NodeA: "fixture-node", NodeB: "fixture-peer"}
+			status.Progress.State = "delete_blocked"
+			status.History.Deletion = &controller.ConnectionDeleteRecord{Review: review, Steps: []controller.ConnectionDeleteStep{{State: "blocked", Reason: "removal_unresolved"}, {State: "preserved", Reason: "shared_or_reused"}}}
+			if page == "connection_delete_pending" {
+				retry := review
+				retry.RetryOf = strings.Repeat("b", 64)
+				retry.Targets = append([]controller.ConnectionDeleteTarget(nil), review.Targets[:1]...)
+				status.History.Deletion.Retries = []controller.ConnectionDeleteRetry{{Review: retry,
+					Previous: []controller.ConnectionDeleteStep{{State: "blocked", Reason: "inspection_unresolved", Inspection: &controller.CreationOperationRef{ID: "fixture-old-inspection"}}}}}
+				status.History.Deletion.Steps[0].Retry = 1
+			}
+			if page == "connection_delete_done" {
+				status.Progress.State = "retired"
+				v.Ops.Connection.Retired = true
+				status.History.Deletion.Steps[0] = controller.ConnectionDeleteStep{State: "verified_absent", Evidence: "fixture-remove"}
+				status.History.Retirement = &controller.ConnectionRetirementRecord{Mode: controller.ConnectionRetirementDelete}
+			}
+			v.Ops.ConnectionStatus = status
+		}
+	case "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done":
+		v.Page = "connection_detail"
+		selection := controller.ConnectionRetirementSelection{WorkflowID: "fixture", PlanRevision: 1, StageRevision: 1, WriterGeneration: "fixture-writer"}
+		review := controller.ConnectionRetirementReview{Selection: selection, Actor: "panel-owner:fixture-owner", Findings: []controller.ConnectionRetirementFinding{{OperationID: "fixture-create", Node: "fixture-node", Resource: "frp:fixture", State: "unverified"}}}
+		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "workflow", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, CurrentWriterGeneration: selection.WriterGeneration}
+		if page == "connection_retirement_clean" || page == "connection_retirement_done" {
+			review.Findings[0].State = "verified_absent"
+			review.Findings[0].RemovalOperationID = "fixture-remove"
+			review.CleanupVerified = true
+		}
+		if page == "connection_retirement_done" {
+			v.Ops.Connection.Retired = true
+			v.Ops.ConnectionStatus = &controller.CreationOwnerStatus{}
+			v.Ops.ConnectionStatus.Plan.WorkflowID = "fixture"
+			v.Ops.ConnectionStatus.Plan.Pair = &controller.CreationPair{NodeA: "fixture-node", NodeB: "fixture-peer"}
+			v.Ops.ConnectionStatus.Progress.State = "retired"
+			v.Ops.ConnectionStatus.History.Retirement = &controller.ConnectionRetirementRecord{Review: review, Mode: controller.ConnectionRetirementCleanup}
+		} else {
+			raw, _ := json.Marshal(review)
+			v.Ops.ConnectionRetirement = &panelConnectionRetirement{Review: review, Raw: string(raw), Signature: "fixture-signed-review"}
+		}
+	case "connection_detail", "human_connection_detail":
+		v.Page = "connection_detail"
+		old := controller.InspectSelection{Node: "fixture-node", Resource: "backhaul:fixture-a", OperationID: "fixture-original", Source: "central", Epoch: "fixture-epoch", WriterGeneration: "fixture-writer", Fence: 1}
+		current := old
+		current.OperationID, current.Fence = "fixture-current", 2
+		second := controller.InspectSelection{Node: "fixture-peer", Resource: "frp:fixture-b", OperationID: "fixture-peer-create", Source: "central", Epoch: old.Epoch, WriterGeneration: old.WriterGeneration, Fence: 1}
+		missing := controller.InspectSelection{Node: old.Node, Resource: "stl:fixture-c", OperationID: "fixture-unavailable", Source: "central", Epoch: old.Epoch, WriterGeneration: old.WriterGeneration, Fence: 1}
+		at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+		v.Ops.Connection = &controller.ConnectionDetail{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture", Name: "Fixture connection", Revision: 1}, CurrentRevision: 1, CurrentWriterGeneration: old.WriterGeneration, Group: &controller.ConnectionRecord{ID: "fixture", Revision: 1, ConnectionDocument: controller.ConnectionDocument{Name: "Fixture connection", Members: []controller.InspectSelection{old, second, missing}}}, Evidence: controller.CreationEvidenceReport{AsOf: at, Members: []controller.CreationEvidenceMember{
+			{CreationPairMember: controller.CreationPairMember{Selection: old, Admission: "selected_record", RecordState: "selection_changed", Current: &controller.CreationPairCurrentRecord{Selection: current, Present: true, DesiredLifecycle: "active", NativeLifecycle: "active"}}, RuntimeState: "healthy", PeerState: "unmeasured", PayloadState: "unmeasured", Inspection: &controller.ConnectionMemberInspection{ID: "fixture-inspection", State: "verified", FinishedAt: &at}},
+			{CreationPairMember: controller.CreationPairMember{Selection: second, Admission: "selected_record", RecordState: "retained_match", Current: &controller.CreationPairCurrentRecord{Selection: second, Present: true}}, RuntimeState: "unknown", PeerState: "unmeasured", PayloadState: "unmeasured", Inspection: &controller.ConnectionMemberInspection{ID: "fixture-pending", State: "queued"}},
+			{CreationPairMember: controller.CreationPairMember{Selection: missing, Admission: "selected_record", RecordState: "unknown"}, RuntimeState: "unknown", PeerState: "unmeasured", PayloadState: "unmeasured"},
+		}}}
+		if page == "human_connection_detail" {
+			v.Human = true
+			v.Ops.Connection.Evidence.Members[1].Inspection = nil
+			v.HumanView = &panelHumanView{CanConnections: true, CanJobs: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true, Grants: []controller.AccessGrant{{Operation: "inspect", Node: old.Node, Resource: old.Resource}, {Operation: "job", Node: old.Node, Resource: old.Resource}}}}
+		}
 	case "settings_access":
 		v.Ops = nil
 		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active"}}}
@@ -79,6 +373,16 @@ func panelPresentationFixture(lang, page string) panelPage {
 		}
 		o := v.Ops
 		v.HumanView = &panelHumanView{CanNodes: true, CanResources: true, CanJobs: true, CanConnectionNew: true, Observed: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}, Nodes: o.Nodes, Node: o.Node, Resources: o.Resources, Jobs: o.Jobs, Job: o.Job}
+		if page == "human_nodes" || page == "human_node" {
+			at, nodes := inventoryPresentationFixture()
+			v.HumanView.Nodes, v.HumanView.Node, v.HumanView.AsOf, v.HumanView.Epoch = nodes, &nodes[0], at, "fixture-epoch"
+			v.HumanView.Selected.Grants = []controller.AccessGrant{{Operation: "node", Node: nodes[0].Node, Resource: "*"}, {Operation: "node_metadata_save", Node: nodes[0].Node, Resource: "*"}}
+			v.NodeFleet = nodeFleetPresentationFixture(true, page == "human_node")
+			if page == "human_node" {
+				v.HumanView.Metadata = metadataDraft(nodes[0])
+				v.HumanView.MetadataNode = nodes[0].Node
+			}
+		}
 		v.Ops = nil
 	case "probe_definitions", "probe_definition", "probe_definition_form":
 		v.Ops.ProbeDefinitions = []controller.ProbeDefinitionRow{{Node: "fixture-node", ID: "fixture-probe", Active: true}}
@@ -124,6 +428,35 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := panelPresentationCases
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
+	// Synthetic browse data for DOM interaction only. The real authorized
+	// endpoint, scope changes and cursors have independent PostgreSQL tests.
+	mux.HandleFunc("GET /connectivity/connections/node-options", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("q") == "fixture-error" {
+			http.Error(w, "fixture read failure", 503)
+			return
+		}
+		items := []string{}
+		for i := 0; i < 61; i++ {
+			id := fmt.Sprintf("fixture-picker-%03d", i)
+			if strings.Contains(id, q.Get("q")) {
+				items = append(items, id)
+			}
+		}
+		start, _ := strconv.Atoi(q.Get("cursor"))
+		if start < 0 || start > len(items) {
+			http.Error(w, "invalid fixture cursor", 400)
+			return
+		}
+		end := min(start+25, len(items))
+		next := ""
+		if end < len(items) {
+			next = strconv.Itoa(end)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"items": items[start:end], "next_cursor": next})
+	})
+
 	// Expectations come directly from the native protocol, not from the
 	// presentation projection being exercised.
 	mux.HandleFunc("GET /native-form-profiles", func(w http.ResponseWriter, r *http.Request) {
@@ -259,10 +592,10 @@ func TestPanelCreationTaskLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lang := range []string{"en", "fa"} {
-		paired, single, resources, all := "New connection", "Node operation", "Native resources", "All"
+		paired, single, resources, all := "New connection", "Node operation", "Tunnels &amp; Engines", "All"
 		pairedHelp, singleHelp := "Select two nodes", "Create or manage a resource on one selected node."
 		if lang == "fa" {
-			paired, single, resources, all = "اتصال جدید", "عملیات نود", "منابع بومی", "همه"
+			paired, single, resources, all = "اتصال جدید", "عملیات نود", "تونل‌ها و موتورها", "همه"
 			pairedHelp, singleHelp = "دو نود را انتخاب کنید", "روی یک نود انتخاب‌شده منبعی ایجاد یا مدیریت کنید."
 		}
 		for _, c := range []struct {

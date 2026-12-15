@@ -747,6 +747,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		t.Fatal("MCP lifecycle action scope bypass")
 	}
 	call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: "lifecycle-forbidden-preview", Action: "restart"}, 403)
+	call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: "lifecycle-forbidden-remove", Action: "remove"}, 403)
 	var guided protocol.Command
 	must(json.Unmarshal(call(lifeToken, "instance_lifecycle_preview", InstanceLifecyclePreview{InspectionID: inspection.ID, OperationID: c.ID, Action: "stop"}, 200), &guided))
 	must(json.Unmarshal(call(lifeToken, "operation_preview", c, 200), &c))
@@ -792,7 +793,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	}
 	var schema int
 	must(conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schema))
-	if schema != 3 {
+	if schema != ControllerSchemaCurrent {
 		t.Fatal("lifecycle schema activation", schema)
 	}
 	t.Log("INSTANCE_LIFECYCLE_CONTROLLER_PASS exact HTTPS/MCP scopes, legacy dispatch ordering, stop/detach desired/native separation, Doctor and durable schema marker; synthetic native receipts")

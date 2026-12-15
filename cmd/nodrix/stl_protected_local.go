@@ -213,12 +213,14 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		}
 		return protectedSTLLocalOperation(ctx, operationMode, c, *action, *operation, *fence, v, out)
 	}
-	if c.STL == nil {
+	s, found, err := protectedLocalSTLProvider(ctx, *cfg, c)
+	if err != nil {
+		return diagnostic.Wrap(mode+".local.provider", err)
+	}
+	if !found {
 		return protectedSTLLocalError(mode, "selected Agent has no configured STL provider")
 	}
-	s := *c.STL
 	var value any
-	var err error
 	if *action == "recover-handoff" {
 		value, err = s.RecoverHandoff(ctx, *link, crashSource, *handoff)
 	} else if mode == "wireguard" && *action == "retire" {
@@ -324,6 +326,26 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		return diagnostic.Wrap(mode+".local."+*action, err)
 	}
 	return diagnostic.Wrap(mode+".local.output", json.NewEncoder(out).Encode(value))
+}
+
+// A protected local operation must see the provider selected by the Agent,
+// including an on-demand installation whose exact artifact selection is
+// retained separately from enrollment configuration. Resolve only the
+// existing selection; never provision, migrate, or open the live Journal
+// from this command. Explicit STL configuration retains its prior priority.
+func protectedLocalSTLProvider(ctx context.Context, path string, c agentConfig) (engine.STL, bool, error) {
+	if c.STL != nil {
+		return *c.STL, true, nil
+	}
+	if !c.ManagedEngineProvisioning {
+		return engine.STL{}, false, nil
+	}
+	_, registry, err := newManagedEngineRuntime(ctx, path, c)
+	if err != nil {
+		return engine.STL{}, false, err
+	}
+	s, ok := registry["stl"].(engine.STL)
+	return s, ok, nil
 }
 
 // Use the existing authenticated Unix socket, local peer UID policy,

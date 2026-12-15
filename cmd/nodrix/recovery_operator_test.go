@@ -290,11 +290,9 @@ func operatorWriteConfig(t *testing.T, path string, value any) {
 	}
 }
 
-// Exercise the actual earlier version-1 shape in the disposable native
-// source fixture after its ordinary capture. No live/installed database
-// or runtime migration is involved. The new full backup is used by the
-// socket variant of the existing operator source-unavailable restore test.
-func TestNativeRecoveryOperatorLegacyCapture(t *testing.T) {
+// Capture an integrity-valid native archive with unsupported runtime schema
+// metadata, only in the disposable source after its ordinary current backup.
+func TestNativeRecoveryOperatorUnsupportedCapture(t *testing.T) {
 	dir := os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_DIR")
 	dsn := os.Getenv("NODRIX_TEST_RECOVERY_MANAGEMENT_SOURCE_DSN")
 	if dir == "" || dsn == "" {
@@ -320,69 +318,30 @@ func TestNativeRecoveryOperatorLegacyCapture(t *testing.T) {
 	 (SELECT count(*) FROM public.writer_transitions),
 	 (SELECT count(*) FROM public.writer_handover_receipts)
 	 FROM public.controller_identity WHERE singleton`).Scan(&epoch, &version, &generation, &transitions, &handovers); err != nil ||
-		epoch != "epoch-a" || version != 1 || generation != "" || transitions != 0 || handovers != 0 {
+		epoch != "epoch-a" || version != controller.ControllerSchemaCurrent || generation != "" || transitions != 0 || handovers != 0 {
 		t.Fatal("fixture is not the ordinary empty writer-metadata source")
 	}
-	// Only this exact disposable source DB, after all source workers
-	// finished. Recreate the observed pre-writer/pre-compact field shape.
-	if _, err := conn.Exec(ctx, `DROP TABLE public.writer_handover_receipts;
-	DROP TABLE public.writer_transitions;
-	ALTER TABLE public.controller_identity DROP COLUMN writer_generation;
-	ALTER TABLE public.nodes DROP COLUMN writer_generation, DROP COLUMN contact_generation;
-	ALTER TABLE public.telemetry_streams DROP COLUMN retained_head_sha256, DROP COLUMN retained_head_sequence`); err != nil {
+	const unsupported = 2147483647
+	if controller.SupportsControllerSchema(unsupported) {
+		t.Fatal("unsupported fixture unexpectedly accepted")
+	}
+	if _, err := conn.Exec(ctx, "ALTER TABLE public.controller_identity DROP CONSTRAINT controller_identity_schema_version_check"); err != nil {
 		t.Fatal(diagnostic.Describe(err))
 	}
-	folder := filepath.Join(dir, "legacy-source")
+	if _, err := conn.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$1 WHERE singleton", unsupported); err != nil {
+		t.Fatal(diagnostic.Describe(err))
+	}
+	folder := filepath.Join(dir, "unsupported-source")
 	if err := os.Mkdir(folder, 0700); err != nil {
 		t.Fatal(err)
 	}
 	material := recoveryRuntimeMaterial(t, folder, epoch, dsn)
 	configuration := installRecoveryRuntimeMaterial(t, folder, material)
-	archive := filepath.Join(dir, "prewriter-controller.zip")
-	args := []string{"backup", "-config", configuration}
+	args := []string{"backup", "-config", configuration, "-archive", filepath.Join(dir, "incompatible-controller.zip")}
 	if service := os.Getenv("NODRIX_TEST_RECOVERY_NATIVE_SERVICE_FILE"); service != "" {
 		args = append(args, "-service", "fixture-native", "-service-file", service)
 	}
-	compact := append(append([]string{}, args...), "-archive", filepath.Join(folder, "unsupported-compact.zip"), "-history-scope", "without_telemetry_history")
-	var out, prompts bytes.Buffer
-	err = runRecoveryCommand(ctx, compact, strings.NewReader(""), &out, &prompts)
-	if err == nil || !strings.Contains(diagnostic.Describe(err).String(), "use a full backup") {
-		t.Fatal("legacy compact backup must give the existing full-backup alternative", diagnostic.Describe(err))
-	}
-	if _, err := os.Stat(filepath.Join(folder, "unsupported-compact.zip")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("failed compact backup unexpectedly published an archive")
-	}
-	full := operatorJSON(t, ctx, false, append(args, "-archive", archive)...)
-	snapshot := operatorField[recovery.Snapshot](t, full, "snapshot")
-	if snapshot.SchemaVersion != 1 || snapshot.Epoch != epoch {
-		t.Fatal("legacy backup did not preserve actual snapshot identity")
-	}
-	if _, err := recovery.Inspect(ctx, archive); err != nil {
-		t.Fatal(err)
-	}
-	var changed bool
-	if err := conn.QueryRow(ctx, `SELECT to_regclass('public.writer_transitions') IS NOT NULL
-	 OR EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND
-	 ((table_name='controller_identity' AND column_name='writer_generation') OR
-	 (table_name='telemetry_streams' AND column_name='retained_head_sha256')))`).Scan(&changed); err != nil || changed {
-		t.Fatal("read-only legacy source backup migrated the schema", diagnostic.Describe(err))
-	}
-	t.Log("RECOVERY_OPERATOR_PREWRITER_SOURCE_PASS")
-
-	// On this exact disposable database only, create a native snapshot
-	// with an unsupported Controller identity. Its format, bytes, and
-	// declared schema are valid, but this runtime cannot activate it.
-	const unsupported = 3
-	if controller.SupportsControllerSchema(unsupported) {
-		t.Fatal("update unsupported fixture when runtime capability changes")
-	}
-	if _, err := conn.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT controller_identity_schema_version_check;
-	ALTER TABLE public.controller_identity ADD COLUMN writer_generation text NOT NULL DEFAULT '';
-	UPDATE public.controller_identity SET schema_version=3 WHERE singleton`); err != nil {
-		t.Fatal(diagnostic.Describe(err))
-	}
-	incompatible := filepath.Join(dir, "incompatible-controller.zip")
-	output := operatorJSON(t, ctx, false, append(args, "-archive", incompatible)...)
+	output := operatorJSON(t, ctx, false, args...)
 	if operatorField[recovery.Snapshot](t, output, "snapshot").SchemaVersion != unsupported {
 		t.Fatal("incompatible native backup not preserved")
 	}
@@ -428,12 +387,6 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := filepath.Join(dir, "old-controller.zip")
-	legacy := filepath.Join(dir, "prewriter-controller.zip")
-	if _, err := os.Stat(legacy); err == nil {
-		archive = legacy
-	} else if !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
 	// Make new independent public identities and an independently selected
 	// Controller config. No source DSN or original private key is needed.
 	next := recoveryRuntimeMaterial(t, root, "epoch-a", dsn)
@@ -490,6 +443,10 @@ func TestNativeRecoveryOperator(t *testing.T) {
 	if r.Target == nil || r.Target.NonSystemRelations != 0 || !protocol.ValidDigest(generation) {
 		t.Fatal("target plan not observed")
 	}
+	wantSourceSchema := controller.ControllerSchemaCurrent
+	if r.Source.Snapshot.SchemaVersion != wantSourceSchema {
+		t.Fatalf("operator source schema %d want %d", r.Source.Snapshot.SchemaVersion, wantSourceSchema)
+	}
 	recoveryFindingFor(t, r, "management_server_tls", "offline_verified")
 	recoveryFindingFor(t, r, "management_client_tls", "offline_verified")
 	if r.Target.Connection.Network == "unix" {
@@ -527,6 +484,9 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		output = operatorJSON(t, ctx, false, append(resume, "-accept-reconciled")...)
 	} else {
 		output = operatorJSON(t, ctx, false, append(apply, "-confirm")...)
+	}
+	if before := operatorField[controller.RecoveryWriterStatus](t, output, "writer_before"); before.State != "not_prepared" {
+		t.Fatalf("restored unbound schema %d misobserved: %s", wantSourceSchema, before.State)
 	}
 	if transition := operatorField[controller.WriterTransition](t, output, "transition"); transition.State != "prepared" || transition.Generation != generation {
 		t.Fatal("selected writer not prepared")
@@ -567,7 +527,7 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		beforeBackup := filepath.Join(root, node+"-before-binding")
 		backup := operatorJSON(t, ctx, false, "node", "backup", "-config", configs[node], "-artifact", beforeBackup)
 		components := operatorField[[]recovery.AgentStateComponent](t, backup, "components")
-		if len(components) == 0 || components[0].SchemaVersion == 3 {
+		if len(components) == 0 || recovery.AgentJournalSchemaBound(components[0].SchemaVersion) {
 			t.Fatal("offline node backup unexpectedly bound the journal")
 		}
 		artifact := filepath.Join(root, node+"-bound")
@@ -645,7 +605,7 @@ func TestNativeRecoveryOperator(t *testing.T) {
 		backupArgs = append(backupArgs, "-service", "fixture-target-native", "-service-file", service)
 	}
 	backup := operatorJSON(t, ctx, false, backupArgs...)
-	if operatorField[recovery.Snapshot](t, backup, "snapshot").SchemaVersion != 2 {
+	if operatorField[recovery.Snapshot](t, backup, "snapshot").SchemaVersion != controller.ControllerSchemaRecovered {
 		t.Fatal("new writer backup identity not preserved")
 	}
 	_, recoveredMaterial, err := recovery.InspectMaterial(ctx, recovered)
@@ -678,6 +638,9 @@ func TestNativeRecoveryOperator(t *testing.T) {
 			t.Fatal("successor writer must be fresh")
 		}
 		result := operatorJSON(t, ctx, false, "apply", "-archive", recovered, "-config", successorController, "-plan", successorPlan, "-scratch", successorRoot, "-confirm")
+		if before := operatorField[controller.RecoveryWriterStatus](t, result, "writer_before"); before.State != "successor_not_prepared" {
+			t.Fatal("restored predecessor misobserved", before.State)
+		}
 		next := operatorField[controller.WriterTransition](t, result, "transition")
 		if next.State != "prepared" || next.PredecessorKey != generation || next.Generation != nextGeneration {
 			t.Fatal("supported V2 source did not prepare the actual successor")

@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -21,18 +23,24 @@ import (
 // execution boundary, not a public installer, a remote effect endpoint,
 // a new grant model or the final operator UX.
 type localDeploymentPlan struct {
-	Store               string                            `json:"store"`
-	Operation           string                            `json:"operation"`
-	Binding             deployment.SystemdBinding         `json:"binding"`
-	Previous            artifact.Identity                 `json:"previous"`
-	Target              artifact.Identity                 `json:"target"`
-	ExpectedRunning     artifact.Identity                 `json:"expected_running,omitzero"`
-	Preparation         deployment.ApplicationPreparation `json:"preparation"`
-	Quiesce             bool                              `json:"quiesce,omitempty"`
-	EnableOnBoot        bool                              `json:"enable_on_boot,omitempty"`
-	ExpectedRequest     *deployment.ActivationRequest     `json:"expected_request,omitempty"`
-	OwnedUnit           *deployment.NativeUnitPlan        `json:"owned_unit,omitempty"`
-	RemoteRequestSHA256 string                            `json:"remote_request_sha256,omitempty"`
+	Store           string                            `json:"store"`
+	Operation       string                            `json:"operation"`
+	Binding         deployment.SystemdBinding         `json:"binding"`
+	Previous        artifact.Identity                 `json:"previous"`
+	Target          artifact.Identity                 `json:"target"`
+	ExpectedRunning artifact.Identity                 `json:"expected_running,omitzero"`
+	Preparation     deployment.ApplicationPreparation `json:"preparation"`
+	// Optional exact effective Agent route selection for an ordinary restart.
+	ManagementChange             *protocol.ManagementPathChange         `json:"management_change,omitempty"`
+	ManagementPathsSHA256        string                                 `json:"management_paths_sha256,omitempty"`
+	TelemetryChange              *protocol.TelemetryConfigurationChange `json:"telemetry_change,omitempty"`
+	TelemetryConfigurationSHA256 string                                 `json:"telemetry_configuration_sha256,omitempty"`
+	Restart                      bool                                   `json:"restart,omitempty"`
+	Quiesce                      bool                                   `json:"quiesce,omitempty"`
+	EnableOnBoot                 bool                                   `json:"enable_on_boot,omitempty"`
+	ExpectedRequest              *deployment.ActivationRequest          `json:"expected_request,omitempty"`
+	OwnedUnit                    *deployment.NativeUnitPlan             `json:"owned_unit,omitempty"`
+	RemoteRequestSHA256          string                                 `json:"remote_request_sha256,omitempty"`
 }
 
 func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.VersionStore, deployment.ActivationRuntime, deployment.ActivationRequest, error) {
@@ -94,6 +102,21 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 	if err != nil {
 		return store, runtime, deployment.ActivationRequest{}, err
 	}
+	if p.ManagementPathsSHA256 != "" || p.ManagementChange != nil {
+		runtime, err = bindManagementPathsActivation(ctx, p, runtime)
+		if err != nil {
+			return store, runtime, deployment.ActivationRequest{}, err
+		}
+	}
+	if p.TelemetryConfigurationSHA256 != "" || p.TelemetryChange != nil {
+		if p.ManagementChange != nil || p.ManagementPathsSHA256 != "" {
+			return store, runtime, deployment.ActivationRequest{}, lifecycleArgument("select one Agent configuration transition")
+		}
+		runtime, err = bindTelemetryConfigurationActivation(ctx, p, runtime)
+		if err != nil {
+			return store, runtime, deployment.ActivationRequest{}, err
+		}
+	}
 	if p.EnableOnBoot {
 		if p.OwnedUnit == nil {
 			return store, runtime, deployment.ActivationRequest{}, lifecycleArgument("boot enablement requires the selected owned application unit")
@@ -106,7 +129,7 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 	request := deployment.ActivationRequest{
 		ID: p.Operation, Role: p.Binding.Role, Service: runtime.Service,
 		Previous: p.Previous, Target: p.Target, ExpectedRunning: p.ExpectedRunning,
-		Preparation: runtime.Preparation, Quiesce: p.Quiesce, EnableOnBoot: p.EnableOnBoot,
+		Preparation: runtime.Preparation, Quiesce: p.Quiesce, Restart: p.Restart, EnableOnBoot: p.EnableOnBoot,
 	}
 	if p.ExpectedRequest != nil && *p.ExpectedRequest != request {
 		return store, runtime, request, diagnostic.Known("deployment.worker.binding", "conflict", errors.New("scheduled activation binding changed; inspect the selected service and configuration"))
@@ -115,11 +138,56 @@ func bindLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment
 }
 
 func executeLocalDeployment(ctx context.Context, p localDeploymentPlan) (deployment.ActivationRecord, error) {
+	var lock *managementPathsLock
+	if p.ManagementChange != nil || p.TelemetryChange != nil {
+		var err error
+		lock, err = lockManagementPaths(ctx, p.Binding.Config, syscall.LOCK_EX)
+		if err != nil {
+			return deployment.ActivationRecord{}, err
+		}
+		defer lock.Close()
+	}
 	store, runtime, request, err := bindLocalDeployment(ctx, p)
 	if err != nil {
 		return deployment.ActivationRecord{}, err
 	}
-	return store.Activate(ctx, request, runtime)
+	if p.ManagementChange != nil {
+		restart := runtime.Restart
+		runtime.Restart = func(ctx context.Context, expected *deployment.ProcessEvidence) error {
+			var c agentConfig
+			if err := config(p.Binding.Config, &c); err != nil {
+				return err
+			}
+			// Publication is inside the existing persisted restart-intent
+			// boundary and the role + local settings locks. A lost worker
+			// reply is reconciled, never an implicit second publication.
+			if _, err := saveLocalManagementPathsLocked(ctx, p.Binding.Config, c, &p.ManagementChange.Desired, p.ManagementChange.ExpectedSHA256(), lock); err != nil {
+				return err
+			}
+			return restart(ctx, expected)
+		}
+	}
+	if p.TelemetryChange != nil {
+		restart := runtime.Restart
+		runtime.Restart = func(ctx context.Context, expected *deployment.ProcessEvidence) error {
+			if err := saveTelemetryConfigurationLocked(ctx, p.Binding.Config, p.TelemetryChange.Desired, p.TelemetryChange.Previous.Fingerprint(), lock); err != nil {
+				return err
+			}
+			return restart(ctx, expected)
+		}
+	}
+	record, err := store.Activate(ctx, request, runtime)
+	// PATH publication is separate from the historical activation receipt.
+	// Repair it on successful native updates, including upgrades from an
+	// older installation that had no command link.
+	if err == nil && record.Phase == "verified" && p.OwnedUnit != nil &&
+		deployment.IsOrdinaryApplication(p.Store, p.OwnedUnit.Fragment) {
+		status := deployment.ReconcileOrdinaryCommand(ctx)
+		if status.State != "available" {
+			fmt.Fprintln(os.Stderr, "Local operator command:", status.State, status.Detail)
+		}
+	}
+	return record, err
 }
 
 // Prepare the exact native binding at scheduling time, without performing

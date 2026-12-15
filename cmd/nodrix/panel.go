@@ -60,6 +60,9 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	TelemetryRetention                                     *panelTelemetryRetentionView
+	NodeFleet                                              *controller.NodeFleetSnapshot
+	NodeFleetFailed                                        bool
 	Human                                                  bool
 	ReadNavigation                                         bool
 	HumanView                                              *panelHumanView
@@ -129,6 +132,8 @@ type panel struct {
 
 func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
+		"registrationExpiryForm":       registrationExpiryForm,
+		"sshEndpointView":              sshEndpointView,
 		"pathOfferedBytes":             pathOfferedBytes,
 		"pathComparisons":              pathComparisons,
 		"serviceAttachURL":             serviceAttachURL,
@@ -139,11 +144,20 @@ func newPanelTemplate() (*template.Template, error) {
 		"serviceAttachNewLink":         serviceAttachNewLink,
 		"selectionJSON":                selectionJSON,
 		"connectionBackhaulFields":     connectionBackhaulFields,
+		"connectionAddressOptions":     connectionAddressOptions,
+		"connectionAddressList":        connectionAddressList,
+		"connectionSuggestionField":    connectionSuggestionField,
+		"connectionOrigin":             connectionOrigin,
+		"connectionFieldLabelKey":      connectionFieldLabelKey,
+		"connectionEndpointHelpKey":    connectionEndpointHelpKey,
+		"connectionTransferEndpoints":  connectionTransferEndpoints,
+		"connectionHasTransfer":        connectionHasTransfer,
 		"connectionOptions":            func(v ...string) []string { return v },
 		"connectionURL":                connectionURL,
 		"connectionBase":               connectionBase,
 		"connectionLink":               connectionLink,
 		"connectionServiceURL":         connectionServiceURL,
+		"connectionMemberDiagnosisURL": connectionMemberDiagnosisURL,
 		"connectionCanRetry":           connectionCanRetry,
 		"humanConnectionCanCorrect":    humanConnectionCanCorrect,
 		"humanLifecycleAvailable":      humanLifecycleAvailable,
@@ -164,6 +178,11 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionCarrierMode":        connectionCarrierMode,
 		"connectionCarrierFields":      connectionCarrierFields,
 		"connectionCommandJSON":        connectionCommandJSON,
+		"connectionReviewMember":       connectionReviewMember,
+		"connectionReviewDisposition":  connectionReviewDisposition,
+		"nativeEngineLabel":            nativeEngineLabel,
+		"nativeEngineModeLabel":        nativeEngineModeLabel,
+		"nativeTransferLabel":          nativeTransferLabel,
 		"stlModeUDPPorts":              stlModeUDPPorts,
 		"dict": func(values ...any) map[string]any {
 			m := map[string]any{}
@@ -173,38 +192,73 @@ func newPanelTemplate() (*template.Template, error) {
 			return m
 		},
 
-		"policyField":              panelPolicyField,
-		"policyOpen":               panelPolicyOpen,
-		"engines":                  nativeOperationEngines,
-		"jobStates":                func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
-		"opActions":                nativeOperationActions,
-		"telemetryKind":            protocol.TelemetryKind,
-		"nativeRecordForm":         nativeRecordForm,
-		"nativeResourceCatalogURL": nativeResourceCatalogURL,
-		"operationFormValues":      operationFormValues,
-		"stlFieldName":             stlFieldName,
-		"stlGREConditions":         stlGREConditions,
-		"stlUDPConditions":         stlUDPConditions,
-		"stlGREUDPConditions":      stlGREUDPConditions,
-		"stlIPIPUDPConditions":     stlIPIPUDPConditions,
-		"backhaulRoleFields":       backhaulRoleFields,
-		"backhaulTLSCondition":     backhaulTLSCondition,
-		"backhaulUDPCondition":     backhaulUDPCondition,
-		"connectionAcceptUDP":      connectionAcceptUDP,
-		"frpSelectionURL":          frpSelectionURL,
-		"payloadText":              func(b []byte) string { return string(b) },
-		"hasAdapterReport":         func(s []string) bool { return s != nil },
-		"providerFlag":             panelProviderFlag,
-		"engineName":               func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
-		"nodeState":                panelNodeState,
-		"percent":                  panelPercent,
-		"capacity":                 capacityValue,
-		"engine":                   panelEngine,
-		"opID":                     diagnostic.NewRequestID,
-		"elapsed":                  func(ns int64) string { return time.Duration(ns).String() },
-		"doctorFields":             func() []string { return doctorIdentityFields },
-		"probeKinds":               func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
-		"probeLayers":              func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
+		"policyField":                  panelPolicyField,
+		"policyOpen":                   panelPolicyOpen,
+		"engines":                      nativeOperationEngines,
+		"jobStates":                    func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
+		"opActions":                    nativeOperationActions,
+		"telemetryKind":                protocol.TelemetryKind,
+		"nativeRecordForm":             nativeRecordForm,
+		"nativeResourceCatalogURL":     nativeResourceCatalogURL,
+		"operationFormValues":          operationFormValues,
+		"stlFieldName":                 stlFieldName,
+		"stlGREConditions":             stlGREConditions,
+		"stlUDPConditions":             stlUDPConditions,
+		"stlGREUDPConditions":          stlGREUDPConditions,
+		"stlIPIPUDPConditions":         stlIPIPUDPConditions,
+		"backhaulRoleFields":           backhaulRoleFields,
+		"backhaulTLSCondition":         backhaulTLSCondition,
+		"backhaulUDPCondition":         backhaulUDPCondition,
+		"connectionAcceptUDP":          connectionAcceptUDP,
+		"frpSelectionURL":              frpSelectionURL,
+		"payloadText":                  func(b []byte) string { return string(b) },
+		"routeOrder":                   func(index int) int { return index + 1 },
+		"hasAdapterReport":             func(s []string) bool { return s != nil },
+		"providerFlag":                 panelProviderFlag,
+		"engineName":                   func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
+		"nodeState":                    panelNodeState,
+		"nodeURL":                      panelNodeURL,
+		"nodeName":                     panelNodeName,
+		"nodeLocation":                 panelNodeLocation,
+		"nodeContact":                  panelNodeContact,
+		"nodeContactWindow":            panelNodeContactWindow,
+		"nodeReportedRoute":            panelNodeReportedRoute,
+		"monitoringRateResource":       monitoringRateResource,
+		"incidentTimelineURL":          incidentTimelineURL,
+		"incidentListURL":              incidentListURL,
+		"monitoringBase":               monitoringBase,
+		"monitoringCatalogURL":         monitoringCatalogURL,
+		"monitoringMemberPathURL":      monitoringMemberPathURL,
+		"monitoringServicePathURL":     monitoringServicePathURL,
+		"monitoringServiceBindings":    monitoringServiceBindings,
+		"monitoringDiagnosable":        monitoringDiagnosable,
+		"monitoringComponentName":      monitoringComponentName,
+		"monitoringResourceURL":        monitoringResourceURL,
+		"monitoringRateURL":            monitoringRateURL,
+		"monitoringRateAnchor":         controller.MonitoringRateAnchor,
+		"monitoringBitrate":            panelMonitoringBitrate,
+		"telemetryRuntime":             panelTelemetryRuntime,
+		"telemetrySourceFields":        func() any { return telemetrySourceFields },
+		"telemetryConfigurationFields": telemetryConfigurationFields,
+		"telemetrySourceRows":          panelTelemetrySourceRows,
+		"monitoringRateReason":         panelMonitoringReason,
+		"monitoringCPUSeries":          panelMonitoringCPUSeries,
+		"monitoringLinkSeries":         panelMonitoringLinkSeries,
+		"overviewLinkChoices":          panelOverviewLinkChoices,
+		"countTotal":                   panelCountTotal,
+		"capacityTrends":               panelCapacityTrends,
+		"nodeFleetEntry":               panelNodeFleetEntry,
+		"nodeConnectionURL":            panelNodeConnectionURL,
+		"nodePathURL":                  panelNodePathURL,
+		"optionalBytes":                panelOptionalBytes,
+		"percent":                      panelPercent,
+		"capacity":                     capacityValue,
+		"engine":                       panelEngine,
+		"opID":                         diagnostic.NewRequestID,
+		"elapsed":                      func(ns int64) string { return time.Duration(ns).String() },
+		"doctorFields":                 func() []string { return doctorIdentityFields },
+		"probeKinds":                   func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
+		"probeLayers":                  func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
 		"probeProtocolFields": func() []string {
 			return []string{"probe_target_id", "probe_bind_address", "probe_interface"}
 		},
@@ -242,7 +296,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -448,6 +502,12 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	}
 	d := diagnostic.Describe(diagnostic.Wrap("panel."+stage, err))
 	v.Error = d.String()
+	if key := serviceValidationKey(d.Stage, d.Class); key != "" {
+		v.Error = panelText(v.Lang, key)
+	}
+	if connectionExistingEndpointMissing(d.Stage, d.Class) {
+		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
+	}
 	if strings.HasSuffix(d.Stage, "creation.preview.bind_conflict") && d.Class == "validation" {
 		v.Error = panelText(v.Lang, "connection_bind_conflict") + ": " + d.Cause
 	}

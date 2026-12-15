@@ -171,7 +171,7 @@ func TestNativeHumanAccess(t *testing.T) {
 	}
 	var version int
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version))
-	if version != 15 {
+	if version != ControllerSchemaCurrent {
 		t.Fatal("human authority schema activation", version)
 	}
 	var copies int
@@ -592,7 +592,7 @@ func qualifyHumanAuthorityRestore(t *testing.T, ctx context.Context, cfg *pgx.Co
 	archive := filepath.Join(dir, "human-controller.zip")
 	manifest, e := source.CreateRecoveryBundle(ctx, archive, material, BackupOptions{HistoryScope: recovery.WithoutTelemetryHistory})
 	must(e)
-	if manifest.Snapshot.SchemaVersion != 15 {
+	if manifest.Snapshot.SchemaVersion != ControllerSchemaCurrent {
 		t.Fatal("unexpected source schema", manifest.Snapshot.SchemaVersion)
 	}
 	original, e := source.ReadCreationPlan(ctx, workflow)
@@ -670,7 +670,7 @@ func qualifyHumanAuthorityRestore(t *testing.T, ctx context.Context, cfg *pgx.Co
 			var version int
 			must(restored.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&version))
 			if kind == "same" {
-				if version != 15 || previous.Progress.State != "ready" {
+				if version != ControllerSchemaCurrent || previous.Progress.State != "ready" {
 					t.Fatal("same writer identity", version, previous.Progress)
 				}
 				_, e = restored.authenticateLinked(ctx, protocol.Digest([]byte(token)), "mcp")
@@ -693,7 +693,7 @@ func qualifyHumanAuthorityRestore(t *testing.T, ctx context.Context, cfg *pgx.Co
 				}
 				t.Log("HUMAN_SAME_WRITER_NATIVE_RESTORE_PASS")
 			} else {
-				if version != 16 || previous.Progress.State != "historical" {
+				if version != ControllerSchemaRecovered || previous.Progress.State != "historical" {
 					t.Fatal("distinct writer identity", version, previous.Progress)
 				}
 				if _, e = restored.authenticateLinked(ctx, protocol.Digest([]byte(token)), "mcp"); !errors.Is(e, ErrDenied) {

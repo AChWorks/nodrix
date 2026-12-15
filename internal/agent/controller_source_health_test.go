@@ -181,9 +181,8 @@ func testSourceHealth(t *testing.T, ctx context.Context, s *controller.Store, b 
 	}
 	read(reopened, q, time.Nanosecond, "stale")
 	reopened.Close()
-	// Reproduce a populated pre-proof schema in the disposable database.
-	// Migration is additive and cannot assign a new clock to old rows.
-	if _, err = db.Exec(ctx, "ALTER TABLE telemetry_observations DROP COLUMN receipt_clock"); err != nil {
+	// Missing optional clock proof in a current observation must remain unknown.
+	if _, err = db.Exec(ctx, "UPDATE telemetry_observations SET receipt_clock=NULL"); err != nil {
 		t.Fatal(err)
 	}
 	upgraded, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
@@ -193,7 +192,7 @@ func testSourceHealth(t *testing.T, ctx context.Context, s *controller.Store, b 
 	defer upgraded.Close()
 	migrated := read(upgraded, q, time.Hour, "unknown")
 	if !migrated.Reference.ReceivedAt.Equal(first.Reference.ReceivedAt) || receiptStamp(q) != "" {
-		t.Fatal("migration altered historical evidence")
+		t.Fatal("reopen invented historical evidence")
 	}
-	t.Log("source health: authenticated poll/actual node acquisition, exact SQLite/PostgreSQL/mTLS, lost ACK, independent clock bounds, malformed/legacy anchors, digest scope, receipt substitution, restart and populated migration PASS")
+	t.Log("source health: authenticated poll/actual node acquisition, exact SQLite/PostgreSQL/mTLS, lost ACK, independent clock bounds, malformed/legacy anchors, digest scope, receipt substitution, restart and missing-proof handling PASS")
 }

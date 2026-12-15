@@ -31,12 +31,12 @@ func (s *Store) ObserveRegistration(ctx context.Context, epoch string, r protoco
 	var state string
 	err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
  COALESCE((SELECT CASE
- WHEN certificate<>$2 OR join_digest<>$3 OR join_expires<>$4 OR writer_generation<>$5 THEN 'conflict'
+ WHEN certificate<>$2 OR join_digest<>$3 OR join_expires IS DISTINCT FROM $4 OR writer_generation<>$5 THEN 'conflict'
  WHEN revoked THEN 'revoked'
  WHEN enrolled THEN 'enrolled'
  WHEN join_expires<=now() THEN 'pending_expired'
  ELSE 'pending' END FROM nodes WHERE id=$1), 'absent')`,
-		r.Node, r.CertificateSHA256, r.JoinSHA256, expiry, s.writerGeneration).Scan(&active, &state)
+		r.Node, r.CertificateSHA256, r.JoinSHA256, expiry.Deadline(), s.writerGeneration).Scan(&active, &state)
 	if err != nil {
 		return out, diagnostic.Wrap("register.observe", err)
 	}

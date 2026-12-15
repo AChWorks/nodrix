@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -29,6 +31,8 @@ type panelConnectionDraft struct {
 	Nodes                         []protocol.NodeInventory
 	Choices                       []panelConnectionChoice
 	Capabilities                  []panelConnectionCapability
+	Suggestions                   *controller.ConnectionSuggestions
+	SelectionChanged              bool
 	Review                        *controller.CreationOwnerReview
 	Raw, Signature, Outcome       string
 	ReviewRevision                string
@@ -48,6 +52,14 @@ func connectionURL(kind, id string) string { return connectionLink(false, kind, 
 func connectionLink(human bool, kind, id string) string {
 	return connectionBase(human) + "/" + url.PathEscape(kind) + "/" + url.PathEscape(id)
 }
+func connectionMemberDiagnosisURL(human bool, s controller.InspectSelection) string {
+	base := "/connectivity/diagnosis"
+	if human {
+		base = "/human/diagnosis"
+	}
+	return base + "?" + url.Values{"node": {s.Node}, "resource": {s.Resource}, "source": {s.Source}, "operation": {s.OperationID}, "fence": {strconv.FormatInt(s.Fence, 10)}, "epoch": {s.Epoch}, "writer_generation": {s.WriterGeneration}}.Encode()
+}
+
 func connectionServiceURL(s controller.InspectSelection) string {
 	return "/connectivity/services?" + url.Values{"attach": {selectionJSON(s)}}.Encode()
 }
@@ -57,6 +69,9 @@ func (p *panel) operationalConnections(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	q, err := opQuery(r, "connections")
+	if q.State == "" {
+		q.State = "active"
+	}
 	v.Ops.Query = q
 	if err != nil {
 		p.fail(w, r, v, "connections.query", err)
@@ -133,6 +148,7 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	if d.Values.Get("server_side") == "" {
 		d.Values.Set("server_side", "a")
 	}
+	d.SelectionChanged = transitionConnectionDraft(d.Values)
 	d.Mappings, _ = nativeFormRows(values, []string{"entry", "end_port", "backend"})
 	d.Proxies, _ = nativeFormRows(values, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
 	d.PortRanges, _ = nativeFormRows(values, frpPortFields)
@@ -186,6 +202,90 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 	}
 	return nil
 }
+
+// The picker is advisory and uses the existing node browse contract and
+// current caller authority. Exact manual selections are still checked by the
+// native preview; an inventory grant is not a new creation prerequisite.
+func (p *panel) connectionNodeOptions(w http.ResponseWriter, r *http.Request, s panelSession) {
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := opQuery(r, "nodes")
+	if err != nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusBadRequest)
+		return
+	}
+	if p.backup == nil || p.backup.store == nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var page controller.BrowsePage[protocol.NodeInventory]
+	if s.Human != nil {
+		var failure *humanCatalogFailure
+		page, failure = humanCatalogCall[controller.BrowsePage[protocol.NodeInventory]](p, ctx, s, "nodes", humanBrowseInput(q))
+		if failure != nil {
+			http.Error(w, panelText(panelLang(r), "read_unavailable"), failure.Status)
+			return
+		}
+	} else {
+		page, err = p.backup.store.ListNodes(ctx, q)
+		if err != nil {
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, controller.ErrBrowseQuery) {
+				status = http.StatusBadRequest
+			}
+			http.Error(w, panelText(panelLang(r), "read_unavailable"), status)
+			return
+		}
+	}
+	// Project only node IDs, not complete inventory or private metadata.
+	result := struct {
+		Items      []string `json:"items"`
+		NextCursor string   `json:"next_cursor,omitempty"`
+	}{Items: make([]string, 0, len(page.Items)), NextCursor: page.NextCursor}
+	for _, n := range page.Items {
+		result.Items = append(result.Items, n.Node)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+// Only references from authorized, present, current-fence retained
+// resources are presented. The typed operation owns actual validation.
+func (p *panel) connectionCredentialOptions(w http.ResponseWriter, r *http.Request, s panelSession) {
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := opQuery(r, "resources")
+	if err != nil || !protocol.ValidID(q.Node) || (q.Engine != "frp" && q.Engine != "backhaul") {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusBadRequest)
+		return
+	}
+	if p.backup == nil || p.backup.store == nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var page controller.BrowsePage[controller.ConnectionCredentialReference]
+	if s.Human != nil {
+		page, err = p.humanAccess.ConnectionCredentialReferences(ctx, *s.Human, q)
+	} else {
+		page, err = p.backup.store.ListConnectionCredentialReferences(ctx, q)
+	}
+	if err != nil {
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, controller.ErrDenied) {
+			status = http.StatusForbidden
+		}
+		if errors.Is(err, controller.ErrBrowseQuery) {
+			status = http.StatusBadRequest
+		}
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(page)
+}
+
 func (p *panel) operationalConnectionNew(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "connection_new")
 	if !ok {
@@ -199,6 +299,7 @@ func (p *panel) operationalConnectionNew(w http.ResponseWriter, r *http.Request,
 		p.fail(w, r, v, "connections.selection", err)
 		return
 	}
+	p.fillConnectionSuggestions(ctx, s, d, true)
 	p.render(w, r, v, 200)
 }
 func preparePanelConnection(d *panelConnectionDraft, review controller.CreationOwnerReview, s panelSession) error {
@@ -225,13 +326,21 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	v.Ops.ConnectionDraft = d
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
+	if strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+		if err := p.fillConnectionDraft(ctx, d); err != nil {
+			d.AdvisoryIncomplete = true
+		}
+		p.fillConnectionSuggestions(ctx, s, d, true)
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
 	selection, err := connectionFormDraft(d.Values)
 	if err == nil && !connectionHasEffects(selection) {
 		// An existing-only association is metadata, not an invented native job.
 		page, e := p.backup.store.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
 		err = e
 		if err == nil {
-			group := connectionGroupDraft(selection, d.Values.Get("name"), page.WriterGeneration)
+			group := connectionGroupDraft(selection, page.WriterGeneration)
 			d.Group = &group
 		}
 	} else if err == nil {
@@ -244,6 +353,7 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		// Preserve entered fields even if contextual inventory is unavailable.
 		_ = p.fillConnectionDraft(ctx, d)
+		p.fillConnectionSuggestions(ctx, s, d, false)
 		p.fail(w, r, v, "connections.preview", err)
 		return
 	}
@@ -346,11 +456,15 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 		p.fail(w, r, v, "connections.group", err)
 		return
 	}
-	p.flash(r, "connection_detail", "connection_saved", change.ID)
-	p.redirect(w, r, connectionURL("group", change.ID))
+	kind, key := "group", "connection_saved"
+	if change.Kind == "workflow" {
+		kind, key = "workflow", "connection_name_saved"
+	}
+	p.flash(r, "connection_detail", key, change.ID)
+	p.redirect(w, r, connectionURL(kind, change.ID))
 }
 func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
-	if s == nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
+	if s == nil || s.History.Deletion != nil || s.History.Retirement != nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
 		return false
 	}
 	if s.Progress.State == "partial" || s.Progress.State == "rejected" {
@@ -472,7 +586,7 @@ func readConnectionCorrection(form url.Values) (controller.CreationCorrectionDra
 
 func readConnectionGroup(form url.Values) (controller.ConnectionChange, error) {
 	rev, err := catalogRevision(form.Get("expected_revision"))
-	change := controller.ConnectionChange{ID: form.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: form.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: form.Get("name"), Retired: form.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
+	change := controller.ConnectionChange{Kind: form.Get("kind"), ID: form.Get("id"), CatalogEdit: controller.CatalogEdit{WriterGeneration: form.Get("writer_generation"), ExpectedRevision: rev}, ConnectionDocument: controller.ConnectionDocument{Name: form.Get("name"), Retired: form.Get("retired") == "yes", Members: []controller.InspectSelection{}}}
 	if a, b := form.Get("node_a"), form.Get("node_b"); a != "" || b != "" {
 		change.Pair = &controller.CreationPair{NodeA: a, NodeB: b}
 	}
@@ -500,7 +614,7 @@ func connectionCapability(node string, r *controller.NodeDiscovery) panelConnect
 	if r.Report != nil {
 		for _, a := range r.Report.Adapters {
 			for _, m := range a.Profiles {
-				c.Profiles = append(c.Profiles, a.Adapter+" / "+m.Mode+" / "+m.Role)
+				c.Profiles = append(c.Profiles, nativeEngineModeLabel(a.Adapter, m.Mode)+" · "+m.Role)
 			}
 		}
 		slices.Sort(c.Profiles)

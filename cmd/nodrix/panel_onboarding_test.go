@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,10 +27,13 @@ func TestOnboardingPanelNavigation(t *testing.T) {
 	requirePanelText(t, raw, "Install with command")
 	requirePanelText(t, raw, "Manual / Offline installation")
 	requirePanelText(t, client.get("/node-onboarding/command", 200), "Install with command")
+	requirePanelText(t, client.get("/node-onboarding/ssh", 200), "SSH-assisted installation")
+	requirePanelText(t, raw, "/node-onboarding/ssh")
 	requirePanelText(t, client.get("/node-onboarding/offline", 200), "Manual / Offline installation")
 	requirePanelText(t, raw, "/nodes/register")
 	requirePanelText(t, client.get("/node-onboarding/bundles", 200), "SSH-assisted installation is not configured on this Controller")
 	requirePanelText(t, client.get("/node-onboarding?lang=fa", 200), "dir=\"rtl\"")
+	client.request("POST", "/node-onboarding/ssh", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 	client.request("POST", "/node-onboarding/bundles", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 	client.request("POST", "/node-onboarding/bundles/example", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 }
@@ -241,5 +246,88 @@ func TestOnboardingRegistrationSurvivesInterruptedPreparation(t *testing.T) {
 	after, err := reopened.readOnboardingRecord(id, manifest)
 	if err != nil || after.Registration == nil || *after.Registration != reg || after.Revision != before {
 		t.Fatal("retained selection changed", err)
+	}
+}
+
+func TestOnboardingPeerEndpointFields(t *testing.T) {
+	for _, test := range []struct {
+		values url.Values
+		want   string
+	}{
+		{url.Values{"target_host": {"example.test"}, "target_port": {"2201"}}, "example.test:2201"},
+		{url.Values{"target_host": {"2001:db8::1"}, "target_port": {"22"}}, "[2001:db8::1]:22"},
+		{url.Values{"target_host": {"[2001:db8::1]"}, "target_port": {"2222"}}, "[2001:db8::1]:2222"},
+		{url.Values{"target_address": {"legacy.example:2223"}}, "legacy.example:2223"},
+		{url.Values{"target_host": {"example.test"}, "target_port": {"invalid"}}, "example.test:invalid"},
+	} {
+		r := httptest.NewRequest("POST", "/", strings.NewReader(test.values.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if err := r.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		got := onboardingCreateForm(r).Target.Address
+		if got != test.want {
+			t.Fatalf("got %q want %q", got, test.want)
+		}
+	}
+	if view := sshEndpointView("[2001:db8::1]:2222"); view.Host != "2001:db8::1" || view.Port != "2222" {
+		t.Fatal(view)
+	}
+	if view := sshEndpointView(""); view.Port != "22" || view.Host != "" {
+		t.Fatal(view)
+	}
+}
+
+func TestOnboardingRegistrationExpiryFields(t *testing.T) {
+	for _, tc := range []struct {
+		mode, value, want string
+		invalid           bool
+	}{
+		{"", "", "", true},
+		{"never", "", "", false},
+		{"never", "2027-01-01T00:00:00Z", "", false},
+		{"date", "2027-01-01T00:00:00Z", "2027-01-01T00:00:00Z", false},
+		{"date", "2027-01-01T03:30:00+03:30", "2027-01-01T00:00:00Z", false},
+		{"date", "", "", true},
+		{"date", "never", "", true},
+		{"unknown", "", "", true},
+	} {
+		got, err := onboardingRegistrationExpiry(tc.mode, tc.value)
+		if (err != nil) != tc.invalid || got != tc.want {
+			t.Fatal(tc, got, err)
+		}
+	}
+	if v := registrationExpiryForm("", "2027-01-01T00:00:00Z"); v.Mode != "date" || v.Date != "2027-01-01T00:00:00" {
+		t.Fatal(v)
+	}
+	if v := registrationExpiryForm("date", ""); v.Mode != "date" || v.Date != "" {
+		t.Fatal("invalid custom date selection silently reset", v)
+	}
+}
+
+// Retained SSH results use the same fixed, localized reason without
+// treating a lost response or success as a confirmed certificate failure.
+func TestSSHIdentityFailurePresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, state := range []string{"onboarding_ssh_failed", "onboarding_ssh_unconfirmed", "onboarding_ssh_completed"} {
+			for _, code := range []string{deployment.SSHInstallCertificateNotYetValid, deployment.SSHInstallCertificateExpired} {
+				v := onboardingIdentityTemplateFixture(lang, "create")
+				v.Page = "onboarding_ssh"
+				receipt := &independentSSHReceipt{State: state, Attempt: 1, FailureStage: "deployment.ssh.identity." + code + "/deployment.ssh.exit", FailureClass: "native_failure"}
+				v.Onboarding.Independent = &panelIndependentView{Mode: "ssh", ID: "fixture", Node: "fixture-node", State: "onboarding_new", SSHResult: receipt}
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+					t.Fatal(err)
+				}
+				want := state == "onboarding_ssh_failed"
+				if strings.Contains(out.String(), panelText(lang, "onboarding_ssh_"+code)) != want {
+					t.Fatal(lang, state, code, "certificate reason differs")
+				}
+			}
+		}
 	}
 }

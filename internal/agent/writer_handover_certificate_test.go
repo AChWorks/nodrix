@@ -214,6 +214,6 @@ func testRestoredWriterCertificate(t *testing.T, ctx context.Context, dir string
 	if state, err := a.read(updated); err != nil || state.Exact {
 		t.Fatal("new writer activated deliberately stopped resource", err)
 	}
-	assertSQLiteVersion(t, j.db, journalCertificateApplicationBound)
+	assertSQLiteVersion(t, j.db, journalRecovered)
 	t.Log("CERTIFICATE_WRITER_HANDOVER_PASS exact_history=true old_writer_rejected=true new_effect_once=true stopped_preserved=true")
 }

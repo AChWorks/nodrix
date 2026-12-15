@@ -50,3 +50,46 @@ func TestInstanceLifecycleCodec(t *testing.T) {
 		t.Fatal("replacement receipt accepted")
 	}
 }
+
+func TestSelectedInstanceRemovalCodec(t *testing.T) {
+	v := Resource{Engine: "backhaul", Instance: "fixture", Backhaul: &Backhaul{Role: "client", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "fixture"}}
+	i := Command{Version: CommandInstanceLifecycleVersion, ID: "inspect", Node: "node-a", Epoch: "epoch-a", Actor: "fixture", Resource: v, Action: "inspect", InstanceLifecycle: &InstanceLifecycleSelection{}}
+	for _, state := range []string{InstanceActive, InstanceStopped, InstanceDrifted} {
+		r := NewReceipt(i, "verified", "fixture")
+		r.Observed = "present"
+		r.DesiredLifecycle = InstanceActive
+		r.NativeLifecycle = state
+		r.LifecycleRevision = Digest([]byte("ownership"))
+		r.NativeInstanceIdentity = Digest([]byte("native"))
+		r.NativeInstanceRevision = Digest([]byte("revision"))
+		c, e := InstanceActionFromInspection(i, r, "remove", "remove")
+		if e != nil {
+			t.Fatal(state, e)
+		}
+		if c.InstanceLifecycle == nil || c.InstanceLifecycle.Revision != r.LifecycleRevision || c.InstanceLifecycle.NativeIdentity != r.NativeInstanceIdentity || c.InstanceLifecycle.NativeRevision != r.NativeInstanceRevision {
+			t.Fatal("missing removal selection")
+		}
+		effect := NewReceipt(c, "verified", "fixture")
+		effect.Observed = "absent"
+		if e = effect.ValidateFor(c, "remote"); e != nil {
+			t.Fatal(e)
+		}
+		effect.Observed = "present"
+		if effect.ValidateFor(c, "remote") == nil {
+			t.Fatal("present resource accepted as removed")
+		}
+		effect.Observed = ""
+		if effect.ValidateFor(c, "local") == nil {
+			t.Fatal("selected local removal accepted without absence")
+		}
+		bad := c
+		bad.InstanceLifecycle = &InstanceLifecycleSelection{Revision: r.LifecycleRevision}
+		if bad.Validate() == nil {
+			t.Fatal("missing native selection accepted")
+		}
+		r.DesiredLifecycle = InstanceDetached
+		if _, e = InstanceActionFromInspection(i, r, "detached", "remove"); e == nil {
+			t.Fatal("detached resource qualified for removal")
+		}
+	}
+}

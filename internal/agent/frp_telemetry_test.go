@@ -67,5 +67,5 @@ func TestFRPOnlyCollectorUsesExistingSpool(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(before, afterOut) || a.count != 2 {
 		t.Fatal("FRP collection changed effects", err)
 	}
-	assertSQLiteVersion(t, sp.db, telemetryTyped)
+	assertSQLiteVersion(t, sp.db, telemetryCurrent)
 }

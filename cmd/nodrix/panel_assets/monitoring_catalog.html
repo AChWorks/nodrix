@@ -1,0 +1,111 @@
+{{define "monitoring_tabs"}}
+{{$base := monitoringBase .Human}}{{$view := "nodes"}}{{with .Ops.MonitoringCatalog}}{{$view = .View}}{{end}}
+<nav class="tabs" aria-label="{{t .Lang "monitoring"}}">
+<a href="{{$base}}" {{if eq $view "nodes"}}aria-current="page"{{end}}>{{t .Lang "fleet_nodes"}}</a>
+{{if or (not .Human) .HumanView.CanResources}}<a href="{{$base}}?view=engines" {{if eq $view "engines"}}aria-current="page"{{end}}>{{t .Lang "native_resources"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanMonitorConnections}}<a href="{{$base}}?view=connections" {{if eq $view "connections"}}aria-current="page"{{end}}>{{t .Lang "connections"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanMonitorServices}}<a href="{{$base}}?view=services" {{if eq $view "services"}}aria-current="page"{{end}}>{{t .Lang "services"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanMonitorPaths}}<a href="{{$base}}?view=paths" {{if eq $view "paths"}}aria-current="page"{{end}}>{{t .Lang "path_history"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanMonitorIncidents}}<a href="{{$base}}?view=incidents" {{if eq $view "incidents"}}aria-current="page"{{end}}>{{t .Lang "monitoring_incidents"}}</a>{{end}}
+</nav>
+{{end}}
+
+{{define "runtime_components"}}
+{{if .components}}
+<div data-runtime-components>
+{{range .components}}<div class="summary-row"><span>{{monitoringComponentName $.lang .Name}}<small class="sub"><bdi>{{if .Observed}}{{.Observed}}{{else}}—{{end}} · {{.Reason}}</bdi></small></span><strong>{{t $.lang (printf "doctor_component_%s" .State)}}</strong></div>{{end}}
+</div>{{else}}<p class="sub">{{t .lang "monitoring_component_empty"}}</p>{{end}}
+{{end}}
+
+{{define "monitoring_runtime_evidence"}}
+<dl class="monitoring-evidence-meta">
+<dt>{{t .lang "monitoring_observation"}}</dt><dd><bdi>{{t .lang .runtime.State}}</bdi> · <bdi>{{.runtime.Reason}}</bdi></dd>
+{{with .runtime.Candidate}}<dt>{{t $.lang "capability_source"}}</dt><dd>{{t $.lang (printf "cap_state_%s" .Source.State)}}</dd><dt>{{t $.lang "capability_receipt"}}</dt><dd>{{t $.lang (printf "cap_state_%s" .Receipt.State)}} · <bdi>{{date .Reference.ReceivedAt}}</bdi></dd>{{end}}
+</dl>
+{{with .runtime.Candidate}}<details class="record" open><summary>{{t $.lang "doctor_native_runtime"}}</summary><p class="sub">{{t $.lang "monitoring_component_notice"}}</p>{{template "runtime_components" (dict "lang" $.lang "components" .Local.Components)}}</details>{{end}}
+{{end}}
+
+{{define "monitoring_dependency_context"}}
+{{with .Ops.MonitoringCatalog.Dependency}}<div class="record" data-path-dependency><strong>{{t $.Lang "monitoring_dependency_filter"}}</strong><p><bdi>{{.Node}} · {{.Resource}} · {{t $.Lang "fence"}} {{.Fence}}</bdi></p><details><summary>{{t $.Lang "details"}}</summary><dl><dt>Epoch</dt><dd><bdi>{{.Epoch}}</bdi></dd><dt>{{t $.Lang "probe_revision"}}</dt><dd class="mono"><bdi>{{.SpecSHA256}}</bdi></dd></dl></details><p class="sub">{{t $.Lang "monitoring_dependency_notice"}}</p>{{if not $.Ops.MonitoringCatalog.ID}}<a href="{{monitoringBase $.Human}}?view=paths">{{t $.Lang "monitoring_clear_dependency"}}</a>{{end}}</div>{{end}}
+{{end}}
+
+{{define "monitoring_catalog"}}
+{{$p := .}}{{$c := .Ops.MonitoringCatalog}}{{$base := monitoringBase .Human}}
+{{if eq $c.View "engines"}}
+{{template "monitoring_instances" .}}
+{{else if eq $c.View "incidents"}}
+{{template "monitoring_incidents" .}}
+{{else if $c.ID}}
+<nav class="context-actions"><a class="button" href="{{monitoringCatalogURL . "" ""}}">{{t .Lang "monitoring_back_to_list"}}</a>
+{{if .Ops.Connection}}<a class="button" href="{{connectionLink .Human .Ops.Connection.Kind .Ops.Connection.ID}}">{{t .Lang "connection_detail"}}</a>{{end}}
+{{if .Ops.Service}}<a class="button" href="{{if .Human}}/human/services/edit{{else}}/connectivity/services/edit{{end}}?id={{.Ops.Service.Record.ID}}">{{if or (not .Human) (.HumanView.CanEditService .Ops.Service)}}{{t .Lang "service_edit"}}{{else}}{{t .Lang "details"}}{{end}}</a>{{end}}
+{{if and (not .Human) .Ops.PathRun}}<a class="button" href="/connectivity/path-qualification/{{.Ops.PathRun.Intent.ID}}">{{t .Lang "path_detail"}}</a>{{end}}</nav>
+{{with .Ops.Connection}}
+<section class="card"><div class="section-head"><h2><bdi>{{.Name}}</bdi></h2>{{template "ops_asof" $p}}</div>
+<p class="sub">{{t $p.Lang "monitoring_connection_notice"}}</p>
+{{if .Retired}}<p>{{t $p.Lang "connection_retired"}}</p>{{end}}
+{{with .Evidence.Pair}}<p><bdi>{{.NodeA}} ↔ {{.NodeB}}</bdi></p>{{end}}
+<div class="workspace-grid">
+{{range .Evidence.Members}}{{$m := .}}
+<div class="monitoring-member">
+{{template "connection_member_record" (dict "page" $p "member" . "historicalGroup" true "readOnly" true)}}
+{{with .Runtime}}{{template "monitoring_runtime_evidence" (dict "lang" $p.Lang "runtime" .)}}{{end}}
+<div class="context-actions">
+{{with .Current}}{{if and (monitoringDiagnosable .Selection) (or (not $p.Human) ($p.HumanView.Selected.Allows "diagnosis" .Selection.Node .Selection.Resource ""))}}<a class="button" href="{{connectionMemberDiagnosisURL $p.Human .Selection}}">{{t $p.Lang "diagnosis"}}</a>{{end}}{{end}}
+{{if or (not $p.Human) ($p.HumanView.Selected.Allows "path_runs" "*" "*" "")}}{{with monitoringMemberPathURL $p.Human .Runtime}}<a class="button" href="{{.}}">{{t $p.Lang "monitoring_current_record_paths"}}</a>{{end}}{{end}}
+</div>
+{{if and (telemetryKind $m.Selection.Resource) (or (not $p.Human) ($p.HumanView.Selected.Allows "history" $m.Selection.Node $m.Selection.Resource ""))}}<div class="context-actions"><a class="button" href="{{monitoringResourceURL $p.Human $m.Selection.Node $m.Selection.Resource}}">{{if monitoringRateResource $m.Selection.Resource}}{{t $p.Lang "monitoring_analyze_rates"}}{{else}}{{t $p.Lang "observation_history"}}{{end}}</a></div>{{end}}
+</div>
+{{else}}<p class="empty">{{t $p.Lang "monitoring_no_member_evidence"}}</p>{{end}}
+</div></section>
+{{end}}
+{{with .Ops.Service}}
+<section class="card"><div class="section-head"><h2><bdi>{{.Record.Name}}</bdi></h2>{{template "ops_asof" $p}}</div>
+<p class="sub">{{t $p.Lang "monitoring_service_notice"}}</p>
+<p>{{t $p.Lang "record_revision"}}: <bdi>{{.Record.Revision}} / {{.CurrentRevision}}</bdi> · {{if .Record.Retired}}{{t $p.Lang "service_retired"}}{{else}}{{t $p.Lang "service_catalog_active"}}{{end}}</p>
+<h3>{{t $p.Lang "logical_endpoints"}}</h3>
+{{range .Record.Endpoints}}<p><bdi>{{.ID}} · {{.Address}} · {{.Protocol}}{{if .Port}} :{{.Port}}{{end}}</bdi></p>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}
+<h3>{{t $p.Lang "service_bindings"}}</h3>
+<p class="sub">{{t $p.Lang "monitoring_service_runtime_notice"}}</p>
+{{range monitoringServiceBindings .}}{{$b := .Record}}{{$state := .State}}
+<div class="record" data-service-monitoring-binding><div class="section-head"><strong><bdi>{{$state.Node}} · {{$state.Resource}}</bdi></strong><span class="status s-{{$state.State}}">{{t $p.Lang $state.State}}</span></div>
+<p class="sub">{{if $b.Endpoints}}{{t $p.Lang "monitoring_binding_endpoints"}}: {{range $b.Endpoints}}<bdi>{{.}}</bdi> {{end}}{{else}}{{t $p.Lang "monitoring_binding_all_endpoints"}}{{end}}</p>
+{{if $state.RuntimeState}}{{if eq $state.RuntimeState "not_read"}}<p class="sub">{{t $p.Lang "monitoring_diagnosis_scope"}}</p>{{else}}<p>{{t $p.Lang "connection_runtime"}}: {{t $p.Lang (printf "doctor_state_%s" $state.RuntimeState)}} · <bdi>{{t $p.Lang $state.RuntimeReason}}</bdi></p>{{end}}{{end}}
+{{with $state.Runtime}}{{template "monitoring_runtime_evidence" (dict "lang" $p.Lang "runtime" .)}}{{end}}
+<div class="context-actions">
+{{if and (eq $state.State "retained_match") (monitoringDiagnosable $b.Selection) (or (not $p.Human) ($p.HumanView.Selected.Allows "diagnosis" $b.Selection.Node $b.Selection.Resource ""))}}<a class="button" href="{{connectionMemberDiagnosisURL $p.Human $b.Selection}}">{{t $p.Lang "diagnosis"}}</a>{{end}}
+{{if or (not $p.Human) ($p.HumanView.Selected.Allows "path_runs" "*" "*" "")}}{{with monitoringServicePathURL $p.Human $b}}<a class="button" href="{{.}}">{{t $p.Lang "monitoring_declared_paths"}}</a>{{end}}{{end}}
+{{if and (telemetryKind $state.Resource) (or (not $p.Human) ($p.HumanView.Selected.Allows "history" $state.Node $state.Resource ""))}}<a class="button" href="{{monitoringResourceURL $p.Human $state.Node $state.Resource}}">{{t $p.Lang "observation_history"}}</a>{{end}}
+</div></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}
+<h3>{{t $p.Lang "path_history"}}</h3>
+{{range .Record.Paths}}<div class="record"><bdi>{{.RunID}} · {{.PlanID}} / {{.Revision}}</bdi>{{if or (not $p.Human) $p.HumanView.CanMonitorPaths}}<a class="button" href="{{$base}}?view=paths&amp;id={{.RunID}}">{{t $p.Lang "monitoring_view_evidence"}}</a>{{end}}</div>{{else}}<p class="empty">{{t $p.Lang "monitoring_no_service_measurement"}}</p>{{end}}
+</section>
+{{end}}
+{{with .Ops.PathRun}}{{if $c.Dependency}}<section class="card">{{template "monitoring_dependency_context" $p}}<p>{{if $c.PathMatches}}{{t $p.Lang "monitoring_dependency_match"}}: {{range $c.PathMatches}}{{t $p.Lang .}} {{end}}{{else}}{{t $p.Lang "monitoring_dependency_no_match"}}{{end}}</p></section>{{end}}{{template "path_results" (dict "lang" $p.Lang "view" .)}}{{end}}
+{{else}}
+<section class="card"><div class="section-head"><h2>{{if eq $c.View "connections"}}{{t .Lang "connections"}}{{else if eq $c.View "services"}}{{t .Lang "services"}}{{else}}{{t .Lang "path_history"}}{{end}}</h2>{{template "ops_asof" .}}</div>
+{{if $c.CanList}}
+{{template "monitoring_dependency_context" .}}
+<form method="get" action="{{$base}}" class="inline-form"><input type="hidden" name="view" value="{{$c.View}}">{{if $c.Dependency}}<input type="hidden" name="dependency" value="{{.Ops.Query.Dependency}}">{{end}}
+<label>{{t .Lang "node"}}<input name="node" value="{{.Ops.Query.Node}}" dir="ltr"></label>
+<label>{{if eq $c.View "connections"}}{{t .Lang "ui_search_connections"}}{{else if eq $c.View "services"}}{{t .Lang "ui_search_services"}}{{else}}{{t .Lang "ui_search_measurements"}}{{end}}<input name="q" value="{{.Ops.Query.Search}}" dir="auto"></label>
+{{if eq $c.View "connections"}}<label>{{t .Lang "state"}}<span class="select-control"><select name="state">{{range $state := connectionOptions "active" "retired" "all"}}<option value="{{$state}}" {{if eq $p.Ops.Query.State $state}}selected{{end}}>{{t $p.Lang (printf "connection_filter_%s" $state)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}
+<button>{{t .Lang "ui_filter"}}</button></form>
+{{if eq $c.View "connections"}}<p class="sub">{{t .Lang "monitoring_connection_notice"}}</p>
+{{if .Ops.Connections}}<div class="table-wrap"><table data-monitoring-connections><thead><tr><th>{{t .Lang "name"}}</th><th>{{t .Lang "fleet_nodes"}}</th><th>{{t .Lang "engine"}}</th><th>{{t .Lang "connection_members"}}</th><th>{{t .Lang "state"}}</th></tr></thead><tbody>
+{{range .Ops.Connections}}<tr><td data-label="{{t $p.Lang "name"}}"><a href="{{monitoringCatalogURL $p .Kind .ID}}"><bdi>{{.Name}}</bdi></a><small class="sub"><bdi>{{.ID}}</bdi></small></td><td data-label="{{t $p.Lang "fleet_nodes"}}">{{range .Nodes}}<div><bdi>{{.}}</bdi></div>{{end}}</td><td data-label="{{t $p.Lang "engine"}}">{{range .Engines}}<span class="chip"><bdi>{{nativeEngineLabel .}}</bdi></span> {{end}}</td><td data-label="{{t $p.Lang "connection_members"}}"><bdi>{{.Members}}</bdi></td><td data-label="{{t $p.Lang "state"}}">{{if .Retired}}{{t $p.Lang "connection_retired"}}{{else}}{{with .Progress}}{{t $p.Lang .State}}{{else}}{{t $p.Lang "connection_group"}}{{end}}{{end}}<small class="sub">{{t $p.Lang "monitoring_detail_for_health"}}</small></td></tr>{{end}}
+</tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{t .Lang "ui_connections_empty_read"}}</p>{{end}}
+{{else if eq $c.View "services"}}<p class="sub">{{t .Lang "monitoring_service_notice"}}</p>
+{{if .Ops.Services}}<div class="table-wrap"><table data-monitoring-services><thead><tr><th>{{t .Lang "name"}}</th><th>{{t .Lang "logical_endpoints"}}</th><th>{{t .Lang "service_bindings"}}</th><th>{{t .Lang "state"}}</th></tr></thead><tbody>
+{{range .Ops.Services}}<tr><td data-label="{{t $p.Lang "name"}}">{{if or (not $p.Human) .CanDetail}}<a href="{{monitoringCatalogURL $p "" .ID}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}<small class="sub"><bdi>{{.ID}}</bdi></small></td><td data-label="{{t $p.Lang "logical_endpoints"}}"><bdi>{{.Endpoints}}</bdi></td><td data-label="{{t $p.Lang "service_bindings"}}"><bdi>{{.Bindings}}</bdi></td><td data-label="{{t $p.Lang "state"}}">{{if .Retired}}{{t $p.Lang "service_retired"}}{{else}}{{t $p.Lang "service_catalog_active"}}{{end}}<small class="sub">{{t $p.Lang "monitoring_detail_for_health"}}</small></td></tr>{{end}}
+</tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{t .Lang "no_operational_records"}}</p>{{end}}
+{{else if eq $c.View "paths"}}<p class="sub">{{t .Lang "monitoring_path_notice"}}</p>
+{{if .Ops.PathRuns}}<div class="table-wrap"><table data-monitoring-paths><thead><tr><th>{{t .Lang "path_run_id"}}</th><th>{{t .Lang "monitoring_anchor_direction"}}</th><th>{{t .Lang "created"}}</th><th>{{t .Lang "monitoring_job_progress"}}</th></tr></thead><tbody>
+{{range .Ops.PathRuns}}<tr><td data-label="{{t $p.Lang "path_run_id"}}"><a href="{{monitoringCatalogURL $p "" .ID}}"><bdi>{{.ID}}</bdi></a><small class="sub"><bdi>{{.PlanID}} / {{.Revision}}</bdi></small></td><td data-label="{{t $p.Lang "monitoring_anchor_direction"}}"><bdi>{{.Sender}} → {{.Receiver}}</bdi></td><td data-label="{{t $p.Lang "created"}}"><bdi>{{date .CreatedAt}}</bdi></td><td data-label="{{t $p.Lang "monitoring_job_progress"}}"><bdi>{{.Finished}} / {{.Children}}</bdi>{{if .CancelRequested}}<small class="sub">{{t $p.Lang "cancel_requested"}}: <bdi>{{.CancelRequested}}</bdi></small>{{end}}</td></tr>{{end}}
+</tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{t .Lang "no_operational_records"}}</p>{{end}}{{end}}
+{{template "ops_pagination" .}}
+{{else if not .Error}}<p class="empty">{{t .Lang "monitoring_catalog_scope"}}</p>{{end}}
+{{if not .Error}}<details><summary>{{t .Lang "monitoring_exact"}}</summary><form method="get" action="{{$base}}" class="inline-form"><input type="hidden" name="view" value="{{$c.View}}">{{if eq $c.View "connections"}}<label>{{t .Lang "connection_detail"}}<span class="select-control"><select name="kind"><option value="group">{{t .Lang "connection_group"}}</option><option value="workflow">{{t .Lang "monitoring_workflow"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}<label>{{t .Lang "id"}}<input name="id" required dir="ltr"></label><button>{{t .Lang "monitoring_view_evidence"}}</button></form></details>{{end}}
+</section>
+{{end}}
+{{end}}

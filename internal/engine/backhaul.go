@@ -515,6 +515,12 @@ func (b Backhaul) Remove(ctx context.Context, v protocol.Resource) error {
 }
 
 func (b Backhaul) RemoveCreated(ctx context.Context, v protocol.Resource, proof InstanceObservation) error {
+	if proof.State != protocol.InstanceActive {
+		return NoEffect(ErrForeign)
+	}
+	return b.RemoveInstance(ctx, v, proof)
+}
+func (b Backhaul) RemoveInstance(ctx context.Context, v protocol.Resource, proof InstanceObservation) error {
 	selected, err := b.selected(v)
 	if err != nil {
 		return NoEffect(err)
@@ -530,17 +536,17 @@ func (b Backhaul) removeWithSelection(ctx context.Context, v protocol.Resource, 
 	if e != nil {
 		return NoEffect(e)
 	}
+	if selected != nil {
+		current, err := b.ObserveInstance(ctx, v)
+		if err != nil || current != *selected || !current.Owned {
+			return NoEffect(errors.New("native Backhaul incarnation changed; inspect before removal"))
+		}
+	}
 	if !o.Present {
 		return nil
 	}
 	if !o.Exact && !o.Owned {
 		return NoEffect(ErrForeign)
-	}
-	if selected != nil {
-		current, err := b.ObserveInstance(ctx, v)
-		if err != nil || current != *selected || !current.Owned || current.State != protocol.InstanceActive {
-			return NoEffect(errors.New("native Backhaul creation incarnation changed; inspect before removal"))
-		}
 	}
 	if e = b.nativeUnit().stop(ctx, unit, dir); e != nil {
 		return e
@@ -548,7 +554,7 @@ func (b Backhaul) removeWithSelection(ctx context.Context, v protocol.Resource, 
 	if selected != nil {
 		current, err := nativeActivationIdentity(dir)
 		if err != nil || current != selected.Identity {
-			return errors.New("native Backhaul creation incarnation changed during removal; reconcile before mutation")
+			return errors.New("native Backhaul incarnation changed during removal; reconcile before mutation")
 		}
 	}
 	removing, e := b.removal(v, dir)

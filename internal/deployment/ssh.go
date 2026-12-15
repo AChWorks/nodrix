@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -30,15 +31,24 @@ func sshFailure(stage, class, detail string) error {
 	return diagnostic.Known("deployment.ssh."+stage, class, errors.New(detail))
 }
 
-func (p SSHPeer) Validate() error {
+func (p SSHPeer) validateEndpoint() error {
 	host, port, err := net.SplitHostPort(p.Address)
 	n, e := strconv.Atoi(port)
-	pin, k := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(p.HostKeySHA256, "SHA256:"))
 	if err != nil || e != nil || host == "" || n < 1 || n > 65535 ||
-		strings.ContainsAny(p.Address, "\x00\r\n\t ") || p.User == "" || strings.ContainsAny(p.User, "\x00\r\n") ||
-		!strings.HasPrefix(p.HostKeySHA256, "SHA256:") || k != nil || len(pin) != 32 ||
+		strings.ContainsAny(p.Address, "\x00\r\n\t ") || p.User == "" || strings.ContainsAny(p.User, "\x00\r\n") {
+		return sshFailure("peer", "validation", "select SSH address with port and account")
+	}
+	return nil
+}
+
+func (p SSHPeer) Validate() error {
+	if err := p.validateEndpoint(); err != nil {
+		return err
+	}
+	pin, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(p.HostKeySHA256, "SHA256:"))
+	if !strings.HasPrefix(p.HostKeySHA256, "SHA256:") || err != nil || len(pin) != 32 ||
 		p.HostKeySHA256 != "SHA256:"+base64.RawStdEncoding.EncodeToString(pin) {
-		return sshFailure("peer", "validation", "select SSH address with port, account and verified SHA256 host key")
+		return sshFailure("peer", "validation", "select verified SHA256 host key")
 	}
 	return nil
 }
@@ -162,52 +172,112 @@ func sshHandshake(ctx context.Context, raw net.Conn, peer SSHPeer, config *ssh.C
 	return ssh.NewClient(conn, ch, req), nil
 }
 
-// Scope is bootstrap/recovery only. No exported raw client, arbitrary
-// command, automatic credential forwarding, PTY, agent forwarding or shell.
-func withSSH(ctx context.Context, access SSHAccess, use func(*ssh.Client) error) error {
-	tc, err := access.Target.config()
-	if err != nil {
-		return err
-	}
-	var jc *ssh.ClientConfig
-	var selectedJump SSHLogin
-	if access.Jump != nil {
-		selectedJump = *access.Jump
-		jc, err = selectedJump.config()
-		if err != nil {
-			return err
-		}
-	}
+// One selected transport for ordinary SSH, recovery and key observation.
+// The optional jump is authenticated only under its independently pinned
+// identity. No exported raw client or arbitrary proxy operation.
+func withSSHTransport(ctx context.Context, address string, selectedJump *SSHLogin, use func(net.Conn) error) error {
 	var dial net.Dialer
 	var raw net.Conn
-	if access.Jump != nil {
-		raw, err = dial.DialContext(ctx, "tcp", selectedJump.peer.Address)
-		if err != nil {
-			return diagnostic.Wrap("deployment.ssh.jump_connect", err)
+	var err error
+	if selectedJump != nil {
+		jc, e := selectedJump.config()
+		if e != nil {
+			return e
 		}
-		jump, e := sshHandshake(ctx, raw, selectedJump.peer, jc, "jump_handshake")
+		jumpRaw, e := dial.DialContext(ctx, "tcp", selectedJump.peer.Address)
+		if e != nil {
+			return diagnostic.Wrap("deployment.ssh.jump_connect", e)
+		}
+		jump, e := sshHandshake(ctx, jumpRaw, selectedJump.peer, jc, "jump_handshake")
 		if e != nil {
 			return e
 		}
 		defer jump.Close()
-		raw, err = jump.DialContext(ctx, "tcp", access.Target.peer.Address)
+		stop := context.AfterFunc(ctx, func() { jump.Close() })
+		defer stop()
+		raw, err = jump.DialContext(ctx, "tcp", address)
 	} else {
-		raw, err = dial.DialContext(ctx, "tcp", access.Target.peer.Address)
+		raw, err = dial.DialContext(ctx, "tcp", address)
 	}
 	if err != nil {
 		return diagnostic.Wrap("deployment.ssh.target_connect", err)
 	}
-	client, err := sshHandshake(ctx, raw, access.Target.peer, tc, "target_handshake")
+	defer raw.Close()
+	return use(raw)
+}
+
+// Scope is bootstrap/recovery only. No exported raw client, arbitrary
+// command, automatic credential forwarding, PTY, agent forwarding or shell.
+func withSSH(ctx context.Context, access SSHAccess, use func(*ssh.Client) error) error {
+	return withSSHObserved(ctx, access, nil, use)
+}
+
+func withSSHObserved(ctx context.Context, access SSHAccess, wrap func(net.Conn) net.Conn, use func(*ssh.Client) error) error {
+	tc, err := access.Target.config()
 	if err != nil {
 		return err
 	}
-	defer client.Close()
-	stop := context.AfterFunc(ctx, func() { client.Close() })
-	defer stop()
-	if err := ctx.Err(); err != nil {
-		return diagnostic.Wrap("deployment.ssh.operation", err)
+	return withSSHTransport(ctx, access.Target.peer.Address, access.Jump, func(raw net.Conn) error {
+		if wrap != nil {
+			raw = wrap(raw)
+		}
+		client, err := sshHandshake(ctx, raw, access.Target.peer, tc, "target_handshake")
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		stop := context.AfterFunc(ctx, func() { client.Close() })
+		defer stop()
+		if err := ctx.Err(); err != nil {
+			return diagnostic.Wrap("deployment.ssh.operation", err)
+		}
+		return use(client)
+	})
+}
+
+// SSHHostKeyObservation is a negotiated, signature-checked key observed
+// on the selected route, not a trusted peer or permission to authenticate.
+// The operator can compare it independently or supply an existing pin.
+type SSHHostKeyObservation struct {
+	Peer       SSHPeer   `json:"peer"`
+	Algorithm  string    `json:"algorithm"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+func ObserveSSHHostKey(ctx context.Context, peer SSHPeer, jump *SSHLogin) (out SSHHostKeyObservation, err error) {
+	if err = peer.validateEndpoint(); err != nil {
+		return out, err
 	}
-	return use(client)
+	peer.HostKeySHA256 = ""
+	// The Go SSH client verifies the exchange signature before invoking
+	// this callback. Always abort at that boundary: no target auth method,
+	// password, private key, session or command is sent.
+	observed := errors.New("host key observation complete")
+	err = withSSHTransport(ctx, peer.Address, jump, func(raw net.Conn) error {
+		cfg := &ssh.ClientConfig{User: peer.User, HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			peer.HostKeySHA256 = ssh.FingerprintSHA256(key)
+			out = SSHHostKeyObservation{Peer: peer, Algorithm: key.Type(), ObservedAt: time.Now().UTC()}
+			return observed
+		}}
+		client, e := sshHandshake(ctx, raw, peer, cfg, "observe_host_key")
+		if client != nil {
+			client.Close()
+		}
+		if ctx.Err() != nil {
+			return diagnostic.Wrap("deployment.ssh.observe_host_key", ctx.Err())
+		}
+		if errors.Is(e, observed) && out.Peer.HostKeySHA256 != "" {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		return sshFailure("observe_host_key", "unknown", "no negotiated host key observed")
+	})
+	if err != nil {
+		return SSHHostKeyObservation{}, err
+	}
+	return out, nil
 }
 
 // VerifySSHAccess proves the selected authenticated SSH transport only. It
@@ -311,6 +381,14 @@ func runSSHBootstrapCommand(ctx context.Context, access SSHAccess, command strin
 }
 
 func runSSHBootstrapSession(ctx context.Context, client *ssh.Client, command string, out io.Writer) error {
+	return runSSHBootstrapSessionInput(ctx, client, command, nil, out)
+}
+
+func runSSHBootstrapSessionInput(ctx context.Context, client *ssh.Client, command string, input io.Reader, out io.Writer) error {
+	return runSSHBootstrapSessionStreams(ctx, client, command, input, out, io.Discard)
+}
+
+func runSSHBootstrapSessionStreams(ctx context.Context, client *ssh.Client, command string, input io.Reader, out, stderr io.Writer) error {
 	session, err := client.NewSession()
 	if err != nil {
 		return diagnostic.Wrap("deployment.ssh.session", err)
@@ -319,7 +397,7 @@ func runSSHBootstrapSession(ctx context.Context, client *ssh.Client, command str
 	if err := ctx.Err(); err != nil {
 		return diagnostic.Wrap("deployment.ssh.before_start", err)
 	}
-	session.Stdout, session.Stderr = out, io.Discard
+	session.Stdin, session.Stdout, session.Stderr = input, out, stderr
 	if err = session.Start(command); err != nil {
 		return diagnostic.WithDetail("deployment.ssh.start", "outcome_unknown", "remote lifecycle admission unconfirmed; inspect exact native state before retrying", err)
 	}

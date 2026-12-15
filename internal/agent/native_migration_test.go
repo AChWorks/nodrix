@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -228,7 +227,7 @@ func TestNativeMigrationJournalAuthorityAndLifecycle(t *testing.T) {
 	old, next := a.choices[0], a.choices[1]
 	execute(t, j, cmd("initial", "ensure", v, 0), "remote", "verified")
 	execute(t, j, cmd("sibling", "ensure", sibling, 0), "remote", "verified")
-	assertSQLiteVersion(t, j.db, 2)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	verifyMigrationSelection(t, j, v, old)
 	c := migrationCommand(t, j, "first-migration", v, old, next, 0)
 	tx, e := j.db.BeginTx(ctx, nil)
@@ -241,7 +240,7 @@ func TestNativeMigrationJournalAuthorityAndLifecycle(t *testing.T) {
 	if e = tx.Rollback(); e != nil {
 		t.Fatal(e)
 	}
-	assertSQLiteVersion(t, j.db, 2)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	bad := c
 	bad.ID = "unknown-target"
 	m := *c.EngineMigration
@@ -251,7 +250,7 @@ func TestNativeMigrationJournalAuthorityAndLifecycle(t *testing.T) {
 	if a.control.prepared != 0 || a.control.applied != 0 {
 		t.Fatal("unadmitted target reached native effect")
 	}
-	assertSQLiteVersion(t, j.db, journalNativeMigration)
+	assertSQLiteVersion(t, j.db, journalCurrent)
 	denied := c
 	denied.ID = "denied"
 	if _, e = j.Execute(ctx, denied, "remote", func(protocol.Command) error { return errors.New("fixture grant denied") }); e == nil {
@@ -334,7 +333,6 @@ func TestNativeMigrationJournalCrashRecovery(t *testing.T) {
 			execute(t, j, cmd("sibling", "ensure", sibling, 0), "remote", "verified")
 			c := migrationCommand(t, j, "interrupted", v, a.choices[0], a.choices[1], 0)
 			j.Close()
-			checkPreMigrationReader(t, path, 0)
 			child := exec.Command(os.Args[0], "-test.run=^TestNativeMigrationCrashHelper$")
 			child.Env = append(os.Environ(), "NODRIX_NATIVE_MIGRATION_CRASH_ROOT="+root, "NODRIX_NATIVE_MIGRATION_CRASH_MODE="+mode)
 			output, e := child.CombinedOutput()
@@ -365,17 +363,16 @@ JOIN resources r ON r.pending=o.id WHERE o.id='remote:interrupted'`).Scan(&s.Com
 				return s
 			}
 			before := read(path)
-			if before.Version != journalNativeMigration || before.Plan == "" || before.State != "pending" || before.Receipt != "" || before.Pending != "remote:interrupted" || before.Fingerprint != c.Fingerprint() {
+			if before.Version != journalCurrent || before.Plan == "" || before.State != "pending" || before.Receipt != "" || before.Pending != "remote:interrupted" || before.Fingerprint != c.Fingerprint() {
 				t.Fatal(before)
 			}
-			checkPreMigrationReader(t, path, journalNativeMigration)
 			if after := read(path); after != before {
 				t.Fatal("old reader changed pending state", after, before)
 			}
 			// Native offline capture/staging preserves the exact new record.
 			backup := filepath.Join(root, "backup")
 			m, e := BackupOfflineState(ctx, path, "node-a", "epoch-a", backup)
-			if e != nil || m.Components[0].SchemaVersion != journalNativeMigration {
+			if e != nil || m.Components[0].SchemaVersion != journalCurrent {
 				t.Fatal(m, e)
 			}
 			staged := filepath.Join(root, "staged")
@@ -443,12 +440,11 @@ func TestNativeMigrationWriterBindingSchema(t *testing.T) {
 		t.Fatal(e)
 	}
 	j = openMigrationJournal(t, path, a)
-	assertSQLiteVersion(t, j.db, 3)
+	assertSQLiteVersion(t, j.db, journalRecovered)
 	c := migrationCommand(t, j, "bound-migration", v, a.choices[0], a.choices[1], 0)
 	execute(t, j, c, "remote", "verified")
-	assertSQLiteVersion(t, j.db, journalNativeMigrationBound)
+	assertSQLiteVersion(t, j.db, journalRecovered)
 	j.Close()
-	checkPreMigrationReader(t, path, journalNativeMigrationBound)
 	j = openMigrationJournal(t, path, a)
 	if j.writerGeneration != generation {
 		t.Fatal("lost writer binding")
@@ -458,7 +454,7 @@ func TestNativeMigrationWriterBindingSchema(t *testing.T) {
 	backup := filepath.Join(root, "backup")
 	next := protocol.Digest([]byte("migration-bound-successor"))
 	b, m, e := BindAndBackupWriterGeneration(ctx, path, "node-a", "epoch-a", backup, generation, next)
-	if e != nil || b.Generation != next || m.Components[0].SchemaVersion != journalNativeMigrationBound {
+	if e != nil || b.Generation != next || m.Components[0].SchemaVersion != journalRecovered {
 		t.Fatal(b, m, e)
 	}
 	j = openMigrationJournal(t, path, a)
@@ -467,24 +463,4 @@ func TestNativeMigrationWriterBindingSchema(t *testing.T) {
 		t.Fatal("lost new writer binding")
 	}
 	verifyMigrationSelection(t, j, v, a.choices[1])
-}
-
-func checkPreMigrationReader(t *testing.T, path string, incompatible int) {
-	t.Helper()
-	reader := os.Getenv("NODRIX_TEST_PRE_MIGRATION_SQLITE_READER")
-	if reader == "" {
-		return
-	}
-	out, err := exec.Command(reader, "journal", path).CombinedOutput()
-	if incompatible == 0 {
-		if err != nil {
-			t.Fatalf("previous reader rejected compatible journal: %v %s", err, out)
-		}
-		return
-	}
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 42 || !strings.Contains(string(out), fmt.Sprintf("unsupported SQLite schema %d", incompatible)) {
-		t.Fatalf("previous reader did not reject incompatible retained state: %v %s", err, out)
-	}
-	t.Logf("PRE_MIGRATION_READER_REJECT_PASS schema=%d", incompatible)
 }

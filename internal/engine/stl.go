@@ -413,9 +413,15 @@ func (s STL) Remove(ctx context.Context, v protocol.Resource) error {
 	return s.RemoveSelected(ctx, v, nil)
 }
 func (s STL) RemoveCreated(ctx context.Context, v protocol.Resource, selected InstanceObservation) error {
+	if selected.State != protocol.InstanceActive {
+		return NoEffect(ErrForeign)
+	}
+	return s.RemoveInstance(ctx, v, selected)
+}
+func (s STL) RemoveInstance(ctx context.Context, v protocol.Resource, selected InstanceObservation) error {
 	current, guard, err := s.observeInstance(ctx, v)
-	if err != nil || guard == nil || current != selected || !current.Owned || current.State != protocol.InstanceActive {
-		return NoEffect(errors.New("native STL creation incarnation changed; inspect before removal"))
+	if err != nil || guard == nil || current != selected || !current.Owned {
+		return NoEffect(errors.New("native STL incarnation changed; inspect before removal"))
 	}
 	return s.RemoveSelected(ctx, v, guard)
 }

@@ -68,6 +68,25 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		localapi.JSON(w, http.StatusOK, v)
 	})
 
+	// Owner-local advisory inventory, not a delegated or native change API.
+	m.HandleFunc("GET /v1/nodes/{node}/address-review", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		q, err := ParseAddressReviewQuery(r.PathValue("node"), r.URL.RawQuery)
+		if err == nil {
+			var page AddressReviewPage
+			page, err = s.ReviewAddressReferences(ctx, q)
+			if err == nil {
+				localapi.JSON(w, http.StatusOK, page)
+				return
+			}
+		}
+		if errors.Is(err, ErrBrowseQuery) {
+			s.failure(w, r, http.StatusBadRequest, diagnostic.Known("address_review.query", "validation", err), errors.New("select a host/IP address, optional replacement, and matching continuation"))
+			return
+		}
+		s.sendError(w, r, err)
+	})
 	for _, x := range []struct {
 		path, kind string
 		read       func(context.Context, BrowseQuery) (any, error)
@@ -75,6 +94,9 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 		{"/v1/services", "services", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListServices(ctx, q) }},
 		{"/v1/nodes", "nodes", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListNodes(ctx, q) }},
 		{"/v1/resources", "resources", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListResources(ctx, q) }},
+		{"/v1/connection-credential-references", "resources", func(ctx context.Context, q BrowseQuery) (any, error) {
+			return s.ListConnectionCredentialReferences(ctx, q)
+		}},
 		{"/v1/jobs", "jobs", func(ctx context.Context, q BrowseQuery) (any, error) { return s.ListJobs(ctx, q) }},
 	} {
 		m.HandleFunc("GET "+x.path, func(w http.ResponseWriter, r *http.Request) {

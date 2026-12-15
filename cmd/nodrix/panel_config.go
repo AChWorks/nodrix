@@ -23,6 +23,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/privatefs"
+	releasepackaging "github.com/AChWorks/nodrix/packaging"
 	"github.com/alexedwards/argon2id"
 	"golang.org/x/crypto/acme/autocert"
 	"golang.org/x/sys/unix"
@@ -32,6 +33,7 @@ import (
 // mTLS and of the database being restored. A new destination provisions its
 // own human owner. The browser never receives this configuration or its hash.
 type panelConfig struct {
+	AgentMirrorURL        string                       `json:"agent_mirror_url,omitempty"`
 	SSHOnboardingProfiles string                       `json:"ssh_onboarding_profiles,omitempty"`
 	SSHOnboardingCatalog  string                       `json:"ssh_onboarding_catalog,omitempty"`
 	SSHCredentialKey      string                       `json:"ssh_credential_key,omitempty"`
@@ -56,6 +58,12 @@ type panelConfig struct {
 
 func panelError(stage, detail string) error {
 	return diagnostic.Known("panel."+stage, "configuration", errors.New(detail))
+}
+
+// Password files accept one trailing newline (including CRLF), as
+// before. Use the same interpretation for setup verification/display.
+func panelPasswordText(raw []byte) string {
+	return strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 }
 
 func panelToken() string {
@@ -123,6 +131,9 @@ func (p panelConfig) validate() error {
 	}
 	if !filepath.IsAbs(p.State) || !filepath.IsAbs(p.Catalog) || p.Owner == "" || p.PasswordHash == "" {
 		return panelError("setup", "Select absolute private state/catalog directories and provision the owner locally.")
+	}
+	if err := releasepackaging.ValidateAgentMirrorURL(p.AgentMirrorURL); err != nil {
+		return panelError("onboarding", err.Error())
 	}
 	for _, location := range []string{p.SSHOnboardingCatalog, p.SSHOnboardingProfiles, p.SSHCredentialKey} {
 		if location != "" && !filepath.IsAbs(location) {
@@ -352,6 +363,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	sshCatalog := f.String("ssh-onboarding-catalog", "", "private local SSH onboarding bundle catalog")
 	sshProfiles := f.String("ssh-onboarding-profiles", "", "private local reusable Agent installation profiles")
 	sshKey := f.String("ssh-credential-key", "", "optional protected local saved SSH credential key file")
+	mirror := f.String("agent-mirror-url", "", "optional HTTPS Agent release mirror base directory")
 
 	if err := f.Parse(args[1:]); err != nil {
 		return err
@@ -389,7 +401,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			if err != nil {
 				return diagnostic.Wrap("panel.password_file", err)
 			}
-			password = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+			password = panelPasswordText(raw)
 			if password == "" {
 				return panelError("owner", "The selected password file is empty.")
 			}
@@ -398,7 +410,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		if err != nil {
 			return diagnostic.Wrap("panel.password_hash", err)
 		}
-		p := panelConfig{Listen: *listen, PublicURL: *public, State: *state, Catalog: *catalog, Owner: *owner, PasswordHash: hash, SessionLifetime: *session, Cert: *cert, Key: *key, ACMEDomain: *acme, ACMEEmail: *email, AcceptACMETerms: *terms, TrustedIngress: ingressNetworks(), LoginWorkers: *loginWorkers, NativeRestore: controller.NativeDumpProfile{Executable: *pgRestore, Service: *dbService, ServiceFile: *dbServiceFile}, Psql: *psql, SSHOnboardingCatalog: *sshCatalog, SSHOnboardingProfiles: *sshProfiles, SSHCredentialKey: *sshKey}
+		p := panelConfig{Listen: *listen, PublicURL: *public, State: *state, Catalog: *catalog, Owner: *owner, PasswordHash: hash, SessionLifetime: *session, Cert: *cert, Key: *key, ACMEDomain: *acme, ACMEEmail: *email, AcceptACMETerms: *terms, TrustedIngress: ingressNetworks(), LoginWorkers: *loginWorkers, NativeRestore: controller.NativeDumpProfile{Executable: *pgRestore, Service: *dbService, ServiceFile: *dbServiceFile}, Psql: *psql, SSHOnboardingCatalog: *sshCatalog, SSHOnboardingProfiles: *sshProfiles, SSHCredentialKey: *sshKey, AgentMirrorURL: *mirror}
 		var initialAddress string
 		if selected["initial-ip"] {
 			initialAddress, err = initialPanelEndpoint(&p, *initialIP, selected["listen"])
@@ -474,7 +486,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 				if err != nil {
 					return diagnostic.Wrap("panel.password_file", err)
 				}
-				password = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+				password = panelPasswordText(raw)
 				if password == "" {
 					return panelError("owner", "The selected password file is empty.")
 				}
@@ -539,6 +551,9 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			}
 			if selected["ssh-credential-key"] {
 				p.SSHCredentialKey = *sshKey
+			}
+			if selected["agent-mirror-url"] {
+				p.AgentMirrorURL = *mirror
 			}
 		}
 		if err := p.validate(); err != nil {

@@ -307,7 +307,7 @@ func TestInstallationPrerequisitesPostgreSQL(t *testing.T) {
 	store.Close()
 	before := tables()
 	existing := probe("matching_identity")
-	if existing.Database.SchemaVersion != 1 || tables() != before {
+	if existing.Database.SchemaVersion != controller.ControllerSchemaCurrent || tables() != before {
 		t.Fatal("existing database changed", existing.Database)
 	}
 	other, err := controller.ObserveInstallationDatabase(ctx, dsn, "different-selected-epoch")

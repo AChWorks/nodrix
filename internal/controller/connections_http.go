@@ -53,12 +53,47 @@ func (s *Store) registerConnectionOperations(m *http.ServeMux, timeout time.Dura
 		}
 		return s.SaveConnection(ctx, v, actor)
 	})
+	handle("POST /v1/connections/suggest", func(ctx context.Context, r *http.Request, _ string) (any, error) {
+		var v ConnectionSuggestionSelection
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, diagnostic.Known("connection.suggest.decode", "validation", errors.New("invalid connection suggestion selection"))
+		}
+		return s.SuggestConnection(ctx, v)
+	})
 	handle("POST /v1/connections/detail", func(ctx context.Context, r *http.Request, _ string) (any, error) {
 		var v ConnectionSelection
 		if err := localapi.Decode(r, &v); err != nil {
 			return nil, diagnostic.Known("connection.detail.decode", "validation", errors.New("invalid connection selection"))
 		}
 		return s.ReadConnectionDetail(ctx, v)
+	})
+	handle("POST /v1/connections/delete-preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v ConnectionRetirementSelection
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("connection.delete")
+		}
+		return s.previewConnectionDelete(ctx, v, actor)
+	})
+	handle("POST /v1/connections/delete-confirm", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v ConnectionDeleteReview
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("connection.delete")
+		}
+		return s.confirmConnectionDelete(ctx, v, actor)
+	})
+	handle("POST /v1/connections/retirement-preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v ConnectionRetirementSelection
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("connection.retirement")
+		}
+		return s.previewConnectionRetirement(ctx, v, actor)
+	})
+	handle("POST /v1/connections/retirement-confirm", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v ConnectionRetirementRecord
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("connection.retirement")
+		}
+		return s.confirmConnectionRetirement(ctx, v.Review, v.Mode, actor)
 	})
 	handle("POST /v1/configuration/preview", func(ctx context.Context, r *http.Request, actor string) (any, error) {
 		var v NativeConfigurationPreview

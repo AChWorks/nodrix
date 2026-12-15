@@ -30,11 +30,11 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	n.reopen(t, ctx)
 	v := plainFixtureResource()
 	isProtected := len(kind) > 0
-	feature, journalVersion, controllerVersion := protocol.ResourceFeatureSTLTuning, journalSTLTuning, 11
+	feature := protocol.ResourceFeatureSTLTuning
 	prefix := "tuning-"
 	if isProtected {
 		v = ipsecFixtureResource(v)
-		feature, journalVersion, controllerVersion = protocol.ResourceFeatureSTLProtected, journalSTLProtected, 13
+		feature = protocol.ResourceFeatureSTLProtected
 		prefix = "protected-"
 		if kind[0] == "carrier" {
 			v.Link.Backend = protocol.STLModeMASQUE
@@ -161,9 +161,9 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSQLiteVersion(t, n.j.db, journalVersion)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	n.reopen(t, ctx)
-	assertSQLiteVersion(t, n.j.db, journalVersion)
+	assertSQLiteVersion(t, n.j.db, journalCurrent)
 	// A versioned measurement cannot be silently overtaken by an older
 	// same-resource inspection when diagnosis is absent on a peer.
 	head := enqueue(cmd("tuning-measure-block", "measure", v, 0))
@@ -179,7 +179,7 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 			t.Fatal("deferred operation changed", j, e)
 		}
 	}
-	assertFixtureControllerSchema(t, ctx, schemaBefore, controllerVersion)
+	assertFixtureControllerSchema(t, ctx, schemaBefore)
 	reopened, err := controller.Open(ctx, os.Getenv("NODRIX_TEST_PG_DSN"), "epoch-a")
 	if err != nil {
 		t.Fatal(err)

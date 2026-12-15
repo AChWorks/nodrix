@@ -44,7 +44,8 @@ func (c *operatorConsole) connectionRequestRaw(action string, args []string, raw
 
 func (c *operatorConsole) connectionFields(v url.Values, keys ...string) error {
 	for _, key := range keys {
-		value, err := c.ask(panelText("en", key), panelText("fa", key), v.Get(key))
+		label := connectionFieldLabelKey(v, key)
+		value, err := c.ask(panelText("en", label), panelText("fa", label), v.Get(key))
 		if err != nil {
 			return err
 		}
@@ -67,7 +68,18 @@ func (c *operatorConsole) connectionNode(key string) (string, error) {
 			return "", err
 		}
 		for _, n := range page.Items {
-			fmt.Fprintf(c.out, "  %s (%s)\n", strconv.Quote(n.Node), panelNodeState(n))
+			fmt.Fprintf(c.out, "  %s (%s", strconv.Quote(n.Node), panelText(c.lang, panelNodeState(n)))
+			if contact := panelNodeContact(n, page.Epoch, page.AsOf); contact != "" {
+				fmt.Fprintf(c.out, " · %s", panelText(c.lang, "node_contact_"+contact))
+			}
+			fmt.Fprint(c.out, ")")
+			if name := panelNodeName(n); name != n.Node {
+				fmt.Fprintf(c.out, " — %s", strconv.Quote(name))
+			}
+			if location := panelNodeLocation(n); location != "" {
+				fmt.Fprintf(c.out, " · %s", strconv.Quote(location))
+			}
+			fmt.Fprintln(c.out)
 		}
 		label := panelText(c.lang, key)
 		selected, err := c.required(label+" (node ID; /next for more)", label+" (شناسه نود؛ /next صفحه بعد)", "")
@@ -159,6 +171,50 @@ func (c *operatorConsole) connectionReuse(v url.Values) error {
 	return nil
 }
 
+func (c *operatorConsole) connectionCredential(v url.Values, side, engine string) error {
+	key := "credential_" + side
+	node := v.Get("node_" + side)
+	cursor := ""
+	for {
+		var page controller.BrowsePage[controller.ConnectionCredentialReference]
+		args := []string{"-node", node, "-engine", engine, "-limit", "25"}
+		if cursor != "" {
+			args = append(args, "-cursor", cursor)
+		}
+		if err := c.connectionRequest("connection-credential-references", args, nil, &page); err != nil {
+			c.line(panelText("en", "connection_credential_unavailable"), panelText("fa", "connection_credential_unavailable"))
+			return c.connectionFields(v, key)
+		}
+		for i, item := range page.Items {
+			fmt.Fprintf(c.out, "  /%d. %s [%s]\n", i+1, strconv.Quote(item.Reference), strconv.Quote(item.Resource))
+		}
+		for {
+			raw, err := c.ask(panelText("en", key)+" ("+node+"; /number, /next, or manual)", panelText("fa", key)+" ("+node+"؛ /شماره، /next یا ورود دستی)", v.Get(key))
+			if err != nil {
+				return err
+			}
+			if raw == "/next" {
+				if page.NextCursor == "" {
+					c.line("No further page.", "صفحه دیگری وجود ندارد.")
+					continue
+				}
+				cursor = page.NextCursor
+				break
+			}
+			if strings.HasPrefix(raw, "/") {
+				n, err := consoleNumber(strings.TrimPrefix(raw, "/"))
+				if err != nil || n < 1 || n > len(page.Items) {
+					c.line("Select displayed numbers.", "شماره‌های نمایش داده شده را انتخاب کنید.")
+					continue
+				}
+				raw = page.Items[n-1].Reference
+			}
+			v.Set(key, raw)
+			return nil
+		}
+	}
+}
+
 func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
 	for {
 		add, err := c.choice("Add a mapping?", "نگاشت اضافه شود؟", []string{"yes", "no"}, "no")
@@ -197,11 +253,12 @@ func (c *operatorConsole) guidedConnection() error {
 			return err
 		}
 	} else if method == "new" {
-		mode, e := c.choice("STL mode", "حالت STL", connectionSTLModes(), "gre")
+		mode, e := c.choiceLabels("STL mode", "حالت STL", connectionSTLModes(), "gre", func(v string) string { return nativeEngineModeLabel("stl", v) })
 		if e != nil {
 			return e
 		}
 		v.Set("mode", mode)
+		c.suggestConnection(v, true)
 		if err = c.connectionFields(v, "underlay_a", "underlay_b", "prefix_a", "prefix_b"); err != nil {
 			return err
 		}
@@ -249,19 +306,30 @@ func (c *operatorConsole) guidedConnection() error {
 	for _, mode := range protocol.NativeBackhaulTransports() {
 		transfers = append(transfers, "backhaul:"+mode)
 	}
-	transfer, err := c.choice("Optional transfer engine", "انجین انتقال اختیاری", transfers, "none")
+	transfer, err := c.choiceLabels("Optional transfer engine", "انجین انتقال اختیاری", transfers, "none", nativeTransferLabel)
 	if err != nil {
 		return err
 	}
 	v.Set("transfer", transfer)
 	if transfer != "none" {
-		side, e := c.choice("Server endpoint", "سمت Server", []string{"a", "b"}, "a")
+		side, e := c.choiceLabels("Server endpoint", "سمت Server", []string{"a", "b"}, "a", func(side string) string { return v.Get("node_" + side) })
 		if e != nil {
 			return e
 		}
 		v.Set("server_side", side)
-		if err = c.connectionFields(v, "server_host", "control_port", "credential_a", "credential_b"); err != nil {
+		c.suggestConnection(v, false)
+		if err = c.connectionFields(v, "server_host", "control_port"); err != nil {
 			return err
+		}
+		engine := "frp"
+		if isBackhaulTransfer(transfer) {
+			engine = "backhaul"
+		}
+		c.line(panelText("en", "connection_auto_credentials"), panelText("fa", "connection_auto_credentials"))
+		for _, side := range []string{"a", "b"} {
+			if err = c.connectionCredential(v, side, engine); err != nil {
+				return err
+			}
 		}
 		advanced, e := c.choice("Override bind/dial?", "Bind/Dial تغییر کند؟", []string{"yes", "no"}, "no")
 		if e != nil {
@@ -277,7 +345,7 @@ func (c *operatorConsole) guidedConnection() error {
 				return err
 			}
 			if connectionAcceptUDP(transfer) {
-				udp, e := c.choice("Accept UDP", "پذیرش UDP", []string{"yes", "no"}, "no")
+				udp, e := c.choice(panelText("en", "connection_enable_udp_forwarding"), panelText("fa", "connection_enable_udp_forwarding"), []string{"yes", "no"}, "no")
 				if e != nil {
 					return e
 				}
@@ -332,23 +400,71 @@ func (c *operatorConsole) guidedConnection() error {
 			}
 		}
 	}
-	d, err := connectionFormDraft(v)
+	name, err := c.ask("Connection name", "نام اتصال", v.Get("node_a")+" / "+v.Get("node_b"))
 	if err != nil {
 		return err
 	}
-	if !connectionHasEffects(d) {
-		name, e := c.ask("Connection name", "نام اتصال", d.Pair.NodeA+" / "+d.Pair.NodeB)
-		if e != nil {
-			return e
+	v.Set("name", name)
+	d, err := c.connectionDraftForReview(v)
+	if err != nil {
+		return err
+	}
+	if connectionHasTransfer(v) {
+		e := connectionTransferEndpoints(v)
+		if e.ValidSide {
+			fmt.Fprintf(c.out, "  %s: %s\n  %s: %s\n", panelText(c.lang, "connection_role_server"), strconv.Quote(e.ServerNode), panelText(c.lang, "connection_role_client"), strconv.Quote(e.ClientNode))
+			fmt.Fprintf(c.out, "  %s: %s\n  %s: %s\n", panelText(c.lang, "connection_effective_bind"), strconv.Quote(e.Bind), panelText(c.lang, "connection_effective_dial"), strconv.Quote(e.Dial))
 		}
+	}
+	if !connectionHasEffects(d) {
 		var page controller.BrowsePage[controller.ConnectionSummary]
 		if err = c.connectionRequest("connections", []string{"-limit", "1"}, nil, &page); err != nil {
 			return err
 		}
-		group := connectionGroupDraft(d, name, page.WriterGeneration)
+		group := connectionGroupDraft(d, page.WriterGeneration)
 		return c.confirmConnectionGroup(group)
 	}
 	return c.reviewConnection("creation-pair-preview", d, d.WorkflowID)
+}
+
+// Correct a missing existing-path endpoint without discarding the other
+// selections. The shared compiler still owns all endpoint validation.
+func (c *operatorConsole) connectionDraftForReview(v url.Values) (controller.PairCreationDraft, error) {
+	for {
+		d, err := connectionFormDraft(v)
+		if err == nil {
+			return d, nil
+		}
+		desc := diagnostic.Describe(err)
+		if !connectionExistingEndpointMissing(desc.Stage, desc.Class) {
+			return d, err
+		}
+		c.line(panelText("en", "connection_endpoint_help_existing"), panelText("fa", "connection_endpoint_help_existing"))
+		c.line("Enter only the missing fields; leave an ordinary field blank to supply explicit bind/dial endpoints.", "فقط فیلدهای ناقص را وارد کنید؛ برای تعیین مستقیم آدرس‌های Bind و Dial، فیلد معمولی را خالی بگذارید.")
+		for _, key := range []string{"server_host", "control_port"} {
+			if v.Get(key) != "" {
+				continue
+			}
+			if e := c.connectionFields(v, key); e != nil {
+				return d, e
+			}
+			if v.Get(key) == "" {
+				// An explicit bind/dial pair is also supported. Leaving
+				// either ordinary field empty selects that correction.
+				break
+			}
+		}
+		e := connectionTransferEndpoints(v)
+		for _, field := range []struct{ key, value string }{
+			{"control_bind", e.Bind}, {"control_dial", e.Dial},
+		} {
+			if field.value == "" {
+				if e := c.connectionFields(v, field.key); e != nil {
+					return d, e
+				}
+			}
+		}
+	}
 }
 
 // Use the same public native fields and single reviewed task as Web.
@@ -435,6 +551,20 @@ func (c *operatorConsole) reviewConnection(action string, draft any, id string) 
 	for _, finding := range review.BindFindings {
 		fmt.Fprintln(c.out, panelText(c.lang, "connection_bind_recorded"), finding.Node, finding.Stage, finding.Resource, finding.Claim)
 	}
+	fmt.Fprintln(c.out, panelText(c.lang, "connection_review_planned_notice"))
+	for _, stage := range review.Plan.Stages {
+		fmt.Fprintln(c.out, panelText(c.lang, "stage"), strconv.Quote(stage.ID))
+		for _, command := range stage.Commands {
+			member := connectionReviewMember(c.lang, command)
+			fmt.Fprintf(c.out, "  %s · %s · %s\n", strconv.Quote(member.Node), strconv.Quote(member.Title), member.Action)
+			if disposition := connectionReviewDisposition(c.lang, review.RetainedJobs[command.ID]); disposition != "" {
+				fmt.Fprintln(c.out, "   ", disposition)
+			}
+			for _, field := range member.Fields {
+				fmt.Fprintf(c.out, "    %s: %s\n", field.Label, strconv.Quote(field.Value))
+			}
+		}
+	}
 	if err := c.show(review); err != nil {
 		return err
 	}
@@ -458,10 +588,98 @@ func (c *operatorConsole) confirmConnectionGroup(group controller.ConnectionChan
 	if err := c.show(group); err != nil {
 		return err
 	}
-	if err := c.confirm("Save this association only (no native effects)?", "فقط همین ارتباط منطقی ذخیره شود (بدون عملیات بومی)؟"); err != nil {
+	en, fa := "Save this association only (no native effects)?", "فقط همین ارتباط منطقی ذخیره شود (بدون عملیات بومی)؟"
+	if group.Kind == "workflow" {
+		en, fa = "Save the new connection name (no native effects)?", "نام جدید اتصال ذخیره شود (بدون عملیات بومی)؟"
+	}
+	if err := c.confirm(en, fa); err != nil {
 		return err
 	}
 	return c.connectionRequest("connection-save", nil, group, nil)
+}
+
+func connectionNativeMembers(detail controller.ConnectionDetail) []controller.CreationEvidenceMember {
+	var out []controller.CreationEvidenceMember
+	for _, member := range detail.Evidence.Members {
+		if member.Current == nil {
+			continue
+		}
+		engine, _, _ := strings.Cut(member.Current.Selection.Resource, ":")
+		if engine == "stl" || engine == "backhaul" || engine == "frp" {
+			out = append(out, member)
+		}
+	}
+	return out
+}
+
+// Select the actual current record explicitly. A later replacement is
+// shown separately from the historical association; no rebinding occurs.
+func (c *operatorConsole) guidedConnectionMember(detail controller.ConnectionDetail) error {
+	members := connectionNativeMembers(detail)
+	options := []string{"cancel"}
+	for i, m := range members {
+		key := strconv.Itoa(i + 1)
+		options = append(options, key)
+		fmt.Fprintf(c.out, "  %s. %s / %s — %s (%s)\n", key, strconv.Quote(m.Current.Selection.Node), strconv.Quote(m.Current.Selection.Resource), panelText(c.lang, m.RecordState), panelText(c.lang, "connection_current_record"))
+		if m.RecordState == "selection_changed" {
+			c.line(panelText("en", "connection_current_changed_notice"), panelText("fa", "connection_current_changed_notice"))
+		}
+	}
+	choice, err := c.choice("Select current native member", "عضو بومی جاری را انتخاب کنید", options, "cancel")
+	if err != nil || choice == "cancel" {
+		return err
+	}
+	index, _ := strconv.Atoi(choice)
+	member := members[index-1]
+	sel := member.Current.Selection
+	if err = c.show(sel); err != nil {
+		return err
+	}
+	actions := []string{"inspect", "diagnosis", "cancel"}
+	if member.Inspection != nil {
+		c.line(panelText("en", "connection_inspection_retained"), panelText("fa", "connection_inspection_retained"))
+		fmt.Fprintln(c.out, panelText(c.lang, member.Inspection.State))
+		actions = append([]string{"resume"}, actions...)
+	}
+	action, err := c.choice("Member action", "عملیات عضو", actions, "cancel")
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "diagnosis":
+		return c.connectionRequest("diagnosis", nil, controller.DoctorQuery{Selection: sel}, nil)
+	case "inspect":
+		sel.ID, sel.Lifecycle = diagnostic.NewRequestID(), true
+		raw, err := json.Marshal(sel)
+		if err != nil {
+			return err
+		}
+		return c.dispatch(consoleAction{action: "inspect", confirm: true}, []string{"-socket", c.socket}, raw)
+	case "resume":
+		var job controller.Job
+		id := member.Inspection.ID
+		if err = c.connectionRequest("job", []string{"-id", id}, nil, &job); err != nil {
+			return err
+		}
+		// Resume only this displayed Job. The ordinary native preview
+		// and Agent independently recheck all ownership/selection proof.
+		if job.Command.ID != id || job.Command.Node != sel.Node || job.Command.Resource.Key() != sel.Resource || job.Command.Fence != sel.Fence || job.Command.Epoch != sel.Epoch || job.Command.WriterGeneration != sel.WriterGeneration || job.Command.Action != "inspect" || job.Command.InstanceLifecycle == nil {
+			return errors.New("retained inspection no longer matches selected member")
+		}
+		if job.State != "verified" || job.Receipt == nil || job.Receipt.LocalAuthority {
+			return c.show(job)
+		}
+		modes := []string{"action", "cancel"}
+		if configurationAvailable(job) {
+			modes = append([]string{"edit"}, modes...)
+		}
+		mode, err := c.choice("Manage inspected member", "مدیریت عضو بررسی‌شده", modes, "cancel")
+		if err != nil || mode == "cancel" {
+			return err
+		}
+		return c.guidedInstanceFromJob(job, id, mode)
+	}
+	return nil
 }
 
 func (c *operatorConsole) guidedConnectionDetail() error {
@@ -480,10 +698,62 @@ func (c *operatorConsole) guidedConnectionDetail() error {
 	if err = c.show(detail); err != nil {
 		return err
 	}
+	if kind == "workflow" {
+		options := []string{"rename", "cancel"}
+		if len(connectionNativeMembers(detail)) != 0 {
+			options = append([]string{"manage"}, options...)
+		}
+		if detail.Progress != nil && detail.Progress.State != "retired" {
+			options = append([]string{"retire"}, options...)
+			if detail.Progress.State != "deleting" && detail.Progress.State != "delete_blocked" {
+				options = append([]string{"delete"}, options...)
+			} else {
+				c.line(panelText("en", "connection_delete_progress_notice"), panelText("fa", "connection_delete_progress_notice"))
+				var status controller.CreationOwnerStatus
+				if err = c.connectionRequest("creation-status", []string{"-id", detail.ID}, nil, &status); err == nil {
+					if err = c.show(status.History.Deletion); err != nil {
+						return err
+					}
+					if detail.Progress.State == "delete_blocked" {
+						options = append([]string{"retry"}, options...)
+					}
+				} else {
+					return err
+				}
+			}
+		}
+		action, e := c.choice("Connection action", "عملیات اتصال", options, "cancel")
+		if e != nil {
+			return e
+		}
+		switch action {
+		case "manage":
+			return c.guidedConnectionMember(detail)
+		case "rename":
+			name, err := c.required("Connection name", "نام اتصال", detail.Name)
+			if err != nil {
+				return err
+			}
+			return c.confirmConnectionGroup(controller.ConnectionChange{Kind: "workflow", ID: id, CatalogEdit: controller.CatalogEdit{WriterGeneration: detail.CurrentWriterGeneration, ExpectedRevision: detail.NameRevision}, ConnectionDocument: controller.ConnectionDocument{Name: name}})
+		case "delete", "retry":
+			return c.guidedWorkflowDelete(detail)
+		case "retire":
+			return c.guidedWorkflowRetirement(detail)
+		default:
+			return nil
+		}
+	}
 	if detail.Group == nil || detail.Group.Revision != detail.CurrentRevision {
 		return nil
 	}
-	edit, err := c.choice("Edit association metadata?", "ویرایش ارتباط منطقی؟", []string{"yes", "no"}, "no")
+	choices := []string{"yes", "no"}
+	if len(connectionNativeMembers(detail)) != 0 {
+		choices = append(choices, "manage")
+	}
+	edit, err := c.choice("Edit association metadata or manage member?", "ویرایش ارتباط منطقی یا مدیریت عضو؟", choices, "no")
+	if err == nil && edit == "manage" {
+		return c.guidedConnectionMember(detail)
+	}
 	if err != nil || edit == "no" {
 		return err
 	}
@@ -658,5 +928,60 @@ func (c *operatorConsole) guidedBackhaulOptions(v url.Values, mode, role string)
 		}
 		v.Set(field.Key, value)
 	}
+	return nil
+}
+
+func (c *operatorConsole) guidedWorkflowRetirement(detail controller.ConnectionDetail) error {
+	choose, err := c.choice("Review logical retirement?", "بررسی بازنشستگی ارتباط منطقی؟", []string{"yes", "no"}, "no")
+	if err != nil || choose == "no" {
+		return err
+	}
+	sel := controller.ConnectionRetirementSelection{WorkflowID: detail.ID, PlanRevision: detail.Progress.PlanRevision, StageRevision: detail.Progress.StageRevision, WriterGeneration: detail.CurrentWriterGeneration}
+	var review controller.ConnectionRetirementReview
+	if err = c.connectionRequest("connection-retirement-preview", nil, sel, &review); err != nil {
+		return err
+	}
+	if err = c.show(review); err != nil {
+		return err
+	}
+	c.line(panelText("en", "connection_retirement_notice"), panelText("fa", "connection_retirement_notice"))
+	options := []string{controller.ConnectionRetirementDetach, "cancel"}
+	if review.CleanupVerified {
+		c.line(panelText("en", "connection_retirement_clean"), panelText("fa", "connection_retirement_clean"))
+		options = append([]string{controller.ConnectionRetirementCleanup}, options...)
+	} else {
+		c.line(panelText("en", "connection_retirement_incomplete"), panelText("fa", "connection_retirement_incomplete"))
+	}
+	mode, err := c.choice("Retirement mode", "شیوهٔ بازنشستگی", options, "cancel")
+	if err != nil || mode == "cancel" {
+		return err
+	}
+	if err = c.confirm(panelText("en", "connection_retirement_confirm"), panelText("fa", "connection_retirement_confirm")); err != nil {
+		return err
+	}
+	return c.connectionRequest("connection-retirement-confirm", nil, controller.ConnectionRetirementRecord{Review: review, Mode: mode}, nil)
+}
+
+func (c *operatorConsole) guidedWorkflowDelete(detail controller.ConnectionDetail) error {
+	sel := controller.ConnectionRetirementSelection{WorkflowID: detail.ID, PlanRevision: detail.Progress.PlanRevision, StageRevision: detail.Progress.StageRevision, WriterGeneration: detail.CurrentWriterGeneration}
+	var review controller.ConnectionDeleteReview
+	if err := c.connectionRequest("connection-delete-preview", nil, sel, &review); err != nil {
+		return err
+	}
+	if err := c.show(review); err != nil {
+		return err
+	}
+	notice, confirm := "connection_delete_notice", "connection_delete_confirm"
+	if review.RetryOf != "" {
+		notice, confirm = "connection_delete_retry_notice", "connection_delete_retry_confirm"
+	}
+	c.line(panelText("en", notice), panelText("fa", notice))
+	if err := c.confirm(panelText("en", confirm), panelText("fa", confirm)); err != nil {
+		return err
+	}
+	if err := c.connectionRequest("connection-delete-confirm", nil, review, nil); err != nil {
+		return err
+	}
+	c.line(panelText("en", "connection_delete_confirmed"), panelText("fa", "connection_delete_confirmed"))
 	return nil
 }

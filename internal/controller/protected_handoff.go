@@ -82,7 +82,7 @@ func scanHandoff(row pgx.Row) (out handoffRecord, err error) {
 	out.State = "waiting_recipient"
 	return out, nil
 }
-func (s *Store) lockHandoffWriter(ctx context.Context, tx pgx.Tx) error {
+func (s *Store) lockCurrentWriter(ctx context.Context, tx pgx.Tx) error {
 	var active bool
 	if err := tx.QueryRow(ctx, "SELECT writer_generation=$1 FROM controller_identity WHERE singleton FOR SHARE", s.writerGeneration).Scan(&active); err != nil {
 		return err
@@ -112,7 +112,7 @@ func (s *Store) PrepareHandoff(ctx context.Context, selection protocol.HandoffSe
 		return HandoffStatus{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockHandoffWriter(ctx, tx); err != nil {
+	if err = s.lockCurrentWriter(ctx, tx); err != nil {
 		return HandoffStatus{}, err
 	}
 	if err = s.lockHandoffParticipants(ctx, tx, selection); err != nil {
@@ -190,7 +190,7 @@ func (s *Store) PollHandoff(ctx context.Context, node string, p protocol.Handoff
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockHandoffWriter(ctx, tx); err != nil {
+	if err = s.lockCurrentWriter(ctx, tx); err != nil {
 		return out, err
 	}
 	if err = s.lockActiveNode(ctx, tx, node); err != nil {
@@ -250,7 +250,7 @@ func (s *Store) PublishHandoff(ctx context.Context, node string, envelope protoc
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockHandoffWriter(ctx, tx); err != nil {
+	if err = s.lockCurrentWriter(ctx, tx); err != nil {
 		return err
 	}
 	if err = s.lockHandoffParticipants(ctx, tx, intent.HandoffSelection); err != nil {
@@ -298,7 +298,7 @@ func (s *Store) AcceptHandoff(ctx context.Context, node string, receipt protocol
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockHandoffWriter(ctx, tx); err != nil {
+	if err = s.lockCurrentWriter(ctx, tx); err != nil {
 		return err
 	}
 	if err = s.lockActiveNode(ctx, tx, node); err != nil {
@@ -354,7 +354,7 @@ func (s *Store) CancelHandoff(ctx context.Context, id string) (HandoffStatus, er
 		return HandoffStatus{}, err
 	}
 	defer tx.Rollback(ctx)
-	if err = s.lockHandoffWriter(ctx, tx); err != nil {
+	if err = s.lockCurrentWriter(ctx, tx); err != nil {
 		return HandoffStatus{}, err
 	}
 	r, err := scanHandoff(tx.QueryRow(ctx, "SELECT "+handoffColumns+" FROM protected_handoffs WHERE id=$1 FOR UPDATE", id))

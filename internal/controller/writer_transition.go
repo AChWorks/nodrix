@@ -105,7 +105,7 @@ func PrepareRestoredWriter(ctx context.Context, recordPath string, target *pgx.C
 	if _, err := tx.Exec(ctx, "SET LOCAL search_path=pg_catalog"); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.search_path", err)
 	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaMigrationLock); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", schemaInitializationLock); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.schema_lock", err)
 	}
 	_, source := restoreSourceCatalog(record.Intent.Source)
@@ -123,11 +123,6 @@ func PrepareRestoredWriter(ctx context.Context, recordPath string, target *pgx.C
 	}
 	if epoch != out.Epoch || !SupportsControllerSchema(version) {
 		return out, writerConflict("identity", "restored epoch or schema is incompatible with selected transition")
-	}
-	// A version-1 archive predating this implementation may not contain
-	// the additive metadata. Use the same schema as ordinary startup.
-	if _, err := tx.Exec(ctx, writerSchema); err != nil {
-		return out, diagnostic.Wrap("recovery.writer.schema", err)
 	}
 	var current string
 	if err := tx.QueryRow(ctx, "SELECT writer_generation FROM public.controller_identity WHERE singleton").Scan(&current); err != nil {
@@ -164,33 +159,7 @@ func PrepareRestoredWriter(ctx context.Context, recordPath string, target *pgx.C
 	if _, err := tx.Exec(ctx, "INSERT INTO public.writer_transitions(generation,predecessor_key,restore_operation) VALUES($1,$2,$3)", newKey, oldKey, record.Start.ID); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.insert_transition", err)
 	}
-	if version == 1 {
-		if _, err := tx.Exec(ctx, `ALTER TABLE public.controller_identity DROP CONSTRAINT IF EXISTS controller_identity_schema_version_check;
-ALTER TABLE public.controller_identity ADD CONSTRAINT controller_identity_schema_version_check CHECK(schema_version IN (1,2))`); err != nil {
-			return out, diagnostic.Wrap("recovery.writer.schema_version", err)
-		}
-	}
-	nextVersion := 2
-	if version >= 19 {
-		nextVersion = 20
-	} else if version >= 17 {
-		nextVersion = 18
-	} else if version >= 15 {
-		nextVersion = 16
-	} else if version >= 13 {
-		nextVersion = 14
-	} else if version >= 11 {
-		nextVersion = 12
-	} else if version >= 9 {
-		nextVersion = 10
-	} else if version >= 7 {
-		nextVersion = 8
-	} else if version >= 5 {
-		nextVersion = 6
-	} else if version >= 3 {
-		nextVersion = 4
-	}
-	if _, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$2,writer_generation=$1 WHERE singleton", newKey, nextVersion); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE public.controller_identity SET schema_version=$2,writer_generation=$1 WHERE singleton", newKey, ControllerSchemaRecovered); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.bind", err)
 	}
 	out.State = "commit_unknown"

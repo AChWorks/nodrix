@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"html"
 	"net/http"
 	"net/url"
@@ -164,6 +165,18 @@ func TestNativeHumanPanel(t *testing.T) {
 	if a.csrf == b.csrf || a.csrf == owner.csrf || b.csrf == owner.csrf {
 		t.Fatal("independent sessions have identical confirmation material")
 	}
+	const picker = "/human/connections/node-options"
+	requirePanelText(t, a.get(picker+"?q=fixture-node", 200), "fixture-node-a")
+	excludeConnectionText(t, a.get(picker+"?q=fixture-node", 200), "fixture-node-b")
+	requirePanelText(t, b.get(picker+"?q=fixture-node", 200), "fixture-node-b")
+	excludeConnectionText(t, b.get(picker+"?q=fixture-node", 200), "fixture-node-a")
+	requirePanelText(t, a.get(picker+"?q=fixture-node-b", 200), `"items":[]`)
+	login("operator-c").get(picker, 403)
+	a.get("/connectivity/connections/node-options", 403)
+	owner.get(picker, 403)
+	panelClientAt(t, owner.server).get(picker, 303)
+	owner.get("/connectivity/connections/node-options?q=a&q=b", 400)
+
 	// A request with no confirmation material must not change account state.
 	a.request("POST", "/human/settings/preview", "application/x-www-form-urlencoded", strings.NewReader("kind=channels"), http.StatusForbidden)
 	// An independent account's valid confirmation material is not a substitute.
@@ -184,6 +197,15 @@ func TestNativeHumanPanel(t *testing.T) {
 	a.post("/human/nodes/fixture-node-a/metadata", metadata, 303)
 	a.post("/human/nodes/fixture-node-b/metadata", metadata, 403)
 	requirePanelText(t, a.get("/human/nodes/fixture-node-a", 200), "fixture-label")
+	fleet := a.get("/human/nodes?q=fixture-label&lang=en", 200)
+	requirePanelText(t, fleet, "fixture-label")
+	requirePanelText(t, fleet, `href="/human/nodes/fixture-node-a#node-metadata"`)
+	excludeConnectionText(t, fleet, "fixture-node-b", `href="/nodes/fixture-node-a"`)
+	requirePanelText(t, owner.get("/nodes?q=fixture-label&lang=en", 200), "fixture-label")
+
+	requirePanelText(t, a.get(picker+"?q=fixture-label", 200), "fixture-node-a")
+	requirePanelText(t, a.get(picker+"?q=fixture-group", 200), "fixture-node-a")
+
 	stale := url.Values{}
 	for key, vals := range metadata {
 		stale[key] = append([]string(nil), vals...)
@@ -203,6 +225,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	if nativeNode.Metadata == nil || nativeNode.Metadata.Revision != 1 || nativeNode.Metadata.Groups[0] != "fixture-group" {
 		t.Fatal("failed node metadata save changed record")
 	}
+	testHumanMonitoringCatalog(t, owner, a, b)
 	connectionCursor := testHumanConnectionCatalog(t, owner, a, b)
 	serviceCursor, serviceAttempt := testHumanLogicalCatalog(t, ctx, store, a, b)
 	assertHumanCatalogAttemptNoObservation(t, serviceAttempt)
@@ -382,6 +405,9 @@ func TestNativeHumanPanel(t *testing.T) {
 	if strings.Contains(string(body), "fixture-node-a") {
 		t.Fatal("stale grant rendered")
 	}
+	excludeConnectionText(t, a.get(picker, 200), "fixture-node-a")
+	requirePanelText(t, a.get(picker, 200), "fixture-node-b")
+
 	a.get("/human/nodes/fixture-node-a", 403)
 	a.post("/human/nodes/fixture-node-a/metadata", metadata, 403)
 	// Existing session sees only the newly granted node. Earlier cursors
@@ -448,6 +474,7 @@ func TestNativeHumanPanel(t *testing.T) {
 		return login(id)
 	}
 	testHumanMonitoring(t, ctx, store, owner, createMonitorAccount)
+	testMonitoringExactAndPath(t, ctx, store, owner, createMonitorAccount)
 	if !browser {
 		setGrants := func(id string, grants []controller.AccessGrant) {
 			t.Helper()
@@ -469,9 +496,71 @@ func TestNativeHumanPanel(t *testing.T) {
 			raw, _ := owner.post("/settings/users/preview", f, 200)
 			submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
 		}
+		testHumanNodeFleet(t, ctx, store, owner, login, setGrants)
 		testHumanConnectionWorkflows(t, ctx, store, login, setGrants)
 		testHumanConnectionReuse(t, ctx, store, login, setGrants)
 		testHumanNativeMember(t, ctx, store, login, setGrants)
+		// More than two default pages; no full inventory is embedded or
+		// exposed to a restricted account. All rows remain discoverable.
+		for i := 0; i < 61; i++ {
+			id := fmt.Sprintf("fixture-picker-%03d", i)
+			must(store.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest([]byte(id)), JoinSHA256: protocol.Digest([]byte("picker-" + id)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		}
+		const ownerPicker = "/connectivity/connections/node-options"
+		var count int
+		seen := map[string]bool{}
+		cursor := ""
+		for {
+			query := url.Values{"q": {"fixture-picker-"}}
+			if cursor != "" {
+				query.Set("cursor", cursor)
+			}
+			raw, _, headers := owner.request("GET", ownerPicker+"?"+query.Encode(), "", nil, 200)
+			if headers.Get("Cache-Control") != "no-store" {
+				t.Fatal("picker results can be cached")
+			}
+			var page struct {
+				Items []string `json:"items"`
+				Next  string   `json:"next_cursor"`
+			}
+			must(json.Unmarshal(raw, &page))
+			for _, id := range page.Items {
+				if seen[id] || !strings.HasPrefix(id, "fixture-picker-") {
+					t.Fatal("duplicate/incorrect picker row", id)
+				}
+				seen[id] = true
+				count++
+			}
+			if page.Next == "" {
+				break
+			}
+			if page.Next == cursor || len(page.Items) == 0 {
+				t.Fatal("picker cursor did not advance")
+			}
+			cursor = page.Next
+		}
+		if count != 61 {
+			t.Fatal("picker failed to discover entire inventory", count)
+		}
+		requirePanelText(t, owner.get(ownerPicker+"?q=fixture-picker-060", 200), "fixture-picker-060")
+		requirePanelText(t, b.get(picker+"?q=fixture-picker", 200), `"items":[]`)
+		setGrants("operator-picker", []controller.AccessGrant{{Operation: "nodes", Node: "*", Resource: "*"}})
+		reader := login("operator-picker")
+		var first struct {
+			Next string `json:"next_cursor"`
+		}
+		must(json.Unmarshal(reader.get(picker+"?q=fixture-picker-&limit=1", 200), &first))
+		if first.Next == "" {
+			t.Fatal("missing human picker cursor")
+		}
+		oldQuery := url.Values{"q": {"fixture-picker-"}, "limit": {"1"}, "cursor": {first.Next}}.Encode()
+		b.get(picker+"?"+oldQuery, 400)
+		setGrants("operator-picker", []controller.AccessGrant{{Operation: "nodes", Node: "fixture-picker-060", Resource: "*"}})
+		reader.get(picker+"?"+oldQuery, 400)
+		requirePanelText(t, reader.get(picker+"?q=fixture-picker-", 200), "fixture-picker-060")
+		excludeConnectionText(t, reader.get(picker+"?q=fixture-picker-", 200), "fixture-picker-000")
+		t.Log("CONNECTION_NODE_PICKER_SCOPED_PAGINATION_PASS")
+
 	}
 	if browserMode == "connection-reuse" {
 		createMonitorAccount("operator-connection-reuse", [][3]string{

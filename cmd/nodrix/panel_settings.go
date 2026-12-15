@@ -25,16 +25,18 @@ import (
 // effective configuration/material generation. The optional panel does not
 // run a second scheduler, open another writer or maintain a policy database.
 type backupGeneration struct {
-	config              controllerConfig
-	material            recovery.Material
-	schedules           []controller.BackupSchedule
-	pathSchedules       []controller.PathSchedule
-	probeHealthPolicies []probeHealthScheduleConfig
-	alerts              *configuredAlerts
-	deliveries          []controller.BackupDeliveryPolicy
-	retention           []controller.BackupRetentionPolicy
-	failures            []string
-	revision            string
+	config                    controllerConfig
+	material                  recovery.Material
+	schedules                 []controller.BackupSchedule
+	pathSchedules             []controller.PathSchedule
+	probeHealthPolicies       []probeHealthScheduleConfig
+	alerts                    *configuredAlerts
+	deliveries                []controller.BackupDeliveryPolicy
+	retention                 []controller.BackupRetentionPolicy
+	telemetryRetention        *controller.RetentionPolicy
+	telemetryRetentionInvalid bool
+	failures                  []string
+	revision                  string
 }
 
 func backupGenerationFor(c controllerConfig, material recovery.Material) backupGeneration {
@@ -78,6 +80,11 @@ func backupGenerationFor(c controllerConfig, material recovery.Material) backupG
 	if err != nil {
 		g.failures = append(g.failures, "backup_retention: "+err.Error())
 	}
+	// Preserve independent optional retention failure semantics. An invalid
+	// existing telemetry policy cannot delete observations and does not
+	// newly prevent an unrelated backup/schedule edit.
+	g.telemetryRetention, err = parseRetention(c.TelemetryRetention, time.Duration(c.RequestTimeout))
+	g.telemetryRetentionInvalid = err != nil
 	return g
 }
 
@@ -132,6 +139,12 @@ func startBackupWorkers(ctx context.Context, store *controller.Store, g backupGe
 		if !p.Paused {
 			launch(func() { controller.RunBackupDeliveryPolicyUntil(ctx, stop, p, nil) })
 		}
+	}
+	if g.telemetryRetentionInvalid {
+		slog.Warn("telemetry retention disabled; invalid optional policy")
+	}
+	if p := g.telemetryRetention; p != nil {
+		launch(func() { store.RunTelemetryRetentionUntil(ctx, stop, *p) })
 	}
 	for _, p := range g.retention {
 		if !p.Paused {

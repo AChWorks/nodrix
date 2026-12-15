@@ -11,7 +11,7 @@
 {{define "stl_operation_fields"}}
 {{$v := operationFormValues .Ops.Form}}
 <div class="native-engine-fields fields"><div class="two-col">
-<label>{{t .Lang "backend"}}<span class="select-control"><select name="backend">{{range stlPlainModes}}<option value="{{.}}" {{if eq ($v.Get "backend") .}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<label>{{t .Lang "backend"}}<span class="select-control"><select name="backend">{{range stlPlainModes}}<option value="{{.}}" {{if eq ($v.Get "backend") .}}selected{{end}}>{{nativeEngineModeLabel "stl" .}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 {{range $k := (connectionOptions "underlay_local" "underlay_peer" "local" "peer")}}{{template "connection_field" (dict "lang" $.Lang "key" $k "values" $v "required" true)}}{{end}}
 <label data-operation-when="{{stlGREConditions}}">{{t .Lang "key"}}<input name="key" value="{{$v.Get "key"}}" dir="ltr" inputmode="numeric"></label>
 <fieldset data-operation-when="{{stlUDPConditions}}" data-operation-required="{{stlGREUDPConditions}}"><legend>{{t .Lang "udp_port"}}</legend>
@@ -29,12 +29,12 @@
 {{$v := operationFormValues .Ops.Form}}
 <div class="native-engine-fields fields"><div class="two-col">
 <label>{{t .Lang "role"}}<span class="select-control"><select name="role">{{range (connectionOptions "server" "client")}}<option value="{{.}}" {{if eq ($v.Get "role") .}}selected{{end}}>{{t $.Lang (printf "backhaul_%s" .)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
-<label>{{t .Lang "transport"}}<span class="select-control"><select name="transport">{{range backhaulTransports}}<option value="{{.}}" {{if eq ($v.Get "transport") .}}selected{{end}}>{{.}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<label>{{t .Lang "transport"}}<span class="select-control"><select name="transport">{{range backhaulTransports}}<option value="{{.}}" {{if eq ($v.Get "transport") .}}selected{{end}}>{{nativeEngineModeLabel "backhaul" .}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 {{template "connection_field" (dict "lang" .Lang "key" "tunnel" "values" $v "required" true)}}
 <div class="field">{{template "connection_field" (dict "lang" .Lang "key" "credential" "values" $v "required" true)}}
 <small class="field-help" data-field-help>{{t .Lang "frp_reference_help"}}</small></div></div>
 {{template "backhaul_mappings" (dict "lang" .Lang "rows" .Ops.BackhaulMappings "when" "role:server")}}
-<label class="check" data-operation-when="role:server;{{backhaulUDPCondition}}"><input type="checkbox" name="accept_udp" value="yes" {{if eq ($v.Get "accept_udp") "yes"}}checked{{end}}>UDP</label>
+<label class="check" data-operation-when="role:server;{{backhaulUDPCondition}}"><input type="checkbox" name="accept_udp" value="yes" {{if eq ($v.Get "accept_udp") "yes"}}checked{{end}}>{{t .Lang "connection_enable_udp_forwarding"}}</label>
 <fieldset data-operation-when="role:server;{{backhaulTLSCondition}}"><legend>TLS</legend><div class="two-col">
 {{range $k := (connectionOptions "certificate" "private_key")}}<label>{{t $.Lang $k}}<input name="{{$k}}" dir="ltr" value="{{$v.Get $k}}" data-required-when-active></label>{{end}}
 </div></fieldset>
