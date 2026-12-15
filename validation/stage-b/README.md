@@ -923,7 +923,7 @@ curl --unix-socket /path/to/controller.sock 'http://localhost/v1/nodes/node-a/te
 curl --unix-socket /path/to/controller.sock 'http://localhost/v1/nodes/node-a/telemetry/streams'
 ```
 
-The opt-in real PostgreSQL/mTLS matrix includes a populated telemetry schema upgrade, production local Unix peer authorization/remote route denial, raw digest, time basis and cursor boundaries/ties, pruning during stream contention, full stream expiry and old replay rejection, late new publication, atomic failure and cancellation, ordinary management progress while deletion is held, exact retained retry and worker-driven draining/reopen. Native tests remain independent of the central fixture. These are software/representative integration results, not deployed capacity or native-to-Controller qualification.
+The opt-in real PostgreSQL/mTLS matrix includes a populated current telemetry schema, production local Unix peer authorization/remote route denial, raw digest, time basis and cursor boundaries/ties, pruning during stream contention, full stream expiry and old replay rejection, late new publication, atomic failure and cancellation, ordinary management progress while deletion is held, exact retained retry and worker-driven draining/reopen. Native tests remain independent of the central fixture. These are software/representative integration results, not deployed capacity or native-to-Controller qualification.
 
 ### Native offline Agent state recovery (Stage C)
 

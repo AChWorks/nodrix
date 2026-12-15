@@ -1119,15 +1119,10 @@ Controller retains the original native report and
 marks the operation `resolved_locally_unverified`, allowing subsequent
 explicit selections without inventing a successful activation. Neither
 remote closure without this local decision nor automatic skip/retry is
-provided. Previously verified results remain immutable. Resolution-aware
-Agents defer this report to older Controllers, and earlier update-capable
-Agents retain the original admission/tombstone rather than scheduling again.
-An earlier update-capable Agent may report a no-admission tombstone as a
-pre-effect rejection, not the new detailed resolution; the local record
-remains available and a rejection is not verified activation.
-An older Controller can continue ordinary management but cannot interpret
-the new terminal resolution status; use a compatible reader to inspect it.
-A pre-update-capability Agent does not consume new requests. An actually
+provided. Previously verified results remain immutable. Retain the exact local
+resolution until the selected Controller accepts it; the admission tombstone
+prevents repeated scheduling after restart. An unsupported capability
+never authorizes another effect or fabricated activation. An actually
 retired writer remains historical and is not a new authority.
 
 This is structured local recovery, not a new Web operator workflow. Native
@@ -1302,9 +1297,6 @@ restart anything. Readiness for a requested upgrade still needs its exact
 durable operation, native activation and post-activation reconnect.
 Hashing is skipped for older peers and an unavailable observation never
 blocks ordinary management.
-
-An older Agent that lacks this configuration field requires its compatible
-configuration for an explicit rollback; no existing node needs to upgrade.
 
 ## Engine discovery
 
@@ -3170,15 +3162,9 @@ verified application path. `proxy_bind` inherits the control address when
 omitted. Source binding is optional. For new native client snapshots,
 omitted `login_fail_exit` is omitted from FRP JSON, so the selected native
 release owns the default; explicit true (exit) and false (retry) remain
-available. Existing exact snapshots previously rendered as explicit
-`loginFailExit:false` for an omitted setting retain their original bytes,
-identity and behavior across lifecycle, artifact selection and certificate
-replacement. A complementary reviewed FRP pair with an omitted or explicit
+available. A complementary reviewed FRP pair with an omitted or explicit
 exit setting admits the selected server before the client; independent
 clients and explicit retry remain available without an added peer probe.
-An older Agent that predates this rendering change still uses its
-previous default for new snapshots. Explicit true/false choices are
-unambiguous across those versions; no forced upgrade is introduced.
 TLS configuration is explicit; TLS without an appropriate trusted CA or system
 trust does not establish the selected remote identity. No new proxy admission
 service or mandatory range policy is introduced.
@@ -3893,9 +3879,8 @@ with the normal correction and confirmation operations; verified siblings
 and earlier receipts are preserved. Other accounts, connections and
 standalone clients remain independent.
 
-Native database backup includes account and connection state. Use a
-compatible Controller for data-dependent schemas 15 (unbound) and
-16 (bound writer). Same-writer restore preserves durable eligible
+Native database backup includes account and connection state in the complete
+current ordinary/bound Controller schemas. Same-writer restore preserves durable eligible
 authority but requires a new browser session. Distinct-writer restore
 retires previous credentials/reviews; reconcile Agent journals, issue
 fresh linked credentials as needed, and explicitly re-review remaining
@@ -4953,14 +4938,12 @@ Reconnection can deliver the exact result without repeating traffic.
 Interrupted durable admissions become uncertain rather than being
 silently executed again. Do not delete pending jobs or rewrite receipts.
 
-For rollback, complete/cancel and synchronize outstanding workload
-operations on a compatible writer before planned downgrade when feasible.
-An older Controller may dispatch an unfamiliar queued child; the current
-Agent defers it and retains exact typed receipts until compatible
-contact returns. The dedicated disposable recovery fixture verifies that
-independent ordinary management continues, and compatible return
-correlates retained results. It does not authorize reactivation of a
-retired writer or prove every older Agent/Controller combination.
+Complete/cancel and synchronize outstanding workload operations where
+practical before a deliberate current-version artifact switch. Exact
+pending commands and receipts remain durable across interruption and
+restart. The disposable recovery fixture verifies independent management,
+retained receipt replay and configured envelope rejection. Never
+reactivate a retired writer.
 A native path receipt may exceed the Controller's configured request
 envelope. A current Controller returns HTTP 413 at receipt decode; a
 current Agent retains the exact receipt, reports the failure and
