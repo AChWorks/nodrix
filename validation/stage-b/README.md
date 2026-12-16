@@ -2033,7 +2033,28 @@ The canonical fixture GET destinations exercise the embedded progressive
 navigation enhancement: actual same-document GETs, stable shell, active-tab
 no-op, native local field updates, URL/history, draft-discard cancellation,
 request interruption/retry, stale-read cancellation and login-document
-fallback. All fixture data is synthetic; this does not replace real protected
+fallback. Browser-native history entry keys own exact traversal restoration,
+including native fragments and untracked entries; the suite checks the
+destination and subsequent Back/Forward after a declined discard, in both
+languages and account scopes. Injected synchronous/rejected exact-entry
+traversals exercise a single native History fallback based on current
+browser-owned indices and verified keys. Canceled/ignored fallback,
+a genuinely disposed entry, and superseding native/local intent verify
+draft retention, truthful recovery feedback, retry/normal native navigation
+and unchanged unrelated entries; no failed traversal is counted as restoration.
+Deferred departure is invalidated by later edits (including removal of a
+repeat row) or a declined newer intent; restoration Retry never carries a
+previous discard decision. Recovery feedback stays visible until verified restoration. Detached local
+sections and nested anchors remain available without history writes, including
+a dirty form hidden in a different section. The disposed-entry save test
+permits same-origin form submission only in its isolated browser fixture and
+intercepts the exact synthetic POST locally (no backend mutation).
+Synthetic page lifecycle events check that retained-view feedback returns
+after pagehide; this does not qualify real back-forward cache behavior.
+Browsers without this capability retain native
+document GET/POST, local anchors and native unsaved-change confirmation
+(rather than guessing a traversal offset); the fixture exercises that fallback.
+All fixture data is synthetic; this does not replace real protected
 session and permission-scoped browser qualification. The production server
 continues to render and authorize every routed read. Native POST/review,
 download and authentication boundaries retain their existing document behavior.

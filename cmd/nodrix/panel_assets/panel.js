@@ -249,12 +249,66 @@ function bindNodePickers(listen, signal) {
   }
 }
 
+// Render the fragment of the current resource only. The shared read
+// navigator owns history and request cancellation when enabled.
+let syncDetailViews = () => {};
+let readNavigationOwnsFragments = false;
+function fragmentTarget(hash) {
+  try { return document.getElementById(decodeURIComponent(hash.slice(1))); }
+  catch (_) { return null; }
+}
+function bindDetailViews(listen) {
+  const views=[];
+  for (const root of document.querySelectorAll("[data-detail-views]")) {
+    const nav=root.querySelector(":scope > [data-detail-navigation]");
+    const panels=[...root.querySelectorAll(":scope > [data-detail-panel]")];
+    if(!nav || !panels.length) continue;
+    const links=[...nav.querySelectorAll("a[href^='#']")];
+    const panelFor=hash=>{
+      const target=fragmentTarget(hash);
+      return panels.find(panel=>target && (panel===target || panel.contains(target))) || null;
+    };
+    const activate=panel=>{
+      for(const p of panels) p.hidden=!!panel && p!==panel;
+      for(const a of links) {
+        if(panel && panelFor(a.hash)===panel) a.setAttribute("aria-current","location");
+        else a.removeAttribute("aria-current");
+      }
+    };
+    views.push(hash=>activate(panelFor(hash) ||
+      (root.dataset.detailInitial==="all" ? null :
+        panels.find(p=>p.id===root.dataset.detailInitial) || panels[0])));
+    // Without enhanced read navigation, retain ordinary anchor behavior.
+    // Reveal hidden targets before the browser performs its native jump.
+    listen(root,"click",event=>{
+      if(readNavigationOwnsFragments || event.defaultPrevented || event.button!==0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const a=event.target.closest("a[href^='#']");
+      const panel=a && panelFor(a.hash);
+      if(!panel) return;
+      activate(panel);
+      if(nav.contains(a) && history.replaceState) {
+        try {
+          history.replaceState(history.state,"",a.href);
+          event.preventDefault();
+        } catch (_) { /* Native anchor fallback. */ }
+      }
+    });
+  }
+  syncDetailViews=hash=>views.forEach(sync=>sync(hash));
+  syncDetailViews(location.hash);
+  listen(window,"hashchange",()=>{
+    if(!readNavigationOwnsFragments) syncDetailViews(location.hash);
+  });
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
   bindFieldDescriptions(document);
   bindNodePickers(listen, viewBindings.signal);
+  bindDetailViews(listen);
   listen(document.getElementById("theme"),"click", () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -507,9 +561,15 @@ function enableReadNavigation() {
   if (!document.body.dataset.panelView || !window.fetch || !window.AbortController ||
       !history.pushState || !window.DOMParser) return;
 
-  let activeURL = location.href;
-  let activeIndex = 0;
-  const group = Math.random().toString(36).slice(2);
+  // Only the browser knows the identity and position of native/foreign
+  // history entries. Without that capability keep normal document GET/POST
+  // navigation, local fragments and the native unsaved-change guard.
+  const browserHistory=window.navigation;
+  const managed=!!browserHistory?.currentEntry?.key &&
+    typeof browserHistory.traverseTo==="function" && typeof browserHistory.entries==="function";
+  let activeURL=location.href;
+  let activeKey=managed ? browserHistory.currentEntry.key : null;
+  const group=Math.random().toString(36).slice(2);
   const scrollPositions = new Map();
   const dirty = new Set();
   let originalSelections = new WeakMap(), originalRows = new WeakMap();
@@ -547,12 +607,16 @@ function enableReadNavigation() {
     return false;
   };
   captureDraftStructure();
-  let pending = null, installation = null, leaving = false, replaying = false;
+  let pending = null, installation = null, leaving = false, replaying = null, detached = false;
   const currentMain = () => document.getElementById("main");
-  const stateIndex = () => history.state?.nodrixView === group ? history.state.index : null;
-  const state = index => ({nodrixView:group,index});
-  history.replaceState(state(activeIndex), "", activeURL);
-  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+  const ownsEntry=()=>history.state?.nodrixView===group;
+  const state=index=>({nodrixView:group,index});
+  if(managed) {
+    history.replaceState(state(browserHistory.currentEntry.index),"",activeURL);
+    activeKey=browserHistory.currentEntry.key;
+    readNavigationOwnsFragments=true;
+    if("scrollRestoration" in history) history.scrollRestoration="manual";
+  }
 
   const feedback = document.createElement("div");
   feedback.className = "navigation-feedback";
@@ -590,14 +654,188 @@ function enableReadNavigation() {
     hideFeedback();
   }
   function rememberPosition() {
-    scrollPositions.set(activeIndex,{left:scrollX,top:scrollY});
+    scrollPositions.set(activeKey,{left:scrollX,top:scrollY});
+  }
+  function commitEntry(url,replace) {
+    const index=browserHistory.currentEntry.index;
+    if(replace) history.replaceState(state(index),"",url);
+    else history.pushState(state(index+1),"",url);
+    activeKey=browserHistory.currentEntry.key;
+    activeURL=location.href;
+    detached=false;
+    // Browser-owned keys, not a guessed ordinal or URL, identify scroll
+    // positions. Drop positions for entries actually removed by the browser.
+    const keys=new Set(browserHistory.entries().map(entry=>entry.key));
+    for(const key of scrollPositions.keys()) if(!keys.has(key)) scrollPositions.delete(key);
   }
   function nativeNavigate(url,replace) {
     // A non-panel document, authorization failure, login, download or
     // incompatible response must use the normal browser path.
     leaving=true;
-    if (replace) location.replace(url);
+    if (replace && samePage(location.href,url)) {
+      // During popstate the address bar may already show the target while
+      // the old adopted document is still visible. A fragment-only replace
+      // is not a document load. Explicitly reload the selected resource.
+      if(location.href!==url) history.replaceState(history.state,"",url);
+      location.reload();
+    } else if (replace) location.replace(url);
     else location.assign(url);
+  }
+  const atActiveEntry=()=>browserHistory.currentEntry.key===activeKey && samePage(activeURL,location.href);
+  function endReplay(replay) {
+    if(replaying!==replay) return;
+    clearTimeout(replay.timer);
+    replaying=null;
+  }
+  function finishReplay(replay) {
+    if(replaying!==replay || replay.key!==activeKey || !atActiveEntry()) return false;
+    endReplay(replay);
+    activeURL=location.href;
+    detached=false;
+    hideFeedback();
+    syncDetailViews(location.hash);
+    applyRestorationIntent(replay.intent,true);
+    return true;
+  }
+  function reportDetached() {
+    if(atActiveEntry() || pending || replaying) return;
+    // Restoration is not a successful cancellation unless the actual
+    // browser entry matches. Keep the live draft and distinguish this
+    // retained view from the address bar without rewriting another entry.
+    detached=true;
+    feedback.className="navigation-feedback error";
+    feedback.setAttribute("role","alert");
+    const exists=browserHistory.entries().some(entry=>entry.key===activeKey && samePage(entry.url,activeURL));
+    feedback.textContent=document.body.dataset[exists?"navRestoreError":"navRestoreMissing"]+" ";
+    if(exists) {
+      const retry=document.createElement("button");
+      retry.type="button";
+      retry.textContent=document.body.dataset.navRetry;
+      // Recovery restores the retained entry only. A failed replay
+      // cannot carry an earlier authorization to leave into this Retry.
+      retry.addEventListener("click",()=>restoreActiveEntry());
+      feedback.append(retry);
+    }
+    feedback.hidden=false;
+  }
+  function failReplay(replay) {
+    if(replaying!==replay || finishReplay(replay)) return;
+    endReplay(replay);
+    reportDetached();
+    // A local section is useful even when its history entry is gone.
+    // Never execute a deferred departure after unsuccessful recovery.
+    if(detached) applyRestorationIntent(replay.intent,false);
+  }
+  function fallbackReplay(replay) {
+    if(replaying!==replay || finishReplay(replay) || replay.fallback) return;
+    // The Navigation API can reject before committing. Use the native
+    // History API only when both live browser entries and their actual
+    // same-document indices are still known. Never guess an offset,
+    // change a destination URL/state, or retry over a newer traversal.
+    const entries=browserHistory.entries(), current=browserHistory.currentEntry;
+    const target=entries.find(entry=>entry.key===replay.key);
+    if(current.key!==replay.from || !target || !target.sameDocument ||
+      !current.sameDocument || entries[current.index]?.key!==current.key ||
+      entries[target.index]?.key!==target.key || !samePage(target.url,activeURL)) {
+      failReplay(replay);
+      return;
+    }
+    replay.fallback=true;
+    // history.go has no completion promise (and can be ignored by the
+    // browser). A timeout only reports the unconfirmed restoration; the
+    // popstate handler still checks the actual key if it arrives later.
+    replay.timer=setTimeout(()=>failReplay(replay),3000);
+    try { history.go(target.index-current.index); }
+    catch (_) { failReplay(replay); }
+  }
+  function restoreActiveEntry(intent=null) {
+    // A detached view stays visibly detached until recovery is confirmed.
+    if(pending || !detached) cancelPending();
+    if(replaying) { replaying.intent=intent; return; }
+    if(atActiveEntry()) {
+      if(detached) {
+        detached=false;
+        activeURL=location.href;
+        hideFeedback();
+        syncDetailViews(location.hash);
+      }
+      applyRestorationIntent(intent,true);
+      return;
+    }
+    const replay={key:activeKey,from:browserHistory.currentEntry.key,intent,fallback:false,timer:null};
+    replaying=replay;
+    if(!browserHistory.entries().some(entry=>entry.key===replay.key && samePage(entry.url,activeURL))) {
+      failReplay(replay);
+      return;
+    }
+    const failed=()=>fallbackReplay(replay);
+    try {
+      const traversal=browserHistory.traverseTo(replay.key);
+      traversal.committed.catch(failed);
+      traversal.finished.catch(failed);
+    } catch (_) { failed(); }
+  }
+  function scrollFragment(hash) {
+    const target=fragmentTarget(hash);
+    if(!target) return false;
+    if(!target.hasAttribute("tabindex") && target.tabIndex<0) target.tabIndex=-1;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:"start"});
+    return true;
+  }
+  function applyRestorationIntent(intent,restored) {
+    if(!intent) return;
+    if(!intent.local) {
+      if(restored) intent.depart();
+      return;
+    }
+    const {url,replace}=intent;
+    if(!samePage(activeURL,url.href)) return;
+    if(restored) {
+      rememberPosition();
+      // Only the restored resource owns a history entry we may change.
+      // Tabs replace it; nested anchors keep normal Back/Forward behavior.
+      commitEntry(url.href,replace || url.href===activeURL);
+    } else if(!fragmentTarget(url.hash)) return;
+    // Detached local presentation uses the already authorized live DOM.
+    // Leave the actual URL, keys and recovery feedback untouched.
+    syncDetailViews(url.hash);
+    if(!replace) scrollFragment(url.hash);
+  }
+  function selectFragment(url,replace) {
+    const intent={local:true,url,replace};
+    if(detached && !atActiveEntry()) {
+      if(replaying) replaying.intent=intent;
+      applyRestorationIntent(intent,false);
+      return;
+    }
+    restoreActiveEntry(intent);
+  }
+  function invalidateDeferredIntent() {
+    if(replaying) replaying.intent=null;
+  }
+  function requestRead(url,except) {
+    // A new explicit choice supersedes a deferred departure even when
+    // the operator declines its discard prompt.
+    invalidateDeferredIntent();
+    if(!canLeave(except)) {
+      if(pending) restoreActiveEntry();
+      return;
+    }
+    if(detached && !replaying) nativeNavigate(url,samePage(location.href,url));
+    else restoreActiveEntry({depart:()=>navigate(url)});
+  }
+  function restoreFragmentEntry() {
+    cancelPending();
+    const key=browserHistory.currentEntry.key;
+    if(key!==activeKey) rememberPosition();
+    // A native same-resource fragment is already committed by the browser.
+    // Adopt this entry, preserving every other entry and its actual key.
+    commitEntry(location.href,true);
+    syncDetailViews(location.hash);
+    const position=scrollPositions.get(activeKey);
+    if(position) scrollTo(position);
+    else scrollFragment(location.hash);
   }
   function markEdited(form) {
     if (!form?.closest("main")) return;
@@ -610,36 +848,33 @@ function enableReadNavigation() {
         if (!dirty.size) removeEventListener("beforeunload",beforeUnload);
       }
     }
-    if (pending) {
-      cancelPending();
-      // A Back/Forward load has already changed the URL. Restore the
-      // entry that owns the retained view when the operator edits it.
-      const index=stateIndex();
-      if (!samePage(activeURL,location.href) && index!==null && index!==activeIndex) {
-        replaying=true;
-        history.go(activeIndex-index);
-      }
-    }
+    // An earlier discard decision cannot authorize leaving after a
+    // newer input/structural edit, including while restoration is pending.
+    invalidateDeferredIntent();
+    if (pending) restoreActiveEntry();
   }
   for (const name of ["input","change"]) document.addEventListener(name,event=>{
     if (event.target.matches?.("input:not([type=hidden]):not([name=confirm]):not([data-node-search]),select,textarea")) markEdited(event.target.form);
   });
   document.addEventListener("click",event=>{
-    const edit=event.target.closest?.("[data-repeat-add],[data-repeat-remove],[data-add-probe-dependency],[data-remove-probe-dependency]");
-    if(edit) markEdited(edit.closest("form"));
+    // A row-removal handler can detach its button before this bubble
+    // listener runs. The original event path still identifies the form.
+    const path=event.composedPath();
+    if(path.some(el=>el.matches?.("[data-repeat-add],[data-repeat-remove],[data-add-probe-dependency],[data-remove-probe-dependency]")))
+      markEdited(path.find(el=>el instanceof HTMLFormElement));
   });
 
   function eligibleURL(raw) {
-    const url=new URL(raw,location.href);
+    const url=new URL(raw,activeURL);
     return url.origin===location.origin && (url.protocol==="http:" || url.protocol==="https:") &&
-      !url.username && !url.password && !url.hash &&
+      !url.username && !url.password &&
       !url.pathname.startsWith("/assets/") && url.pathname!=="/login" &&
       url.pathname!=="/logout" && !url.pathname.endsWith("/download") ? url : null;
   }
   // Named controls (e.g. the SSH retry's hidden action) can shadow
   // form.action. Resolve the actual native destination attributes instead.
   function formDestination(form, submitter) {
-    return eligibleURL((submitter?.getAttribute("formaction") ?? form.getAttribute("action")) || location.href);
+    return eligibleURL((submitter?.getAttribute("formaction") ?? form.getAttribute("action")) || activeURL);
   }
   function adoptView(next) {
     // Retain the shell roots. Refresh permission-sensitive and locale
@@ -657,7 +892,7 @@ function enableReadNavigation() {
     document.documentElement.lang=next.documentElement.lang;
     document.documentElement.dir=next.documentElement.dir;
     document.title=next.title;
-    for (const name of ["navLoading","navError","navRetry","navDiscard"])
+    for (const name of ["navLoading","navError","navRetry","navDiscard","navRestoreError","navRestoreMissing"])
       if (next.body.dataset[name] !== undefined) document.body.dataset[name]=next.body.dataset[name];
     clearDirty();
     bindPanelView();
@@ -767,10 +1002,7 @@ function enableReadNavigation() {
       if (!canonical) throw Error("unconfirmed");
       canonical.searchParams.set("lang",document.documentElement.lang);
       stopInstallation();
-      const index=samePage(activeURL,canonical.href)?activeIndex:activeIndex+1;
-      if(index===activeIndex)history.replaceState(state(index),"",canonical.href);
-      else history.pushState(state(index),"",canonical.href);
-      activeIndex=index;activeURL=canonical.href;
+      commitEntry(canonical.href,samePage(activeURL,canonical.href));
       try { adoptView(next); } catch (_) { nativeNavigate(canonical.href,true); return; }
       hideFeedback();
       focusPanelView();
@@ -782,8 +1014,8 @@ function enableReadNavigation() {
       stopInstallation(true);
     }
   }
-  async function navigate(url, popIndex=null) {
-    const pop=popIndex!==null;
+  async function navigate(url, popKey=null) {
+    const pop=popKey!==null;
     stopInstallation(true);
     cancelPending();
     rememberPosition();
@@ -798,6 +1030,9 @@ function enableReadNavigation() {
       const response=await fetch(url,{signal:job.controller.signal,credentials:"same-origin",cache:"no-store",headers:{Accept:"text/html"}});
       if(pending!==job) return;
       const finalURL=new URL(response.url);
+      const requestedURL=new URL(url,location.href);
+      if(!response.redirected && requestedURL.hash && samePage(requestedURL,finalURL))
+        finalURL.hash=requestedURL.hash;
       const type=response.headers.get("Content-Type") || "";
       // Do not buffer binary responses or replace auth/error documents
       // with an old authenticated shell.
@@ -815,17 +1050,17 @@ function enableReadNavigation() {
         return;
       }
       // Commit URL and view together after a usable response has arrived.
-      const index=pop ? popIndex : (stateIndex() ?? activeIndex)+1;
-      if(pop) history.replaceState(state(index),"",finalURL.href);
-      else if(samePage(activeURL,finalURL.href)) history.replaceState(state(activeIndex),"",finalURL.href);
-      else history.pushState(state(index),"",finalURL.href);
-      activeIndex=stateIndex() ?? index;
-      activeURL=finalURL.href;
+      // A traversal can have moved again before its response is adopted.
+      if(browserHistory.currentEntry.key!==(pop ? popKey : activeKey)) return;
+      commitEntry(finalURL.href,pop || samePage(activeURL,finalURL.href));
       try { adoptView(next); } catch (_) { nativeNavigate(finalURL.href,true); return; }
       hideFeedback();
       focusPanelView();
-      if (!document.getElementById("panel-error") && !document.getElementById("operation-notice") && !document.getElementById("operation-preview"))
-        scrollTo(pop ? scrollPositions.get(activeIndex) || {top:0,left:0} : {top:0,left:0});
+      if (!document.getElementById("panel-error") && !document.getElementById("operation-notice") && !document.getElementById("operation-preview")) {
+        const position=pop && scrollPositions.get(activeKey);
+        if(position) scrollTo(position);
+        else if(!scrollFragment(finalURL.hash)) scrollTo({top:0,left:0});
+      }
     } catch(error) {
       if(pending!==job || error.name==="AbortError") return;
       if(pop || !samePage(activeURL,location.href)) {
@@ -839,20 +1074,25 @@ function enableReadNavigation() {
       const retry=document.createElement("button");
       retry.type="button";
       retry.textContent=document.body.dataset.navRetry;
-      retry.addEventListener("click",()=>{if(canLeave()) navigate(url);});
+      retry.addEventListener("click",()=>requestRead(url));
       feedback.append(retry);
     } finally {
       if(pending===job) pending=null;
     }
   }
   document.addEventListener("click",event=>{
-    if(event.defaultPrevented || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if(!managed || event.defaultPrevented || event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const a=event.target.closest?.("a[href]");
-    if(!a?.closest("[data-panel-navigation]") || a.hasAttribute("data-native-navigation") ||
-      a.hasAttribute("download") || (a.target && a.target!=="_self") || a.getAttribute("href").startsWith("#")) return;
-    const url=eligibleURL(a.href);
+    if(!a || (!a.closest("[data-panel-navigation]") && !a.matches(".skip")) ||
+      a.hasAttribute("data-native-navigation") || a.hasAttribute("download") ||
+      (a.target && a.target!=="_self")) return;
+    const url=eligibleURL(a.getAttribute("href"));
     if(!url) return;
     event.preventDefault();
+    if(url.hash && samePage(activeURL,url.href)) {
+      selectFragment(url,!!a.closest("[data-detail-navigation]"));
+      return;
+    }
     // The active menu/tab with the same effective URL is already loaded.
     // Explicit refresh actions are not navigation tabs and still read fresh data.
     const selected=a.matches("[aria-current=page]") && a.closest("#navigation nav,.tabs");
@@ -860,8 +1100,11 @@ function enableReadNavigation() {
     const target=new URL(url);
     for(const u of [current,target])
       if(u.searchParams.get("lang")===document.documentElement.lang) u.searchParams.delete("lang");
-    if(selected && current.href===target.href && !pending) return;
-    if(canLeave()) navigate(url.href);
+    if(selected && current.href===target.href && !pending && !detached) {
+      invalidateDeferredIntent();
+      return;
+    }
+    requestRead(url.href);
   });
   document.addEventListener("submit",event=>{
     const form=event.target, submitter=event.submitter;
@@ -869,47 +1112,94 @@ function enableReadNavigation() {
     const method=(submitter?.getAttribute("formmethod") || form.method).toLowerCase();
     const target=submitter?.getAttribute("formtarget") || form.target;
     if(target && target!=="_self") return;
-    if(method==="get" && form.closest("[data-panel-navigation]") && !form.hasAttribute("data-native-navigation")) {
+    if(managed && method==="get" && form.closest("[data-panel-navigation]") && !form.hasAttribute("data-native-navigation")) {
       const url=formDestination(form,submitter);
       if(url) {
         let data;
         try { data=new FormData(form,submitter || undefined); } catch (_) { return; }
         if([...data.values()].every(value=>typeof value==="string")) {
           event.preventDefault();
-          if(canLeave(form)) {
-            url.search=new URLSearchParams(data).toString();
-            navigate(url.href);
-          }
+          url.search=new URLSearchParams(data).toString();
+          requestRead(url.href,form);
           return;
         }
       }
     }
-    if(method==="post" && form.hasAttribute("data-ssh-install-progress") && form.querySelector("[data-ssh-live]")) {
+    if(managed && !detached && method==="post" && form.hasAttribute("data-ssh-install-progress") && form.querySelector("[data-ssh-live]")) {
       event.preventDefault(); event.stopImmediatePropagation();
-      if (!installation && form.dataset.submitted!=="true") submitSSHInstallation(form,submitter);
+      if (!installation && form.dataset.submitted!=="true") restoreActiveEntry({depart:()=>submitSSHInstallation(form,submitter)});
       return;
     }
     // Preserve the native POST/redirect, signed review and download behavior.
-    if(!canLeave(form)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    invalidateDeferredIntent();
+    if(!canLeave(form)) {
+      if(pending) restoreActiveEntry();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if(replaying) endReplay(replaying);
     stopInstallation(true);
-    cancelPending();
+    if(pending || !detached) cancelPending();
     leaving=true;
     queueMicrotask(()=>{if(event.defaultPrevented) leaving=false;});
   },true);
-  addEventListener("popstate",()=>{
-    const index=stateIndex();
-    if(replaying) { replaying=false; return; }
-    if(samePage(activeURL,location.href)) { cancelPending(); return; }
-    if(index===null) { nativeNavigate(location.href,true); return; }
-    if(!canLeave()) {
-      cancelPending();
-      replaying=true;
-      history.go(activeIndex-index);
-      return;
+  if(managed) {
+    browserHistory.addEventListener("navigate",event=>{
+      const replay=replaying;
+      if(!replay) return;
+      if(event.navigationType==="traverse" && event.destination.key===replay.key) {
+        if(replay.fallback) event.signal.addEventListener("abort",()=>failReplay(replay),{once:true});
+        return;
+      }
+      // A different native navigation supersedes the old continuation
+      // before its rejected promise can schedule another traversal.
+      endReplay(replay);
+      const reconcile=()=>reportDetached();
+      event.signal.addEventListener("abort",reconcile,{once:true});
+      if(event.navigationType!=="traverse") queueMicrotask(reconcile);
+    });
+    addEventListener("popstate",()=>{
+      const key=browserHistory.currentEntry.key;
+      if(replaying) {
+        const replay=replaying;
+        if(finishReplay(replay)) return;
+        endReplay(replay);
+      }
+      if(samePage(activeURL,location.href)) {
+        restoreFragmentEntry();
+        return;
+      }
+      if(!canLeave()) {
+        restoreActiveEntry();
+        return;
+      }
+      if(!ownsEntry()) {
+        cancelPending();
+        nativeNavigate(location.href,true);
+        return;
+      }
+      navigate(location.href,key);
+    });
+    addEventListener("hashchange",()=>{
+      // Some native fragment changes need reconciliation without a popstate.
+      // Never apply a destination fragment to a different retained resource.
+      if(!replaying && browserHistory.currentEntry.key!==activeKey &&
+        samePage(activeURL,location.href)) restoreFragmentEntry();
+    });
+  }
+  addEventListener("pagehide",()=>{if(replaying) endReplay(replaying);stopInstallation(true);cancelPending();});
+  addEventListener("pageshow",()=>{
+    leaving=false;
+    if(!managed) return;
+    // A restored document can retain the live draft after pagehide
+    // cleared its feedback. Do not present a detached view as restored.
+    if(!atActiveEntry()) reportDetached();
+    else if(detached) {
+      detached=false;
+      hideFeedback();
+      syncDetailViews(location.hash);
     }
-    navigate(location.href,index);
   });
-  addEventListener("pagehide",()=>{stopInstallation(true);cancelPending();});
-  addEventListener("pageshow",()=>{leaving=false;});
 }
 enableReadNavigation();

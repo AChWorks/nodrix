@@ -20,7 +20,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "overview_empty", "nodes", "node", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "operations_empty", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "storage_zero", "storage_comparison", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "overview_empty", "nodes", "node", "node_detail_error", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "operations_empty", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_detail_error", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "storage_zero", "storage_comparison", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_node_limited", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 // Synthetic component states for bilingual responsive rendering only.
 func monitoringRuntimePresentationFixture(sel controller.InspectSelection, at time.Time) *controller.RuntimeSelection {
@@ -205,12 +205,16 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.Ops.MonitoringFleet.Resources["fixture-unknown"] = &controller.NodeFleetResources{NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "no_retained"}}, CapacityAllowed: true}
 			v.Ops.MonitoringFleet.Links["fixture-unknown"] = &controller.MonitoringFleetLink{}
 		}
-	case "nodes", "node":
+	case "nodes", "node", "node_detail_error":
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 		v.Ops.Epoch = "fixture-epoch"
 		v.Ops.Node = &v.Ops.Nodes[0]
 		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
-		v.NodeFleet = nodeFleetPresentationFixture(false, page == "node")
+		v.NodeFleet = nodeFleetPresentationFixture(false, page != "nodes")
+		if page == "node_detail_error" {
+			v.Page = "node"
+			v.Error = "fixture metadata failure"
+		}
 	case "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review":
 		v.Page = "node_management"
 		n := v.Ops.Node
@@ -386,7 +390,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			raw, _ := json.Marshal(review)
 			v.Ops.ConnectionRetirement = &panelConnectionRetirement{Review: review, Raw: string(raw), Signature: "fixture-signed-review"}
 		}
-	case "connection_detail", "human_connection_detail":
+	case "connection_detail", "human_connection_detail", "connection_detail_error":
 		v.Page = "connection_detail"
 		old := controller.InspectSelection{Node: "fixture-node", Resource: "backhaul:fixture-a", OperationID: "fixture-original", Source: "central", Epoch: "fixture-epoch", WriterGeneration: "fixture-writer", Fence: 1}
 		current := old
@@ -399,6 +403,10 @@ func panelPresentationFixture(lang, page string) panelPage {
 			{CreationPairMember: controller.CreationPairMember{Selection: second, Admission: "selected_record", RecordState: "retained_match", Current: &controller.CreationPairCurrentRecord{Selection: second, Present: true}}, RuntimeState: "unknown", PeerState: "unmeasured", PayloadState: "unmeasured", Inspection: &controller.ConnectionMemberInspection{ID: "fixture-pending", State: "queued"}},
 			{CreationPairMember: controller.CreationPairMember{Selection: missing, Admission: "selected_record", RecordState: "unknown"}, RuntimeState: "unknown", PeerState: "unmeasured", PayloadState: "unmeasured"},
 		}}}
+		v.Ops.Connection.Evidence.Pair = &controller.CreationPair{NodeA: old.Node, NodeB: second.Node}
+		if page == "connection_detail_error" {
+			v.Error = "fixture connection failure"
+		}
 		if page == "human_connection_detail" {
 			v.Human = true
 			v.Ops.Connection.Evidence.Members[1].Inspection = nil
@@ -407,14 +415,14 @@ func panelPresentationFixture(lang, page string) panelPage {
 	case "settings_access":
 		v.Ops = nil
 		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active"}}}
-	case "human_nodes", "human_node", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users":
+	case "human_nodes", "human_node", "human_node_limited", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users":
 		v.Human = page != "owner_users"
 		if page == "owner_users" {
 			v.Page = "human_settings"
 		}
 		o := v.Ops
 		v.HumanView = &panelHumanView{CanNodes: true, CanResources: true, CanJobs: true, CanConnectionNew: true, Observed: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}, Nodes: o.Nodes, Node: o.Node, Resources: o.Resources, Jobs: o.Jobs, Job: o.Job}
-		if page == "human_nodes" || page == "human_node" {
+		if page == "human_nodes" || page == "human_node" || page == "human_node_limited" {
 			at, nodes := inventoryPresentationFixture()
 			v.HumanView.Nodes, v.HumanView.Node, v.HumanView.AsOf, v.HumanView.Epoch = nodes, &nodes[0], at, "fixture-epoch"
 			v.HumanView.Selected.Grants = []controller.AccessGrant{{Operation: "node", Node: nodes[0].Node, Resource: "*"}, {Operation: "node_metadata_save", Node: nodes[0].Node, Resource: "*"}}
@@ -422,6 +430,12 @@ func panelPresentationFixture(lang, page string) panelPage {
 			if page == "human_node" {
 				v.HumanView.Metadata = metadataDraft(nodes[0])
 				v.HumanView.MetadataNode = nodes[0].Node
+			}
+			if page == "human_node_limited" {
+				v.Page = "human_node"
+				v.HumanView.CanResources, v.HumanView.CanJobs, v.HumanView.CanConnectionNew = false, false, false
+				v.HumanView.Selected.Grants = []controller.AccessGrant{{Operation: "node", Node: nodes[0].Node, Resource: "*"}}
+				v.NodeFleet = nil
 			}
 		}
 		v.Ops = nil
@@ -535,6 +549,18 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 			return
 		}
 		v := panelPresentationFixture(lang, page)
+		// Selected evidence is present only after an explicit scoped selection,
+		// just as it is on the actual Node route.
+		if page == "node" {
+			entry := v.NodeFleet.Nodes["fixture-node"]
+			q := r.URL.Query()
+			if q.Get("connection_id") == "fixture-link" && q.Get("connection_kind") == "group" {
+				entry.SelectedConnection = &controller.ConnectionDetail{ConnectionSummary: entry.ConnectionPreview[0].ConnectionSummary, Evidence: controller.CreationEvidenceReport{AsOf: v.NodeFleet.AsOf}}
+			}
+			if q.Get("path_run") == "fixture-run" {
+				entry.PathUnavailable = true
+			}
+		}
 		v.ReadNavigation = readNavigation && v.CSRF != ""
 		var b bytes.Buffer
 		if e := tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
@@ -552,8 +578,10 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	// navigation layer without granting any Controller capabilities.
 	for path, view := range map[string]string{
 		"/overview": "overview", "/nodes": "nodes", "/settings": "settings",
-		"/settings/access": "settings_access", "/monitoring": "monitoring",
-		"/connectivity/connections": "connections", "/connectivity/connections/new": "connection_new",
+		"/settings/access": "settings_access", "/settings/users": "owner_users", "/monitoring": "monitoring",
+		"/nodes/fixture-node": "node", "/human/nodes/fixture-node": "human_node",
+		"/connectivity/connections/group/fixture": "connection_detail",
+		"/connectivity/connections":               "connections", "/connectivity/connections/new": "connection_new",
 		"/connectivity": "connectivity", "/connectivity/services": "services",
 		"/connectivity/path-qualification": "path_runs", "/login": "login",
 		"/operations": "operations", "/human/nodes": "human_nodes", "/human/resources": "human_resources",

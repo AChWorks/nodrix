@@ -3,6 +3,14 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"ui_visible_members":       {"Visible member records", "سوابق اعضای قابل مشاهده"},
+	"ui_node_sections":         {"Node details", "جزئیات نود"},
+	"ui_resources":             {"Resources", "منابع"},
+	"ui_system":                {"System", "سامانه"},
+	"ui_connection_sections":   {"Connection details", "جزئیات اتصال"},
+	"ui_traffic_tests":         {"Traffic & tests", "ترافیک و آزمون‌ها"},
+	"ui_history":               {"History", "تاریخچه"},
+	"ui_settings_general":      {"General & management", "عمومی و مدیریت"},
 	"ui_chart_values":          {"Chart values", "مقادیر نمودار"},
 	"ui_administration":        {"Administration", "مدیریت سامانه"},
 	"human_username":           {"Username", "نام کاربری"},
@@ -129,6 +137,8 @@ var panelMessages = map[string][2]string{
 	"reference":                  {"Request reference", "شناسه درخواست"},
 	"nav_loading":                {"Loading…", "در حال بارگذاری…"},
 	"nav_error":                  {"Could not load this page. Your current view has been kept.", "بارگذاری صفحه ممکن نشد. نمای فعلی حفظ شده است."},
+	"nav_restore_error":          {"Could not return to this view's history entry. The address bar shows a different page; this view and any unsaved changes are retained. Try again or choose another page.", "بازگشت به ورودی این نما در تاریخچه ممکن نشد. نوار آدرس صفحه دیگری را نشان می‌دهد؛ این نما و تغییرات ذخیره‌نشده حفظ شده‌اند. دوباره تلاش کنید یا صفحه دیگری را انتخاب کنید."},
+	"nav_restore_missing":        {"This view's history entry is no longer available. The address bar shows a different page; this view and any unsaved changes are retained. Save your changes or choose another page.", "ورودی این نما در تاریخچه دیگر در دسترس نیست. نوار آدرس صفحه دیگری را نشان می‌دهد؛ این نما و تغییرات ذخیره‌نشده حفظ شده‌اند. تغییرات را ذخیره کنید یا صفحه دیگری را انتخاب کنید."},
 	"nav_retry":                  {"Try again", "تلاش دوباره"},
 	"nav_discard":                {"Leave this page? Unsaved changes will be lost.", "از این صفحه خارج می‌شوید؟ تغییرات ذخیره‌نشده از دست می‌روند."},
 	"working":                    {"Processing — check the recorded outcome before retrying.", "در حال انجام؛ پیش از تلاش مجدد، نتیجه ثبت‌شده را بررسی کنید."},

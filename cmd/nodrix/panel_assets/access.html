@@ -1,6 +1,6 @@
 {{define "access_management"}}
 <div class="page-head"><h1>{{t .Lang "settings_access"}}</h1><p>{{t .Lang "access_desc"}}</p></div>
-<div class="context-actions"><a class="button" href="/settings">{{t .Lang "settings"}}</a><a class="button" href="/settings/access">{{t .Lang "access_clients"}}</a></div>
+{{template "settings_tabs" .}}<div class="context-actions"><a class="button" href="/settings/access">{{t .Lang "access_clients"}}</a></div>
 <section class="card">
 <h2>{{t .Lang "access_listener"}}</h2>
 <p>{{if .Access.Enabled}}{{t .Lang "access_configured"}} <bdi class="mono">{{.Access.Listener}}</bdi>{{else}}{{t .Lang "access_disabled"}}{{end}}</p>
