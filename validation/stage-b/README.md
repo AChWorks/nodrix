@@ -2042,6 +2042,13 @@ browser-owned indices and verified keys. Canceled/ignored fallback,
 a genuinely disposed entry, and superseding native/local intent verify
 draft retention, truthful recovery feedback, retry/normal native navigation
 and unchanged unrelated entries; no failed traversal is counted as restoration.
+Deferred departure is invalidated by later edits (including removal of a
+repeat row) or a declined newer intent; restoration Retry never carries a
+previous discard decision. Recovery feedback stays visible until verified restoration. Detached local
+sections and nested anchors remain available without history writes, including
+a dirty form hidden in a different section. The disposed-entry save test
+permits same-origin form submission only in its isolated browser fixture and
+intercepts the exact synthetic POST locally (no backend mutation).
 Synthetic page lifecycle events check that retained-view feedback returns
 after pagehide; this does not qualify real back-forward cache behavior.
 Browsers without this capability retain native

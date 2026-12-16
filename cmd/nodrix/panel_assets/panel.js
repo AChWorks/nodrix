@@ -694,10 +694,10 @@ function enableReadNavigation() {
     detached=false;
     hideFeedback();
     syncDetailViews(location.hash);
-    replay.after?.();
+    applyRestorationIntent(replay.intent,true);
     return true;
   }
-  function reportDetached(after) {
+  function reportDetached() {
     if(atActiveEntry() || pending || replaying) return;
     // Restoration is not a successful cancellation unless the actual
     // browser entry matches. Keep the live draft and distinguish this
@@ -711,7 +711,9 @@ function enableReadNavigation() {
       const retry=document.createElement("button");
       retry.type="button";
       retry.textContent=document.body.dataset.navRetry;
-      retry.addEventListener("click",()=>restoreActiveEntry(after));
+      // Recovery restores the retained entry only. A failed replay
+      // cannot carry an earlier authorization to leave into this Retry.
+      retry.addEventListener("click",()=>restoreActiveEntry());
       feedback.append(retry);
     }
     feedback.hidden=false;
@@ -719,7 +721,10 @@ function enableReadNavigation() {
   function failReplay(replay) {
     if(replaying!==replay || finishReplay(replay)) return;
     endReplay(replay);
-    reportDetached(replay.after);
+    reportDetached();
+    // A local section is useful even when its history entry is gone.
+    // Never execute a deferred departure after unsuccessful recovery.
+    if(detached) applyRestorationIntent(replay.intent,false);
   }
   function fallbackReplay(replay) {
     if(replaying!==replay || finishReplay(replay) || replay.fallback) return;
@@ -743,15 +748,21 @@ function enableReadNavigation() {
     try { history.go(target.index-current.index); }
     catch (_) { failReplay(replay); }
   }
-  function restoreActiveEntry(after) {
-    cancelPending();
-    if(replaying) { replaying.after=after; return; }
+  function restoreActiveEntry(intent=null) {
+    // A detached view stays visibly detached until recovery is confirmed.
+    if(pending || !detached) cancelPending();
+    if(replaying) { replaying.intent=intent; return; }
     if(atActiveEntry()) {
-      detached=false;
-      after?.();
+      if(detached) {
+        detached=false;
+        activeURL=location.href;
+        hideFeedback();
+        syncDetailViews(location.hash);
+      }
+      applyRestorationIntent(intent,true);
       return;
     }
-    const replay={key:activeKey,from:browserHistory.currentEntry.key,after,fallback:false,timer:null};
+    const replay={key:activeKey,from:browserHistory.currentEntry.key,intent,fallback:false,timer:null};
     replaying=replay;
     if(!browserHistory.entries().some(entry=>entry.key===replay.key && samePage(entry.url,activeURL))) {
       failReplay(replay);
@@ -772,16 +783,47 @@ function enableReadNavigation() {
     target.scrollIntoView({block:"start"});
     return true;
   }
-  function selectFragment(url,replace) {
-    restoreActiveEntry(()=>{
-      if(!samePage(activeURL,url.href)) return;
+  function applyRestorationIntent(intent,restored) {
+    if(!intent) return;
+    if(!intent.local) {
+      if(restored) intent.depart();
+      return;
+    }
+    const {url,replace}=intent;
+    if(!samePage(activeURL,url.href)) return;
+    if(restored) {
       rememberPosition();
-      // Tab selections replace the local view; nested anchors keep their
-      // normal Back/Forward entry. Both carry our resource-history identity.
+      // Only the restored resource owns a history entry we may change.
+      // Tabs replace it; nested anchors keep normal Back/Forward behavior.
       commitEntry(url.href,replace || url.href===activeURL);
-      syncDetailViews(url.hash);
-      if(!replace) scrollFragment(url.hash);
-    });
+    } else if(!fragmentTarget(url.hash)) return;
+    // Detached local presentation uses the already authorized live DOM.
+    // Leave the actual URL, keys and recovery feedback untouched.
+    syncDetailViews(url.hash);
+    if(!replace) scrollFragment(url.hash);
+  }
+  function selectFragment(url,replace) {
+    const intent={local:true,url,replace};
+    if(detached && !atActiveEntry()) {
+      if(replaying) replaying.intent=intent;
+      applyRestorationIntent(intent,false);
+      return;
+    }
+    restoreActiveEntry(intent);
+  }
+  function invalidateDeferredIntent() {
+    if(replaying) replaying.intent=null;
+  }
+  function requestRead(url,except) {
+    // A new explicit choice supersedes a deferred departure even when
+    // the operator declines its discard prompt.
+    invalidateDeferredIntent();
+    if(!canLeave(except)) {
+      if(pending) restoreActiveEntry();
+      return;
+    }
+    if(detached && !replaying) nativeNavigate(url,samePage(location.href,url));
+    else restoreActiveEntry({depart:()=>navigate(url)});
   }
   function restoreFragmentEntry() {
     cancelPending();
@@ -806,14 +848,20 @@ function enableReadNavigation() {
         if (!dirty.size) removeEventListener("beforeunload",beforeUnload);
       }
     }
+    // An earlier discard decision cannot authorize leaving after a
+    // newer input/structural edit, including while restoration is pending.
+    invalidateDeferredIntent();
     if (pending) restoreActiveEntry();
   }
   for (const name of ["input","change"]) document.addEventListener(name,event=>{
     if (event.target.matches?.("input:not([type=hidden]):not([name=confirm]):not([data-node-search]),select,textarea")) markEdited(event.target.form);
   });
   document.addEventListener("click",event=>{
-    const edit=event.target.closest?.("[data-repeat-add],[data-repeat-remove],[data-add-probe-dependency],[data-remove-probe-dependency]");
-    if(edit) markEdited(edit.closest("form"));
+    // A row-removal handler can detach its button before this bubble
+    // listener runs. The original event path still identifies the form.
+    const path=event.composedPath();
+    if(path.some(el=>el.matches?.("[data-repeat-add],[data-repeat-remove],[data-add-probe-dependency],[data-remove-probe-dependency]")))
+      markEdited(path.find(el=>el instanceof HTMLFormElement));
   });
 
   function eligibleURL(raw) {
@@ -1026,7 +1074,7 @@ function enableReadNavigation() {
       const retry=document.createElement("button");
       retry.type="button";
       retry.textContent=document.body.dataset.navRetry;
-      retry.addEventListener("click",()=>{if(canLeave()) restoreActiveEntry(()=>navigate(url));});
+      retry.addEventListener("click",()=>requestRead(url));
       feedback.append(retry);
     } finally {
       if(pending===job) pending=null;
@@ -1052,13 +1100,11 @@ function enableReadNavigation() {
     const target=new URL(url);
     for(const u of [current,target])
       if(u.searchParams.get("lang")===document.documentElement.lang) u.searchParams.delete("lang");
-    if(selected && current.href===target.href && !pending && !detached) return;
-    if(canLeave()) {
-      // Once a restoration is known to have failed, a newly confirmed
-      // route may proceed natively instead of trapping the operator.
-      if(detached) nativeNavigate(url.href,samePage(location.href,url.href));
-      else restoreActiveEntry(()=>navigate(url.href));
+    if(selected && current.href===target.href && !pending && !detached) {
+      invalidateDeferredIntent();
+      return;
     }
+    requestRead(url.href);
   });
   document.addEventListener("submit",event=>{
     const form=event.target, submitter=event.submitter;
@@ -1073,24 +1119,28 @@ function enableReadNavigation() {
         try { data=new FormData(form,submitter || undefined); } catch (_) { return; }
         if([...data.values()].every(value=>typeof value==="string")) {
           event.preventDefault();
-          if(canLeave(form)) {
-            url.search=new URLSearchParams(data).toString();
-            if(detached) nativeNavigate(url.href,samePage(location.href,url.href));
-            else restoreActiveEntry(()=>navigate(url.href));
-          }
+          url.search=new URLSearchParams(data).toString();
+          requestRead(url.href,form);
           return;
         }
       }
     }
     if(managed && !detached && method==="post" && form.hasAttribute("data-ssh-install-progress") && form.querySelector("[data-ssh-live]")) {
       event.preventDefault(); event.stopImmediatePropagation();
-      if (!installation && form.dataset.submitted!=="true") restoreActiveEntry(()=>submitSSHInstallation(form,submitter));
+      if (!installation && form.dataset.submitted!=="true") restoreActiveEntry({depart:()=>submitSSHInstallation(form,submitter)});
       return;
     }
     // Preserve the native POST/redirect, signed review and download behavior.
-    if(!canLeave(form)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    invalidateDeferredIntent();
+    if(!canLeave(form)) {
+      if(pending) restoreActiveEntry();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if(replaying) endReplay(replaying);
     stopInstallation(true);
-    cancelPending();
+    if(pending || !detached) cancelPending();
     leaving=true;
     queueMicrotask(()=>{if(event.defaultPrevented) leaving=false;});
   },true);
@@ -1145,7 +1195,11 @@ function enableReadNavigation() {
     // A restored document can retain the live draft after pagehide
     // cleared its feedback. Do not present a detached view as restored.
     if(!atActiveEntry()) reportDetached();
-    else if(detached) { detached=false; hideFeedback(); }
+    else if(detached) {
+      detached=false;
+      hideFeedback();
+      syncDetailViews(location.hash);
+    }
   });
 }
 enableReadNavigation();

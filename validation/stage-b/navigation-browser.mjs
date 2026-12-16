@@ -498,10 +498,10 @@ export async function validateForeignHistoryBrowser(page,base) {
 // Faults after a traversal has committed: verify actual native history,
 // not a mocked entry list. In the irrecoverable case keep the draft
 // explicitly detached from the address bar; never relabel another entry.
-export async function validateRestorationFailureBrowser(page,base) {
+export async function validateRestorationFailureBrowser(page,base,modes=["canceled","disposed","superseded","latest-local","ignored","draft-edited","draft-retry","retry-only","disposed-hidden","decline-new","local-failed","departure-confirmed","draft-remove"]) {
     const assert=(ok,message)=>{if(!ok)throw Error(message);};
     let cases=0;
-    for(const mode of ["canceled","disposed","superseded","latest-local","ignored"]) {
+    for(const mode of modes) {
         // The ignored native call exercises the no-event watchdog once;
         // the other failures exercise both scopes and both languages.
         const variants=mode==="ignored"?[[false,"en"]]:[[false,"en"],[false,"fa"],[true,"en"],[true,"fa"]];
@@ -525,6 +525,22 @@ export async function validateRestorationFailureBrowser(page,base) {
                     !document.querySelector("main[aria-busy=true]"),{url,detail,key,human,lang},{timeout:8000});
                 const sameEntries=(a,b)=>JSON.stringify(a.entries)===JSON.stringify(b.entries)&&a.length===b.length;
                 const paint=()=>p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+                // Only this synthetic document permits native form submission;
+                // the exact POST is intercepted locally, never sent to a backend.
+                let submitted=null;
+                if(mode==="disposed-hidden") {
+                    await p.route(listURL,async route=>{
+                        const response=await route.fetch();
+                        const headers=response.headers();
+                        headers["content-security-policy"]=headers["content-security-policy"].replace("form-action 'none'","form-action 'self'");
+                        await route.fulfill({response,headers});
+                    });
+                    await p.route(base+node+"/metadata",async route=>{
+                        const request=route.request();
+                        submitted={method:request.method(),type:request.resourceType(),data:request.postData()};
+                        await route.fulfill({status:200,contentType:"text/html",body:"<!doctype html><p>Fixture POST intercepted</p>"});
+                    });
+                }
                 await p.goto(listURL);
                 const original=await snap();
                 await p.locator('main a[href="'+node+'#node-metadata"]').click();
@@ -537,7 +553,19 @@ export async function validateRestorationFailureBrowser(page,base) {
                 await at(detail.url,true,detail.key);
                 await p.locator("#node-metadata").waitFor({state:"visible"});
                 await draft().fill("retain-unrestored-draft");
+                const groupRows=p.locator("#node-metadata form fieldset").first();
+                if(mode==="draft-remove") {
+                    await groupRows.locator("[data-repeat-add]").click();
+                    await groupRows.locator('input[name="group_id"]').last().fill("remaining-group-draft");
+                    assert(await groupRows.locator('input[name="group_id"]').count()>=2,"fixture did not add a group row");
+                }
+                if(mode==="disposed-hidden") {
+                    await p.locator('[data-detail-navigation] a[href="#node-view-resources"]').click();
+                    await p.locator("#node-view-resources").waitFor({state:"visible"});
+                    assert(!await draft().isVisible(),"fixture did not hide dirty metadata");
+                }
                 const before=await snap(),count=reads.length;
+                const deferredDeparture=["draft-edited","draft-retry","retry-only","decline-new","departure-confirmed","draft-remove"].includes(mode);
                 await p.evaluate(({mode,key})=>{
                     const nativeTraverse=navigation.traverseTo,nativeGo=history.go;
                     window.restoreCalls={traverse:0,go:[]};
@@ -545,14 +573,14 @@ export async function validateRestorationFailureBrowser(page,base) {
                     const failure=()=>new DOMException("fixture restoration failure","AbortError");
                     navigation.traverseTo=()=>{
                         window.restoreCalls.traverse++;
-                        if(mode==="disposed"||mode==="superseded"||mode==="latest-local") return {
+                        if(["disposed","superseded","latest-local","draft-edited","draft-retry","retry-only","disposed-hidden","decline-new","local-failed","departure-confirmed","draft-remove"].includes(mode)) return {
                             committed:new Promise((_,reject)=>{rejectCommit=reject;}),
                             finished:new Promise((_,reject)=>{rejectFinish=reject;})};
                         return {committed:Promise.reject(failure()),finished:Promise.reject(failure())};
                     };
                     window.rejectRestoration=()=>{rejectCommit?.(failure());rejectFinish?.(failure());};
                     const block=event=>{
-                        if(mode==="canceled" && event.navigationType==="traverse"&&event.destination.key===key&&event.cancelable)
+                        if(["canceled","draft-retry","retry-only","local-failed"].includes(mode) && event.navigationType==="traverse"&&event.destination.key===key&&event.cancelable)
                             event.preventDefault();
                     };
                     navigation.addEventListener("navigate",block);
@@ -566,14 +594,84 @@ export async function validateRestorationFailureBrowser(page,base) {
                         navigation.removeEventListener("navigate",block);
                         return window.restoreCalls;
                     };
-                },{mode,key:detail.key});
+                },{mode,key:before.key});
                 let confirmed=false;
                 p.once("dialog",d=>{confirmed=d.type()==="confirm";return d.dismiss();});
                 await p.evaluate(()=>history.back());
                 await p.waitForFunction(()=>window.restoreCalls.traverse===1);
                 assert(confirmed,"restoration attempted without the declined discard");
                 const feedback=p.locator(".navigation-feedback.error");
-                if(mode==="superseded") {
+                if(deferredDeparture) {
+                    const menu=p.locator('#navigation a[href="'+list+'"]');
+                    let prompt=false;
+                    p.once("dialog",d=>{prompt=d.type()==="confirm";return d.accept();});
+                    await menu.click();
+                    assert(prompt,"fixture did not confirm deferred departure");
+                    assert((await snap()).key===original.key&&reads.length===count,"departure started before restoration");
+                    let expected="retain-unrestored-draft";
+                    if(mode==="draft-edited") {
+                        expected="newer-draft-before-restore";
+                        await draft().fill(expected);
+                    }
+                    if(mode==="draft-remove") {
+                        const countBefore=await groupRows.locator('input[name="group_id"]').count();
+                        await groupRows.locator("[data-repeat-remove]").first().click();
+                        expected=await draft().inputValue();
+                        assert(await groupRows.locator('input[name="group_id"]').count()===countBefore-1 &&
+                            await groupRows.locator('input[name="group_id"]').last().inputValue()==="remaining-group-draft","fixture did not remove the edited row");
+                    }
+                    if(mode==="decline-new") {
+                        let declined=false;
+                        p.once("dialog",d=>{declined=true;return d.dismiss();});
+                        await menu.click();
+                        assert(declined,"new departure was not declined");
+                    }
+                    await p.evaluate(()=>window.rejectRestoration());
+                    if(mode==="draft-retry"||mode==="retry-only") {
+                        await feedback.waitFor({state:"visible"});
+                        if(mode==="draft-retry") {
+                            expected="newer-draft-before-retry";
+                            await draft().fill(expected);
+                        }
+                        assert(await draft().inputValue()===expected&&sameEntries(before,await snap())&&reads.length===count,"failed restoration lost draft or history");
+                        await p.evaluate(()=>window.restoreMethods());
+                        await feedback.locator("button").click();
+                    }
+                    if(mode==="departure-confirmed") {
+                        // A still-current authorized departure must not be
+                        // lost merely because restoration was asynchronous.
+                        await p.waitForFunction(path=>location.pathname===path&&!!document.querySelector("[data-node-inventory]")&&!document.getElementById("node-metadata"),list);
+                        assert(reads.length===count+1&&reads.at(-1).type==="fetch"&&(await snap()).entries.some(e=>e.key===before.key&&e.url===before.url),"current confirmed departure did not commit exactly once");
+                    } else {
+                        // Either restoration completes or the old deferred route
+                        // starts. The latter is itself an observable failure.
+                        await p.waitForFunction(({key,list})=>
+                            navigation.currentEntry.key===key ||
+                            (location.pathname===list&&!document.getElementById("node-metadata")),
+                            {key:before.key,list},{timeout:8000});
+                        await paint();
+                        const restored=await snap();
+                        assert(restored.key===before.key&&restored.url===before.url&&restored.detail&&
+                            sameEntries(before,restored)&&reads.length===count&&
+                            await draft().inputValue()===expected,"STALE_DEPARTURE: older confirmation survived later intent or restore-only Retry");
+                        assert(!await feedback.isVisible(),"restored entry left a false error");
+                        if(mode==="draft-remove") assert(await groupRows.locator('input[name="group_id"]').last().inputValue()==="remaining-group-draft"&&
+                            !await groupRows.locator('input[name="group_id"]').evaluateAll(es=>es.some(e=>e.value==="retain-unrestored-draft")),"removed row reappeared after restoration");
+                        await p.evaluate(()=>window.restoreMethods());
+                        // A new explicit departure still requires confirmation
+                        // against the retained, current draft.
+                        let dismissed=false;
+                        p.once("dialog",d=>{dismissed=true;return d.dismiss();});
+                        await menu.click();
+                        assert(dismissed&&reads.length===count&&await draft().inputValue()===expected,"renewed discard refusal did not preserve draft");
+                        let accepted=false;
+                        p.once("dialog",d=>{accepted=true;return d.accept();});
+                        await menu.click();
+                        await p.waitForFunction(path=>location.pathname===path&&!!document.querySelector("[data-node-inventory]")&&!document.getElementById("node-metadata"),list);
+                        assert(accepted&&reads.length===count+1&&reads.at(-1).type==="fetch","renewed explicit departure did not commit once");
+                        assert((await snap()).entries.some(e=>e.key===before.key&&e.url===before.url),"renewed departure rewrote recovered entry");
+                    }
+                } else if(mode==="superseded") {
                     // The actual next native fragment is newer intent;
                     // the rejected earlier restoration must not bounce it back.
                     await p.evaluate(()=>history.go(2));
@@ -604,7 +702,24 @@ export async function validateRestorationFailureBrowser(page,base) {
                     assert(JSON.stringify(after.entries)===JSON.stringify(expectedEntries)&&after.length===before.length,"local continuation rewrote another entry");
                     assert(calls.traverse===1&&JSON.stringify(calls.go)==="[1]"&&reads.length===count,"latest local choice issued extra restoration/read");
                     assert(await draft().inputValue()==="retain-unrestored-draft"&&!await feedback.isVisible(),"latest local choice lost draft or retained false error");
-                } else if(mode==="disposed") {
+                } else if(mode==="local-failed") {
+                    // The requested local presentation is still useful if
+                    // the browser refuses to restore its original entry.
+                    await p.locator('[data-detail-navigation] a[href="#node-view-resources"]').click();
+                    await p.evaluate(()=>window.rejectRestoration());
+                    await feedback.waitFor({state:"visible"});
+                    await p.locator("#node-view-resources").waitFor({state:"visible"});
+                    assert(!await draft().isVisible(),"local selection was lost on failed restoration");
+                    const stranded=await snap();
+                    await p.locator('[data-detail-navigation] a[href="#node-view-overview"]').click();
+                    await draft().waitFor({state:"visible"});
+                    assert(await feedback.isVisible()&&await draft().inputValue()==="retain-unrestored-draft"&&sameEntries(stranded,await snap())&&reads.length===count,"detached local navigation lost draft, warning or history");
+                    const calls=await p.evaluate(()=>window.restoreMethods());
+                    assert(calls.traverse===1&&JSON.stringify(calls.go)==="[1]","detached local navigation retried restoration");
+                    await feedback.locator("button").click();
+                    await at(before.url,true,before.key);
+                    assert(!await feedback.isVisible()&&sameEntries(before,await snap())&&await draft().inputValue()==="retain-unrestored-draft"&&reads.length===count,"local recovery Retry did not restore only the original entry");
+                } else if(mode==="disposed"||mode==="disposed-hidden") {
                     // A new real browser entry made from the list disposes
                     // the forward Node entries, not merely their JS metadata.
                     await p.evaluate(()=>history.pushState(null,"",location.pathname+"?lang="+document.documentElement.lang+"&fixture-branch=1"));
@@ -617,13 +732,33 @@ export async function validateRestorationFailureBrowser(page,base) {
                     assert(await feedback.locator("button").count()===0,"retry advertised an already disposed entry");
                     assert(await draft().inputValue()==="retain-unrestored-draft"&&sameEntries(branched,await snap())&&reads.length===count,"disposed restoration changed the draft/history");
                     assert((await p.evaluate(()=>window.restoreMethods())).go.length===0,"disposed entry triggered an offset");
-                    // An explicit subsequent route can still leave the
-                    // retained draft after confirmation through native GET.
-                    const menu=p.locator('#navigation a[href="'+list+'"]');
-                    p.once("dialog",d=>d.accept());
-                    await menu.click();
-                    await p.waitForFunction(path=>location.pathname===path&&!!document.querySelector("[data-node-inventory]")&&!document.getElementById("node-metadata"),list);
-                    assert(reads.at(-1).type==="document","detached continuation did not use native GET");
+                    if(mode==="disposed-hidden") {
+                        assert(!await draft().isVisible(),"disposed fixture unexpectedly revealed metadata");
+                        // Real local links must still render their sections
+                        // in the authorized retained DOM, with no URL writes.
+                        await p.locator('[data-detail-navigation] a[href="#node-view-overview"]').click();
+                        assert(await draft().isVisible(),"HIDDEN_DRAFT: local Overview is inaccessible after entry disposal");
+                        assert(await feedback.isVisible()&&await draft().inputValue()==="retain-unrestored-draft"&&sameEntries(branched,await snap())&&reads.length===count,"detached Overview lost draft, warning or history");
+                        await p.locator('main a[href="#node-metadata"]').click();
+                        assert(await p.locator("#node-metadata").evaluate(e=>document.activeElement===e),"detached nested anchor did not focus retained metadata");
+                        assert(sameEntries(branched,await snap())&&await feedback.isVisible(),"detached nested anchor rewrote history or hid warning");
+                        if(human) assert(await p.locator('a[href="/settings"],form[action$="/revoke"]').count()===0,"Owner controls in retained Human view");
+                        const form=p.locator("#node-metadata form");
+                        const fields=await form.evaluate(e=>Array.from(new FormData(e)));
+                        assert(await form.getAttribute("action")===node+"/metadata","metadata action lost its authority scope");
+                        await form.locator('button.primary').click();
+                        await p.waitForURL(base+node+"/metadata");
+                        assert(submitted?.method==="POST"&&submitted?.type==="document"&&JSON.stringify(Array.from(new URLSearchParams(submitted.data)))===JSON.stringify(fields),"detached save did not use original native form submission");
+                        assert(reads.length===count+1,"detached save caused an unexpected request");
+                    } else {
+                        // An explicit subsequent route can still leave the
+                        // retained draft after confirmation through native GET.
+                        const menu=p.locator('#navigation a[href="'+list+'"]');
+                        p.once("dialog",d=>d.accept());
+                        await menu.click();
+                        await p.waitForFunction(path=>location.pathname===path&&!!document.querySelector("[data-node-inventory]")&&!document.getElementById("node-metadata"),list);
+                        assert(reads.at(-1).type==="document","detached continuation did not use native GET");
+                    }
                 } else {
                     // The fallback was either canceled by the actual
                     // browser navigate event or produced no traversal event.
@@ -661,5 +796,5 @@ export async function validateRestorationFailureBrowser(page,base) {
             } finally { await context.close(); }
         }
     }
-    return {cases,canceled:true,disposed:true,superseded:true,latestLocal:true,ignored:true,documentLifecycle:true,errors:0};
+    return {cases,modes,errors:0};
 }
