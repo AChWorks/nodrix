@@ -211,7 +211,7 @@ returns to the Controller. This is discovery, not service readiness.
 Explicit role/socket selections remain available for stopped services and
 custom deployments. The native service forms with `-config` are unchanged.
 
-The R1 development candidate publishes `/usr/local/bin/nodrix` for an
+Preview 3 publishes `/usr/local/bin/nodrix` for an
 ordinary owned native installation, through an owned alias in the shared
 version store. It follows the selected Controller version when both roles
 are installed, otherwise the installed Agent version. No additional
@@ -387,7 +387,7 @@ and the same existing immutable executable store, Controller trust/config,
 IP-SAN dashboard certificate, owner, default SSH onboarding catalog/profile,
 and native systemd ownership/activation contracts. The default dashboard
 is HTTPS on port 7788, the Agent management listener is on 7790.
-In the R1 development candidate, interactive native setup prompts for the
+In Preview 3, interactive native setup prompts for the
 initial Owner name (Enter selects the default) and a password (Enter
 generates one). Custom password entry is not echoed and requires
 confirmation. The secret is retained in the existing protected setup
@@ -400,8 +400,7 @@ Retrying the same retained setup reuses omitted Owner/password-file
 choices; an explicitly different selection still requires reconciliation.
 Use `-non-interactive`, or `-json`, for automation without prompts or
 credential display. The existing explicit `-owner` and `-password-file`
-options remain available. This behavior requires the new native
-candidate executable, not the currently published Preview 2 launcher.
+options remain available. Use the matching Preview 3 launcher and native executable for these prompts.
 The short result identifies the selected dashboard endpoint, public
 certificate and root-only initial password file. Retrieve the public
 certificate over the independently authenticated administrative channel
@@ -435,14 +434,14 @@ port is possible; arbitrary public ports use the existing certificate or
 HTTPS ingress path. The native first-install probe attempts HTTPS with the selected domain
 and normal system CA trust; it reports a specific unconfirmed readiness
 error if certificate issuance or the HTTPS endpoint is not ready. Local
-verified HTTPS is not proof of external reachability. The R1 development bootstrap explicitly selects the HTTPS method before
-invoking the same verified Preview 2 launcher: automatic TLS is the
+verified HTTPS is not proof of external reachability. The repository bootstrap explicitly selects the HTTPS method before
+invoking the verified Preview 3 launcher: automatic TLS is the
 recommended default on public port 443 (CA consent remains explicit),
 existing ingress uses an already configured same-host reverse proxy,
 and existing certificate/key uses direct native HTTPS on the selected
 port. The latter two are independently selectable; no proxy is created
-or public reachability inferred. The published main bootstrap remains
-unchanged until this candidate is integrated.
+or public reachability inferred. The main bootstrap is pinned to the verified
+Preview 3 launcher.
 Saved SSH credentials are opt-in
 (`-save-ssh-credentials`); no SSH password/key is required to set up
 the Controller. Agent artifacts in the generated default profile are
@@ -1618,7 +1617,7 @@ operations. A locally finalized receipt remains usable offline.
 
 #### Controller panel: Add node
 
-Preview 2 offers four **Add node** paths: **Install with command**,
+Preview 3 retains four **Add node** paths: **Install with command**,
 **SSH-assisted installation**, **Connect existing Agent**, and **Manual / Offline
 installation**. The independent flows require the matching release launcher and executable;
 Preview 1 does not provide them.
@@ -1760,8 +1759,8 @@ identity recovery path. The initial failed invocation can also return
 the corresponding manual command to the authorized Owner. No automatic
 retry of native setup, managed relay listener or parallel installation
 executor is added.
-Progress-enabled installation requires the matching release launcher;
-the previously published Preview is not modified.
+Progress-enabled installation requires the matching Preview 3 launcher;
+previously published assets remain unchanged.
 
 For **Manual / Offline installation**, use the selected offline record to
 download the verified bundle when its exact local Agent artifact and target
@@ -2426,7 +2425,7 @@ STL's install records, companion pins, package logic or maintenance lock.
    transaction/recovery; do not replace only a binary across an
    incompatible native State schema.
 
-#### Managed first-use engine preparation (R1 development candidate)
+#### Managed first-use engine preparation
 
 The ordinary generated fresh Agent profile opts into
 `managed_engine_provisioning`. An explicitly selected custom or existing
@@ -4746,7 +4745,7 @@ gaps block R1. Deferred field, recovery and matrix coverage is not a release gat
 
 | Target | Observed representative qualification | Unqualified cases / limitations (not all R1 gates) |
 | --- | --- | --- |
-| Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture; local generated-profile HTTP catalog/form validation, durable identity-view binding and native preparation with both issuer selections; actual ordinary Web/SSH installation using an exact private reusable profile, verified Controller-local artifact fallback, certificate-time failure and successful same-selection Retry on a fresh Debian 13 amd64 Agent, with unchanged prepared identity and authenticated contact ([installed SSH evidence](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7735009874)). | The complete fresh default-profile Controller-to-Agent journey and other generated-profile/transport variants, public delivery of this candidate, applicable field and mirror acceptance remain separate; earlier published Preview distribution verified |
+| Linux amd64, Controller / Agent | Exact private artifact and source rebuild, native PostgreSQL/SQLite/mTLS; actual private systemd installation, independent update, compatible rollback/re-upgrade and selected local-file fallback under origin failure; manual/offline generated-identity enrollment; actual mTLS alternate path, total partition, local authority, stale-command rejection and Controller restart with uninterrupted native payload; composed owner Web/SSH prepared-bundle journey through real private SSH/SFTP and native preparation, with an isolated service-manager fixture; local generated-profile HTTP catalog/form validation, durable identity-view binding and native preparation with both issuer selections; actual ordinary Web/SSH installation using an exact private reusable profile, verified Controller-local artifact fallback, certificate-time failure and successful same-selection Retry on a fresh Debian 13 amd64 Agent, with unchanged prepared identity and authenticated contact ([installed SSH evidence](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7735009874)). | The complete fresh default-profile Controller-to-Agent journey and other generated-profile/transport variants, current-generation two-Agent application traffic, applicable field and mirror acceptance remain separate; public Preview 3 distribution verified |
 | Panel direct HTTPS / ACME | Real local direct HTTPS listener, trusted synthetic CA, certificate replacement on new handshakes, invalid material rejection and recovery, secure owner session and EN/FA; offline ACME cache reuse across independent listeners and configuration/ALPN checks | Live direct ACME issuance/renewal and selected installation/ingress qualification remain separate; no public CA contact in the local test |
 | STL native GRE | Actual native five-peer keyless GRE TCP/UDP, independent lifecycle and scoped removal, directed and shared-address FIB; bounded exact-candidate direct/GRE/IPIP/FOU comparison and existing A/B installed-baseline bidirectional comparison | Independent physical-host and field performance, including representative management cost at field scale |
 | STL native WireGuard | Actual protected operator-local pairing, keyed GRE/WireGuard independent lifecycle, directed traffic and exact scoped removal in native Linux fixtures; selected active/stopped tuning and repair/receipt replay with STL v0.1.41 | Full installed operator journey, remaining applicable composition and independent physical-host/field qualification; no universal host compatibility claim |
