@@ -137,6 +137,8 @@ var panelMessages = map[string][2]string{
 	"reference":                  {"Request reference", "شناسه درخواست"},
 	"nav_loading":                {"Loading…", "در حال بارگذاری…"},
 	"nav_error":                  {"Could not load this page. Your current view has been kept.", "بارگذاری صفحه ممکن نشد. نمای فعلی حفظ شده است."},
+	"nav_restore_error":          {"Could not return to this view's history entry. The address bar shows a different page; this view and any unsaved changes are retained. Try again or choose another page.", "بازگشت به ورودی این نما در تاریخچه ممکن نشد. نوار آدرس صفحه دیگری را نشان می‌دهد؛ این نما و تغییرات ذخیره‌نشده حفظ شده‌اند. دوباره تلاش کنید یا صفحه دیگری را انتخاب کنید."},
+	"nav_restore_missing":        {"This view's history entry is no longer available. The address bar shows a different page; this view and any unsaved changes are retained. Save your changes or choose another page.", "ورودی این نما در تاریخچه دیگر در دسترس نیست. نوار آدرس صفحه دیگری را نشان می‌دهد؛ این نما و تغییرات ذخیره‌نشده حفظ شده‌اند. تغییرات را ذخیره کنید یا صفحه دیگری را انتخاب کنید."},
 	"nav_retry":                  {"Try again", "تلاش دوباره"},
 	"nav_discard":                {"Leave this page? Unsaved changes will be lost.", "از این صفحه خارج می‌شوید؟ تغییرات ذخیره‌نشده از دست می‌روند."},
 	"working":                    {"Processing — check the recorded outcome before retrying.", "در حال انجام؛ پیش از تلاش مجدد، نتیجه ثبت‌شده را بررسی کنید."},

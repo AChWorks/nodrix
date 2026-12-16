@@ -2036,7 +2036,15 @@ request interruption/retry, stale-read cancellation and login-document
 fallback. Browser-native history entry keys own exact traversal restoration,
 including native fragments and untracked entries; the suite checks the
 destination and subsequent Back/Forward after a declined discard, in both
-languages and account scopes. Browsers without this capability retain native
+languages and account scopes. Injected synchronous/rejected exact-entry
+traversals exercise a single native History fallback based on current
+browser-owned indices and verified keys. Canceled/ignored fallback,
+a genuinely disposed entry, and superseding native/local intent verify
+draft retention, truthful recovery feedback, retry/normal native navigation
+and unchanged unrelated entries; no failed traversal is counted as restoration.
+Synthetic page lifecycle events check that retained-view feedback returns
+after pagehide; this does not qualify real back-forward cache behavior.
+Browsers without this capability retain native
 document GET/POST, local anchors and native unsaved-change confirmation
 (rather than guessing a traversal offset); the fixture exercises that fallback.
 All fixture data is synthetic; this does not replace real protected

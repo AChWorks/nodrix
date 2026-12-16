@@ -607,7 +607,7 @@ function enableReadNavigation() {
     return false;
   };
   captureDraftStructure();
-  let pending = null, installation = null, leaving = false, replaying = null;
+  let pending = null, installation = null, leaving = false, replaying = null, detached = false;
   const currentMain = () => document.getElementById("main");
   const ownsEntry=()=>history.state?.nodrixView===group;
   const state=index=>({nodrixView:group,index});
@@ -662,6 +662,7 @@ function enableReadNavigation() {
     else history.pushState(state(index+1),"",url);
     activeKey=browserHistory.currentEntry.key;
     activeURL=location.href;
+    detached=false;
     // Browser-owned keys, not a guessed ordinal or URL, identify scroll
     // positions. Drop positions for entries actually removed by the browser.
     const keys=new Set(browserHistory.entries().map(entry=>entry.key));
@@ -680,22 +681,83 @@ function enableReadNavigation() {
     } else if (replace) location.replace(url);
     else location.assign(url);
   }
+  const atActiveEntry=()=>browserHistory.currentEntry.key===activeKey && samePage(activeURL,location.href);
+  function endReplay(replay) {
+    if(replaying!==replay) return;
+    clearTimeout(replay.timer);
+    replaying=null;
+  }
+  function finishReplay(replay) {
+    if(replaying!==replay || replay.key!==activeKey || !atActiveEntry()) return false;
+    endReplay(replay);
+    activeURL=location.href;
+    detached=false;
+    hideFeedback();
+    syncDetailViews(location.hash);
+    replay.after?.();
+    return true;
+  }
+  function reportDetached(after) {
+    if(atActiveEntry() || pending || replaying) return;
+    // Restoration is not a successful cancellation unless the actual
+    // browser entry matches. Keep the live draft and distinguish this
+    // retained view from the address bar without rewriting another entry.
+    detached=true;
+    feedback.className="navigation-feedback error";
+    feedback.setAttribute("role","alert");
+    const exists=browserHistory.entries().some(entry=>entry.key===activeKey && samePage(entry.url,activeURL));
+    feedback.textContent=document.body.dataset[exists?"navRestoreError":"navRestoreMissing"]+" ";
+    if(exists) {
+      const retry=document.createElement("button");
+      retry.type="button";
+      retry.textContent=document.body.dataset.navRetry;
+      retry.addEventListener("click",()=>restoreActiveEntry(after));
+      feedback.append(retry);
+    }
+    feedback.hidden=false;
+  }
+  function failReplay(replay) {
+    if(replaying!==replay || finishReplay(replay)) return;
+    endReplay(replay);
+    reportDetached(replay.after);
+  }
+  function fallbackReplay(replay) {
+    if(replaying!==replay || finishReplay(replay) || replay.fallback) return;
+    // The Navigation API can reject before committing. Use the native
+    // History API only when both live browser entries and their actual
+    // same-document indices are still known. Never guess an offset,
+    // change a destination URL/state, or retry over a newer traversal.
+    const entries=browserHistory.entries(), current=browserHistory.currentEntry;
+    const target=entries.find(entry=>entry.key===replay.key);
+    if(current.key!==replay.from || !target || !target.sameDocument ||
+      !current.sameDocument || entries[current.index]?.key!==current.key ||
+      entries[target.index]?.key!==target.key || !samePage(target.url,activeURL)) {
+      failReplay(replay);
+      return;
+    }
+    replay.fallback=true;
+    // history.go has no completion promise (and can be ignored by the
+    // browser). A timeout only reports the unconfirmed restoration; the
+    // popstate handler still checks the actual key if it arrives later.
+    replay.timer=setTimeout(()=>failReplay(replay),3000);
+    try { history.go(target.index-current.index); }
+    catch (_) { failReplay(replay); }
+  }
   function restoreActiveEntry(after) {
     cancelPending();
     if(replaying) { replaying.after=after; return; }
-    if(browserHistory.currentEntry.key===activeKey) {
+    if(atActiveEntry()) {
+      detached=false;
       after?.();
       return;
     }
-    // Return to the exact browser entry owning the retained document.
-    // Do not replace the destination URL/state or infer a traversal offset
-    // from an application-maintained sequence. Native fragment entries may
-    // have no History API state at all.
-    const replay={key:activeKey,after};
+    const replay={key:activeKey,from:browserHistory.currentEntry.key,after,fallback:false,timer:null};
     replaying=replay;
-    const failed=()=>{
-      if(replaying===replay) replaying=null;
-    };
+    if(!browserHistory.entries().some(entry=>entry.key===replay.key && samePage(entry.url,activeURL))) {
+      failReplay(replay);
+      return;
+    }
+    const failed=()=>fallbackReplay(replay);
     try {
       const traversal=browserHistory.traverseTo(replay.key);
       traversal.committed.catch(failed);
@@ -782,7 +844,7 @@ function enableReadNavigation() {
     document.documentElement.lang=next.documentElement.lang;
     document.documentElement.dir=next.documentElement.dir;
     document.title=next.title;
-    for (const name of ["navLoading","navError","navRetry","navDiscard"])
+    for (const name of ["navLoading","navError","navRetry","navDiscard","navRestoreError","navRestoreMissing"])
       if (next.body.dataset[name] !== undefined) document.body.dataset[name]=next.body.dataset[name];
     clearDirty();
     bindPanelView();
@@ -990,8 +1052,13 @@ function enableReadNavigation() {
     const target=new URL(url);
     for(const u of [current,target])
       if(u.searchParams.get("lang")===document.documentElement.lang) u.searchParams.delete("lang");
-    if(selected && current.href===target.href && !pending) return;
-    if(canLeave()) restoreActiveEntry(()=>navigate(url.href));
+    if(selected && current.href===target.href && !pending && !detached) return;
+    if(canLeave()) {
+      // Once a restoration is known to have failed, a newly confirmed
+      // route may proceed natively instead of trapping the operator.
+      if(detached) nativeNavigate(url.href,samePage(location.href,url.href));
+      else restoreActiveEntry(()=>navigate(url.href));
+    }
   });
   document.addEventListener("submit",event=>{
     const form=event.target, submitter=event.submitter;
@@ -1008,13 +1075,14 @@ function enableReadNavigation() {
           event.preventDefault();
           if(canLeave(form)) {
             url.search=new URLSearchParams(data).toString();
-            restoreActiveEntry(()=>navigate(url.href));
+            if(detached) nativeNavigate(url.href,samePage(location.href,url.href));
+            else restoreActiveEntry(()=>navigate(url.href));
           }
           return;
         }
       }
     }
-    if(managed && method==="post" && form.hasAttribute("data-ssh-install-progress") && form.querySelector("[data-ssh-live]")) {
+    if(managed && !detached && method==="post" && form.hasAttribute("data-ssh-install-progress") && form.querySelector("[data-ssh-live]")) {
       event.preventDefault(); event.stopImmediatePropagation();
       if (!installation && form.dataset.submitted!=="true") restoreActiveEntry(()=>submitSSHInstallation(form,submitter));
       return;
@@ -1027,17 +1095,26 @@ function enableReadNavigation() {
     queueMicrotask(()=>{if(event.defaultPrevented) leaving=false;});
   },true);
   if(managed) {
+    browserHistory.addEventListener("navigate",event=>{
+      const replay=replaying;
+      if(!replay) return;
+      if(event.navigationType==="traverse" && event.destination.key===replay.key) {
+        if(replay.fallback) event.signal.addEventListener("abort",()=>failReplay(replay),{once:true});
+        return;
+      }
+      // A different native navigation supersedes the old continuation
+      // before its rejected promise can schedule another traversal.
+      endReplay(replay);
+      const reconcile=()=>reportDetached();
+      event.signal.addEventListener("abort",reconcile,{once:true});
+      if(event.navigationType!=="traverse") queueMicrotask(reconcile);
+    });
     addEventListener("popstate",()=>{
       const key=browserHistory.currentEntry.key;
       if(replaying) {
         const replay=replaying;
-        replaying=null;
-        if(key===replay.key && key===activeKey) {
-          activeURL=location.href;
-          syncDetailViews(location.hash);
-          replay.after?.();
-          return;
-        }
+        if(finishReplay(replay)) return;
+        endReplay(replay);
       }
       if(samePage(activeURL,location.href)) {
         restoreFragmentEntry();
@@ -1061,7 +1138,14 @@ function enableReadNavigation() {
         samePage(activeURL,location.href)) restoreFragmentEntry();
     });
   }
-  addEventListener("pagehide",()=>{stopInstallation(true);cancelPending();});
-  addEventListener("pageshow",()=>{leaving=false;});
+  addEventListener("pagehide",()=>{if(replaying) endReplay(replaying);stopInstallation(true);cancelPending();});
+  addEventListener("pageshow",()=>{
+    leaving=false;
+    if(!managed) return;
+    // A restored document can retain the live draft after pagehide
+    // cleared its feedback. Do not present a detached view as restored.
+    if(!atActiveEntry()) reportDetached();
+    else if(detached) { detached=false; hideFeedback(); }
+  });
 }
 enableReadNavigation();

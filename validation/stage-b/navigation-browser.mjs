@@ -140,7 +140,8 @@ export async function validateReadNavigationBrowser(page, base) {
     assert(errors.length===0,"page errors: "+errors.join("; "));
     const fragments=await validateFragmentNavigationBrowser(page,base);
     const foreign=await validateForeignHistoryBrowser(page,base);
-    return {documentReadsBeforeAuth:documentRequests.length,partialReads:reads.length,helper,activeTabNoRequest:true,localSelectionNoRequest:true,history:true,dirtyDraft:true,retry:true,staleResponse:true,authFallback:true,fragments,foreign,errors:0};
+    const restoration=await validateRestorationFailureBrowser(page,base);
+    return {documentReadsBeforeAuth:documentRequests.length,partialReads:reads.length,helper,activeTabNoRequest:true,localSelectionNoRequest:true,history:true,dirtyDraft:true,retry:true,staleResponse:true,authFallback:true,fragments,foreign,restoration,errors:0};
 }
 
 // Exercise the shared history owner across local fragments, new read
@@ -390,7 +391,8 @@ export async function validateFragmentNavigationBrowser(page, base) {
 export async function validateForeignHistoryBrowser(page,base) {
     const assert=(ok,message)=>{if(!ok)throw Error(message);};
     let cases=0;
-    for(const legacy of [false,true]) for(const human of [false,true]) for(const lang of ["en","fa"]) {
+    for(const mode of ["normal","reject","throw","native"]) for(const human of [false,true]) for(const lang of ["en","fa"]) {
+        const legacy=mode==="native";
         const context=await page.context().browser().newContext();
         try {
             if(legacy) await context.addInitScript(()=>Object.defineProperty(window,"navigation",{value:undefined}));
@@ -443,6 +445,18 @@ export async function validateForeignHistoryBrowser(page,base) {
                 // browser history destination. No offset guessing allowed.
             }
             await draft().fill("foreign-history-draft");
+            if(mode==="reject" || mode==="throw") await p.evaluate(mode=>{
+                const nativeTraverse=navigation.traverseTo, nativeGo=history.go;
+                window.restoreCalls={traverse:0,go:[]};
+                navigation.traverseTo=()=>{
+                    window.restoreCalls.traverse++;
+                    if(mode==="throw") throw new DOMException("fixture synchronous restoration failure","InvalidStateError");
+                    return {committed:Promise.reject(new DOMException("fixture rejected commit","AbortError")),
+                        finished:Promise.reject(new DOMException("fixture rejected finish","AbortError"))};
+                };
+                history.go=function(delta) {window.restoreCalls.go.push(delta);return nativeGo.call(this,delta);};
+                window.restoreMethods=()=>{navigation.traverseTo=nativeTraverse;history.go=nativeGo;};
+            },mode);
             const beforeCancel=await snap(),count=reads.length;
             let dialogType="";
             p.once("dialog",d=>{dialogType=d.type();return d.dismiss();});
@@ -456,6 +470,10 @@ export async function validateForeignHistoryBrowser(page,base) {
             const afterCancel=await snap();
             assert(afterCancel.length===beforeCancel.length&&reads.length===count,"canceled traversal altered length or fetched");
             if(!legacy) assert(afterCancel.key===beforeCancel.key&&JSON.stringify(afterCancel.entries)===JSON.stringify(beforeCancel.entries),"canceled traversal overwrote a browser entry");
+            if(mode==="reject" || mode==="throw") {
+                const calls=await p.evaluate(()=>{window.restoreMethods();return window.restoreCalls;});
+                assert(calls.traverse===1&&JSON.stringify(calls.go)===JSON.stringify([-1,1]),"restoration did not use exactly one native fallback: "+JSON.stringify(calls));
+            }
             await draft().fill(await draft().evaluate(e=>e.defaultValue));
             await traverse(-1); await at(list,"",false,listURL);
             const back=await snap();
@@ -470,9 +488,178 @@ export async function validateForeignHistoryBrowser(page,base) {
             if(!legacy) assert((await snap()).key===native.key,"Forward lost native fragment entry");
             if(human) assert(await p.locator('a[href="/settings"],form[action$="/revoke"]').count()===0,"Owner controls in Human view");
             assert(errors.length===0,"page errors: "+errors.join("; "));
-            console.log("FOREIGN_HISTORY_PASS",JSON.stringify({legacy,human,lang,cancelReads:0,retryReads:retryReads.length,entries:afterCancel.length}));
+            console.log("FOREIGN_HISTORY_PASS",JSON.stringify({mode,legacy,human,lang,cancelReads:0,retryReads:retryReads.length,entries:afterCancel.length}));
             cases++;
         } finally { await context.close(); }
     }
     return {cases,exactBrowserEntries:true,nativeFallback:true,errors:0};
+}
+
+// Faults after a traversal has committed: verify actual native history,
+// not a mocked entry list. In the irrecoverable case keep the draft
+// explicitly detached from the address bar; never relabel another entry.
+export async function validateRestorationFailureBrowser(page,base) {
+    const assert=(ok,message)=>{if(!ok)throw Error(message);};
+    let cases=0;
+    for(const mode of ["canceled","disposed","superseded","latest-local","ignored"]) {
+        // The ignored native call exercises the no-event watchdog once;
+        // the other failures exercise both scopes and both languages.
+        const variants=mode==="ignored"?[[false,"en"]]:[[false,"en"],[false,"fa"],[true,"en"],[true,"fa"]];
+        for(const [human,lang] of variants) {
+            const context=await page.context().browser().newContext();
+            try {
+                await context.addCookies([{name:"nodrix-lang",value:lang,url:base}]);
+                const p=await context.newPage({viewport:{width:1440,height:900}});
+                const reads=[],errors=[];
+                p.on("request",r=>{if(["document","fetch"].includes(r.resourceType()))reads.push({url:r.url(),type:r.resourceType()});});
+                p.on("pageerror",e=>errors.push(String(e)));
+                const list=(human?"/human":"")+"/nodes",node=list+"/fixture-node",listURL=base+list+"?lang="+lang;
+                const draft=()=>p.locator('#node-metadata input[name="group_id"]').first();
+                const snap=()=>p.evaluate(()=>({url:location.href,key:navigation.currentEntry.key,
+                    entries:navigation.entries().map(e=>({key:e.key,url:e.url})),length:history.length,
+                    detail:!!document.getElementById("node-metadata")}));
+                const at=async(url,detail,key)=>p.waitForFunction(({url,detail,key,human,lang})=>
+                    location.href===url&&navigation.currentEntry.key===key&&
+                    (!!document.getElementById("node-metadata"))===detail&&
+                    document.body.dataset.panelView===(human?"human":"owner")&&document.documentElement.lang===lang&&
+                    !document.querySelector("main[aria-busy=true]"),{url,detail,key,human,lang},{timeout:8000});
+                const sameEntries=(a,b)=>JSON.stringify(a.entries)===JSON.stringify(b.entries)&&a.length===b.length;
+                const paint=()=>p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+                await p.goto(listURL);
+                const original=await snap();
+                await p.locator('main a[href="'+node+'#node-metadata"]').click();
+                await p.waitForFunction(path=>location.pathname===path&&location.hash==="#node-metadata"&&!!document.getElementById("node-metadata"),node);
+                const detail=await snap();
+                await p.evaluate(()=>location.hash="#node-view-resources");
+                await p.locator("#node-view-resources").waitFor({state:"visible"});
+                const fragment=await snap();
+                await p.evaluate(()=>history.back());
+                await at(detail.url,true,detail.key);
+                await p.locator("#node-metadata").waitFor({state:"visible"});
+                await draft().fill("retain-unrestored-draft");
+                const before=await snap(),count=reads.length;
+                await p.evaluate(({mode,key})=>{
+                    const nativeTraverse=navigation.traverseTo,nativeGo=history.go;
+                    window.restoreCalls={traverse:0,go:[]};
+                    let rejectCommit,rejectFinish;
+                    const failure=()=>new DOMException("fixture restoration failure","AbortError");
+                    navigation.traverseTo=()=>{
+                        window.restoreCalls.traverse++;
+                        if(mode==="disposed"||mode==="superseded"||mode==="latest-local") return {
+                            committed:new Promise((_,reject)=>{rejectCommit=reject;}),
+                            finished:new Promise((_,reject)=>{rejectFinish=reject;})};
+                        return {committed:Promise.reject(failure()),finished:Promise.reject(failure())};
+                    };
+                    window.rejectRestoration=()=>{rejectCommit?.(failure());rejectFinish?.(failure());};
+                    const block=event=>{
+                        if(mode==="canceled" && event.navigationType==="traverse"&&event.destination.key===key&&event.cancelable)
+                            event.preventDefault();
+                    };
+                    navigation.addEventListener("navigate",block);
+                    history.go=function(delta){
+                        window.restoreCalls.go.push(delta);
+                        if(mode!=="ignored") return nativeGo.call(this,delta);
+                    };
+                    window.restoreMethods=()=>{
+                        navigation.traverseTo=nativeTraverse;
+                        history.go=nativeGo;
+                        navigation.removeEventListener("navigate",block);
+                        return window.restoreCalls;
+                    };
+                },{mode,key:detail.key});
+                let confirmed=false;
+                p.once("dialog",d=>{confirmed=d.type()==="confirm";return d.dismiss();});
+                await p.evaluate(()=>history.back());
+                await p.waitForFunction(()=>window.restoreCalls.traverse===1);
+                assert(confirmed,"restoration attempted without the declined discard");
+                const feedback=p.locator(".navigation-feedback.error");
+                if(mode==="superseded") {
+                    // The actual next native fragment is newer intent;
+                    // the rejected earlier restoration must not bounce it back.
+                    await p.evaluate(()=>history.go(2));
+                    await at(fragment.url,true,fragment.key);
+                    await p.locator("#node-view-resources").waitFor({state:"visible"});
+                    await p.evaluate(()=>window.rejectRestoration());
+                    await paint();
+                    const calls=await p.evaluate(()=>window.restoreMethods());
+                    assert(JSON.stringify(calls.go)==="[2]","stale restoration issued a fallback");
+                    assert(sameEntries(before,await snap()),"superseded restore changed browser history");
+                    assert(!await feedback.isVisible(),"superseded restore left a false error");
+                    await p.evaluate(()=>history.back());
+                    await at(detail.url,true,detail.key);
+                    await p.locator("#node-metadata").waitFor({state:"visible"});
+                    assert(await draft().inputValue()==="retain-unrestored-draft"&&reads.length===count,"supersession discarded draft or read");
+                } else if(mode==="latest-local") {
+                    // While restoration is pending, two real local clicks
+                    // supersede each other; only the last may commit.
+                    await p.locator('[data-detail-navigation] a[href="#node-view-network"]').click();
+                    await p.locator('[data-detail-navigation] a[href="#node-view-resources"]').click();
+                    await p.evaluate(()=>window.rejectRestoration());
+                    const latest=new URL(detail.url);
+                    latest.hash="#node-view-resources";
+                    await at(latest.href,true,detail.key);
+                    await p.locator("#node-view-resources").waitFor({state:"visible"});
+                    const after=await snap(),calls=await p.evaluate(()=>window.restoreMethods());
+                    const expectedEntries=before.entries.map(e=>e.key===detail.key?{key:e.key,url:latest.href}:e);
+                    assert(JSON.stringify(after.entries)===JSON.stringify(expectedEntries)&&after.length===before.length,"local continuation rewrote another entry");
+                    assert(calls.traverse===1&&JSON.stringify(calls.go)==="[1]"&&reads.length===count,"latest local choice issued extra restoration/read");
+                    assert(await draft().inputValue()==="retain-unrestored-draft"&&!await feedback.isVisible(),"latest local choice lost draft or retained false error");
+                } else if(mode==="disposed") {
+                    // A new real browser entry made from the list disposes
+                    // the forward Node entries, not merely their JS metadata.
+                    await p.evaluate(()=>history.pushState(null,"",location.pathname+"?lang="+document.documentElement.lang+"&fixture-branch=1"));
+                    const branched=await snap();
+                    assert(!branched.entries.some(e=>e.key===detail.key)&&branched.entries.some(e=>e.key===original.key),"fixture did not dispose the retained entry");
+                    await p.evaluate(()=>window.rejectRestoration());
+                    await feedback.waitFor({state:"visible"});
+                    const expected=await p.evaluate(()=>document.body.dataset.navRestoreMissing);
+                    assert((await feedback.textContent()).trim()===expected,"missing entry was not reported precisely");
+                    assert(await feedback.locator("button").count()===0,"retry advertised an already disposed entry");
+                    assert(await draft().inputValue()==="retain-unrestored-draft"&&sameEntries(branched,await snap())&&reads.length===count,"disposed restoration changed the draft/history");
+                    assert((await p.evaluate(()=>window.restoreMethods())).go.length===0,"disposed entry triggered an offset");
+                    // An explicit subsequent route can still leave the
+                    // retained draft after confirmation through native GET.
+                    const menu=p.locator('#navigation a[href="'+list+'"]');
+                    p.once("dialog",d=>d.accept());
+                    await menu.click();
+                    await p.waitForFunction(path=>location.pathname===path&&!!document.querySelector("[data-node-inventory]")&&!document.getElementById("node-metadata"),list);
+                    assert(reads.at(-1).type==="document","detached continuation did not use native GET");
+                } else {
+                    // The fallback was either canceled by the actual
+                    // browser navigate event or produced no traversal event.
+                    await feedback.waitFor({state:"visible",timeout:8000});
+                    const expected=await p.evaluate(()=>document.body.dataset.navRestoreError);
+                    assert((await feedback.textContent()).trim()===expected+" "+await feedback.locator("button").textContent(),"failed restore was not reported precisely");
+                    const stranded=await snap();
+                    assert(stranded.key===original.key&&stranded.url===original.url&&stranded.detail&&sameEntries(before,stranded),"failed fallback rewrote destination or draft view");
+                    assert(await draft().inputValue()==="retain-unrestored-draft"&&reads.length===count,"failed fallback discarded draft or read");
+                    const calls=await p.evaluate(()=>window.restoreMethods());
+                    assert(calls.traverse===1&&JSON.stringify(calls.go)==="[1]","failed fallback looped");
+                    // Exercise the document lifecycle handlers without
+                    // claiming a real browser-cache restoration occurred.
+                    await p.evaluate(()=>{
+                        dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}));
+                        dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));
+                    });
+                    await feedback.waitFor({state:"visible"});
+                    assert(await draft().inputValue()==="retain-unrestored-draft"&&sameEntries(stranded,await snap()),"restored document hid mismatch or lost draft");
+                    await feedback.locator("button").click();
+                    await at(detail.url,true,detail.key);
+                    assert(!await feedback.isVisible()&&sameEntries(before,await snap())&&await draft().inputValue()==="retain-unrestored-draft"&&reads.length===count,"retry did not restore exact draft entry");
+                    await draft().fill(await draft().evaluate(e=>e.defaultValue));
+                    await p.evaluate(()=>history.back());
+                    await at(original.url,false,original.key);
+                    await p.evaluate(()=>history.forward());
+                    await at(detail.url,true,detail.key);
+                    await p.evaluate(()=>history.forward());
+                    await at(fragment.url,true,fragment.key);
+                }
+                if(human) assert(await p.locator('a[href="/settings"],form[action$="/revoke"]').count()===0,"Owner controls in Human view");
+                assert(errors.length===0,"restoration failure page errors: "+errors.join("; "));
+                console.log("RESTORATION_FAILURE_PASS",JSON.stringify({mode,human,lang}));
+                cases++;
+            } finally { await context.close(); }
+        }
+    }
+    return {cases,canceled:true,disposed:true,superseded:true,latestLocal:true,ignored:true,documentLifecycle:true,errors:0};
 }

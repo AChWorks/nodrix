@@ -5,7 +5,7 @@
 <title>NODRIX · {{pageTitle .Lang .Page}}</title>
 <link rel="stylesheet" href="/assets/panel.css"><script src="/assets/panel.js" defer></script>
 </head>
-<body{{if .ReadNavigation}} data-panel-view="{{if .Human}}human{{else if .Offline}}offline{{else}}owner{{end}}" data-nav-loading="{{t .Lang "nav_loading"}}" data-nav-error="{{t .Lang "nav_error"}}" data-nav-retry="{{t .Lang "nav_retry"}}" data-nav-discard="{{t .Lang "nav_discard"}}"{{end}}>
+<body{{if .ReadNavigation}} data-panel-view="{{if .Human}}human{{else if .Offline}}offline{{else}}owner{{end}}" data-nav-loading="{{t .Lang "nav_loading"}}" data-nav-error="{{t .Lang "nav_error"}}" data-nav-retry="{{t .Lang "nav_retry"}}" data-nav-discard="{{t .Lang "nav_discard"}}" data-nav-restore-error="{{t .Lang "nav_restore_error"}}" data-nav-restore-missing="{{t .Lang "nav_restore_missing"}}"{{end}}>
 <a class="skip" href="#main">{{t .Lang "workspace"}}</a>
 <header class="topbar">
 <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">N</span><strong>NODRIX</strong></a>
