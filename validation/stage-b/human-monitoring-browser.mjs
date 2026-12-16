@@ -48,16 +48,32 @@ export async function validateHumanMonitoringBrowser(page, base) {
         }
     }
     await page.goto(base+monitor+"&lang=en");
-    const cap=page.locator('main a[href*="capacity_cursor="]');
-    assert(await cap.count()===1,"capacity continuation missing");
-    await cap.click();
-    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
-    assert(await page.locator('main a[href*="capacity_cursor="]').count()===0,"capacity next page not terminal");
-    const history=page.locator('main a[href*="history_cursor="]');
-    assert(await history.count()===1,"history independent continuation missing");
-    await history.click();
-    await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
-    assert(await page.locator('main a[href*="history_cursor="]').count()===0,"history next page not terminal");
+    // Select the actual continuation action. The analysis link can also
+    // carry history_cursor to retain the selected observations page.
+    const next=key=>page.getByRole("link",{name:"Next page",exact:true})
+        .and(page.locator('main a[href*="'+key+'="]'));
+    const goNext=async key=>{
+        const link=next(key);
+        assert(await link.count()===1,key+" continuation missing");
+        const target=new URL(await link.getAttribute("href"),page.url());
+        const cursor=target.searchParams.get(key);
+        assert(cursor,key+" missing cursor");
+        await link.click();
+        await page.waitForURL(u=>u.searchParams.get(key)===cursor);
+        await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
+        assert(await next(key).count()===0,key+" next page not terminal");
+        return cursor;
+    };
+    await goNext("capacity_cursor");
+    const historyCursor=await goNext("history_cursor");
+    const historySection=page.locator("main section.card").filter({
+        has:page.getByRole("heading",{name:"Observation history",exact:true})
+    });
+    assert(await historySection.locator(".record").count()===1,"history did not reach the final retained sample");
+    const analysis=historySection.getByRole("link",{name:"Analyze counter intervals",exact:true});
+    assert(await analysis.count()===1 &&
+        new URL(await analysis.getAttribute("href"),page.url()).searchParams.get("history_cursor")===historyCursor,
+        "analysis did not preserve the selected history page");
     await page.locator('a[lang=fa]').click();
     assert(await page.locator("html").getAttribute("dir")==="rtl","locale readback failed");
     await page.goto(base+monitor+"&lang=en");
