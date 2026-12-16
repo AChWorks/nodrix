@@ -4,7 +4,7 @@
 
 NODRIX is an open-source, self-hosted network management platform. Instead of maintaining separate configurations and tools on every server, use a central dashboard to organize nodes, manage supported network engines, inspect connections and diagnose problems.
 
-[Download Preview](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.2) · [Getting started](#getting-started) · [Documentation](#documentation)
+[Download Preview](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.3) · [Getting started](#getting-started) · [Documentation](#documentation)
 
 > **Preview:** NODRIX is under active development. The current release is intended for evaluation on isolated test servers, not production use. Full installed onboarding and operator acceptance is still in progress.
 
@@ -54,9 +54,9 @@ ports use one of those existing ingress/certificate methods.
 If address discovery is ambiguous, select the server IP;
 for NAT or a different public endpoint, pass explicit native options.
 The installer requests administrator
-access if needed, verifies the pinned published Preview launcher and
+access if needed, verifies the pinned Preview 3 launcher and
 executable, prepares native prerequisites, PostgreSQL and the Controller
-service, and reports the dashboard and initial owner access details.
+service, prompts for initial Owner credentials in interactive setup, and reports the dashboard and protected initial access details.
 No Go compiler or manual database creation is required for the ordinary
 supported installation.
 
@@ -79,11 +79,11 @@ Once signed in, explore the node inventory, connection views, settings and monit
 
 In the dashboard, open **Add node** and select **Install with command**, **SSH-assisted installation**, **Connect existing Agent**, or **Manual / Offline installation**. Use the matching verified Agent release and follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node). Verify authenticated Agent contact separately from installation.
 
-The ordinary generated Agent profile prepares the selected supported engine on first authorized managed use. Compatible installed engines can be reused; native engine executables are not bundled. See [managed first-use preparation](docs/OPERATIONS.md#managed-first-use-engine-preparation-r1-development-candidate).
+The ordinary generated Agent profile prepares the selected supported engine on first authorized managed use. Compatible installed engines can be reused; native engine executables are not bundled. See [managed first-use preparation](docs/OPERATIONS.md#managed-first-use-engine-preparation).
 
 ## Preview limitations
 
-The current Preview includes independent enrollment and ordinary managed engine preparation. Full installed enrolled-node, connection, application traffic, lifecycle, domain HTTPS and operator acceptance remain open. Preview publication is not a Stable support declaration. Deferred engines and DNS/CDN functionality are outside R1.
+Preview 3 includes current-schema native setup, independent enrollment, ordinary managed engine preparation and refined scoped monitoring and operator workflows. Representative native Controller/Agent installation, authenticated reconnect and scoped browser/process/database checks are qualified. Comprehensive populated installed operator workflows, current-generation two-Agent application traffic, remaining field/provider/domain HTTPS and recovery acceptance are open. Preview publication is not a Stable support declaration. Deferred engines and DNS/CDN functionality are outside R1.
 
 Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
 
