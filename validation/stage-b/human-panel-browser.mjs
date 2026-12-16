@@ -35,12 +35,23 @@ export async function validateHumanPanelBrowser(page, base) {
                         theme:document.documentElement.dataset.theme,
                         font:document.fonts.check("14px Vazirmatn"),
                         current:document.querySelectorAll('#navigation nav [aria-current="page"]').length,
-                        currentTabs:[...document.querySelectorAll("main nav.tabs")].map(nav=>nav.querySelectorAll('[aria-current="page"]').length)
+                        currentTabs:[...document.querySelectorAll("main nav.tabs:not([data-detail-navigation])")].map(nav=>nav.querySelectorAll('[aria-current="page"]').length),
+                        detailViews:[...document.querySelectorAll("main [data-detail-views]")].map(root=>({
+                            initial:root.dataset.detailInitial,
+                            active:[...root.querySelectorAll(':scope > [data-detail-navigation] [aria-current="location"]')].map(a=>a.hash.slice(1)),
+                            visible:[...root.querySelectorAll(":scope > [data-detail-panel]:not([hidden])")].map(panel=>panel.id),
+                            panels:[...root.querySelectorAll(":scope > [data-detail-panel]")].map(panel=>panel.id)
+                        }))
                     }));
                     assert(response.status()===200 && actual.scroll<=width+1 &&
                         actual.dir===(lang==="fa"?"rtl":"ltr") &&
                         actual.theme===theme && (lang!=="fa"||actual.font) &&
-                        actual.current===1 && actual.currentTabs.every(n=>n===1) && (path!=="/connectivity"||actual.currentTabs.length===2), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
+                        actual.current===1 && actual.currentTabs.every(n=>n===1) &&
+                        actual.detailViews.every(view=>view.initial==="all"
+                            ? view.active.length===0 && view.visible.length===view.panels.length
+                            : view.active.length===1 && view.active[0]===view.initial &&
+                              view.visible.length===1 && view.visible[0]===view.initial) &&
+                        (path!=="/connectivity"||actual.currentTabs.length===2), JSON.stringify({path,lang,theme,width,actual,status:response.status()}));
                     assert(await page.locator("#panel-error").count()===0,"unexpected error on populated route");
                     matrix.push({path,lang,theme,width,scroll:actual.scroll});
                 }
@@ -89,6 +100,20 @@ export async function validateHumanPanelBrowser(page, base) {
         "/human/resources","/human/jobs","/human/jobs/fixture-job-b-visible-one",
         "/human/services","/human/services/edit?id=fixture-service-b-one","/human/connections","/human/connections/group/fixture-conn-b-one","/human/connections/group/fixture-conn-b-one?revision=1"]);
     const readMain=()=>page.locator("main").innerText();
+    // Routed tabs select a page; the in-page detail links select a location.
+    // Exercise real operator navigation instead of reading hidden panels as
+    // if all sections were simultaneously visible.
+    const openConnectionSection=async section=>{
+        const id="connection-view-"+section;
+        const link=page.locator('[data-detail-navigation] a[href="#'+id+'"]');
+        const panel=page.locator("#"+id);
+        await link.click();
+        await panel.waitFor({state:"visible"});
+        assert(await link.getAttribute("aria-current")==="location" &&
+            await page.locator("[data-detail-panel]:visible").count()===1,
+            "incorrect current connection section "+section);
+        return panel.innerText();
+    };
     assert(!(await readMain()).includes("fixture-node-a"),"foreign node in own detail");
     // Real populated tables, actual filter form, scoped cursor navigation,
     // exact detail and denial. No native engine is running in the fixture.
@@ -186,6 +211,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.goto(base+"/human/connections/group/fixture-conn-b-one?lang=en");
     assert((await readMain()).includes("2 / 2"),"current connection revision");
     assert(await page.locator('main form[method=post], main a[href^="/connectivity/"], main a[href^="/operations/"]').count()===0,"Owner action exposed");
+    await openConnectionSection("members");
     await page.locator('main input[name=revision]').fill("1");
     await page.locator('main form.inline-form button').click();
     await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
@@ -309,18 +335,24 @@ export async function validateHumanPanelBrowser(page, base) {
     const workflow="/human/connections/workflow/fixture-reviewed-connection";
     await check(["/human/connections",workflow]);
     await page.goto(base+workflow+"?lang=en");
-    assert((await readMain()).includes("fixture-reviewed-stage")&&(await readMain()).includes("Native runtime"),"complete authorized read missing");
+    assert((await openConnectionSection("history")).includes("fixture-reviewed-stage") &&
+        (await openConnectionSection("members")).includes("Native runtime"),"complete authorized read missing");
     assert(await page.locator('main form[method=post],main a[href^="/operations/"],main a[href^="/connectivity/"]').count()===0,"Owner control in human workflow history");
     await logout();
     await login("operator-e","fixture-human-password-only");
     await page.goto(base+workflow+"?lang=en");
-    assert((await readMain()).includes("fixture-reviewed-stage")&&(await readMain()).includes("Read unavailable")&&!(await readMain()).includes("Native runtime"),"independent history read");
+    assert((await openConnectionSection("history")).includes("fixture-reviewed-stage") &&
+        (await openConnectionSection("members")).includes("Read unavailable") &&
+        !(await page.locator("main").textContent()).includes("Native runtime"),"independent history read");
+    await openConnectionSection("history");
     await page.locator('a[lang=fa]').click();
-    assert((await readMain()).includes("fixture-reviewed-stage")&&await page.locator("html").getAttribute("dir")==="rtl","localized independent history");
+    assert((await openConnectionSection("history")).includes("fixture-reviewed-stage")&&await page.locator("html").getAttribute("dir")==="rtl","localized independent history");
     await logout();
     await login("operator-f","fixture-human-password-only");
     await page.goto(base+workflow+"?lang=en");
-    assert((await readMain()).includes("Native runtime")&&(await readMain()).includes("Read unavailable")&&!(await readMain()).includes("fixture-reviewed-stage"),"independent member evidence");
+    assert((await openConnectionSection("members")).includes("Native runtime") &&
+        (await openConnectionSection("history")).includes("Read unavailable") &&
+        !(await page.locator("main").textContent()).includes("fixture-reviewed-stage"),"independent member evidence");
     await logout();
     await login("fixture-owner","synthetic-panel-test-password-only");
     assert(errors.length===0,JSON.stringify(errors));
