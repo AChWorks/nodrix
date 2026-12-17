@@ -246,7 +246,9 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 		fmt.Fprintln(out, "Initial password file (local administrator only):", result.OwnerPasswordFile)
 	}
 	if result.Intent != "" {
-		fmt.Fprintln(out, "Installation receipt:", result.Intent)
+		if _, e := os.Lstat(result.Intent); e == nil {
+			fmt.Fprintln(out, "Installation receipt:", result.Intent)
+		}
 	}
 	if err == nil {
 		if e := showSetupCredentials(credentials.terminal, result); e != nil {

@@ -50,7 +50,8 @@ func preflightControllerListeners(ctx context.Context, p controllerHostSelection
 					detail += " Observed TCP listeners on this port: " + strconv.Quote(strings.TrimSpace(string(raw)))
 				}
 			}
-			if len(held) != 0 {
+			_, machinePort, _ := net.SplitHostPort(p.Listen)
+			if len(held) != 0 && machinePort == port {
 				detail += " The selected machine listener may also overlap this address."
 			}
 		}
