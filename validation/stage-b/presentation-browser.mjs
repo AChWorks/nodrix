@@ -80,7 +80,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                             continue;
                         }
                         const previous=[...group.children].filter(e=>e!==help&&visible(e)).at(-1);
-                        const controls=[...group.querySelectorAll("input:not([type=hidden]),select,textarea")].filter(visible);
+                        const controls=[...group.querySelectorAll("input:not([type=hidden]),select,textarea,summary[aria-describedby]")].filter(visible);
                         const gap=previous ? help.getBoundingClientRect().top-previous.getBoundingClientRect().bottom : -1;
                         if (!help.id || !controls.some(c=>(c.getAttribute("aria-describedby")||"").split(/\s+/).includes(help.id)) || gap<0 || gap>8)
                             fieldHelp.push({id:help.id,gap,controls:controls.length});

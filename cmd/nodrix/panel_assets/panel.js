@@ -179,6 +179,11 @@ function bindNodePickers(listen, signal) {
       // disclosure is the only visible selection control.
       value.hidden = true;
       value.required = false;
+      listen(field.querySelector("label"), "click", event => {
+        event.preventDefault();
+        disclosure.open = true;
+        search.focus();
+      });
       listen(value.form, "submit", event => {
         if (required && !value.value.trim() && !event.submitter?.formNoValidate && !value.form.noValidate) {
           event.preventDefault();

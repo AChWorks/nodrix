@@ -64,7 +64,7 @@
 {{if and (eq (len .profiles) 1) (or (not .selected) (eq .selected $first.Selection))}}
 <div class="field" data-profile-summary><span class="field-label">{{t .lang "onboarding_profile"}}</span><input type="hidden" name="profile" value="{{$first.Selection}}">
 <div class="profile-summary"><bdi>{{$first.ID}} · {{$first.Version}}</bdi>{{if $first.IssuerSHA256}}<small class="sub">{{t .lang "onboarding_issuer_configured"}}</small>{{end}}</div>
-<small class="field-help">{{t .lang "onboarding_profile_auto_help"}}</small></div>
+<small class="sub">{{t .lang "onboarding_profile_auto_help"}}</small></div>
 {{else}}
 <div class="field"><label>{{t .lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .profiles}}<option value="{{.Selection}}" {{if eq $.selected .Selection}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_profile_help"}}</small></div>
 {{end}}
