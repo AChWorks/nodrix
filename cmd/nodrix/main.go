@@ -129,6 +129,13 @@ type agentConfig struct {
 var errUnexpectedConfigOwner = errors.New("unexpected config owner")
 
 func openConfig(path string) (*os.File, error) {
+	return openConfigForUID(path, uint32(os.Geteuid()))
+}
+
+// Only callers that already established the exact service account through
+// their owning installation contract may explicitly select another UID.
+// All general config reads retain the current effective-user boundary.
+func openConfigForUID(path string, expectedUID uint32) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("absolute config path required")
 	}
@@ -144,7 +151,7 @@ func openConfig(path string) (*os.File, error) {
 	}
 	if e == nil {
 		uid := st.Sys().(*syscall.Stat_t).Uid
-		if uid != 0 && uid != uint32(os.Geteuid()) {
+		if uid != 0 && uid != expectedUID {
 			e = errUnexpectedConfigOwner
 		}
 	}

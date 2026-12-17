@@ -56,6 +56,7 @@ type controllerHostResult struct {
 	OwnerPasswordFile string                 `json:"owner_password_file,omitempty"`
 	Setup             *controllerSetupResult `json:"setup,omitempty"`
 	Installation      *localInstallationRun  `json:"installation,omitempty"`
+	panelServiceUID   uint32                 // verified setup account, never part of the public receipt
 }
 type controllerSetupInput struct {
 	Plan          localControllerSetupPlan
@@ -721,6 +722,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 		return out, err
 	}
 	out.PanelState = panelState.State
+	out.panelServiceUID = uid
 	return out, nil
 }
 
