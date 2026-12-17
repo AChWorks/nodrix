@@ -222,13 +222,13 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         // semantics without replacing or intercepting the native control.
         const suggestions = await page.locator("[data-node-picker] input[name]").evaluateAll(es=>es.map(el=>({
             name:el.name,
-            editable:!el.readOnly&&!el.disabled,
+            editable:!el.readOnly&&!el.disabled, single:el.closest("[data-node-picker]").hasAttribute("data-single-node-picker"), hidden:el.hidden,
             disclosure:!!el.closest("[data-node-picker]").querySelector("details:not([hidden]) summary"),
             described:!!document.getElementById(el.getAttribute("aria-describedby")),
             labelled:!!el.labels?.length
         })));
         if(JSON.stringify(suggestions.map(x=>x.name).sort())!==JSON.stringify(["credential_a","credential_b","node_a","node_b"])||
-            suggestions.some(x=>!x.editable||!x.disclosure||!x.described||!x.labelled))
+            suggestions.some(x=>!x.editable||!x.disclosure||!x.described||!x.labelled||(x.single!==x.hidden)))
             failures.push({lang,issue:"searchable node and credential selection semantics",suggestions});
         const picker = page.locator("[data-node-picker]").first();
         const selected = picker.locator("input[name]");
@@ -262,10 +262,12 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await search.fill("fixture-picker-060");
         await picker.locator('[data-node-choice="fixture-picker-060"]').click();
         if (await selected.inputValue()!=="fixture-picker-060" || await search.isVisible() ||
-            !await selected.evaluate(el=>document.activeElement===el) ||
+            !await picker.locator("summary").evaluate(el=>document.activeElement===el) ||
             await page.locator("[data-connection-configuration]").isVisible())
             failures.push({lang,issue:"node choice did not update draft/focus"});
-        await selected.fill(previousNode);
+        await picker.locator("summary").click();
+        await search.fill(previousNode);
+        await picker.locator("[data-node-manual]").click();
         if (!await page.locator("[data-connection-configuration]").isVisible())
             failures.push({lang,issue:"manual node restoration failed"});
         const select = page.locator("select[name=connectivity]");

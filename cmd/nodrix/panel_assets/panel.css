@@ -94,7 +94,7 @@ a { color: var(--accent); text-decoration: none; text-underline-offset: .2em; }
 a:hover { text-decoration: underline; }
 /* Links in prose require a non-color-only affordance; standalone
    navigation and data links are distinguished by context and weight. */
-:is(p,.field-help,small.sub) a:not(.button,.back-link) { text-decoration: underline; }
+:is(p,.field-help,small.sub) a:not(.button,.back-link,.context-link) { text-decoration: underline; }
 :is(td,dd,.record,.section-head) a:not(.button,.back-link) { font-weight: 600; }
 .back-link { display: inline-flex; align-items: center; gap: var(--s1); align-self: start;
   width: fit-content; max-width: 100%; color: var(--muted); font-size: .875rem; font-weight: 550; }
@@ -557,3 +557,24 @@ meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
 .detail-navigation { gap: var(--s2); }
 .connection-pair-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
 .connection-pair-summary > bdi { padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--sub); overflow-wrap: anywhere; min-width: 0; }
+
+/* One primary searchable Node selection, matching the approved control. */
+[data-single-node-picker] > details > summary {
+  display:flex; align-items:center; justify-content:space-between; gap:var(--s2);
+  border:1px solid var(--control-line); background:var(--surface);
+  border-radius:var(--radius-small); min-height:var(--control-height);
+  padding:var(--s3); box-shadow:var(--control-shadow); font-weight:400;
+}
+[data-single-node-picker] > details > summary bdi { min-width:0; overflow-wrap:anywhere; }
+[data-single-node-picker] > details > summary > .panel-icon { flex:none; margin:0; transform:none; color:var(--muted); }
+[data-single-node-picker] > details[open] > summary > .panel-icon { transform:rotate(180deg); }
+[data-single-node-picker] .node-picker-panel { border:1px solid var(--line); border-radius:var(--radius-small); padding:var(--s3); background:var(--surface); }
+
+.profile-summary { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); border:1px solid var(--line); background:var(--sub); border-radius:var(--radius-small); padding:var(--s3); }
+.fingerprint-command { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); margin-block:var(--s2); }
+.fingerprint-command code { flex:1 1 18rem; overflow-wrap:anywhere; min-width:0; background:var(--sub); border-radius:var(--radius-small); padding:var(--s2); }
+
+/* Compact contextual actions are visibly distinct from documentation links. */
+a.context-link { display:inline-block; font-weight:600; padding:.1em .45em; border:1px solid var(--line); border-radius:var(--radius-small); background:var(--sub); text-decoration:none; }
+a.context-link:hover { border-color:var(--accent); background:var(--hover); text-decoration:none; }
+:is(td,dd,.record,.section-head) a:not(.button,.back-link,.context-link):hover { text-decoration:underline; }

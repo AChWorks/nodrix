@@ -211,6 +211,20 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 		}
 	}
 	result, err := setupControllerHost(ctx, p, exe, prompts, credentials)
+	for credentials.read != nil && retryableDashboardSelection(err) {
+		writeHumanCommandError(credentials.terminal, "Dashboard setup", err)
+		next, retry, choiceErr := retryControllerDashboard(ctx, p, credentials)
+		if choiceErr != nil {
+			err = choiceErr
+			break
+		}
+		if !retry {
+			err = context.Canceled
+			break
+		}
+		p = next
+		result, err = setupControllerHost(ctx, p, exe, prompts, credentials)
+	}
 	if *asJSON {
 		return errors.Join(err, emitRecovery(out, result))
 	}
@@ -422,6 +436,12 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 		if err = deployment.TrustedInstallDirectory(filepath.Dir(intentDir)); err != nil {
 			return out, err
 		}
+		if err = preflightControllerListeners(ctx, p); err != nil {
+			return out, err
+		}
+		if err = preflightControllerPrerequisites(p); err != nil {
+			return out, err
+		}
 		password, e := credentials.initial(ctx, &p)
 		if e != nil {
 			return out, e
@@ -454,8 +474,30 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 		return out, err
 	}
 	credentials.resume(&p, intent.Selection)
-	if intent.Selection != p || !protocol.ValidID(intent.Epoch) {
-		return out, setupError("host_conflict", "retained setup selection differs; reuse original installation arguments or use native recovery/configuration")
+	if !protocol.ValidID(intent.Epoch) {
+		return out, setupError("host_conflict", "retained setup identity is invalid; use native recovery")
+	}
+	unpublished, e := controllerSetupUnpublished(ctx, intentDir, unit, unitPath)
+	if e != nil {
+		return out, e
+	}
+	if unpublished {
+		if err = preflightControllerListeners(ctx, p); err != nil {
+			return out, err
+		}
+		if err = preflightControllerPrerequisites(p); err != nil {
+			return out, err
+		}
+	}
+	if intent.Selection != p {
+		if !unpublished {
+			return out, setupError("host_conflict", "native installation has been published; preserve existing settings and use native configuration/recovery")
+		}
+		if err = correctUnpublishedControllerIntent(intentPath, state, intent, p); err != nil {
+			return out, err
+		}
+		intent.Selection = p
+		fmt.Fprintln(prompts, "Dashboard selection corrected. Retained installation identity and credentials preserved.")
 	}
 	out.State = "intent_retained"
 	out.Owner = p.Owner
@@ -525,6 +567,11 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 		return out, err
 	}
 	executable := installed.Path
+	if unpublished && p.Certificate != "" {
+		if err = hostSetupChild(ctx, executable, "-controller-setup-certificate-check", account, selectedHostPanelCertificate(p), nil, prompts); err != nil {
+			return out, diagnostic.WithDetail("deployment.controller_setup.host_certificate_access", "configuration", "The dedicated Controller service account cannot use the selected dashboard certificate/key. Check directory traversal and read access, certificate/key match, validity and hostname; preserve private key access for only the intended service.", err)
+		}
+	}
 	fmt.Fprintln(prompts, "Verified executable installed. Preparing the selected database...")
 	var dsn []byte
 	if p.DSNFile != "" {

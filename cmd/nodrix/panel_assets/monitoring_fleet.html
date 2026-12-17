@@ -10,7 +10,7 @@
 <tr data-monitoring-row>
 <td data-label="{{t $p.Lang "node"}}">{{if $link}}<a href="{{$base}}?node={{.Node}}{{if $link.Resource}}&amp;resource={{$link.Resource}}{{end}}">{{template "node_name" .}}</a>{{else}}{{template "node_name" .}}{{end}}{{if ne (nodeName .) .Node}}<small class="sub"><bdi>{{.Node}}</bdi></small>{{end}}{{with nodeLocation .}}<small class="sub"><bdi dir="auto">{{.}}</bdi></small>{{end}}<small class="sub">{{t $p.Lang (nodeState .)}}</small></td>
 <td data-label="{{t $p.Lang "last_contact"}}">{{with nodeContact . $f.Nodes.Epoch $f.Nodes.AsOf}}<span class="status s-{{.}}">{{t $p.Lang (printf "node_contact_%s" .)}}</span>{{else}}—{{end}}{{with .LastSeen}}<small class="sub"><bdi>{{date .}}</bdi></small>{{end}}</td>
-<td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{if not $p.Human}}<small class="sub"><a href="/nodes/{{.Node}}/management">{{t $p.Lang "node_management"}}</a></small>{{end}}</td>
+<td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{if not $p.Human}}<small class="sub"><a class="context-link" href="/nodes/{{.Node}}/management">{{t $p.Lang "node_management"}}</a></small>{{end}}</td>
 <td data-label="{{t $p.Lang "telemetry_runtime_title"}}">{{template "monitoring_runtime_summary" (dict "lang" $p.Lang "node" . "at" $f.Nodes.AsOf)}}</td>
 {{with $resources}}{{with .Capacity}}
 <td data-label="{{t $p.Lang "memory_unavailable"}}">{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}</td>
