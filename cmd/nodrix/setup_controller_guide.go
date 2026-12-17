@@ -1,0 +1,163 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+)
+
+func retryableDashboardSelection(err error) bool {
+	stage, _, _ := strings.Cut(diagnostic.Describe(err).Stage, "/")
+	switch stage {
+	case "deployment.controller_setup.host_bind.dashboard", "deployment.controller_setup.host_certificate", "deployment.controller_setup.host_certificate_access":
+		return true
+	}
+	return false
+}
+
+// Keep machine endpoint, retained identity, and all other setup options.
+// Only reselect the affected browser endpoint/method. A full setup
+// invocation is still responsible for checking effects and actual ownership.
+func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c setupCredentials) (controllerHostSelection, bool, error) {
+	ask := func(prompt, fallback string) (string, error) {
+		if fallback != "" {
+			prompt += " [" + fallback + "]"
+		}
+		b, err := c.read(ctx, prompt+": ", false)
+		if err != nil {
+			return "", err
+		}
+		v := strings.TrimSpace(string(b))
+		if v == "" {
+			v = fallback
+		}
+		return v, nil
+	}
+	domain := p.ACMEDomain
+	if u, _ := url.Parse(p.PanelURL); u != nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
+		domain = u.Hostname()
+	}
+	_, previousPort, _ := net.SplitHostPort(p.PanelListen)
+	if previousPort == "" {
+		previousPort = "7788"
+	}
+	for {
+		fmt.Fprintln(c.terminal, "\nChange dashboard selection (machine endpoint and valid setup state are retained):")
+		fmt.Fprintln(c.terminal, "  1. Direct IP HTTPS (local certificate)")
+		fmt.Fprintln(c.terminal, "  2. Automatic domain TLS (public TCP 443 must reach NODRIX)")
+		fmt.Fprintln(c.terminal, "  3. Existing HTTPS ingress (same-host reverse proxy)")
+		fmt.Fprintln(c.terminal, "  4. Existing certificate and private key")
+		fmt.Fprintln(c.terminal, "  0. Cancel setup")
+		method, err := ask("Select method", "")
+		if err != nil {
+			return p, false, err
+		}
+		if method == "0" || method == "/back" {
+			return p, false, nil
+		}
+		if method != "1" && method != "2" && method != "3" && method != "4" {
+			fmt.Fprintln(c.terminal, "Select one of the listed options.")
+			continue
+		}
+		next := p
+		next.Certificate, next.Key, next.ACMEDomain, next.ACMEEmail = "", "", "", ""
+		next.AcceptACMETerms, next.PanelURL = false, ""
+		name := p.IP
+		if method != "1" {
+			name, err = ask("Dashboard hostname or IP (no scheme, port or path; /back to choose another method)", domain)
+			if err != nil {
+				return p, false, err
+			}
+			if name == "/back" {
+				continue
+			}
+		}
+		if name == "" || (net.ParseIP(name) == nil && strings.ContainsAny(name, " /:@?#*[]")) {
+			fmt.Fprintln(c.terminal, "Select a valid dashboard hostname or IP.")
+			continue
+		}
+		if method == "1" && net.ParseIP(name) == nil {
+			fmt.Fprintln(c.terminal, "No selected dashboard IP is available; use an explicit native IP selection.")
+			continue
+		}
+		if method == "2" {
+			terms, e := ask("Accept CA terms (https://letsencrypt.org/repository/) for public 443? (y/N)", "n")
+			if e != nil {
+				return p, false, e
+			}
+			if !strings.EqualFold(terms, "y") && !strings.EqualFold(terms, "yes") {
+				continue
+			}
+			next.ACMEDomain, next.ACMEEmail, next.AcceptACMETerms = name, p.ACMEEmail, true
+			next.PanelListen = ":443"
+			if e = selectHostACME(&next); e != nil {
+				writeHumanCommandError(c.terminal, "Automatic TLS", e)
+				continue
+			}
+			return next, true, nil
+		}
+		portDefault := previousPort
+		if method == "3" {
+			portDefault = "443"
+		}
+		port, e := ask("Public HTTPS port (/back to choose another method)", portDefault)
+		if e != nil {
+			return p, false, e
+		}
+		if port == "/back" {
+			continue
+		}
+		n, e := strconv.ParseUint(port, 10, 16)
+		if e != nil || n == 0 {
+			fmt.Fprintln(c.terminal, "Select a TCP port from 1 to 65535.")
+			continue
+		}
+		port = strconv.FormatUint(n, 10)
+		next.PanelURL = "https://" + net.JoinHostPort(name, port)
+		next.PanelListen = ":" + port
+		if method == "3" {
+			backend, e := ask("Local HTTP ingress backend port (/back to choose another method)", "7788")
+			if e != nil {
+				return p, false, e
+			}
+			if backend == "/back" {
+				continue
+			}
+			b, e := strconv.ParseUint(backend, 10, 16)
+			if e != nil || b == 0 {
+				fmt.Fprintln(c.terminal, "Select a valid backend TCP port.")
+				continue
+			}
+			next.PanelListen = "127.0.0.1:" + strconv.FormatUint(b, 10)
+			fmt.Fprintln(c.terminal, "Configure your existing reverse proxy to forward to http://"+next.PanelListen+". NODRIX does not change it.")
+		} else if method == "4" {
+			cert, e := ask("Certificate (absolute path; /back to choose another method)", p.Certificate)
+			if e != nil {
+				return p, false, e
+			}
+			if cert == "/back" {
+				continue
+			}
+			key, e := ask("Private key (absolute path; /back to choose another method)", p.Key)
+			if e != nil {
+				return p, false, e
+			}
+			if key == "/back" {
+				continue
+			}
+			if !filepath.IsAbs(cert) || !filepath.IsAbs(key) {
+				fmt.Fprintln(c.terminal, "Select absolute certificate and key paths.")
+				continue
+			}
+			next.Certificate, next.Key = cert, key
+			fmt.Fprintln(c.terminal, "Keep renewal configured with the certificate provider and grant the dedicated service read access to the renewed pair, not public key-file permissions.")
+		}
+		return next, true, nil
+	}
+}

@@ -202,7 +202,7 @@ func (c *operatorConsole) result(raw []byte, err error) {
 		}
 	}
 	if err != nil {
-		fmt.Fprintln(c.out, c.tr("Operation did not complete:", "عملیات کامل نشد:"), diagnostic.Describe(err).String())
+		fmt.Fprintln(c.out, terminalStatusLabel(c.tr("Operation did not complete:", "عملیات کامل نشد:"), "31", c.color), diagnostic.Describe(err).String())
 		var failure *opsFailure
 		if errors.As(err, &failure) {
 			fmt.Fprintln(c.out, "outcome:", failure.outcome)

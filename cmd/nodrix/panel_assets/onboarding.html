@@ -46,7 +46,10 @@
 {{else}}<label>{{t .lang "onboarding_endpoint"}}<input name="{{.prefix}}_address" value="{{.peer.Address}}" dir="ltr" placeholder="host:22" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>{{end}}
 <label>{{t .lang "onboarding_account"}}<input name="{{.prefix}}_user" value="{{.peer.User}}" dir="ltr" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
 <div class="field"><label>{{t .lang "onboarding_host_key"}}<input name="{{.prefix}}_host_key" value="{{.peer.HostKeySHA256}}" dir="ltr" placeholder="SHA256:…" spellcheck="false" {{if .optional}}data-required-when-active{{else}}required{{end}}></label>
-{{if .observe}}<small class="field-help" data-field-help>{{t .lang "onboarding_observe_key_help"}}</small>{{end}}</div>
+{{if .observe}}<small class="field-help" data-field-help>{{t .lang "onboarding_observe_key_help"}}</small>{{end}}
+<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t .lang "onboarding_fingerprint_help_title"}}</summary><p class="sub">{{t .lang "onboarding_fingerprint_help"}}</p>
+{{range $i, $command := (connectionOptions "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256" "ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub -E sha256" "ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub -E sha256")}}
+<div class="fingerprint-command" data-copy-field><code tabindex="0" dir="ltr" id="fingerprint-{{$.prefix}}-{{$i}}">{{$command}}</code><button type="button" class="secondary" hidden data-copy-target="fingerprint-{{$.prefix}}-{{$i}}" data-copy-success="{{t $.lang "onboarding_copied"}}" data-copy-manual="{{t $.lang "onboarding_copy_manual"}}">{{template "panel_icon" "copy"}}{{t $.lang "onboarding_copy"}}</button><span class="sub" role="status" aria-live="polite" data-copy-status></span></div>{{end}}</details></div>
 {{if .observe}}
 <div class="context-actions">
 <button type="button" data-ssh-observe>{{t .lang "onboarding_observe_key"}}</button>
@@ -56,6 +59,16 @@
 <button type="button" data-ssh-use-key hidden>{{t .lang "onboarding_select_key"}}</button>
 </div>{{end}}
 {{end}}
+{{define "onboarding_profile_selection"}}
+{{$first := index .profiles 0}}
+{{if and (eq (len .profiles) 1) (or (not .selected) (eq .selected $first.Selection))}}
+<div class="field" data-profile-summary><span class="field-label">{{t .lang "onboarding_profile"}}</span><input type="hidden" name="profile" value="{{$first.Selection}}">
+<div class="profile-summary"><bdi>{{$first.ID}} · {{$first.Version}}</bdi>{{if $first.IssuerSHA256}}<small class="sub">{{t .lang "onboarding_issuer_configured"}}</small>{{end}}</div>
+<small class="sub">{{t .lang "onboarding_profile_auto_help"}}</small></div>
+{{else}}
+<div class="field"><label>{{t .lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .profiles}}<option value="{{.Selection}}" {{if eq $.selected .Selection}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_profile_help"}}</small></div>
+{{end}}
+{{end}}
 {{define "onboarding_profile_create"}}
 <section class="card"><h2>{{t .Lang "onboarding_create"}}</h2>
 <p>{{t .Lang "onboarding_create_help"}}</p>
@@ -64,7 +77,7 @@
 {{ $form := .Onboarding.Create }}
 <form method="post" action="/node-onboarding/bundles" class="fields busy-form" data-working="{{t .Lang "working"}}">
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$form.Operation}}">
-<label>{{t .Lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .Onboarding.Profiles}}<option value="{{.Selection}}" {{if eq $form.Profile .Selection}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.Lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{template "onboarding_profile_selection" (dict "lang" .Lang "profiles" .Onboarding.Profiles "selected" $form.Profile)}}
 <label>{{t .Lang "node"}}<input name="node" value="{{$form.Node}}" dir="ltr" required></label>
 <fieldset><legend>{{t .Lang "onboarding_target"}}</legend>{{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "target" "peer" $form.Target "optional" false)}}</fieldset>
 <label>{{t .Lang "onboarding_route"}}<span class="select-control"><select name="jump_enabled"><option value="no" {{if ne $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_direct"}}</option><option value="yes" {{if eq $form.JumpEnabled "yes"}}selected{{end}}>{{t .Lang "onboarding_jump"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
@@ -181,12 +194,16 @@
 <form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}" {{if eq $i.Mode "ssh"}}data-ssh-selection data-ssh-install-progress{{end}}>
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$i.ID}}">
 <label>{{t .Lang "node"}}<input name="node" value="{{$i.Node}}" dir="ltr" required></label>
-<label>{{t .Lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .Onboarding.Profiles}}<option value="{{.Selection}}" {{if or (eq $i.Profile .Selection) (and (not $i.Profile) (eq .ID "default"))}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.Lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{template "onboarding_profile_selection" (dict "lang" .Lang "profiles" .Onboarding.Profiles "selected" $i.Profile)}}
 {{if ne $i.Mode "offline"}}
 <div class="field"><label for="independent-mirror">{{t .Lang "onboarding_mirror"}}</label><input id="independent-mirror" name="mirror_url" type="url" dir="ltr" value="{{$i.MirrorURL}}" placeholder="https://mirror.example.com/nodrix" aria-describedby="independent-mirror-help"><small id="independent-mirror-help" class="field-help">{{t .Lang "onboarding_mirror_help"}}</small></div>
+{{end}}
+<details class="technical-details" {{if or $i.EnrollmentDialAddress $i.ManagementDialAddress}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "onboarding_alternate_route"}}</summary><div class="fields"><p class="sub">{{t .Lang "onboarding_alternate_route_help"}}</p>
+{{if ne $i.Mode "offline"}}
 <div class="field"><label for="independent-enrollment-route">{{t .Lang "onboarding_enrollment_route"}}</label><input id="independent-enrollment-route" name="enrollment_dial_address" dir="ltr" value="{{$i.EnrollmentDialAddress}}" placeholder="relay.example.com:443" aria-describedby="independent-enrollment-route-help"><small id="independent-enrollment-route-help" class="field-help">{{t .Lang "onboarding_enrollment_route_help"}}</small></div>
 {{end}}
 <div class="field"><label for="independent-management-route">{{t .Lang "onboarding_management_route"}}</label><input id="independent-management-route" name="management_dial_address" dir="ltr" value="{{$i.ManagementDialAddress}}" placeholder="relay.example.com:7790" aria-describedby="independent-management-route-help"><small id="independent-management-route-help" class="field-help">{{t .Lang "onboarding_management_route_help"}}</small></div>
+</div></details>
 {{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $i.RegistrationExpiryMode "value" $i.RegistrationExpiry)}}
 <div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$i.CertificateExpiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>
 {{if eq $i.Mode "ssh"}}
@@ -206,7 +223,7 @@
 <button class="primary" type="submit">{{if eq $i.Mode "ssh"}}{{t .Lang "onboarding_ssh_install"}}{{else if eq $i.Mode "command"}}{{t .Lang "onboarding_command_create"}}{{else}}{{t .Lang "onboarding_independent_create"}}{{end}}</button>
 </form>
 {{else}}<p class="empty">{{t .Lang "onboarding_profiles_empty"}}</p>{{end}}
-{{if eq $i.Mode "ssh"}}<p><a href="/node-onboarding/bundles">{{t .Lang "onboarding_ssh_advanced"}}</a></p>{{end}}<p><a href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#prepare-a-new-node-identity-localindependent-issuer">{{t .Lang "onboarding_manual_guide"}}</a></p></section>
+{{if eq $i.Mode "ssh"}}<p><a class="context-link" href="/node-onboarding/bundles">{{t .Lang "onboarding_ssh_advanced"}}</a></p>{{end}}<p><a href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#prepare-a-new-node-identity-localindependent-issuer">{{t .Lang "onboarding_manual_guide"}}</a></p></section>
 {{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
 <section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>

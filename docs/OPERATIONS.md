@@ -398,6 +398,23 @@ the current Owner and password hash. Take care when recording a terminal
 session. A changed or removed credential is not reset or reconstructed.
 Retrying the same retained setup reuses omitted Owner/password-file
 choices; an explicitly different selection still requires reconciliation.
+In the post-Preview 3 development candidate, fresh/unpublished setup
+checks the selected machine and dashboard TCP binds together before
+creating installation state, and validates an explicit certificate/key
+before provisioning the database. These are observations, not port
+reservations; the actual native bind still determines activation.
+An interactive bind/certificate selection failure offers a dashboard
+method/port retry or cancellation. An incomplete retained setup can
+correct browser endpoint/certificate selections before panel/native
+publication without replacing its machine identity, database or initial
+credential. If a panel configuration or native publication already
+exists, preserve it and use the explicit configuration/recovery path.
+Do not stop an unrelated listener to install NODRIX.
+The existing-certificate path can consume certificates obtained using
+an external DNS-01 client; that client owns issuance and automatic
+renewal, including safe access to the renewed matching pair for the
+Controller account. NODRIX's native automatic TLS remains TLS-ALPN-01
+on public TCP 443, independent of the selected local forwarded bind.
 Use `-non-interactive`, or `-json`, for automation without prompts or
 credential display. The existing explicit `-owner` and `-password-file`
 options remain available. Use the matching Preview 3 launcher and native executable for these prompts.
@@ -1814,6 +1831,17 @@ with a protected plan containing `{"directory":"/absolute/new-directory"}`.
 Use the returned key-file location and keep the separately protected
 recovery copy; after migration use the existing key recovery procedure,
 not a newly generated replacement.
+
+**Installation profile selection:** the post-Preview 3 candidate
+automatically selects and shows the exact available profile when
+only one is compatible; multiple available profiles are offered in
+a selector. The profile describes verified Agent release bytes,
+native setup and Controller trust, not a separate connection or
+Relay. Ordinary independent enrollment requires a configured dedicated
+issuer; manual/prepared profiles remain available through their
+existing workflows. Direct enrollment and the selected profile route
+are the default; existing external relay overrides are optional
+advanced selections and do not create a listener or change a firewall.
 
 **Prepare the ordinary default installation profile.** The local
 installer can now call `nodrix deployment-local -action

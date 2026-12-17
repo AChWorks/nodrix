@@ -127,7 +127,21 @@ function bindSSHPeerSelection(form, listen, signal) {
         }
       }
     }
-    listen(observe, "click", () => request("observe"));
+    let autoTimer;
+    const autoObserve = event => {
+      if (!["host","port","user"].some(k=>event.target.name===prefix+"_"+k)) return;
+      clearTimeout(autoTimer);
+      const available = () => {
+        const port = Number(value(prefix+"_port"));
+        return value(prefix+"_host").trim() && value(prefix+"_user").trim() &&
+          Number.isInteger(port) && port>0 && port<=65535 && !pin.value.trim() &&
+          (prefix==="jump" ? value("jump_enabled")==="yes" : value("jump_enabled")!=="yes");
+      };
+      if (available()) autoTimer=setTimeout(()=>{if(available() && !observe.disabled) request("observe");},350);
+    };
+    listen(form, "change", autoObserve);
+    signal.addEventListener("abort",()=>clearTimeout(autoTimer),{once:true});
+    listen(observe, "click", () => { clearTimeout(autoTimer); request("observe"); });
     listen(saved, "click", () => request("credentials"));
     listen(use, "click", () => {
       if (!observation || observedSelection !== observeKey(prefix)) return;
@@ -152,9 +166,32 @@ function bindNodePickers(listen, signal) {
     const status = field.querySelector("[data-node-status]");
     const results = field.querySelector("[data-node-results]");
     const more = field.querySelector("[data-node-more]");
+    const single = field.hasAttribute("data-single-node-picker");
+    const selected = field.querySelector("[data-node-selection]");
+    const manual = field.querySelector("[data-node-manual]");
+    const required = value.required;
     let next = "", serial = 0, timer, request;
     disclosure.hidden = false;
     value.removeAttribute("list");
+    if (single) {
+      // Preserve a real named input and its defaultValue for native form
+      // submission, draft detection and no-JS fallback. The enhanced
+      // disclosure is the only visible selection control.
+      value.hidden = true;
+      value.required = false;
+      listen(field.querySelector("label"), "click", event => {
+        event.preventDefault();
+        disclosure.open = true;
+        search.focus();
+      });
+      listen(value.form, "submit", event => {
+        if (required && !value.value.trim() && !event.submitter?.formNoValidate && !value.form.noValidate) {
+          event.preventDefault();
+          disclosure.open = true;
+          search.focus();
+        }
+      });
+    }
     function cancel() {
       ++serial;
       clearTimeout(timer);
@@ -169,10 +206,13 @@ function bindNodePickers(listen, signal) {
     }
     function select(id) {
       value.value = id;
+      if (single) selected.textContent = id || field.dataset.placeholder;
       value.dispatchEvent(new Event("input", {bubbles:true}));
       value.dispatchEvent(new Event("change", {bubbles:true}));
+      search.value = "";
+      if (manual) manual.hidden = true;
       disclosure.open = false;
-      value.focus();
+      (single ? summary : value).focus();
     }
     async function read(cursor = "") {
       if (!disclosure.open || signal.aborted) return;
@@ -217,15 +257,22 @@ function bindNodePickers(listen, signal) {
     }
     listen(disclosure,"toggle", () => {
       reset();
-      if (!disclosure.open) return;
+      if (!disclosure.open) {
+        search.value = "";
+        if (manual) manual.hidden = true;
+        return;
+      }
       for (const other of document.querySelectorAll("[data-node-disclosure][open]"))
         if (other !== disclosure) other.open = false;
-      search.value = "";
+      // An input can arrive before the asynchronous native toggle
+      // event. Never clear a query the operator just typed.
+      if (manual) manual.hidden = !search.value.trim();
       search.focus();
       read();
     });
     listen(search,"input", () => {
       reset();
+      if (manual) manual.hidden = !search.value.trim();
       status.textContent = field.dataset.loading;
       timer = setTimeout(() => read(), 180);
     });
@@ -234,6 +281,9 @@ function bindNodePickers(listen, signal) {
       if (button && results.contains(button)) select(button.dataset.nodeChoice);
     });
     listen(more,"click", () => { if (next) read(next); });
+    if (manual) listen(manual, "click", () => {
+      if (search.value.trim()) select(search.value.trim());
+    });
     listen(disclosure,"keydown", event => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -438,11 +488,18 @@ function bindPanelView() {
     button.hidden = false;
     listen(button, "click", async () => {
       try {
-        await navigator.clipboard.writeText(field.value);
+        await navigator.clipboard.writeText(field.value ?? field.textContent);
         status.textContent = button.dataset.copySuccess;
       } catch (_) {
         field.focus();
-        field.select();
+        if (typeof field.select === "function") field.select();
+        else {
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(field);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
         status.textContent = button.dataset.copyManual;
       }
     });

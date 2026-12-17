@@ -195,6 +195,18 @@ func (p *panel) independentView(w http.ResponseWriter, r *http.Request, s panelS
 		page.Onboarding.Independent.JumpEnabled = "no"
 	}
 	p.fillOnboardingProfiles(page.Onboarding)
+	// Ordinary independent enrollment already requires the configured
+	// dedicated issuer. Keep unsuitable profiles in the prepared/manual
+	// workflow, and offer only compatible selections here.
+	profiles := page.Onboarding.Profiles
+	page.Onboarding.Profiles = nil
+	for _, profile := range profiles {
+		if protocol.ValidDigest(profile.IssuerSHA256) {
+			page.Onboarding.Profiles = append(page.Onboarding.Profiles, profile)
+		} else {
+			page.Onboarding.ProfilesUnavailable = true
+		}
+	}
 	// Recover selections from their existing durable records, not a
 	// second catalog or any readable copy of the invitation secret.
 	if entries, err := os.ReadDir(p.cfg.State); err == nil {

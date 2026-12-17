@@ -118,7 +118,8 @@ export async function validateIndependentSSHBrowser(page, base) {
         await page.locator('[name=target_port]').fill("2222");
         await page.locator('[name=target_user]').fill("fixture");
         await page.locator('[name=target_password]').fill("synthetic-target-password");
-        await target.locator('[data-ssh-observe]').click();
+        // Leaving the completed direct endpoint automatically observes the key;
+        // it still must not trust it or submit unrelated authentication data.
         await target.locator('[data-ssh-use-key]').waitFor({state:"visible"});
         if(await pin.inputValue()!==""||requests.at(-1).target_password!==undefined||requests.at(-1).target_port!=="2222")throw Error("observation selected trust or sent unrelated data");
         await target.locator('[data-ssh-use-key]').click();
@@ -154,7 +155,7 @@ export async function validateIndependentSSHBrowser(page, base) {
         await page.locator('[data-copy-target=join-command]').click();
         await page.waitForFunction(()=>{const e=document.querySelector("#join-command");return e.selectionStart===0&&e.selectionEnd===e.value.length;});
         if(errors.length)throw Error(JSON.stringify(errors));
-        return {matrixCount:matrix.length,existingAgentMatrix:existing.length,expirySelection:true,explicitTrust:true,splitEndpoint:true,staleCredentialReset:true,jumpOnly:true,staleObservationInvalidated:true,clipboardExact:true,manualCopyFallback:true,errors};
+        return {matrixCount:matrix.length,existingAgentMatrix:existing.length,expirySelection:true,automaticDirectObservation:true,explicitTrust:true,splitEndpoint:true,staleCredentialReset:true,jumpOnly:true,staleObservationInvalidated:true,clipboardExact:true,manualCopyFallback:true,errors};
     } finally {
         await page.unroute(pattern,reply);
         await page.context().clearPermissions();

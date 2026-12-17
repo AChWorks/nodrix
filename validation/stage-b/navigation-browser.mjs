@@ -67,7 +67,10 @@ export async function validateReadNavigationBrowser(page, base) {
     const beforeLocal=requests.length;
     await page.locator('select[name=connectivity]').selectOption("direct");
     assert(requests.length===beforeLocal,"local display selection read the server");
-    await page.locator('input[name=node_a]:not([type=hidden])').fill("unsaved-fixture");
+    const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
+    await picker.locator("summary").click();
+    await picker.locator("[data-node-search]").fill("unsaved-fixture");
+    await picker.locator("[data-node-manual]").click();
     let dialogSeen=false;
     page.once("dialog",async d=>{dialogSeen=d.type()==="confirm";await d.dismiss();});
     await page.locator('#navigation a[href="/settings"]').click();

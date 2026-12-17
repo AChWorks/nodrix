@@ -146,7 +146,7 @@ func TestControllerCredentialDisplayChecksCurrentHash(t *testing.T) {
 	if err := os.WriteFile(pwPath, []byte(panelTestPassword+"\r\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	result := controllerHostResult{State: "ready", Owner: p.Owner, OwnerPasswordFile: pwPath, Setup: &controllerSetupResult{PanelConfiguration: conf}}
+	result := controllerHostResult{State: "ready", Owner: p.Owner, OwnerPasswordFile: pwPath, Setup: &controllerSetupResult{PanelConfiguration: conf}, panelServiceUID: uint32(os.Geteuid())}
 	var local bytes.Buffer
 	if err := showSetupCredentials(&local, result); err != nil || !strings.Contains(local.String(), "Username: "+p.Owner+"\nPassword: "+panelTestPassword+"\n") {
 		t.Fatal("current initial credential not available in private terminal", err)
@@ -285,5 +285,59 @@ func TestControllerCredentialTerminalNoEchoAndRestore(t *testing.T) {
 				t.Fatal("terminal mode not restored", err)
 			}
 		})
+	}
+}
+
+// The native host installer runs as root but the private panel config is
+// written by its verified non-root account. Ordinary config reads must
+// continue rejecting unexpected owners, symlinks and writable files.
+func TestControllerCredentialDisplayServiceOwnedConfiguration(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("requires root to reproduce a dedicated service-owned config")
+	}
+	dir := t.TempDir()
+	p := panelTestConfig(t, dir)
+	conf := filepath.Join(dir, "panel.json")
+	if err := writeNewPanelConfig(conf, p); err != nil {
+		t.Fatal(err)
+	}
+	const uid, gid = 65534, 65534
+	if err := os.Chown(conf, uid, gid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPanelConfig(conf); !errors.Is(err, errUnexpectedConfigOwner) {
+		t.Fatal("ordinary read must reject another UID", err)
+	}
+	pw := filepath.Join(dir, "password")
+	if err := os.WriteFile(pw, []byte(panelTestPassword), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := controllerHostResult{State: "ready", Owner: p.Owner, OwnerPasswordFile: pw, Setup: &controllerSetupResult{PanelConfiguration: conf}, panelServiceUID: uid}
+	var local bytes.Buffer
+	if err := showSetupCredentials(&local, result); err != nil || !strings.Contains(local.String(), "Password: "+panelTestPassword+"\n") {
+		t.Fatal("verified service-owned config was not usable", err)
+	}
+	local.Reset()
+	result.panelServiceUID = uid - 1
+	if err := showSetupCredentials(&local, result); !errors.Is(err, errUnexpectedConfigOwner) || local.Len() != 0 {
+		t.Fatal("unexpected UID must not disclose", err)
+	}
+	result.panelServiceUID = uid
+	if err := os.Chmod(conf, 0666); err != nil {
+		t.Fatal(err)
+	}
+	if err := showSetupCredentials(&local, result); err == nil || local.Len() != 0 {
+		t.Fatal("writable configuration must not disclose", err)
+	}
+	if err := os.Chmod(conf, 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked-panel.json")
+	if err := os.Symlink(conf, link); err != nil {
+		t.Fatal(err)
+	}
+	result.Setup.PanelConfiguration = link
+	if err := showSetupCredentials(&local, result); err == nil || local.Len() != 0 {
+		t.Fatal("symlink must not disclose", err)
 	}
 }
