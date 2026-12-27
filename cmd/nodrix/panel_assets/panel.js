@@ -285,7 +285,8 @@ function bindNodePickers(listen, signal) {
       if (search.value.trim()) select(search.value.trim());
     });
     listen(disclosure,"keydown", event => {
-      if (event.key === "Escape") {
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape" && disclosure.open) {
         event.preventDefault();
         disclosure.open = false;
         summary.focus();
@@ -373,8 +374,16 @@ function bindPanelView() {
     event.currentTarget.setAttribute("aria-expanded", String(open));
   });
   listen(document,"keydown", event => {
-    if (event.key !== "Escape" || !nav || nav.dataset.open !== "true" ||
+    if (event.defaultPrevented || event.key !== "Escape" || !nav || nav.dataset.open !== "true" ||
         !matchMedia("(max-width: 800px)").matches) return;
+    const picker = document.querySelector("[data-node-disclosure][open]");
+    if (picker) {
+      event.preventDefault();
+      picker.open = false;
+      picker.querySelector("summary")?.focus();
+      return;
+    }
+    event.preventDefault();
     nav.dataset.open = "false";
     toggle.setAttribute("aria-expanded", "false");
     toggle.focus();
