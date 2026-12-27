@@ -119,7 +119,10 @@ func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url
 		o.DraftID = values.Get("id")
 	}
 	if b := j.Command.Resource.Backhaul; b != nil {
-		keys := []string{"tunnel", "accept_udp", "entry", "backend_endpoint"}
+		keys := []string{"tunnel", "accept_udp"}
+		if b.Native == nil {
+			keys = append(keys, "entry", "backend_endpoint")
+		}
 		for _, field := range backhaulFormFields(b.Transport, b.Role) {
 			keys = append(keys, field.Key)
 		}
@@ -140,6 +143,97 @@ func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url
 	}
 	o.FRPPortRows, _ = nativeFormRows(values, frpPortFields)
 	o.FRPProxyRows, _ = nativeFormRows(values, frpProxyFields)
+}
+
+// The signed language state contains only editable fields and inspection
+// identity. The retained resource, including material references, is re-read.
+type configurationLanguageDraft struct {
+	InspectionID string
+	Values       url.Values
+}
+
+func configurationLanguageValues(o *panelOperations) url.Values {
+	all := editNativeFieldValues(o)
+	safe := make(url.Values)
+	copyField := func(key string) {
+		if values, ok := all[key]; ok {
+			safe[key] = append([]string(nil), values...)
+		}
+	}
+	if o.NativeEdit.Resource.Backhaul != nil {
+		for key := range o.NativeEdit.Values {
+			copyField(key)
+		}
+		for _, key := range backhaulMappingFields {
+			copyField(key)
+		}
+	} else {
+		for _, key := range frpFormFields {
+			switch key {
+			case "frp_certificate", "frp_key", "frp_trusted_ca", "frp_registration_credential":
+				continue
+			}
+			copyField(key)
+		}
+		for _, key := range append(append([]string{}, frpPortFields...), frpProxyFields...) {
+			copyField(key)
+		}
+	}
+	if o.DraftID != "" {
+		safe.Set("id", o.DraftID)
+	}
+	return safe
+}
+
+func configurationLanguageDomain(human bool) string {
+	if human {
+		return "human-configuration-draft:"
+	}
+	return "owner-configuration-draft:"
+}
+
+func (p *panel) configurationDraftLanguage(w http.ResponseWriter, r *http.Request, s panelSession, raw, signature string, human bool) bool {
+	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, configurationLanguageDomain(human)+raw)), []byte(signature)) {
+		return false
+	}
+	var draft configurationLanguageDraft
+	if json.Unmarshal([]byte(raw), &draft) != nil || !protocol.ValidID(draft.InspectionID) {
+		http.Error(w, panelText(panelLang(r), "selection_changed"), http.StatusBadRequest)
+		return true
+	}
+	var v panelPage
+	var ok bool
+	if human {
+		v, ok = p.humanNativePage(w, r, s)
+	} else {
+		v, ok = p.livePage(w, r, s, "operation_new")
+	}
+	if !ok {
+		return true
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var j controller.Job
+	if human {
+		var f *humanCatalogFailure
+		j, f = humanCatalogCall[controller.Job](p, ctx, s, "job", map[string]string{"id": draft.InspectionID})
+		if f != nil {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, f)
+			return true
+		}
+	} else {
+		var err error
+		j, err = p.backup.store.Job(ctx, draft.InspectionID)
+		if err != nil {
+			p.fail(w, r, v, "configuration.preview", err)
+			return true
+		}
+	}
+	copy := r.Clone(r.Context())
+	copy.SetPathValue("id", draft.InspectionID)
+	copy.PostForm = draft.Values
+	p.configurationDraftFailure(w, copy, s, v, j, errors.New("invalid native configuration"), human)
+	return true
 }
 
 // Redisplay only after rechecking the original inspection and, for a Human,
@@ -189,6 +283,13 @@ func (p *panel) configurationDraftFailure(w http.ResponseWriter, r *http.Request
 	fillSubmittedConfiguration(v.Ops, j, r.PostForm)
 	v.Ops.Job = &j
 	v.Page = "native_configuration_draft"
+	if s.ViewKey != "" {
+		draft := configurationLanguageDraft{InspectionID: j.Command.ID, Values: configurationLanguageValues(v.Ops)}
+		if raw, marshalErr := json.Marshal(draft); marshalErr == nil {
+			v.ViewState = string(raw)
+			v.ViewSignature = viewSignature(s.ViewKey, configurationLanguageDomain(human)+v.ViewState)
+		}
+	}
 	if human {
 		f := localCatalogFailure(err)
 		setHumanCatalogFailure(&v, f)

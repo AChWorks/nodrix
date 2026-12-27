@@ -26,7 +26,7 @@ type panelConnectionChoice struct {
 type panelConnectionCapability struct {
 	Node, State string
 	Profiles    []string
-	Discovery   *controller.NodeDiscovery
+	Discovery   *controller.NodeDiscovery `json:"-"`
 }
 type panelConnectionDraft struct {
 	Values                         url.Values

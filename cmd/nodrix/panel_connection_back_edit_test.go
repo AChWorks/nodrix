@@ -486,4 +486,91 @@ func TestPanelConnectionBackEditPostgres(t *testing.T) {
 			}
 		})
 	}
+	t.Run("owner/row-language-capabilities", func(t *testing.T) {
+		pair := []string{"language-capability-a", "language-capability-b"}
+		for i, node := range pair {
+			secret := "synthetic-language-join-secret-" + node
+			cert := protocol.Digest([]byte(node))
+			must(store.Register(ctx, protocol.NodeRegistration{Node: node, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+			inv, err := store.Inventory(ctx, node)
+			must(err)
+			_, err = store.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: node, Epoch: epoch, WriterGeneration: inv.WriterGeneration, Secret: secret})
+			must(err)
+			publishConnectionPlanningFixture(t, ctx, store, epoch, node, []string{"192.0.2.211/24", "192.0.2.212/24"}[i])
+		}
+		v := connectionFixtureForm()
+		v.Set("node_a", pair[0])
+		v.Set("node_b", pair[1])
+		v.Set("name", "language row draft")
+		for _, key := range connectionSelectionFields {
+			v.Set("configured_"+key, v.Get(key))
+		}
+		v.Set("row_action", "mapping:add")
+		body, _ := owner.post("/connectivity/connections/preview?lang=en", v, 200)
+		for _, lang := range []string{"fa", "en"} {
+			state := humanCatalogViewValues(t, body)
+			raw := state.Get("view_state")
+			for _, forbidden := range []string{"planning-fixture", "10.0.0.0/8", "tcp:0.0.0.0:50001"} {
+				if strings.Contains(raw, forbidden) {
+					t.Fatalf("raw capability report in language state: %q", forbidden)
+				}
+			}
+			var document map[string]any
+			must(json.Unmarshal([]byte(raw), &document))
+			var checkRawReports func(any)
+			checkRawReports = func(value any) {
+				switch value := value.(type) {
+				case map[string]any:
+					for key, child := range value {
+						if (key == "Discovery" || key == "Report") && child != nil {
+							t.Fatalf("raw %s in language state", key)
+						}
+						checkRawReports(child)
+					}
+				case []any:
+					for _, child := range value {
+						checkRawReports(child)
+					}
+				}
+			}
+			checkRawReports(document)
+			ops, ok := document["Ops"].(map[string]any)
+			if !ok {
+				t.Fatal("missing Ops in language state")
+			}
+			draft, ok := ops["ConnectionDraft"].(map[string]any)
+			if !ok {
+				t.Fatal("missing Ops.ConnectionDraft in language state")
+			}
+			capabilities, ok := draft["Capabilities"].([]any)
+			if !ok || len(capabilities) != 2 {
+				t.Fatal("missing Ops.ConnectionDraft.Capabilities")
+			}
+			for _, capability := range capabilities {
+				object, ok := capability.(map[string]any)
+				if !ok {
+					t.Fatal("invalid capability projection")
+				}
+				if _, present := object["Discovery"]; present {
+					t.Fatal("Ops.ConnectionDraft.Capabilities contains Discovery")
+				}
+			}
+			var view languageView
+			must(json.Unmarshal([]byte(raw), &view))
+			if view.Ops == nil || view.Ops.ConnectionDraft == nil {
+				t.Fatal("missing connection draft")
+			}
+			d := view.Ops.ConnectionDraft
+			if len(d.Capabilities) != 2 || len(d.Capabilities[0].Profiles) == 0 ||
+				d.ModeEvidence["ipip"] != "reported" || d.TransferEvidence["backhaul:tcp"] != "reported" ||
+				d.Values.Get("name") != "language row draft" || len(d.Mappings) != 2 {
+				t.Fatalf("draft or advisory state lost: %+v", d)
+			}
+			body, _ = owner.post("/view-language?lang="+lang, state, 200)
+			requirePanelText(t, body, "language row draft")
+			requirePanelText(t, body, "mapping:remove:1")
+			requirePanelText(t, body, panelText(lang, "connection_profile_reported"))
+			requirePanelText(t, body, nativeEngineModeLabel("stl", "ipip"))
+		}
+	})
 }

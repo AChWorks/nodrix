@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -68,10 +69,55 @@ func TestNativeConfigurationFormRoundTrip(t *testing.T) {
 	}
 }
 
+func TestNativeConfigurationSubmittedBackhaulLanguageRows(t *testing.T) {
+	no := false
+	source := protocol.Resource{Engine: "backhaul", Instance: "selected", Backhaul: &protocol.Backhaul{
+		Role: "server", Transport: "tcp", Tunnel: "127.0.0.1:19001", Credential: "retained-reference",
+		Native: &protocol.BackhaulNativeConfig{
+			Mappings: []protocol.BackhaulMapping{{Bind: "127.0.0.1:19003", EndPort: 19005, Backend: "20000"}, {Bind: "127.0.0.1:19006"}},
+			Options:  protocol.BackhaulOptions{PPROF: &no},
+		},
+	}}
+	j := controller.Job{State: "verified", Command: protocol.Command{ID: "inspect", Node: "node", Resource: source, Action: "inspect", InstanceLifecycle: &protocol.InstanceLifecycleSelection{}}, Receipt: &protocol.Receipt{DesiredLifecycle: protocol.InstanceActive, LifecycleRevision: "owned", NativeInstanceIdentity: "instance", NativeInstanceRevision: "native"}}
+	values := url.Values{
+		"id": {"draft"}, "tunnel": {"not-an-address"},
+		"entry": {"127.0.0.1:19003", "127.0.0.1:19006"}, "end_port": {"19005", ""},
+		"backend": {"20000", "127.0.0.1:29876"}, "bh_server_pprof": {"false"},
+	}
+	for i := 0; i < 3; i++ {
+		o := &panelOperations{}
+		fillSubmittedConfiguration(o, j, values)
+		if o.NativeEdit == nil || len(o.NativeEdit.Mappings) != 2 {
+			t.Fatalf("projection %d lost mapping rows", i)
+		}
+		values = configurationLanguageValues(o)
+		for key, want := range map[string][]string{
+			"entry": {"127.0.0.1:19003", "127.0.0.1:19006"}, "end_port": {"19005", ""},
+			"backend": {"20000", "127.0.0.1:29876"}, "bh_server_pprof": {"false"},
+		} {
+			if !reflect.DeepEqual(values[key], want) {
+				t.Fatalf("projection %d: %s = %q, want %q", i, key, values[key], want)
+			}
+		}
+	}
+	if _, err := readNativeConfigurationTarget(source, values); err == nil {
+		t.Fatal("invalid tunnel accepted")
+	}
+	values.Set("tunnel", "127.0.0.1:19002")
+	target, err := readNativeConfigurationTarget(source, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Backhaul.Native.Options.PPROF == nil || *target.Backhaul.Native.Options.PPROF ||
+		len(target.Backhaul.Native.Mappings) != 2 || target.Backhaul.Native.Mappings[1].Backend != "127.0.0.1:29876" {
+		t.Fatal("corrected target lost native settings or mapping")
+	}
+}
+
 func TestNativeConfigurationSubmittedFRPDraft(t *testing.T) {
 	source := protocol.Resource{Engine: "frp", Instance: "selected", FRP: &protocol.FRP{
 		Credential: "retained-reference",
-		Client: &protocol.FRPClient{Server: "127.0.0.1:19001", User: "old-user",
+		Client: &protocol.FRPClient{Server: "127.0.0.1:19001", User: "old-user", TLS: protocol.FRPMaterial{Certificate: "retained-certificate", Key: "retained-key", TrustedCA: "retained-ca"},
 			Proxies: []protocol.FRPProxy{{Name: "app", Protocol: "tcp", Backend: "127.0.0.1:19002"}}},
 	}}
 	j := controller.Job{State: "verified", Command: protocol.Command{ID: "inspect", Node: "node", Resource: source, Action: "inspect", InstanceLifecycle: &protocol.InstanceLifecycleSelection{}}, Receipt: &protocol.Receipt{DesiredLifecycle: protocol.InstanceActive, LifecycleRevision: "owned", NativeInstanceIdentity: "instance", NativeInstanceRevision: "native"}}
@@ -89,6 +135,20 @@ func TestNativeConfigurationSubmittedFRPDraft(t *testing.T) {
 	if o.Form["frp_user"] != "edited-user" || o.Form["credential"] != "retained-reference" ||
 		len(o.FRPProxyRows) != 1 || o.FRPProxyRows[0]["frp_proxy_port"] != "not-a-port" {
 		t.Fatal("FRP draft projection lost submitted fields or retained material")
+	}
+	languageValues := configurationLanguageValues(o)
+	raw, err := json.Marshal(configurationLanguageDraft{InspectionID: j.Command.ID, Values: languageValues})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"submitted-secret-must-not-render", "retained-reference", "retained-certificate", "retained-key", "retained-ca", "frp_certificate", "frp_key", "frp_trusted_ca", "frp_registration_credential"} {
+		if bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("FRP language projection contains %q", secret)
+		}
+	}
+	if languageValues.Get("id") != "frp-draft" || languageValues.Get("frp_user") != "edited-user" ||
+		languageValues.Get("frp_proxy_port") != "not-a-port" {
+		t.Fatal("FRP language projection lost editable draft", languageValues)
 	}
 	for _, lang := range []string{"en", "fa"} {
 		tmpl, err := newPanelTemplate()

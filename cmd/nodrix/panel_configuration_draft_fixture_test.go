@@ -4,16 +4,144 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"html"
 	"net/url"
-	"regexp"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/net/html"
 )
+
+// Read the actual edit form, not the surrounding page or inert repeat-row
+// template. These are the successful controls in this Backhaul editor.
+func nativeConfigurationFormValues(t *testing.T, page []byte, action string) url.Values {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(string(page)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attr := func(n *html.Node, key string) (string, bool) {
+		for _, a := range n.Attr {
+			if a.Key == key {
+				return a.Val, true
+			}
+		}
+		return "", false
+	}
+	var form *html.Node
+	var find func(*html.Node)
+	find = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "template" {
+			return
+		}
+		if n.Type == html.ElementNode && n.Data == "form" {
+			if value, _ := attr(n, "action"); value == action {
+				if form != nil {
+					t.Fatal("duplicate native configuration forms")
+				}
+				form = n
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			find(child)
+		}
+	}
+	find(doc)
+	if form == nil {
+		t.Fatal("missing native configuration form", action)
+	}
+	values := make(url.Values)
+	var collect func(*html.Node)
+	collect = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if n.Data == "template" {
+				return
+			}
+			if _, disabled := attr(n, "disabled"); disabled {
+				return
+			}
+			switch n.Data {
+			case "input":
+				name, named := attr(n, "name")
+				kind, _ := attr(n, "type")
+				if !named || name == "" || kind == "submit" || kind == "button" || kind == "reset" {
+					return
+				}
+				if kind == "checkbox" || kind == "radio" {
+					if _, checked := attr(n, "checked"); !checked {
+						return
+					}
+				} else if kind != "" && kind != "text" && kind != "hidden" && kind != "number" {
+					t.Fatalf("unsupported native editor input type %q", kind)
+				}
+				value, present := attr(n, "value")
+				if !present && (kind == "checkbox" || kind == "radio") {
+					value = "on"
+				}
+				values.Add(name, value)
+				return
+			case "select":
+				name, named := attr(n, "name")
+				if !named || name == "" {
+					return
+				}
+				if _, multiple := attr(n, "multiple"); multiple {
+					t.Fatal("unsupported multiple select in native editor")
+				}
+				var first, selected *html.Node
+				for option := n.FirstChild; option != nil; option = option.NextSibling {
+					if option.Type != html.ElementNode || option.Data != "option" {
+						continue
+					}
+					if _, disabled := attr(option, "disabled"); disabled {
+						continue
+					}
+					if first == nil {
+						first = option
+					}
+					if _, isSelected := attr(option, "selected"); isSelected {
+						selected = option
+					}
+				}
+				if selected == nil {
+					selected = first
+				}
+				if selected == nil {
+					t.Fatalf("empty native editor select %q", name)
+				}
+				value, present := attr(selected, "value")
+				if !present {
+					t.Fatalf("native editor option without value in %q", name)
+				}
+				values.Add(name, value)
+				return
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			collect(child)
+		}
+	}
+	collect(form)
+	return values
+}
+
+func TestNativeConfigurationFormValues(t *testing.T) {
+	page := `<form action="/other"><input name="entry" value="wrong"></form>` +
+		`<form action="/edit"><input name="entry" value="a&amp;b"><input name="entry" value="second">` +
+		`<template><input name="entry" value="inert"></template>` +
+		`<input type="checkbox" name="unchecked" value="yes"><input type="checkbox" name="checked" value="yes" checked>` +
+		`<select name="option"><option value="">default</option><option value="false" selected>false</option></select>` +
+		`<select name="default"><option value="">default</option><option value="true">true</option></select></form>`
+	got := nativeConfigurationFormValues(t, []byte(page), "/edit")
+	want := url.Values{"entry": {"a&b", "second"}, "checked": {"yes"}, "option": {"false"}, "default": {""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("successful controls = %v, want %v", got, want)
+	}
+}
 
 // Called inside the native-server PostgreSQL fixture before the selected
 // configuration changes. The returned check runs after its verified edit.
@@ -44,36 +172,66 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 	human := panelClientAt(t, owner.server)
 	human.post("/login", url.Values{"owner": {account.ID}, "password": {panelTestPassword}}, 303)
 	human.csrf = opsValue(t, human.get("/human/settings?lang=en", 200), "csrf")
-	ownerURL := "/operations/" + inspection.ID + "/configuration-preview?lang=en"
-	humanURL := "/human/jobs/" + inspection.ID + "/configuration-preview?lang=fa"
+	ownerURL := "/operations/" + inspection.ID + "/configuration-preview"
+	humanURL := "/human/jobs/" + inspection.ID + "/configuration-preview"
 	form := func(id string) url.Values {
 		return url.Values{
 			"id": {id}, "tunnel": {"not-an-address"},
 			"entry":    {"127.0.0.1:19003", "127.0.0.1:19006"},
 			"end_port": {"19005", ""}, "backend": {"20000", "127.0.0.1:29876"},
-			"frp_key": {"submitted-secret-must-not-render"},
+			"bh_server_pprof": {"false"}, "frp_key": {"submitted-secret-must-not-render"},
 		}
 	}
-	fields := regexp.MustCompile(`name="(tunnel|entry|end_port|backend)" value="([^"]*)"`)
-	check := func(client *panelTestClient, path, id string) {
+	check := func(client *panelTestClient, path, languagePath, id, first, second string) {
 		t.Helper()
-		body, _ := client.post(path, form(id), 422)
-		requirePanelText(t, body, `name="tunnel" value="not-an-address"`)
-		requirePanelText(t, body, `name="backend" value="127.0.0.1:29876"`)
-		requirePanelText(t, body, inspection.ID+"/configuration-preview")
-		excludeConnectionText(t, body, "submitted-secret-must-not-render", `name="prepared"`)
-		corrected := url.Values{"id": {id}}
-		for _, m := range fields.FindAllSubmatch(body, -1) {
-			corrected.Add(string(m[1]), html.UnescapeString(string(m[2])))
+		body, _ := client.post(path+"?lang="+first, form(id), 422)
+		for _, lang := range []string{second, first} {
+			state := humanCatalogViewValues(t, body)
+			for _, forbidden := range []string{"submitted-secret-must-not-render", "fixture-token", "Receipt", "Resource"} {
+				if strings.Contains(state.Get("view_state"), forbidden) {
+					t.Fatalf("unsafe native language state contains %q", forbidden)
+				}
+			}
+			body, _ = client.post(languagePath+"?lang="+lang, state, 422)
+			requirePanelText(t, body, `<html lang="`+lang+`"`)
+			requirePanelText(t, body, `name="tunnel" value="not-an-address"`)
+			requirePanelText(t, body, `name="backend" value="127.0.0.1:29876"`)
+			requirePanelText(t, body, inspection.ID+"/configuration-preview")
+			excludeConnectionText(t, body, "submitted-secret-must-not-render", `name="prepared"`)
+		}
+		corrected := nativeConfigurationFormValues(t, body, path)
+		for key, want := range map[string][]string{
+			"id": {id}, "tunnel": {"not-an-address"},
+			"entry":    {"127.0.0.1:19003", "127.0.0.1:19006"},
+			"end_port": {"19005", ""}, "backend": {"20000", "127.0.0.1:29876"},
+			"bh_server_pprof": {"false"},
+		} {
+			if !reflect.DeepEqual(corrected[key], want) {
+				t.Fatalf("native editor %s = %q, want %q", key, corrected[key], want)
+			}
+		}
+		if _, err := readNativeConfigurationTarget(inspection.Resource, corrected); err == nil {
+			t.Fatal("invalid tunnel unexpectedly accepted")
 		}
 		corrected.Set("tunnel", "127.0.0.1:19002")
-		review, _ := client.post(path, corrected, 200)
+		target, err := readNativeConfigurationTarget(inspection.Resource, corrected)
+		must(err)
+		expected := *inspection.Resource.Backhaul
+		native := *expected.Native
+		native.Mappings = append([]protocol.BackhaulMapping(nil), native.Mappings...)
+		native.Mappings[1].Backend = "127.0.0.1:29876"
+		expected.Tunnel, expected.Native = "127.0.0.1:19002", &native
+		if !reflect.DeepEqual(target.Backhaul, &expected) {
+			t.Fatal("corrected form changed more than tunnel and submitted mapping")
+		}
+		review, _ := client.post(path+"?lang="+first, corrected, 200)
 		var command protocol.Command
 		must(json.Unmarshal([]byte(opsValue(t, review, "prepared")), &command))
 		if command.ID != id || command.ConfigurationApplication == nil ||
 			command.ConfigurationApplication.Selection.NativeRevision != receipt.NativeInstanceRevision ||
 			command.ConfigurationApplication.Selection.NativeIdentity != receipt.NativeInstanceIdentity ||
 			command.ConfigurationApplication.Target.Backhaul == nil ||
+			!reflect.DeepEqual(command.ConfigurationApplication.Target, target) ||
 			len(command.ConfigurationApplication.Target.Backhaul.Native.Mappings) != 2 ||
 			command.ConfigurationApplication.Target.Backhaul.Native.Mappings[1].Backend != "127.0.0.1:29876" {
 			t.Fatal("corrected review lost draft or selected inspection")
@@ -82,8 +240,16 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 			t.Fatal("draft or review admitted a job", err)
 		}
 	}
-	check(owner, ownerURL, "owner-invalid-draft")
-	check(human, humanURL, "human-invalid-draft")
+	for _, role := range []struct {
+		name, path, languagePath string
+		client                   *panelTestClient
+	}{
+		{"owner", ownerURL, "/view-language", owner},
+		{"human", humanURL, "/human/catalog-language", human},
+	} {
+		check(role.client, role.path, role.languagePath, role.name+"-en-draft", "en", "fa")
+		check(role.client, role.path, role.languagePath, role.name+"-fa-draft", "fa", "en")
+	}
 	for _, tc := range []struct {
 		client *panelTestClient
 		path   string
@@ -125,16 +291,43 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 			t.Fatal("unchanged preview admitted a job", err)
 		}
 	}
+	ownerBeforeStale, _ := owner.post(ownerURL+"?lang=en", form("owner-language-stale"), 422)
+	humanBeforeStale, _ := human.post(humanURL+"?lang=fa", form("human-language-stale"), 422)
+	ownerState := humanCatalogViewValues(t, ownerBeforeStale)
+	humanState := humanCatalogViewValues(t, humanBeforeStale)
+	for _, role := range []struct {
+		client *panelTestClient
+		path   string
+		state  url.Values
+	}{{owner, "/view-language", ownerState}, {human, "/human/catalog-language", humanState}} {
+		role.client.request("POST", role.path, "application/x-www-form-urlencoded", strings.NewReader(role.state.Encode()), 403)
+		role.client.post(role.path, url.Values{"view_state": {role.state.Get("view_state") + "x"}, "view_signature": {role.state.Get("view_signature")}}, 400)
+	}
+	otherOwner := panelClientAt(t, owner.server)
+	otherOwner.login()
+	otherOwner.post("/view-language?lang=fa", ownerState, 400)
+	otherHuman := panelClientAt(t, owner.server)
+	otherHuman.post("/login", url.Values{"owner": {account.ID}, "password": {panelTestPassword}}, 303)
+	otherHuman.csrf = opsValue(t, otherHuman.get("/human/settings?lang=en", 200), "csrf")
+	otherHuman.post("/human/catalog-language?lang=en", humanState, 400)
 	account = save(account.Revision, []controller.AccessGrant{jobGrant})
-	denied, _ := human.post(humanURL, form("preview-revoked-draft"), 403)
+	denied, _ := human.post("/human/catalog-language?lang=en", humanState, 403)
+	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="view_state"`, `name="prepared"`)
+	denied, _ = human.post(humanURL, form("preview-revoked-draft"), 403)
 	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="prepared"`)
 	account = save(account.Revision, []controller.AccessGrant{previewGrant})
+	denied, _ = human.post("/human/catalog-language?lang=en", humanState, 403)
+	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="view_state"`, `name="prepared"`)
 	denied, _ = human.post(humanURL, form("job-revoked-draft"), 403)
 	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="prepared"`)
 	save(account.Revision, []controller.AccessGrant{jobGrant, previewGrant})
 	return func() {
 		t.Helper()
-		stale, _ := owner.post(ownerURL, form("owner-stale-draft"), 422)
+		stale, _ := owner.post("/view-language?lang=fa", ownerState, 422)
+		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", "native-configuration-edit", `name="prepared"`)
+		stale, _ = human.post("/human/catalog-language?lang=en", humanState, 409)
+		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", "native-configuration-edit", `name="view_state"`, `name="prepared"`)
+		stale, _ = owner.post(ownerURL, form("owner-stale-draft"), 422)
 		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", `name="prepared"`)
 		stale, _ = human.post(humanURL, form("human-stale-draft"), 409)
 		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", `name="prepared"`)

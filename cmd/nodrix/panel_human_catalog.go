@@ -358,7 +358,7 @@ func (p *panel) humanCatalogLanguage(w http.ResponseWriter, r *http.Request, s p
 		return
 	}
 	raw := r.PostForm.Get("view_state")
-	if p.humanNativeLanguage(w, r, s, raw, r.PostForm.Get("view_signature")) || p.humanConnectionLanguage(w, r, s, raw, r.PostForm.Get("view_signature")) {
+	if p.configurationDraftLanguage(w, r, s, raw, r.PostForm.Get("view_signature"), true) || p.humanNativeLanguage(w, r, s, raw, r.PostForm.Get("view_signature")) || p.humanConnectionLanguage(w, r, s, raw, r.PostForm.Get("view_signature")) {
 		return
 	}
 	var attempt humanCatalogAttempt
