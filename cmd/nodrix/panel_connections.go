@@ -164,6 +164,7 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	return d
 }
 func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft) error {
+	defer preserveConnectionReuseChoices(d)
 	// A page of suggestions is not a fleet admission cap. Exact node
 	// identifiers remain editable; the selected pair is checked by Store.
 	page, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25})
@@ -201,6 +202,20 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 		}
 	}
 	return nil
+}
+
+// Submitted selections are form values, not current inventory observations.
+// The typed operation rechecks them before admitting any effect.
+func preserveConnectionReuseChoices(d *panelConnectionDraft) {
+	for _, raw := range d.Values["reuse"] {
+		if slices.ContainsFunc(d.Choices, func(c panelConnectionChoice) bool { return c.Raw == raw }) {
+			continue
+		}
+		sel, err := parseServiceAttach(raw)
+		if err == nil && sel != nil && (sel.Node == d.Values.Get("node_a") || sel.Node == d.Values.Get("node_b")) {
+			d.Choices = append(d.Choices, panelConnectionChoice{Selection: *sel, Raw: raw, Selected: true, Unobserved: true})
+		}
+	}
 }
 
 // The picker is advisory and uses the existing node browse contract and

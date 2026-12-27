@@ -60,17 +60,7 @@ func (p *panel) fillHumanConnectionDraft(ctx context.Context, s panelSession, d 
 			q.Cursor = page.NextCursor
 		}
 	}
-	// Keep previously submitted selections separate from fresh readback.
-	// They are merely form values; the typed operation rechecks them.
-	for _, raw := range d.Values["reuse"] {
-		if slices.ContainsFunc(d.Choices, func(c panelConnectionChoice) bool { return c.Raw == raw }) {
-			continue
-		}
-		sel, err := parseServiceAttach(raw)
-		if err == nil && sel != nil && (sel.Node == d.Values.Get("node_a") || sel.Node == d.Values.Get("node_b")) {
-			d.Choices = append(d.Choices, panelConnectionChoice{Selection: *sel, Raw: raw, Selected: true, Unobserved: true})
-		}
-	}
+	preserveConnectionReuseChoices(d)
 }
 
 func humanConnectionServiceURL(v *panelHumanView, sel controller.InspectSelection) string {
