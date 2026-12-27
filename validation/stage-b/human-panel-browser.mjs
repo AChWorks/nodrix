@@ -17,6 +17,91 @@ export async function validateHumanPanelBrowser(page, base) {
         await page.locator('form[action="/logout"] button').click();
         await page.waitForURL("**/login");
     };
+    // Use a separate signed-in context for each mode, including a browser
+    // with scripting genuinely disabled. Read back the persisted record in
+    // another page after each implicit action and after each explicit save.
+    const serviceEnter = async human => {
+        const root=human?"/human/services":"/connectivity/services";
+        const id="fixture-service-b-two", url=base+root+"/edit?id="+id;
+        const state=await page.context().storageState();
+        for (const scripts of [true,false]) {
+            const context=await page.context().browser().newContext({storageState:state,javaScriptEnabled:scripts});
+            try {
+                const p=await context.newPage(), read=await context.newPage();
+                const form=()=>p.locator('form[action="'+root+'/save"]');
+                let posts=0;
+                p.on("request", r=>{if(r.method()==="POST" && new URL(r.url()).pathname===root+"/save") posts++;});
+                for (const lang of ["en","fa"]) {
+                    await p.goto(url+"&lang="+lang);
+                    const revision=Number(await form().locator('[name=expected_revision]').inputValue());
+                    const savedName=await form().locator('[name=service_name]').inputValue();
+                    const savedAddress=await form().locator('[name=endpoint_address]').first().inputValue();
+                    const counts=await Promise.all(["endpoint_id","binding_selection","path_run_id"].map(field=>form().locator('[name='+field+']').count()));
+                    const name=`Enter ${human?"human":"owner"} ${scripts?"js":"ssr"} ${lang}`;
+                    const address=`enter-${human?"human":"owner"}-${scripts?"js":"ssr"}-${lang}.invalid`;
+                    await form().locator('[name=service_name]').fill(name);
+                    await form().locator('[name=endpoint_address]').first().fill(address);
+                    const postCount=posts;
+                    const enter=async selector=>{
+                        if (scripts) await form().locator(selector).press("Enter");
+                        else await Promise.all([p.waitForNavigation(),form().locator(selector).press("Enter")]);
+                        assert(await form().locator('[name=service_name]').inputValue()===name &&
+                            await form().locator('[name=endpoint_address]').first().inputValue()===address &&
+                            Number(await form().locator('[name=expected_revision]').inputValue())===revision,
+                            "Enter lost service draft");
+                        const currentCounts=await Promise.all(["endpoint_id","binding_selection","path_run_id"].map(field=>form().locator('[name='+field+']').count()));
+                        assert(currentCounts.every((count,i)=>count===counts[i]),"Enter changed draft rows");
+                        await read.goto(url+"&lang="+lang);
+                        const persisted=read.locator('form[action="'+root+'/save"]');
+                        assert(Number(await persisted.locator('[name=expected_revision]').inputValue())===revision &&
+                            await persisted.locator('[name=service_name]').inputValue()===savedName &&
+                            await persisted.locator('[name=endpoint_address]').first().inputValue()===savedAddress,
+                            "Enter persisted service draft");
+                    };
+                    await enter('[name=service_name]');
+                    await enter('[name=endpoint_address]');
+                    for (const [selector,value] of scripts
+                        ? [["[data-binding-node]","fixture-node-b"],["[data-binding-search]","visible-one"]]
+                        : [['[name=draft_node]',"fixture-node-b"],['[name=draft_search]',"visible-one"]]) {
+                        await form().locator(selector).fill(value);
+                        if (scripts) {
+                            const response=p.waitForResponse(r=>r.url().includes(root+"/binding-options") && r.request().method()==="GET");
+                            await enter(selector);
+                            assert((await response).ok(),"scripted binding lookup failed");
+                            await form().locator("[data-binding-option]").first().waitFor();
+                        } else {
+                            await enter(selector);
+                            assert(await form().locator('[name=binding_option]').count()===1,"SSR binding lookup failed");
+                        }
+                        const options=await form().locator(scripts?"[data-binding-results]":'[name=binding_option]').innerText();
+                        assert(options.includes("fixture-node-b") && !options.includes("fixture-node-a") &&
+                            (value!=="visible-one" || (options.includes("visible-one") && !options.includes("visible-two"))),
+                            "binding lookup ignored its filters");
+                        assert(await form().locator(scripts?"[data-binding-node]":'[name=draft_node]').inputValue()==="fixture-node-b",
+                            "binding lookup lost node filter");
+                    }
+                    if (scripts) assert(posts===postCount,"scripted Enter submitted service");
+                    const save=form().locator('button[name=draft_action][value=save]');
+                    if (lang==="en") {
+                        await save.focus();
+                        await Promise.all([p.waitForNavigation(),save.press("Enter")]);
+                    } else await Promise.all([p.waitForNavigation(),save.click()]);
+                    await read.goto(url+"&lang="+lang);
+                    const persisted=read.locator('form[action="'+root+'/save"]');
+                    assert(Number(await persisted.locator('[name=expected_revision]').inputValue())===revision+1 &&
+                        await persisted.locator('[name=service_name]').inputValue()===name &&
+                        await persisted.locator('[name=endpoint_address]').first().inputValue()===address,
+                        "explicit service save missing from readback");
+                }
+            } finally { await context.close(); }
+        }
+        // Restore the sortable fixture values for the other catalog checks.
+        await page.goto(url+"&lang=en");
+        const form=page.locator('form[action="'+root+'/save"]');
+        await form.locator('[name=service_name]').fill(id);
+        await form.locator('[name=endpoint_address]').first().fill("example.invalid");
+        await Promise.all([page.waitForNavigation(),form.locator('button[name=draft_action][value=save]').click()]);
+    };
     const matrix = [];
     const check = async (paths) => {
         for (const lang of ["en","fa"]) for (const theme of ["light","dark"]) {
@@ -59,6 +144,7 @@ export async function validateHumanPanelBrowser(page, base) {
         }
     };
     await login("fixture-owner","synthetic-panel-test-password-only");
+    await serviceEnter(false);
     await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one","/connectivity/connections","/connectivity/connections/group/fixture-conn-b-one"]);
     await page.goto(base+"/connectivity?lang=en");
     assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
@@ -74,6 +160,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await logout();
 
     await login("operator-b","fixture-human-password-only");
+    await serviceEnter(true);
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+"/human/settings?lang=en");
     const addConnection=page.locator('form:has(input[name=kind][value=connection]):has(input[name=action][value=issue])');
@@ -166,6 +253,29 @@ export async function validateHumanPanelBrowser(page, base) {
     assert((await page.locator("main table").innerText()).includes("fixture-service-b-two"),"scoped service continuation");
     assert(!(await page.locator("main table").innerText()).includes("fixture-service-a-one"),"foreign service list");
     const serviceURL=base+"/human/services/edit?id=fixture-service-b-one&lang=en";
+    for (const lang of ["en","fa"]) {
+        const editURL=base+"/human/services/edit?id=fixture-service-b-one&lang="+lang;
+        await page.goto(editURL);
+        const form=page.locator('form[action="/human/services/save"]');
+        const picker=form.locator("[data-service-binding-picker]");
+        await form.locator('input[name=service_name]').fill("Unsaved picker draft");
+        for (const [selector,value] of [["[data-binding-node]","fixture-node-b"],["[data-binding-search]","visible-one"]]) {
+            await picker.locator(selector).fill(value);
+            const response=page.waitForResponse(r=>r.url().includes("/human/services/binding-options") && r.request().method()==="GET");
+            await picker.locator(selector).press("Enter");
+            assert((await response).ok(),"binding lookup failed");
+            await picker.locator("[data-binding-option]").first().waitFor();
+            assert(await picker.locator("[data-binding-option]").count()>0,"binding lookup returned no options");
+            assert(await form.locator('input[name=service_name]').inputValue()==="Unsaved picker draft","lookup lost draft");
+            assert(await form.locator('input[name=expected_revision]').inputValue()==="1","lookup changed expected revision");
+            const check=await page.context().newPage();
+            try {
+                await check.goto(editURL);
+                assert(await check.locator('form[action="/human/services/save"] input[name=expected_revision]').inputValue()==="1","lookup saved revision");
+                assert(await check.locator('form[action="/human/services/save"] input[name=service_name]').inputValue()!=="Unsaved picker draft","lookup persisted draft");
+            } finally { await check.close(); }
+        }
+    }
     await page.goto(serviceURL);
     const serviceForm=page.locator('form[action="/human/services/save"]');
     assert(await serviceForm.count()===1,"service editor not available");

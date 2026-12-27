@@ -27,6 +27,9 @@ type CreationEvidenceMember struct {
 	Runtime       *RuntimeSelection          `json:"runtime,omitempty"`
 	RuntimeState  string                     `json:"runtime_state"`
 	RuntimeReason string                     `json:"runtime_reason"`
+	// Retained current configuration, not observed native health.
+	CurrentMode string `json:"current_mode,omitempty"`
+	CurrentRole string `json:"current_role,omitempty"`
 	// A local observation never establishes independent peer or payload
 	// evidence. These remain separate native/receiver diagnostic tasks.
 	PeerState    string `json:"peer_state"`
@@ -100,6 +103,9 @@ func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out C
 			return out, err
 		}
 		member := CreationEvidenceMember{CreationPairMember: m, RuntimeState: "unknown", RuntimeReason: m.RecordState, PeerState: "unmeasured", PayloadState: "unmeasured"}
+		if m.Current != nil {
+			member.CurrentMode, member.CurrentRole = m.Current.mode, m.Current.role
+		}
 		if h, ok := management[m.Selection.Node]; ok {
 			member.Management = &h
 		} else {

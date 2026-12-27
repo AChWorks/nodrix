@@ -2,8 +2,11 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"sort"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/jackc/pgx/v5"
 )
 
 // Owner-only Web projection. Catalog counts are retained records, not
@@ -11,13 +14,17 @@ import (
 // the same selection, freshness and snapshot as the Monitoring fleet.
 type MonitoringOverview struct {
 	OperationalOverview
-	Connections     []OperationalCount
-	Services        []OperationalCount
-	Instances       []MonitoringInstanceCount
-	Contacts        []OperationalCount
-	IncidentDomains int64
-	Fleet           MonitoringFleetPage
-	Links           BrowsePage[ResourceInventory]
+	Connections         []OperationalCount
+	ConnectionLifecycle []OperationalCount
+	WorkflowProgress    []OperationalCount
+	Services            []OperationalCount
+	Instances           []MonitoringInstanceCount
+	Contacts            []OperationalCount
+	IncidentDomains     int64
+	RecordedFindings    int64
+	Findings            []IncidentDomainReport
+	Fleet               MonitoringFleetPage
+	Links               BrowsePage[ResourceInventory]
 }
 
 type MonitoringInstanceCount struct {
@@ -38,7 +45,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	}
 
 	// The same contact predicate drives the Node/Monitoring drill-down.
-	rows, err := tx.Query(ctx, "SELECT "+managementContactStateSQL("$1", "$2", "$3")+",count(*) FROM nodes GROUP BY 1 ORDER BY 1", s.writerGeneration, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
+	rows, err := tx.Query(ctx, "SELECT "+managementContactStateSQL("$1", "$2", "$3")+",count(*) FROM nodes WHERE "+registeredNodePredicate+" GROUP BY 1 ORDER BY 1", s.writerGeneration, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
 	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.contact", err)
 	}
@@ -55,29 +62,42 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	// Count retained domains, not open/live incidents or notifications.
-	if err = tx.QueryRow(ctx, "SELECT count(*) FROM incident_domains").Scan(&out.IncidentDomains); err != nil {
+	// Aggregate checkpoint identities without decoding full retained domains.
+	// Validate the checkpoint and ActiveID types used by the count; details
+	// are independently decoded and integrity-checked when displayed.
+	var invalidCheckpoints int64
+	err = tx.QueryRow(ctx, `SELECT count(*),count(*) FILTER (WHERE `+incidentActivePredicate+`),
+ count(*) FILTER (WHERE COALESCE(jsonb_typeof(`+incidentCheckpointJSON+`),'null') NOT IN ('object','null')
+ OR COALESCE(jsonb_typeof(`+incidentCheckpointJSON+`->'ActiveID'),'null') NOT IN ('string','null'))`+incidentDomainJoin).Scan(
+		&out.IncidentDomains, &out.RecordedFindings, &invalidCheckpoints)
+	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
 	}
-
-	// The catalog's namespace-aware current-revision selection is also the
-	// denominator here. Count all records, including retired groups.
-	rows, err = tx.Query(ctx, connectionCandidateCTE+` SELECT kind,count(*) FROM candidates WHERE (id,kind)>($1,$2) GROUP BY kind ORDER BY kind`, "", "", []string(nil), "")
+	if invalidCheckpoints != 0 {
+		return MonitoringOverview{}, diagnostic.Known("monitoring.overview.incidents", "integrity", errors.New("invalid incident checkpoint identity"))
+	}
+	// These are last recorded evaluations, not a live outage verdict.
+	rows, err = tx.Query(ctx, "SELECT "+incidentDomainFields+incidentDomainJoin+" WHERE "+incidentActivePredicate+" ORDER BY d.policy_id,d.revision,d.domain_key LIMIT 8")
 	if err != nil {
-		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.connections", err)
+		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
 	}
 	for rows.Next() {
-		var c OperationalCount
-		if err = rows.Scan(&c.State, &c.Count); err != nil {
+		domain, e := scanIncidentDomain(rows)
+		if e != nil {
 			rows.Close()
-			return MonitoringOverview{}, err
+			return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", e)
 		}
-		out.Connections = append(out.Connections, c)
+		out.Findings = append(out.Findings, domain)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return MonitoringOverview{}, err
+		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
+	}
+
+	out.Connections, out.WorkflowProgress, out.ConnectionLifecycle, err = s.overviewConnectionCounts(ctx, tx)
+	if err != nil {
+		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.connections", err)
 	}
 
 	rows, err = tx.Query(ctx, `SELECT CASE WHEN (r.document->>'retired')::boolean THEN 'retired' ELSE 'active' END,count(*)
@@ -134,4 +154,48 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.commit", err)
 	}
 	return out, nil
+}
+
+// Use the catalog's retirement decision, including verified removals.
+func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx) ([]OperationalCount, []OperationalCount, []OperationalCount, error) {
+	kinds, progress := map[string]int64{}, map[string]int64{}
+	var members [][]CreationPairMember
+	count := func(c ConnectionSummary, _ []accessPair, selected []CreationPairMember) (bool, error) {
+		if !c.Retired {
+			kinds[c.Kind]++
+			members = append(members, selected)
+			if c.Progress != nil {
+				progress[c.Progress.State]++
+			}
+		}
+		return true, nil
+	}
+	err := visitInstanceConnectionGroups(ctx, tx, nil, nil, count)
+	if err == nil {
+		err = s.visitProjectedWorkflows(ctx, tx, nil, nil, nil, count)
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	lifecycle, err := s.overviewRecordedLifecycle(ctx, tx, members)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var connections, workflowProgress []OperationalCount
+	for _, kind := range []string{"group", "workflow"} {
+		if kinds[kind] > 0 {
+			connections = append(connections, OperationalCount{State: kind, Count: kinds[kind]})
+		}
+	}
+	for state, count := range progress {
+		workflowProgress = append(workflowProgress, OperationalCount{State: state, Count: count})
+	}
+	sort.Slice(workflowProgress, func(i, j int) bool { return workflowProgress[i].State < workflowProgress[j].State })
+	return connections, workflowProgress, lifecycle, nil
+}
+
+// An active ID is the checkpoint's retained unresolved incident. Its
+// state may be unconfirmed or unresolved; neither establishes a live outage.
+func overviewRecordedFinding(checkpoint IncidentCheckpoint) bool {
+	return checkpoint.ActiveID != ""
 }

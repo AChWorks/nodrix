@@ -51,6 +51,13 @@ func testHumanNodeFleet(t *testing.T, ctx context.Context, store *controller.Sto
 	list := "/human/nodes?lang=en"
 	body := h.get(list, 200)
 	requirePanelText(t, body, node)
+	requirePanelText(t, body, `data-node-summary-count="nodes"><bdi>1</bdi>`)
+	requirePanelText(t, body, `data-node-summary-count="recent"><bdi>1</bdi>`)
+	filtered := h.get("/human/nodes?lang=en&q=no-such-fixture", 200)
+	requirePanelText(t, filtered, `data-node-summary-count="nodes"><bdi>1</bdi>`)
+	if strings.Contains(string(filtered), `href="/human/nodes/`+node+`"`) {
+		t.Fatal("table search did not filter the node")
+	}
 	if strings.Contains(string(body), prefix) {
 		t.Fatal("inventory grant disclosed capability")
 	}

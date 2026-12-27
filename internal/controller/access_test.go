@@ -383,6 +383,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	receipt := protocol.NewReceipt(setup, "verified", "fixture readback")
 	receipt.Observed = "present"
 	must(s.AcceptReceipt(ctx, "node-a", receipt))
+	checkConnectionListTrafficBatch(t, ctx, s, InspectSelection{Node: "node-a", Resource: link.Key(), Source: "central", OperationID: setup.ID, Fence: setup.Fence, Epoch: s.epoch, WriterGeneration: s.writerGeneration}, link)
 	must(s.Enqueue(ctx, protocol.Command{ID: "doctor-measure", Node: "node-a", Resource: link, Action: "measure"}, "fixture-owner"))
 	doctor := DoctorQuery{Selection: InspectSelection{Node: "node-a", Resource: link.Key(), Source: "central", OperationID: setup.ID, Fence: setup.Fence, Epoch: s.epoch, WriterGeneration: s.writerGeneration}}
 	history := func(token, id, state string) {

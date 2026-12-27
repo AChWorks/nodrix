@@ -48,6 +48,50 @@ func panelCountTotal(counts []controller.OperationalCount) int64 {
 	return total
 }
 
+func panelCountState(counts []controller.OperationalCount, state string) int64 {
+	for _, c := range counts {
+		if c.State == state {
+			return c.Count
+		}
+	}
+	return 0
+}
+
+type panelOverviewTraffic struct {
+	Ingress, Egress                        *float64
+	IngressAt, EgressAt                    time.Time
+	IngressSamples, EgressSamples, Samples int
+	Intervals                              int
+}
+
+// Each direction can have a different latest qualified interval. Do not
+// substitute zero for a missing direction or combine separate boundaries.
+func panelOverviewTrafficSummary(report *controller.MonitoringRates) panelOverviewTraffic {
+	var out panelOverviewTraffic
+	if report == nil {
+		return out
+	}
+	out.Samples = len(report.Rows)
+	for _, row := range report.Rows {
+		if row.Link != nil && row.Link.From != nil {
+			out.Intervals++
+		}
+	}
+	series := panelMonitoringLinkSeries(report)
+	out.IngressSamples, out.EgressSamples = len(series.Ingress), len(series.Egress)
+	for _, point := range series.Ingress {
+		if out.Ingress == nil || point.At.After(out.IngressAt) {
+			out.Ingress, out.IngressAt = point.Rate, point.At
+		}
+	}
+	for _, point := range series.Egress {
+		if out.Egress == nil || point.At.After(out.EgressAt) {
+			out.Egress, out.EgressAt = point.Rate, point.At
+		}
+	}
+	return out
+}
+
 func panelMonitoringBitrate(v *float64) string {
 	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
 		return "—"
@@ -112,7 +156,7 @@ func panelMonitoringLinkSeries(report *controller.MonitoringRates) panelLinkRate
 		if at.After(out.Until) {
 			out.Until = at
 		}
-		if row.Link == nil || row.Link.Reading == nil {
+		if row.Link == nil || row.Link.From == nil || row.Link.Reading == nil {
 			continue
 		}
 		for _, v := range []*float64{row.Link.Reading.Ingress.Bytes.PerSecond, row.Link.Reading.Egress.Bytes.PerSecond} {
@@ -123,7 +167,7 @@ func panelMonitoringLinkSeries(report *controller.MonitoringRates) panelLinkRate
 	}
 	for _, row := range report.Rows {
 		at := row.To.ReceivedAt
-		if at.IsZero() || row.Link == nil || row.Link.Reading == nil {
+		if at.IsZero() || row.Link == nil || row.Link.From == nil || row.Link.Reading == nil {
 			continue
 		}
 		x := 204.0

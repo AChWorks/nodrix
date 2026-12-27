@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"sort"
@@ -127,6 +129,65 @@ type serviceDraft struct {
 	Endpoints                  []serviceEndpointRow
 	Bindings                   []serviceBindingRow
 	Paths                      []string
+	Options                    []controller.InspectSelection
+	OptionNode, OptionSearch   string
+	OptionNext                 string
+}
+
+type serviceBindingOption struct {
+	Selection controller.InspectSelection
+	Selected  bool
+	Replace   bool
+}
+
+func (d *serviceDraft) BindingOptions() []serviceBindingOption {
+	options := make([]serviceBindingOption, 0, len(d.Options))
+	for _, selection := range d.Options {
+		option := serviceBindingOption{Selection: selection}
+		for _, binding := range d.Bindings {
+			if binding.Selection.Node == selection.Node && binding.Selection.Resource == selection.Resource {
+				option.Selected = binding.Selection == selection
+				option.Replace = !option.Selected
+				break
+			}
+		}
+		options = append(options, option)
+	}
+	return options
+}
+
+type serviceBindingReview struct {
+	Selection   controller.InspectSelection
+	ServiceWide bool
+	Endpoints   []serviceEndpointReview
+}
+type serviceEndpointReview struct {
+	ID, Address, Protocol, Port string
+	Found                       bool
+}
+
+// Review only the submitted associations. Endpoint roles and direction are
+// not part of the catalog, and an unknown ID is not a resolved endpoint.
+func (d *serviceDraft) BindingReview() []serviceBindingReview {
+	var out []serviceBindingReview
+	for _, binding := range d.Bindings {
+		ids := strings.Fields(binding.Endpoints)
+		row := serviceBindingReview{Selection: binding.Selection, ServiceWide: len(ids) == 0}
+		for _, id := range ids {
+			found := false
+			for _, endpoint := range d.Endpoints {
+				if endpoint.ID == id {
+					row.Endpoints = append(row.Endpoints, serviceEndpointReview{endpoint.ID, endpoint.Address, endpoint.Protocol, endpoint.Port, true})
+					found = true
+				}
+			}
+			if !found {
+				row.Endpoints = append(row.Endpoints, serviceEndpointReview{ID: id})
+			}
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 func newServiceDraft(writer string) *serviceDraft {
@@ -207,6 +268,66 @@ func appendServiceAttachment(d *serviceDraft, s *controller.InspectSelection) {
 		}
 	}
 	d.Bindings = append(d.Bindings, serviceBindingRow{Selection: *s})
+}
+
+// Service associations also support absent and older-fence observations;
+// do not apply the more restrictive present-only connection reuse picker.
+func serviceSelectableBindings(page controller.BrowsePage[controller.ResourceInventory]) []controller.InspectSelection {
+	out := []controller.InspectSelection{}
+	for _, row := range page.Items {
+		for _, record := range []struct {
+			source   string
+			snapshot *controller.ResourceSnapshot
+		}{{"central", row.CentralDesired}, {"returned", row.ReturnedState}} {
+			if record.snapshot == nil || record.snapshot.OperationID == "" {
+				continue
+			}
+			out = append(out, controller.InspectSelection{Node: row.Node, Resource: row.Resource, Source: record.source, OperationID: record.snapshot.OperationID, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration})
+		}
+	}
+	return out
+}
+
+// The picker exposes only the ordinary scoped resource browse projection.
+// Saving independently rechecks the exact selection and service-save scope.
+func (p *panel) serviceBindingOptions(w http.ResponseWriter, r *http.Request, s panelSession) {
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := opQuery(r, "resources")
+	if err != nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusBadRequest)
+		return
+	}
+	if p.backup == nil || p.backup.store == nil {
+		http.Error(w, panelText(panelLang(r), "read_unavailable"), http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var page controller.BrowsePage[controller.ResourceInventory]
+	if s.Human != nil {
+		var failure *humanCatalogFailure
+		page, failure = humanCatalogCall[controller.BrowsePage[controller.ResourceInventory]](p, ctx, s, "resources", humanBrowseInput(q))
+		if failure != nil {
+			http.Error(w, panelText(panelLang(r), "read_unavailable"), failure.Status)
+			return
+		}
+	} else {
+		page, err = p.backup.store.ListResources(ctx, q)
+		if err != nil {
+			status := http.StatusServiceUnavailable
+			if errors.Is(err, controller.ErrBrowseQuery) {
+				status = http.StatusBadRequest
+			}
+			http.Error(w, panelText(panelLang(r), "read_unavailable"), status)
+			return
+		}
+	}
+	result := struct {
+		Items      []controller.InspectSelection `json:"items"`
+		NextCursor string                        `json:"next_cursor,omitempty"`
+	}{Items: serviceSelectableBindings(page), NextCursor: page.NextCursor}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
 }
 
 func (p *panel) operationalServices(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -370,6 +491,85 @@ func parseServiceDraft(d *serviceDraft) (controller.ServiceChange, error) {
 	}
 	return c, nil
 }
+
+// UI submissions without an explicit action only redisplay the draft. Keep
+// the existing no-action save behavior for non-UI callers.
+func serviceFormAction(form url.Values) string {
+	action := form.Get("draft_action")
+	if action == "" && form.Get("service_ui") == "1" {
+		return "preview"
+	}
+	return action
+}
+
+// Draft actions only rearrange submitted fields or browse the independently
+// authorized inventory. They never save a Controller revision.
+func (p *panel) serviceDraftAction(ctx context.Context, s panelSession, d *serviceDraft, form url.Values) (*humanCatalogFailure, error) {
+	action := serviceFormAction(form)
+	remove := func(raw string, count int) (int, error) {
+		i, err := strconv.Atoi(raw)
+		if err != nil || i < 0 || i >= count {
+			return 0, panelError("service.form", "Select a draft row.")
+		}
+		return i, nil
+	}
+	switch action {
+	case "preview":
+	case "add_endpoint":
+		d.Endpoints = append(d.Endpoints, serviceEndpointRow{})
+	case "add_path":
+		d.Paths = append(d.Paths, "")
+	case "remove_endpoint":
+		i, err := remove(form.Get("draft_endpoint"), len(d.Endpoints))
+		if err != nil {
+			return nil, err
+		}
+		d.Endpoints = append(d.Endpoints[:i], d.Endpoints[i+1:]...)
+	case "remove_binding":
+		i, err := remove(form.Get("draft_binding"), len(d.Bindings))
+		if err != nil {
+			return nil, err
+		}
+		d.Bindings = append(d.Bindings[:i], d.Bindings[i+1:]...)
+	case "remove_path":
+		i, err := remove(form.Get("draft_path"), len(d.Paths))
+		if err != nil {
+			return nil, err
+		}
+		d.Paths = append(d.Paths[:i], d.Paths[i+1:]...)
+	case "add_binding":
+		sel, err := parseServiceAttach(form.Get("binding_option"))
+		if err != nil || sel == nil {
+			return nil, panelError("service.form", "Select an exact resource record.")
+		}
+		appendServiceAttachment(d, sel)
+	case "browse", "browse_next":
+		d.OptionNode, d.OptionSearch = form.Get("draft_node"), form.Get("draft_search")
+		q := controller.BrowseQuery{Node: d.OptionNode, Search: d.OptionSearch, Limit: 25}
+		if action == "browse_next" {
+			q.Cursor = form.Get("draft_cursor")
+		}
+		var page controller.BrowsePage[controller.ResourceInventory]
+		var err error
+		if s.Human != nil {
+			var failure *humanCatalogFailure
+			page, failure = humanCatalogCall[controller.BrowsePage[controller.ResourceInventory]](p, ctx, s, "resources", humanBrowseInput(q))
+			if failure != nil {
+				return failure, nil
+			}
+		} else {
+			page, err = p.backup.store.ListResources(ctx, q)
+			if err != nil {
+				return nil, err
+			}
+		}
+		d.Options, d.OptionNext = serviceSelectableBindings(page), page.NextCursor
+	default:
+		return nil, panelError("service.form", "Invalid draft action.")
+	}
+	return nil, nil
+}
+
 func (p *panel) operationalServiceSave(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -386,6 +586,16 @@ func (p *panel) operationalServiceSave(w http.ResponseWriter, r *http.Request, s
 		if view, err := p.backup.store.ReadService(ctx, d.ID, 0); err == nil {
 			v.Ops.Service = &view
 		}
+	}
+	action := serviceFormAction(r.PostForm)
+	if e == nil && action != "" && action != "save" {
+		_, e = p.serviceDraftAction(ctx, s, d, r.PostForm)
+		if e != nil {
+			p.fail(w, r, v, "service.draft", e)
+			return
+		}
+		p.render(w, r, v, http.StatusOK)
+		return
 	}
 	if e == nil {
 		var change controller.ServiceChange

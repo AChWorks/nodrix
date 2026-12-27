@@ -70,19 +70,26 @@ type accessResourceSelection struct {
 	Resource string `json:"resource"`
 }
 type accessBrowse struct {
-	Node       string `json:"node,omitempty"`
-	Engine     string `json:"engine,omitempty"`
-	State      string `json:"state,omitempty"`
-	Search     string `json:"q,omitempty"`
-	Group      string `json:"group,omitempty"`
-	Dependency string `json:"dependency,omitempty"`
-	Contact    string `json:"contact,omitempty"`
-	Cursor     string `json:"cursor,omitempty"`
-	Limit      int64  `json:"limit,omitempty"`
+	Node        string `json:"node,omitempty"`
+	Engine      string `json:"engine,omitempty"`
+	State       string `json:"state,omitempty"`
+	Search      string `json:"q,omitempty"`
+	Group       string `json:"group,omitempty"`
+	Dependency  string `json:"dependency,omitempty"`
+	Contact     string `json:"contact,omitempty"`
+	Role        string `json:"role,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	Direction   string `json:"direction,omitempty"`
+	Workload    string `json:"workload,omitempty"`
+	Since       string `json:"since,omitempty"`
+	Until       string `json:"until,omitempty"`
+	Cursor      string `json:"cursor,omitempty"`
+	Limit       int64  `json:"limit,omitempty"`
 }
 
 func (q accessBrowse) browse() BrowseQuery {
-	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit, Dependency: q.Dependency, Contact: q.Contact}
+	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit, Dependency: q.Dependency, Contact: q.Contact, Role: q.Role, Source: q.Source, Destination: q.Destination, Direction: q.Direction, Workload: q.Workload, Since: q.Since, Until: q.Until}
 }
 
 type accessQuery struct {

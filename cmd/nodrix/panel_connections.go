@@ -13,6 +13,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -62,6 +63,94 @@ func connectionMemberDiagnosisURL(human bool, s controller.InspectSelection) str
 
 func connectionServiceURL(s controller.InspectSelection) string {
 	return "/connectivity/services?" + url.Values{"attach": {selectionJSON(s)}}.Encode()
+}
+
+// Only explicit current retained STL members can select a history read.
+// Historical group revisions and replaced records must not acquire the
+// current resource's traffic by sharing a node/resource key.
+func connectionTrafficSelection(d *controller.ConnectionDetail, node, resource string) bool {
+	if d == nil || node == "" || resource == "" || protocol.TelemetryKind(resource) != protocol.TelemetrySTL ||
+		(d.Group != nil && d.Revision != d.CurrentRevision) {
+		return false
+	}
+	for _, m := range d.Evidence.Members {
+		if m.RecordState == "retained_match" && m.Selection.Node == node && m.Selection.Resource == resource {
+			return true
+		}
+	}
+	return false
+}
+
+func connectionTrafficURL(human bool, d *controller.ConnectionDetail, sel controller.InspectSelection) string {
+	q := url.Values{"traffic_node": {sel.Node}, "traffic_resource": {sel.Resource}}
+	return connectionLink(human, d.Kind, d.ID) + "?" + q.Encode() + "#connection-view-traffic"
+}
+
+// Inline traffic belongs to the selected native revision, not merely its
+// reusable resource key. Both interval endpoints must match exact intent.
+func connectionTrafficRates(rates *controller.MonitoringRates, expected evidence.RuntimeExpectation) bool {
+	if rates.State != "historical" || expected.Validate() != nil {
+		return false
+	}
+	matches := func(id *controller.MonitoringLinkIdentity) bool {
+		return id != nil && id.Fence != nil && id.Node == expected.Node && id.Epoch == expected.Epoch &&
+			id.Resource == expected.Resource && *id.Fence == expected.Fence && id.SpecSHA256 == expected.SpecSHA256
+	}
+	rows := make([]controller.MonitoringRateRow, 0, len(rates.Rows))
+	for _, row := range rates.Rows {
+		if !matches(row.LinkIdentity) {
+			continue
+		}
+		if row.Link != nil && row.Link.From != nil && !matches(row.LinkPreviousIdentity) {
+			row.Link = &controller.MonitoringRateInterval[evidence.LinkCounterInterval]{}
+		}
+		rows = append(rows, row)
+	}
+	rates.Rows = rows
+	return len(rows) > 0
+}
+
+func (p *panel) fillConnectionTraffic(ctx context.Context, r *http.Request, s panelSession, v *panelPage) {
+	node, resource := r.URL.Query().Get("traffic_node"), r.URL.Query().Get("traffic_resource")
+	if node == "" && resource == "" {
+		return
+	}
+	if !connectionTrafficSelection(v.Ops.Connection, node, resource) {
+		v.Ops.ConnectionTrafficUnavailable = true
+		return
+	}
+	query := url.Values{"resource": {resource}, "limit": {"25"}}.Encode()
+	var rates controller.MonitoringRates
+	var err error
+	if v.Human {
+		if s.Human == nil || p.humanAccess == nil {
+			v.Ops.ConnectionTrafficUnavailable = true
+			return
+		}
+		rates, err = p.humanAccess.ReadMonitoringRates(ctx, *s.Human, node, query, "")
+	} else {
+		rates, err = p.backup.store.ReadMonitoringRates(ctx, node, query, "")
+	}
+	if err != nil {
+		v.Ops.ConnectionTrafficUnavailable = true
+		return
+	}
+	var expected *evidence.RuntimeExpectation
+	for _, member := range v.Ops.Connection.Evidence.Members {
+		if member.RecordState == "retained_match" && member.Selection.Node == node && member.Selection.Resource == resource && member.Runtime != nil {
+			e := member.Runtime.Expectation
+			if e.Node == node && e.Resource == resource && e.Fence == member.Selection.Fence {
+				expected = &e
+			}
+			break
+		}
+	}
+	if expected == nil || !connectionTrafficRates(&rates, *expected) {
+		v.Ops.ConnectionTrafficUnavailable = true
+		return
+	}
+	v.Ops.MonitoringRates = &rates
+	v.Ops.ConnectionTrafficNode = node
 }
 func (p *panel) operationalConnections(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "connections")
@@ -125,6 +214,7 @@ func (p *panel) operationalConnectionDetail(w http.ResponseWriter, r *http.Reque
 		p.fail(w, r, v, "connections.detail", err)
 		return
 	}
+	p.fillConnectionTraffic(ctx, r, s, &v)
 	p.fillConnectionCorrection(ctx, s, &v)
 	p.render(w, r, v, 200)
 }

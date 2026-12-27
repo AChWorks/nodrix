@@ -206,15 +206,22 @@ func (p *panel) humanServiceEdit(w http.ResponseWriter, r *http.Request, s panel
 	p.render(w, r, v, http.StatusOK)
 }
 
-// The language-only view retains submitted form values, not an old
-// authorized server observation. A current grant edit invalidates only
-// this presentation; it never changes the native save or retry contract.
+// The language-only view retains submitted form values and any scoped draft
+// picker page. A current grant edit invalidates the presentation; it never
+// changes the native save or retry contract.
 type humanCatalogAttempt struct {
 	AccountRevision string
 	Node            string
 	Metadata        *nodeMetadataDraft
 	Service         *serviceDraft
 	Failure         humanCatalogFailure
+	DraftOnly       bool
+}
+
+func (attempt humanCatalogAttempt) validLanguageState() bool {
+	return (attempt.Metadata == nil) != (attempt.Service == nil) &&
+		((attempt.DraftOnly && attempt.Service != nil && attempt.Failure.Status == http.StatusOK) ||
+			(!attempt.DraftOnly && (attempt.Failure.Status == 400 || attempt.Failure.Status == 409 || attempt.Failure.Status == 422 || attempt.Failure.Status == 503)))
 }
 
 func (p *panel) humanServiceSave(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -226,6 +233,33 @@ func (p *panel) humanServiceSave(w http.ResponseWriter, r *http.Request, s panel
 		return
 	}
 	d, err := readServiceForm(r.PostForm)
+	action := serviceFormAction(r.PostForm)
+	if err == nil && action != "" && action != "save" {
+		allowed := v.HumanView.Selected != nil && ((!d.Existing && d.Revision == "0" && v.HumanView.CanServiceSave) ||
+			((d.Existing || d.Revision != "0") && v.HumanView.Selected.Allows("service_save", "*", "service:"+d.ID, "")))
+		if !allowed {
+			setHumanCatalogFailure(&v, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"})
+			p.render(w, r, v, http.StatusForbidden)
+			return
+		}
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		failure, e := p.serviceDraftAction(ctx, s, d, r.PostForm)
+		if failure != nil {
+			p.renderHumanCatalogAttempt(w, r, s, v, humanCatalogAttempt{AccountRevision: v.HumanView.Selected.Revision, Service: d, Failure: *failure})
+			return
+		}
+		if e != nil {
+			failure = localCatalogFailure(e)
+			p.renderHumanCatalogAttempt(w, r, s, v, humanCatalogAttempt{AccountRevision: v.HumanView.Selected.Revision, Service: d, Failure: *failure})
+			return
+		}
+		p.renderHumanCatalogAttempt(w, r, s, v, humanCatalogAttempt{
+			AccountRevision: v.HumanView.Selected.Revision, Service: d,
+			Failure: humanCatalogFailure{Status: http.StatusOK}, DraftOnly: true,
+		})
+		return
+	}
 	var change controller.ServiceChange
 	if err == nil {
 		change, err = parseServiceDraft(d)
@@ -261,7 +295,9 @@ func (p *panel) renderHumanCatalogAttempt(w http.ResponseWriter, r *http.Request
 	if f.RequestID == "" {
 		f.RequestID = w.Header().Get(diagnostic.RequestIDHeader)
 	}
-	setHumanCatalogFailure(&v, f)
+	if !attempt.DraftOnly {
+		setHumanCatalogFailure(&v, f)
+	}
 	// On a denied save do not echo a prior record or its derived draft.
 	// The exact read and current grants are re-evaluated for other failures.
 	if attempt.Node != "" {
@@ -328,8 +364,7 @@ func (p *panel) humanCatalogLanguage(w http.ResponseWriter, r *http.Request, s p
 	var attempt humanCatalogAttempt
 	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, "human-catalog:"+raw)), []byte(r.PostForm.Get("view_signature"))) ||
 		json.Unmarshal([]byte(raw), &attempt) != nil ||
-		(attempt.Metadata == nil) == (attempt.Service == nil) ||
-		(attempt.Failure.Status != 400 && attempt.Failure.Status != 409 && attempt.Failure.Status != 422 && attempt.Failure.Status != 503) {
+		!attempt.validLanguageState() {
 		http.Error(w, panelText(panelLang(r), "selection_changed"), http.StatusBadRequest)
 		return
 	}

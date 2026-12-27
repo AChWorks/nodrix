@@ -63,6 +63,17 @@ type panelAccessView struct {
 	Enabled    bool
 }
 
+// Labels are presentation only; retain the exact operation identifier beside
+// each label, including operations not yet in this catalog.
+func panelAccessOperationLabel(lang, operation string) string {
+	key := "access_op_" + operation
+	label := panelText(lang, key)
+	if label == key {
+		return operation
+	}
+	return label
+}
+
 func panelAccessSignature(key, raw string) string {
 	h := hmac.New(sha256.New, []byte(key))
 	h.Write([]byte("nodrix/access-preview/v1\x00" + raw))

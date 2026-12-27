@@ -234,12 +234,13 @@ main.login-main { grid-column: 1/-1; align-items: center; justify-content: cente
 .summary-card > .context-actions { margin-block-start: auto; }
 .summary-card > .section-head { margin: 0; }
 .overview-grid .summary-card > .section-head { display: grid; justify-items: start; align-items: start; gap: var(--s1); }
+.overview-grid .summary-card { overflow-wrap: anywhere; }
 .summary-row { display: flex; justify-content: space-between; align-items: center; gap: var(--s4); padding: var(--s3) 0; border-block-end: 1px solid var(--line); }
 .summary-row:last-child { border: 0; }
 .context-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
 .context-actions form { margin: 0; }
 .pagination { display: flex; justify-content: flex-end; }
-@media (min-width: 1024px) { .overview-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (min-width: 1024px) { .overview-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 
  /* Forms: native semantics and consistent shared component anatomy. */
 .fields { display: flex; flex-direction: column; gap: var(--form-gap); max-inline-size: 72rem; }
@@ -403,6 +404,10 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 /* A single ordinary Connection draft, with a compact planned topology.
    Technical identifiers may be long; cards remain usable in both directions. */
 .connection-draft { display:flex; flex-direction:column; gap:var(--s4); min-inline-size:0; inline-size:100%; }
+.connection-steps { display:flex; flex-wrap:wrap; gap:var(--s3); list-style:none; padding:0; margin-block:var(--s3); color:var(--muted); }
+.connection-steps li { display:flex; align-items:center; gap:var(--s1); min-inline-size:0; }
+.connection-steps li[aria-current=step] { color:var(--accent); font-weight:600; }
+.connection-steps li span { border:1px solid currentColor; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; min-inline-size:1.6rem; min-block-size:1.6rem; }
 main.focused-page > .connection-draft { max-inline-size:76rem; }
 .connection-config-layout { display:grid; gap:var(--s4); min-inline-size:0; }
 .connection-config-context { display:flex; flex-direction:column; gap:var(--s3); min-inline-size:0; }

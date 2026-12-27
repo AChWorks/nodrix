@@ -273,7 +273,7 @@ func consoleActions(role string) []consoleAction {
 		{action: "capabilities", en: "Node engine capabilities", fa: "قابلیت انجین‌های نود", fields: []consoleField{fieldNode}},
 		{action: "resources", en: "Engines / tunnels / service resources", fa: "انجین‌ها، تانل‌ها و منابع سرویس", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
 		{action: "authority", en: "Resource authority", fa: "اختیار منبع", fields: []consoleField{fieldNode, fieldResource}},
-		{action: "jobs", en: "Operations / jobs", fa: "عملیات و کارها", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
+		{action: "jobs", en: "Operations / jobs", fa: "عملیات و کارها", fields: []consoleField{fieldNodeOptional, fieldSearch, {"state", "Job state (optional)", "وضعیت عملیات (اختیاری)", false}, fieldCursor, fieldLimit}},
 		{action: "job", en: "Exact job / receipt", fa: "کار و رسید دقیق", fields: []consoleField{fieldID}},
 		{action: "cancel-measurement", en: "Cancel selected measurement", fa: "لغو اندازه‌گیری انتخابی", fields: []consoleField{fieldID}, confirm: true},
 		{action: "preview", en: "Preview typed operation and optionally submit", fa: "پیش‌نمایش و ارسال اختیاری عملیات", body: true, prepare: true},
@@ -399,6 +399,9 @@ func (c *operatorConsole) dispatchChecked(a consoleAction, args []string, raw []
 	var result, messages bytes.Buffer
 	err := runOpsCommand(c.ctx, append(args, a.action), bytes.NewReader(raw), &result, &messages)
 	c.noteLocalResponse(err)
+	if err == nil {
+		c.operationSummary(a.action, result.Bytes())
+	}
 	c.result(result.Bytes(), err)
 	if err != nil || !a.prepare {
 		return nil

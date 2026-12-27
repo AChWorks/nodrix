@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/hmac"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+	"reflect"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -16,10 +19,7 @@ type nativeEditDraft struct {
 }
 
 func configurationAvailable(j controller.Job) bool {
-	c, r := j.Command, j.Receipt
-	return j.State == "verified" && c.Action == "inspect" && c.InstanceLifecycle != nil && r != nil && !r.LocalAuthority &&
-		(c.Resource.Backhaul != nil || c.Resource.FRP != nil) && (r.DesiredLifecycle == protocol.InstanceActive || r.DesiredLifecycle == protocol.InstanceStopped) &&
-		r.LifecycleRevision != "" && r.NativeInstanceIdentity != "" && r.NativeInstanceRevision != ""
+	return controller.NativeConfigurationAvailable(j)
 }
 
 func fillConfigurationForm(o *panelOperations, j controller.Job) {
@@ -111,6 +111,10 @@ func (p *panel) operationalConfigurationPreview(w http.ResponseWriter, r *http.R
 	if !panelForm(w, r, s) {
 		return
 	}
+	if r.PostForm.Get("edit_draft") == "yes" {
+		p.configurationBackEdit(w, r, s, false)
+		return
+	}
 	v, ok := p.livePage(w, r, s, "operation_new")
 	if !ok {
 		return
@@ -133,10 +137,15 @@ func (p *panel) operationalConfigurationPreview(w http.ResponseWriter, r *http.R
 	}
 	raw, _ := json.Marshal(c)
 	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
+	v.Ops.ConfigurationInspectionID = j.Command.ID
 	p.render(w, r, v, http.StatusOK)
 }
 func (p *panel) humanConfigurationPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
+		return
+	}
+	if r.PostForm.Get("edit_draft") == "yes" {
+		p.configurationBackEdit(w, r, s, true)
 		return
 	}
 	v, ok := p.humanNativePage(w, r, s)
@@ -168,6 +177,113 @@ func (p *panel) humanConfigurationPreview(w http.ResponseWriter, r *http.Request
 		failure.Stage, failure.Class = result.Error.Stage, result.Error.Class
 	}
 	p.humanReviewCommand(w, r, s, v, protocol.Command{}, failure)
+}
+
+// Reopen only a signed review of this exact inspection. Values come from the
+// typed target, while the preview continues to resolve authority and revision
+// from the retained inspection rather than from browser-supplied fields.
+func configurationBackTarget(j controller.Job, c protocol.Command) (protocol.Resource, error) {
+	if !configurationAvailable(j) || c.ConfigurationApplication == nil {
+		return protocol.Resource{}, errors.New("review the exact configuration again")
+	}
+	expected, err := protocol.ConfigurationActionFromInspection(j.Command, *j.Receipt, c.ID, c.ConfigurationApplication.Target)
+	if err != nil || c.Node != expected.Node || c.Fence != expected.Fence || c.Epoch != expected.Epoch ||
+		c.WriterGeneration != expected.WriterGeneration || !reflect.DeepEqual(c.Resource, expected.Resource) ||
+		!reflect.DeepEqual(c.ConfigurationApplication, expected.ConfigurationApplication) {
+		return protocol.Resource{}, errors.New("review the exact configuration again")
+	}
+	return c.ConfigurationApplication.Target, nil
+}
+
+func (p *panel) configurationBackEdit(w http.ResponseWriter, r *http.Request, s panelSession, human bool) {
+	var v panelPage
+	var ok bool
+	if human {
+		v, ok = p.humanNativePage(w, r, s)
+	} else {
+		v, ok = p.livePage(w, r, s, "job")
+	}
+	if !ok {
+		return
+	}
+	raw, sig := r.PostForm.Get("prepared"), r.PostForm.Get("signature")
+	expected := operationSignature(s.ViewKey, raw)
+	if human {
+		revision := r.PostForm.Get("review_revision")
+		if revision == "" || revision != v.HumanView.Selected.Revision {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(errors.New("review the exact configuration again")))
+			return
+		}
+		expected = humanNativeSignature(s, revision, raw)
+	}
+	var c protocol.Command
+	if s.ViewKey == "" || !hmac.Equal([]byte(expected), []byte(sig)) || json.Unmarshal([]byte(raw), &c) != nil {
+		if human {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(errors.New("review the exact configuration again")))
+		} else {
+			p.fail(w, r, v, "configuration.edit", errors.New("review the exact configuration again"))
+		}
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var j controller.Job
+	if human {
+		var f *humanCatalogFailure
+		j, f = humanCatalogCall[controller.Job](p, ctx, s, "job", map[string]string{"id": r.PathValue("id")})
+		if f != nil {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, f)
+			return
+		}
+		if !v.HumanView.Selected.Allows("operation_preview", j.Command.Node, j.Command.Resource.Key(), protocol.NativeConfigurationAction) {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"})
+			return
+		}
+	} else {
+		var err error
+		j, err = p.backup.store.Job(ctx, r.PathValue("id"))
+		if err != nil {
+			p.fail(w, r, v, "configuration.edit", err)
+			return
+		}
+	}
+	target, err := configurationBackTarget(j, c)
+	if err != nil {
+		if human {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(err))
+		} else {
+			p.fail(w, r, v, "configuration.edit", err)
+		}
+		return
+	}
+	if human {
+		fresh := &panelHumanView{Base: v.HumanView.Base, Back: v.HumanView.Back}
+		if err := p.ownHumanView(r, s, fresh); err != nil {
+			p.humanFailure(w, r, v, err)
+			return
+		}
+		if fresh.Selected.Revision != v.HumanView.Selected.Revision ||
+			!fresh.Selected.Allows("job", j.Command.Node, j.Command.Resource.Key(), "") ||
+			!fresh.Selected.Allows("operation_preview", j.Command.Node, j.Command.Resource.Key(), protocol.NativeConfigurationAction) {
+			v.HumanView = fresh
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, &humanCatalogFailure{Status: http.StatusConflict, Class: "conflict"})
+			return
+		}
+		v.HumanView = fresh
+	}
+	draft := j
+	draft.Command.Resource = target
+	fillConfigurationForm(v.Ops, draft)
+	if human {
+		v.Page = "human_job"
+		v.HumanView.Job = &j
+		v.HumanView.Observed = true
+	} else {
+		v.Ops.Job = &j
+		b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
+		v.Ops.ResourceJSON = string(b)
+	}
+	p.render(w, r, v, http.StatusOK)
 }
 
 // TUI field codec: retain the existing form's exact values, including

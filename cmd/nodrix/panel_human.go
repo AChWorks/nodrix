@@ -43,6 +43,7 @@ type panelHumanView struct {
 	// Navigation is a presentation hint. All effects/readbacks use
 	// the native shared authorization adapter, never these hints.
 	CanNodes, CanResources, CanJobs                            bool
+	CanEngineDiscovery, ResourcesUnavailable                   bool
 	CanMonitoring                                              bool
 	CanMonitorConnections, CanMonitorServices, CanMonitorPaths bool
 	CanMonitorIncidents                                        bool
@@ -69,6 +70,19 @@ func (v *panelHumanView) CanEditService(view *controller.ServiceView) bool {
 		v.Selected.Allows("service_save", "*", "service:"+view.Record.ID, "")
 }
 
+// A service read does not imply authority to read its retained path run.
+func (v *panelHumanView) CanReadServicePath(path controller.ServicePathEvidence) bool {
+	if v == nil || v.Selected == nil || len(path.Dependencies) == 0 {
+		return false
+	}
+	for _, pair := range path.Dependencies {
+		if !v.Selected.Allows("path_run", pair.Node, pair.Resource, "") {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("GET /settings/users", p.withOwner(p.humanSettings))
 	p.mux.HandleFunc("GET /settings/users/{account}", p.withOwner(p.humanSettings))
@@ -79,9 +93,11 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("POST /human/settings/submit", p.withHuman(p.humanSubmit))
 	p.mux.HandleFunc("GET /human/nodes", p.withHuman(p.humanBrowse))
 	p.mux.HandleFunc("GET /human/resources", p.withHuman(p.humanBrowse))
+	p.mux.HandleFunc("GET /human/services/binding-options", p.withHuman(p.serviceBindingOptions))
 	p.mux.HandleFunc("GET /human/jobs", p.withHuman(p.humanBrowse))
 	p.mux.HandleFunc("GET /human/monitoring", p.withHuman(p.humanMonitoring))
 	p.mux.HandleFunc("GET /human/diagnosis", p.withHuman(p.humanDoctor))
+	p.mux.HandleFunc("GET /human/monitoring/reachability/{node}/{id}", p.withHuman(p.humanProbe))
 	p.mux.HandleFunc("GET /human/nodes/{node}", p.withHuman(p.humanDetail))
 	p.mux.HandleFunc("POST /human/nodes/{node}/metadata", p.withHuman(p.humanMetadata))
 	p.mux.HandleFunc("GET /human/jobs/{id}", p.withHuman(p.humanDetail))
@@ -181,6 +197,9 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 		}
 		if g.Action != "" && g.Action != "*" {
 			continue
+		}
+		if (g.Operation == "capabilities" || g.Operation == "*") && g.Resource == "*" {
+			v.CanEngineDiscovery, v.CanMonitoring = true, true
 		}
 		if (g.Operation == "nodes" || g.Operation == "*") && g.Resource == "*" {
 			v.CanNodes = true
@@ -582,6 +601,15 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 	defer cancel()
 	status, result := p.humanAccess.Invoke(ctx, *s.Human, kind, raw)
 	if status != 200 {
+		if kind == "resources" && status == http.StatusForbidden && h.CanEngineDiscovery {
+			h.ResourcesUnavailable, h.Observed = true, true
+			p.loadEngineDiscovery(ctx, r, &v, s, q)
+			if v.EngineDiscovery != nil {
+				h.AsOf = v.EngineDiscovery.AsOf
+			}
+			p.render(w, r, v, http.StatusOK)
+			return
+		}
 		v.Error = panelText(v.Lang, "read_unavailable")
 		v.RequestID = result.RequestID
 		p.render(w, r, v, status)
@@ -591,10 +619,13 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 	case controller.BrowsePage[protocol.NodeInventory]:
 		h.Nodes, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
+		p.loadNodeSummary(ctx, w, &v, s)
 		p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
 	case controller.BrowsePage[controller.ResourceInventory]:
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
+		p.loadEngineDiscovery(ctx, r, &v, s, q)
+		p.loadEngineModes(ctx, &v, s, x.Items)
 	case controller.BrowsePage[controller.OperationSummary]:
 		h.Jobs, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 	default:

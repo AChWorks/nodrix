@@ -5,10 +5,19 @@ import (
 	"errors"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func (p accessPrincipal) connectionAuthorizer(op string) connectionAuthorize {
 	return func(pairs []accessPair) error { return p.requirePairs(op, "", pairs) }
+}
+
+func (p accessPrincipal) connectionListEvidenceAllowed(sel InspectSelection) bool {
+	return p.allows("resources", sel.Node, sel.Resource, "") && p.allows("diagnosis", sel.Node, sel.Resource, "")
+}
+
+func (p accessPrincipal) connectionListHistoryAllowed(sel InspectSelection) bool {
+	return p.allows("history", sel.Node, sel.Resource, "")
 }
 
 func (s *Store) registerAccessConnections(reg accessRegistry) error {
@@ -18,7 +27,17 @@ func (s *Store) registerAccessConnections(reg accessRegistry) error {
 			if err != nil {
 				return BrowsePage[ConnectionSummary]{}, err
 			}
-			return s.listConnections(ctx, q, p.connectionAuthorizer("connections"))
+			var allowStatus func(context.Context, pgx.Tx, string) error
+			if p.hasOperation("creation_status") {
+				allowStatus = func(ctx context.Context, tx pgx.Tx, id string) error {
+					plans, history, err := s.readCreationPlansFrom(ctx, tx, id)
+					if err != nil {
+						return err
+					}
+					return p.authorizeCreationStatus(plans, history)
+				}
+			}
+			return s.listConnections(ctx, q, p.connectionAuthorizer("connections"), p.connectionAuthorizer("connection_detail"), allowStatus, p.connectionListEvidenceAllowed, p.connectionListHistoryAllowed)
 		}),
 		addAccess(reg, "connection_detail", "Read exact scoped association and native member evidence.", "all selected participants", false, func(ctx context.Context, p accessPrincipal, v ConnectionSelection) (ConnectionDetail, error) {
 			r, err := s.readConnectionDetail(ctx, v, p.connectionAuthorizer("connection_detail"), func(c protocol.Command) bool { return p.command("job", c, false) == nil })

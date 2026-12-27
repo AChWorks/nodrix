@@ -20,11 +20,13 @@ import (
 )
 
 type panelImport struct {
-	ID       string            `json:"id"`
-	At       time.Time         `json:"at"`
-	Bytes    uint64            `json:"bytes"`
-	SHA256   string            `json:"sha256"`
-	Manifest recovery.Manifest `json:"manifest"`
+	ID              string            `json:"id"`
+	At              time.Time         `json:"at"`
+	Bytes           uint64            `json:"bytes"`
+	SHA256          string            `json:"sha256"`
+	Manifest        recovery.Manifest `json:"manifest"`
+	SourceBackupID  string            `json:"source_backup_id,omitempty"`
+	SourceCatalogID string            `json:"source_catalog_id,omitempty"`
 }
 type panelPlanSummary struct {
 	ID, Target string
@@ -84,6 +86,74 @@ func (p *panel) restoreHome(w http.ResponseWriter, r *http.Request, s panelSessi
 	}
 	p.render(w, r, v, http.StatusOK)
 }
+
+// Import the exact selected catalog artifact, not a path supplied by the
+// browser. OpenCatalogBackup verifies its receipt (or the archive itself);
+// ReceiveArchive verifies both its identity and native structure again while
+// publishing the private restore copy.
+func (p *panel) importCatalogBackup(w http.ResponseWriter, r *http.Request, s panelSession) {
+	if !panelForm(w, r, s) {
+		return
+	}
+	v, catalog, err := p.backupPage(r, s, "backup", r.PostForm.Get("catalog"))
+	if err != nil {
+		p.fail(w, r, v, "restore.catalog", err)
+		return
+	}
+	backupID := r.PathValue("id")
+	if !diagnostic.ValidRequestID(backupID) {
+		http.NotFound(w, r)
+		return
+	}
+	f, entry, artifact, err := controller.OpenCatalogBackup(r.Context(), catalog, backupID)
+	if entry.ID == "" {
+		entry = controller.BackupEntry{ID: backupID, State: controller.BackupOutcomeUnknown, ArtifactState: controller.BackupArtifactUnavailable}
+	}
+	v.Backup = &entry
+	// Error rendering does not load the catalog-filtered delivery choices.
+	v.Destinations = nil
+	if err != nil {
+		p.fail(w, r, v, "restore.source", err)
+		return
+	}
+	defer f.Close()
+	id := diagnostic.NewRequestID()
+	dir := filepath.Join(p.cfg.State, "restore-"+id)
+	if err = os.Mkdir(dir, 0700); err != nil {
+		p.fail(w, r, v, "restore.directory", err)
+		return
+	}
+	archive := filepath.Join(dir, "archive.zip")
+	result, err := recovery.ReceiveArchive(r.Context(), archive, f,
+		recovery.ArchiveExpectation{Bytes: &artifact.Bytes, SHA256: artifact.SHA256}, nil)
+	if err != nil {
+		cleanupFailedImport(dir, archive)
+		p.fail(w, r, v, "restore.import", err)
+		return
+	}
+	m := panelImport{ID: id, At: time.Now().UTC(), Bytes: result.Bytes, SHA256: result.SHA256, Manifest: result.Manifest,
+		SourceBackupID: backupID, SourceCatalogID: v.Catalog}
+	p.publishImport(w, r, v, dir, m)
+}
+
+func (p *panel) publishImport(w http.ResponseWriter, r *http.Request, v panelPage, dir string, m panelImport) {
+	if err := publishPanelJSON(filepath.Join(dir, "import.json"), m); err != nil {
+		slog.Warn("panel import record publication uncertain", "import_id", m.ID)
+		p.fail(w, r, v, "restore.import_record", err)
+		return
+	}
+	slog.Info("panel restore import verified", "actor", "panel-owner:"+p.cfg.Owner, "import_id", m.ID, "bytes", m.Bytes)
+	p.redirect(w, r, "/restore/"+m.ID)
+}
+
+func cleanupFailedImport(dir, archive string) {
+	// Do not remove a usable final name when native publication may
+	// have completed. No import record means it is not admitted.
+	if _, err := os.Lstat(archive); errors.Is(err, os.ErrNotExist) {
+		_ = os.Remove(dir)
+	}
+}
+
 func (p *panel) importBackup(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v := p.page(r, s, "restore")
 	id := diagnostic.NewRequestID()
@@ -229,22 +299,12 @@ func (p *panel) importBackup(w http.ResponseWriter, r *http.Request, s panelSess
 		}
 	}
 	if err != nil {
-		// Do not remove a usable final name when native publication may
-		// have completed. No import record means it is not admitted.
-		if _, e := os.Lstat(archive); errors.Is(e, os.ErrNotExist) {
-			_ = os.Remove(dir)
-		}
+		cleanupFailedImport(dir, archive)
 		p.fail(w, r, v, "restore.import", err)
 		return
 	}
 	m := panelImport{ID: id, At: time.Now().UTC(), Bytes: result.Bytes, SHA256: result.SHA256, Manifest: result.Manifest}
-	if err = publishPanelJSON(filepath.Join(dir, "import.json"), m); err != nil {
-		slog.Warn("panel import record publication uncertain", "import_id", id)
-		p.fail(w, r, v, "restore.import_record", err)
-		return
-	}
-	slog.Info("panel restore import verified", "actor", "panel-owner:"+p.cfg.Owner, "import_id", id, "bytes", m.Bytes)
-	p.redirect(w, r, "/restore/"+id)
+	p.publishImport(w, r, v, dir, m)
 }
 func (p *panel) importPage(r *http.Request, s panelSession) (panelPage, string, error) {
 	v := p.page(r, s, "import")

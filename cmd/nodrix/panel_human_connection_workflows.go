@@ -396,5 +396,7 @@ func (p *panel) humanConnectionReceipt(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	v.Notice, v.NoticeID = panelText(v.Lang, key), id+" / "+strconv.FormatInt(revision, 10)
+	v.Ops.ConnectionReceipt = true
+	v.Ops.ConnectionReceiptInitial = revision == 1 && (key == "connection_confirmed" || key == "connection_saved")
 	p.render(w, r, v, http.StatusOK)
 }

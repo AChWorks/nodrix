@@ -222,7 +222,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 		paths := protocol.ManagementPathSelection{Node: n.Node, Epoch: "fixture-epoch", ControllerURL: "https://controller.example.invalid:7443", Primary: "192.0.2.18:7443", Alternates: []string{"[2001:db8::20]:17443"}}
 		identity := protocol.AgentRuntimeIdentity{Artifact: artifact.Identity{Bytes: 123456, SHA256: protocol.Digest([]byte("fixture-candidate"))}, OS: "linux", Arch: "amd64", PID: 123, BootID: "fixture-boot", StartTicks: "123456"}
 		if page != "node_management_unavailable" {
-			n.LastRuntime = &protocol.AgentRuntimeObservation{AgentRuntimeReport: protocol.AgentRuntimeReport{Identity: identity, ManagementPaths: &paths, ManagementPath: 1, ManagementChanges: true}, ReceivedAt: time.Now().UTC()}
+			observed := time.Now().UTC()
+			n.LastSeen = &observed
+			n.LastRuntime = &protocol.AgentRuntimeObservation{AgentRuntimeReport: protocol.AgentRuntimeReport{Identity: identity, ManagementPaths: &paths, ManagementPath: 1, ManagementChanges: true}, ReceivedAt: observed, WriterGeneration: n.WriterGeneration}
 		}
 		desired := paths
 		desired.Primary = "relay.example.invalid:7443"
@@ -296,7 +298,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			}
 		}
 
-	case "operation_stl", "operation_backhaul", "operation_frp", "operation_route":
+	case "operation_stl", "operation_backhaul", "operation_frp", "operation_address", "operation_route":
 		v.Page, v.Ops.Engine = "operation_new", strings.TrimPrefix(page, "operation_")
 		v.Ops.Prepared = nil
 		v.Ops.Form = map[string]string{"node": "fixture-node", "action": "ensure", "backend": "gre", "role": "server", "transport": "tcp", "attachment_kind": "stl-link"}
@@ -414,7 +416,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		}
 	case "settings_access":
 		v.Ops = nil
-		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active"}}}
+		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active", Grants: []controller.AccessGrant{{Operation: "nodes", Node: "fixture-node", Resource: "*"}}}}}
 	case "human_nodes", "human_node", "human_node_limited", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users":
 		v.Human = page != "owner_users"
 		if page == "owner_users" {
@@ -481,7 +483,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
-	cases := panelPresentationCases
+	cases := append(append([]string(nil), panelPresentationCases...), "operation_address")
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
 	// Synthetic browse data for DOM interaction only. The real authorized
 	// endpoint, scope changes and cursors have independent PostgreSQL tests.

@@ -49,7 +49,12 @@ type PathRunSummary struct {
 	Revision                            uint64
 	CreatedAt                           time.Time
 	Sender, Receiver                    string
+	Matches                             []PathRunDirectionSummary
 	Children, Finished, CancelRequested int64
+}
+
+type PathRunDirectionSummary struct {
+	Direction, Sender, Receiver, Workload string
 }
 
 // Page one immutable anchor per run (the earliest receiver job), then
@@ -88,17 +93,25 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 	rows, err := tx.Query(ctx, `SELECT j.seq,j.command,j.created_at,
  (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'),
  (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.state IN ('verified','rejected','uncertain')),
- (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.cancel_requested)
- FROM jobs j WHERE j.command->>'action' IN ('path_measure','path_service_measure') AND j.command->'path_workload'->>'role'='receiver'
+ (SELECT count(*) FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.cancel_requested),
+ matched.commands
+ FROM jobs j
+ JOIN LATERAL (SELECT jsonb_agg(k.command ORDER BY k.seq) AS commands FROM jobs k
+ WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'role'='receiver'
+ AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'
+ AND ($2='' OR k.command->'path_workload'->'direction'->'sender'->>'node'=$2 OR k.command->'path_workload'->'direction'->'receiver'->>'node'=$2)
+ AND ($5::jsonb IS NULL OR (k.command->'path_workload'->'direction') @> $5::jsonb OR (k.command->'path_workload'->'direction') @> $6::jsonb)
+ AND ($7='' OR k.command->'path_workload'->'direction'->'sender'->>'node'=$7)
+ AND ($8='' OR k.command->'path_workload'->'direction'->'receiver'->>'node'=$8)
+ AND ($9='' OR k.command->'path_workload'->'direction'->>'direction'=$9)
+ AND ($10='' OR k.command->'path_workload'->'direction'->>'protocol'=$10)) matched ON matched.commands IS NOT NULL
+ WHERE j.command->>'action' IN ('path_measure','path_service_measure') AND j.command->'path_workload'->>'role'='receiver'
  AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.seq<j.seq)
  AND ($1=0 OR j.seq<$1)
- AND ($2='' OR j.command->'path_workload'->'direction'->'sender'->>'node'=$2 OR j.command->'path_workload'->'direction'->'receiver'->>'node'=$2)
  AND ($3='' OR strpos(lower(j.command->'path_workload'->>'run_id'),lower($3))>0 OR strpos(lower(j.command->'path_workload'->>'plan_id'),lower($3))>0)
- AND ($5::jsonb IS NULL OR j.command->'path_workload'->>'run_id' IN (
- SELECT k.command->'path_workload'->>'run_id' FROM jobs k
- WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'role'='receiver'
- AND ((k.command->'path_workload'->'direction') @> $5::jsonb OR (k.command->'path_workload'->'direction') @> $6::jsonb)))
- ORDER BY j.seq DESC LIMIT $4`, p.LastSequence, q.Node, q.Search, limit+1, sender, receiver)
+ AND ($11::timestamptz IS NULL OR j.created_at >= $11)
+ AND ($12::timestamptz IS NULL OR j.created_at < $12)
+ ORDER BY j.seq DESC LIMIT $4`, p.LastSequence, q.Node, q.Search, limit+1, sender, receiver, q.Source, q.Destination, q.Direction, q.Workload, pathBrowseTime(q.Since), pathBrowseTime(q.Until))
 	if err != nil {
 		return out, err
 	}
@@ -107,8 +120,9 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 	for rows.Next() {
 		var seq int64
 		var c protocol.Command
+		var matchedJSON []byte
 		var row PathRunSummary
-		if err = rows.Scan(&seq, &c, &row.CreatedAt, &row.Children, &row.Finished, &row.CancelRequested); err != nil {
+		if err = rows.Scan(&seq, &c, &row.CreatedAt, &row.Children, &row.Finished, &row.CancelRequested, &matchedJSON); err != nil {
 			return out, err
 		}
 		if int64(len(out.Items)) == limit {
@@ -124,6 +138,17 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 		}
 		t := c.Path
 		row.ID, row.PlanID, row.Revision, row.Sender, row.Receiver = t.RunID, t.PlanID, t.Revision, t.Direction.Sender.Node, t.Direction.Receiver.Node
+		var matches []protocol.Command
+		if err = json.Unmarshal(matchedJSON, &matches); err != nil || len(matches) == 0 {
+			return out, errors.New("invalid retained path matches")
+		}
+		for _, match := range matches {
+			if match.Validate() != nil || match.Path == nil || match.Path.RunID != row.ID {
+				return out, errors.New("invalid retained path match")
+			}
+			d := match.Path.Direction
+			row.Matches = append(row.Matches, PathRunDirectionSummary{Direction: d.Direction, Sender: d.Sender.Node, Receiver: d.Receiver.Node, Workload: d.Protocol})
+		}
 		out.Items = append(out.Items, row)
 		last = seq
 	}
@@ -132,6 +157,14 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 		return out, err
 	}
 	return out, nil
+}
+
+func pathBrowseTime(value string) any {
+	if value == "" {
+		return nil
+	}
+	t, _ := time.Parse(time.RFC3339, value) // already validated by browsePosition
+	return t
 }
 
 type PreparedPathRun struct {

@@ -1,6 +1,6 @@
 {{define "native_configuration_edit"}}
 {{if .page.Ops}}{{with .page.Ops.NativeEdit}}
-<section class="card"><h2>{{t $.page.Lang "configuration_apply"}}</h2><p>{{t $.page.Lang "configuration_edit_notice"}}</p>
+<section class="card" id="native-configuration-edit"><h2>{{t $.page.Lang "configuration_apply"}}</h2><p>{{t $.page.Lang "configuration_edit_notice"}}</p>
 <form method="post" action="{{if $.page.Human}}/human/jobs{{else}}/operations{{end}}/{{$.job.Command.ID}}/configuration-preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.page.CSRF}}"><input type="hidden" name="id" value="{{opID}}">
 {{if .Resource.FRP}}{{template "frp_fields" $.page}}

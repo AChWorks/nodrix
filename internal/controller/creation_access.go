@@ -279,15 +279,28 @@ func (s *Store) readDelegatedCreation(ctx context.Context, p accessPrincipal, id
 	if len(plans) == 0 {
 		return CreationOwnerStatus{}, p.recordError(op, pgx.ErrNoRows)
 	}
-	if err = p.creationPairScope(op, plans[len(plans)-1].Pair); err != nil {
+	if err = p.authorizeCreationStatus(plans, history); err != nil {
 		return CreationOwnerStatus{}, err
+	}
+	return s.creationStatusFrom(ctx, tx, plans, history, nil, "")
+}
+
+// Use the same exact current and retained scope for the workflow status
+// destination and for deciding whether to advertise that destination.
+func (p accessPrincipal) authorizeCreationStatus(plans []retainedCreationPlan, history CreationWorkflowView) error {
+	const op = "creation_status"
+	if len(plans) == 0 {
+		return pgx.ErrNoRows
+	}
+	if err := p.creationPairScope(op, plans[len(plans)-1].Pair); err != nil {
+		return err
 	}
 	// Scope the latest selection and admitted historical membership
 	// from this one immutable snapshot. Even when an old Job is missing,
 	// the retained reviewed command can still authorize its reference;
 	// do not invent a global permission prerequisite for recovery.
-	if err = p.creationStages(op, plans[len(plans)-1].Stages, false); err != nil {
-		return CreationOwnerStatus{}, err
+	if err := p.creationStages(op, plans[len(plans)-1].Stages, false); err != nil {
+		return err
 	}
 	for _, stage := range history.Stages {
 		revision := stage.Record.PlanRevision
@@ -295,33 +308,33 @@ func (s *Store) readDelegatedCreation(ctx context.Context, p accessPrincipal, id
 			// A trusted owner may have admitted a stage before retaining
 			// the first review. Scope its exact ordinary history instead.
 			for _, dep := range stage.Record.Dependencies {
-				if err = p.require(op, dep.Node, dep.Resource, ""); err != nil {
-					return CreationOwnerStatus{}, err
+				if err := p.require(op, dep.Node, dep.Resource, ""); err != nil {
+					return err
 				}
 			}
 			for _, child := range stage.Children {
 				if child.Job == nil {
-					return CreationOwnerStatus{}, accessDenied()
+					return accessDenied()
 				}
-				if err = p.command(op, child.Job.Command, false); err != nil {
-					return CreationOwnerStatus{}, err
+				if err := p.command(op, child.Job.Command, false); err != nil {
+					return err
 				}
 			}
 			continue
 		}
 		if revision < 0 || revision > int64(len(plans)) {
-			return CreationOwnerStatus{}, creationPlanIntegrity()
+			return creationPlanIntegrity()
 		}
 		prior := plans[revision-1]
 		index := stage.Record.Revision - prior.BaseStageRevision - 1
 		if index < 0 || index >= int64(len(prior.Stages)) {
-			return CreationOwnerStatus{}, creationPlanIntegrity()
+			return creationPlanIntegrity()
 		}
-		if err = p.creationStage(op, prior.Stages[index], false); err != nil {
-			return CreationOwnerStatus{}, err
+		if err := p.creationStage(op, prior.Stages[index], false); err != nil {
+			return err
 		}
 	}
-	return s.creationStatusFrom(ctx, tx, plans, history, nil, "")
+	return nil
 }
 
 func (s *Store) registerAccessCreation(reg accessRegistry) error {

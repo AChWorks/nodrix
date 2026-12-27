@@ -3,8 +3,11 @@ package deployment
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -38,6 +41,7 @@ func sshFixtureSigner(t *testing.T) ssh.Signer {
 type sshFixture struct {
 	peer         SSHPeer
 	authAttempts atomic.Int32
+	channels     atomic.Int32
 	commands     chan string
 }
 
@@ -46,6 +50,10 @@ func startSSHFixture(t *testing.T, password string, pub ssh.PublicKey, jumpTarge
 }
 
 func startSSHFixtureWithSession(t *testing.T, password string, pub ssh.PublicKey, jumpTarget string, handleSession func(ssh.Channel, <-chan *ssh.Request)) *sshFixture {
+	return startSSHFixtureWithKeys(t, password, pub, jumpTarget, handleSession)
+}
+
+func startSSHFixtureWithKeys(t *testing.T, password string, pub ssh.PublicKey, jumpTarget string, handleSession func(ssh.Channel, <-chan *ssh.Request), additional ...ssh.Signer) *sshFixture {
 	t.Helper()
 	signer := sshFixtureSigner(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -71,6 +79,9 @@ func startSSHFixtureWithSession(t *testing.T, password string, pub ssh.PublicKey
 		},
 	}
 	cfg.AddHostKey(signer)
+	for _, key := range additional {
+		cfg.AddHostKey(key)
+	}
 	go func() {
 		for {
 			conn, e := listener.Accept()
@@ -139,6 +150,7 @@ func startSSHFixtureWithSession(t *testing.T, password string, pub ssh.PublicKey
 							ch.Reject(ssh.Prohibited, "wrong test target")
 							continue
 						}
+						f.channels.Add(1)
 						target, e := net.Dial("tcp", jumpTarget)
 						if e != nil {
 							ch.Reject(ssh.ConnectionFailed, "target unavailable")
@@ -167,6 +179,111 @@ func startSSHFixtureWithSession(t *testing.T, password string, pub ssh.PublicKey
 		}
 	}()
 	return f
+}
+
+func TestSSHPinnedAlternativeHostKeys(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaSigner, err := ssh.NewSignerFromKey(rsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaSigner, err := ssh.NewSignerFromKey(ecdsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := startSSHFixtureWithKeys(t, "target-password", nil, "", nil, rsaSigner, ecdsaSigner)
+	jump := startSSHFixtureWithKeys(t, "jump-password", nil, target.peer.Address, nil, rsaSigner, ecdsaSigner)
+	targetAuth, _ := SSHPassword("target-password")
+	jumpAuth, _ := SSHPassword("jump-password")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	for _, tc := range []struct {
+		name string
+		pin  string
+	}{
+		{"ed25519", target.peer.HostKeySHA256},
+		{"rsa", ssh.FingerprintSHA256(rsaSigner.PublicKey())},
+		{"ecdsa", ssh.FingerprintSHA256(ecdsaSigner.PublicKey())},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer := target.peer
+			peer.HostKeySHA256 = tc.pin
+			login, e := NewSSHLogin(peer, targetAuth)
+			if e != nil {
+				t.Fatal(e)
+			}
+			before := target.authAttempts.Load()
+			if e = VerifySSHAccess(ctx, SSHAccess{Target: login}); e != nil || target.authAttempts.Load() != before+1 {
+				t.Fatalf("selected host key: %v, auth attempts %d", e, target.authAttempts.Load()-before)
+			}
+		})
+	}
+
+	observed, err := ObserveSSHHostKey(ctx, target.peer, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetPeer := target.peer
+	for _, pin := range []string{target.peer.HostKeySHA256, ssh.FingerprintSHA256(rsaSigner.PublicKey()), ssh.FingerprintSHA256(ecdsaSigner.PublicKey())} {
+		if pin != observed.Peer.HostKeySHA256 {
+			targetPeer.HostKeySHA256 = pin
+			break
+		}
+	}
+	targetLogin, _ := NewSSHLogin(targetPeer, targetAuth)
+	jumpPeer := jump.peer
+	jumpPeer.HostKeySHA256 = ssh.FingerprintSHA256(rsaSigner.PublicKey())
+	jumpLogin, _ := NewSSHLogin(jumpPeer, jumpAuth)
+	jumpBefore, targetBefore, channelsBefore := jump.authAttempts.Load(), target.authAttempts.Load(), jump.channels.Load()
+	if err = VerifySSHAccess(ctx, SSHAccess{Target: targetLogin, Jump: &jumpLogin}); err != nil ||
+		jump.authAttempts.Load() != jumpBefore+1 || target.authAttempts.Load() != targetBefore+1 || jump.channels.Load() <= channelsBefore+1 {
+		t.Fatalf("pinned alternative keys via jump: %v, jump auth %d, target auth %d, channels %d", err,
+			jump.authAttempts.Load()-jumpBefore, target.authAttempts.Load()-targetBefore, jump.channels.Load()-channelsBefore)
+	}
+	wrong := target.peer
+	wrong.HostKeySHA256 = ssh.FingerprintSHA256(sshFixtureSigner(t).PublicKey())
+	bad, _ := NewSSHLogin(wrong, targetAuth)
+	before := target.authAttempts.Load()
+	if err = VerifySSHAccess(ctx, SSHAccess{Target: bad}); err == nil || diagnostic.Describe(err).Class != "conflict" || target.authAttempts.Load() != before {
+		t.Fatalf("wrong pin sent credentials or lost conflict: %v", err)
+	}
+	jumpBefore, targetBefore, channelsBefore = jump.authAttempts.Load(), target.authAttempts.Load(), jump.channels.Load()
+	if err = VerifySSHAccess(ctx, SSHAccess{Target: bad, Jump: &jumpLogin}); err == nil ||
+		diagnostic.Describe(err).Class != "conflict" || jump.authAttempts.Load() != jumpBefore+1 ||
+		target.authAttempts.Load() != targetBefore || jump.channels.Load() <= channelsBefore+1 {
+		t.Fatalf("wrong target pin via jump: %v, jump auth %d, target auth %d, channels %d", err,
+			jump.authAttempts.Load()-jumpBefore, target.authAttempts.Load()-targetBefore, jump.channels.Load()-channelsBefore)
+	}
+	badJumpPeer := jump.peer
+	badJumpPeer.HostKeySHA256 = ssh.FingerprintSHA256(sshFixtureSigner(t).PublicKey())
+	badJump, _ := NewSSHLogin(badJumpPeer, jumpAuth)
+	jumpBefore, targetBefore, channelsBefore = jump.authAttempts.Load(), target.authAttempts.Load(), jump.channels.Load()
+	if err = VerifySSHAccess(ctx, SSHAccess{Target: targetLogin, Jump: &badJump}); err == nil ||
+		diagnostic.Describe(err).Class != "conflict" || jump.authAttempts.Load() != jumpBefore ||
+		target.authAttempts.Load() != targetBefore || jump.channels.Load() != channelsBefore {
+		t.Fatalf("wrong jump pin: %v, jump auth %d, target auth %d, channels %d", err,
+			jump.authAttempts.Load()-jumpBefore, target.authAttempts.Load()-targetBefore, jump.channels.Load()-channelsBefore)
+	}
+	wrongPassword, _ := SSHPassword("wrong-password")
+	badAuth, _ := NewSSHLogin(targetPeer, wrongPassword)
+	before = target.authAttempts.Load()
+	if err = VerifySSHAccess(ctx, SSHAccess{Target: badAuth}); err == nil || target.authAttempts.Load() != before+1 {
+		t.Fatalf("authentication retried: %v", err)
+	}
+	jumpBefore, targetBefore = jump.authAttempts.Load(), target.authAttempts.Load()
+	if err = VerifySSHAccess(ctx, SSHAccess{Target: badAuth, Jump: &jumpLogin}); err == nil ||
+		jump.authAttempts.Load() != jumpBefore+1 || target.authAttempts.Load() != targetBefore+1 {
+		t.Fatalf("authentication retried via jump: %v, jump auth %d, target auth %d", err,
+			jump.authAttempts.Load()-jumpBefore, target.authAttempts.Load()-targetBefore)
+	}
 }
 
 func TestSSHCredentialEncryptionAndSelection(t *testing.T) {

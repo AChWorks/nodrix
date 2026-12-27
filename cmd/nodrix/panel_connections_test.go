@@ -58,6 +58,18 @@ func TestConnectionFormAndTemplate(t *testing.T) {
 				if transfer != "none" {
 					requirePanelText(t, out.Bytes(), panelText(lang, connectionFieldLabelKey(v, "server_host")))
 					requirePanelText(t, out.Bytes(), panelText(lang, connectionEndpointHelpKey(v)))
+					for _, fragment := range []string{`id="connection-endpoint-help"`, `name="server_side" aria-describedby="connection-endpoint-help"`, `name="server_host" value="`, `name="control_port" value="`} {
+						if !strings.Contains(out.String(), fragment) {
+							t.Fatalf("%s/%s/%s: missing %s", lang, method, transfer, fragment)
+						}
+					}
+					for _, name := range []string{"server_host", "control_port"} {
+						start := strings.Index(out.String(), `name="`+name+`"`)
+						end := strings.Index(out.String()[start:], ">")
+						if end < 0 || !strings.Contains(out.String()[start:start+end], `aria-describedby="connection-endpoint-help"`) {
+							t.Fatalf("%s/%s/%s: %s help not associated in SSR", lang, method, transfer, name)
+						}
+					}
 					if method == "existing" {
 						excludeConnectionText(t, out.Bytes(), panelText(lang, "server_host"))
 					}

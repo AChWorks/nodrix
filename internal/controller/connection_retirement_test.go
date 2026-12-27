@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -92,9 +93,68 @@ func TestConnectionRetirementPostgres(t *testing.T) {
 		must(e)
 		return r
 	}
+	type catalogEntry struct {
+		id, kind, progress string
+		retired            bool
+	}
+	assertCatalog := func(stage string, wantActive, wantRetired []catalogEntry) {
+		t.Helper()
+		kinds, progress := map[string]int64{}, map[string]int64{}
+		for _, check := range []struct {
+			state string
+			want  []catalogEntry
+		}{{"active", wantActive}, {"retired", wantRetired}} {
+			got := []catalogEntry{}
+			query := BrowseQuery{State: check.state, Limit: 1}
+			for {
+				page, e := s.ListConnections(ctx, query)
+				must(e)
+				for _, item := range page.Items {
+					entry := catalogEntry{id: item.ID, kind: item.Kind, retired: item.Retired}
+					if item.Progress != nil {
+						entry.progress = item.Progress.State
+					}
+					got = append(got, entry)
+					if check.state == "active" {
+						kinds[item.Kind]++
+						if item.Progress != nil {
+							progress[item.Progress.State]++
+						}
+					}
+				}
+				if page.NextCursor == "" {
+					break
+				}
+				query.Cursor = page.NextCursor
+			}
+			if !reflect.DeepEqual(got, check.want) {
+				t.Fatalf("%s: %s catalog = %+v, want %+v", stage, check.state, got, check.want)
+			}
+		}
+		overview, e := s.ReadMonitoringOverview(ctx)
+		must(e)
+		counts := func(values []OperationalCount) map[string]int64 {
+			t.Helper()
+			out := map[string]int64{}
+			for _, value := range values {
+				if _, duplicate := out[value.State]; duplicate || value.Count <= 0 {
+					t.Fatalf("%s: invalid overview counts: %+v", stage, values)
+				}
+				out[value.State] = value.Count
+			}
+			return out
+		}
+		if got := counts(overview.Connections); !reflect.DeepEqual(got, kinds) {
+			t.Fatalf("%s: overview kinds = %v, active catalog = %v", stage, got, kinds)
+		}
+		if got := counts(overview.WorkflowProgress); !reflect.DeepEqual(got, progress) {
+			t.Fatalf("%s: overview progress = %v, active catalog = %v", stage, got, progress)
+		}
+	}
 	// Reproduce the installed failure shape: both endpoint ensures were
 	// rejected, then ordinary verified removal of both selected resources.
 	initial := create(PairCreationDraft{WorkflowID: "a-failed", Pair: pair, Transfer: []PairEndpoint{endpoint(pair.NodeA, "failed-a", 24001), endpoint(pair.NodeB, "failed-b", 24002)}})
+	assertCatalog("pending", []catalogEntry{{id: "a-failed", kind: "workflow", progress: "pending"}}, []catalogEntry{})
 	var oldSchema, newSchema int
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&oldSchema))
 	pending := preview("a-failed")
@@ -125,6 +185,7 @@ func TestConnectionRetirementPostgres(t *testing.T) {
 	if v.Progress.State != "rejected" {
 		t.Fatal(v.Progress)
 	}
+	assertCatalog("rejected before cleanup", []catalogEntry{{id: "a-failed", kind: "workflow", progress: "rejected"}}, []catalogEntry{})
 	var before int
 	must(s.db.QueryRow(ctx, "SELECT count(*) FROM jobs").Scan(&before))
 	for i, c := range original {
@@ -184,6 +245,7 @@ func TestConnectionRetirementPostgres(t *testing.T) {
 	if v.Progress.State != "retired" || v.History.Retirement == nil || v.History.Revision != 1 {
 		t.Fatal(v)
 	}
+	assertCatalog("cleaned and retired", []catalogEntry{}, []catalogEntry{{id: "a-failed", kind: "workflow", progress: "retired", retired: true}})
 	for _, c := range original {
 		j, e := s.Job(ctx, c.ID)
 		must(e)
@@ -225,6 +287,9 @@ func TestConnectionRetirementPostgres(t *testing.T) {
 	if shared.Retired || len(shared.Evidence.Members) != 1 || shared.Evidence.Members[0].Current == nil || !shared.Evidence.Members[0].Current.Present {
 		t.Fatal("independent resource changed", shared)
 	}
+	assertCatalog("detached with shared resource",
+		[]catalogEntry{{id: "c-shared", kind: "group"}},
+		[]catalogEntry{{id: "a-failed", kind: "workflow", progress: "retired", retired: true}, {id: "b-detach", kind: "workflow", progress: "retired", retired: true}})
 	// Active/history filters must run before visible pagination.
 	for _, q := range []struct {
 		state string
@@ -316,5 +381,8 @@ func TestConnectionRetirementPostgres(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
+	assertCatalog("reopened",
+		[]catalogEntry{{id: "c-shared", kind: "group"}},
+		[]catalogEntry{{id: "a-failed", kind: "workflow", progress: "retired", retired: true}, {id: "b-detach", kind: "workflow", progress: "retired", retired: true}, {id: "d-selected", kind: "workflow", progress: "retired", retired: true}})
 	t.Log("CONNECTION_RETIREMENT_POSTGRES_PASS: rejected pair, two exact removals, stale/tampered review, idempotent closure, preserved dependency, no successor, active/history paging, reopened persistence (synthetic native receipts)")
 }

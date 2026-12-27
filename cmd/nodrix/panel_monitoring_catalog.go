@@ -17,10 +17,10 @@ import (
 // record. It does not establish a new association, launch a test, or grant
 // the independent history/detail read.
 type panelMonitoringCatalog struct {
-	View, ID, Kind string
-	CanList        bool
-	Dependency     *protocol.ProbeDependency
-	PathMatches    []string
+	View, ID, Kind, Compare string
+	CanList                 bool
+	Dependency              *protocol.ProbeDependency
+	PathMatches             []string
 }
 
 func monitoringBase(human bool) string {
@@ -37,7 +37,7 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 		// The existing exact node/resource/history path remains independent.
 		return false, err
 	}
-	ops.MonitoringCatalog = &panelMonitoringCatalog{View: view, ID: values.Get("id"), Kind: values.Get("kind")}
+	ops.MonitoringCatalog = &panelMonitoringCatalog{View: view, ID: values.Get("id"), Kind: values.Get("kind"), Compare: values.Get("compare")}
 	c := ops.MonitoringCatalog
 	if err != nil || len(values["view"]) != 1 {
 		return true, controller.ErrBrowseQuery
@@ -56,7 +56,7 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	default:
 		return true, controller.ErrBrowseQuery
 	}
-	for _, k := range []string{"id", "kind"} {
+	for _, k := range []string{"id", "kind", "compare"} {
 		if values.Has(k) && len(values[k]) != 1 {
 			return true, controller.ErrBrowseQuery
 		}
@@ -64,10 +64,13 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	if c.ID != "" && !protocol.ValidID(c.ID) || c.Kind != "" && (view != "connections" || c.Kind != "group" && c.Kind != "workflow") || c.ID != "" && view == "connections" && c.Kind == "" || c.ID == "" && c.Kind != "" {
 		return true, controller.ErrBrowseQuery
 	}
+	if values.Has("compare") && (view != "paths" || c.ID == "" || !protocol.ValidID(c.Compare)) {
+		return true, controller.ErrBrowseQuery
+	}
 	if view == "engines" && (values.Has("id") || values.Has("kind")) {
 		return true, controller.ErrBrowseQuery
 	}
-	for _, k := range []string{"view", "id", "kind"} {
+	for _, k := range []string{"view", "id", "kind", "compare"} {
 		values.Del(k)
 	}
 	cp := r.Clone(r.Context())
@@ -217,10 +220,18 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 		} else {
 			page, e = store.ReadMonitoringInstances(ctx, q)
 		}
-		if e != nil {
+		if errors.Is(e, controller.ErrDenied) && v.Human && v.HumanView.CanEngineDiscovery {
+			ops.InstanceInventoryDenied = true
+			ops.MonitoringInstances = &controller.MonitoringInstancePage{}
+			p.loadEngineDiscovery(ctx, r, &v, s, q)
+			if v.EngineDiscovery != nil {
+				ops.AsOf = v.EngineDiscovery.AsOf
+			}
+		} else if e != nil {
 			failure = monitoringReadFailure(w, e)
 		} else {
 			ops.MonitoringInstances, ops.AsOf, next = &page, page.AsOf, page.NextCursor
+			p.loadEngineDiscovery(ctx, r, &v, s, q)
 		}
 	case "connections":
 		c.CanList = !v.Human || v.HumanView.CanConnections
@@ -270,6 +281,15 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 				if c.Dependency != nil {
 					c.PathMatches = controller.PathRunDependencyDirections(detail.Intent, *c.Dependency)
 				}
+				if c.Compare != "" {
+					var other controller.PathRunView
+					other, failure = monitoringCatalogRead(p, ctx, s, w, "path_run", map[string]string{"id": c.Compare}, func() (controller.PathRunView, error) {
+						return store.PathRun(ctx, c.Compare)
+					})
+					if failure == nil {
+						ops.PathCompare = &other
+					}
+				}
 			}
 		} else if c.CanList {
 			var page controller.BrowsePage[controller.PathRunSummary]
@@ -285,6 +305,26 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 		setHumanCatalogFailure(&v, failure)
 		p.render(w, r, v, failure.Status)
 		return
+	}
+	if c.View == "paths" {
+		var ids []string
+		for _, run := range ops.PathRuns {
+			ids = append(ids, run.Sender, run.Receiver)
+			for _, match := range run.Matches {
+				ids = append(ids, match.Sender, match.Receiver)
+			}
+		}
+		if ops.PathRun != nil {
+			ids = append(ids, pathIntentNodes(ops.PathRun.Intent)...)
+		}
+		if ops.PathCompare != nil {
+			ids = append(ids, pathIntentNodes(ops.PathCompare.Intent)...)
+		}
+		if s.Human != nil {
+			ops.PathNodeNames, _ = p.humanAccess.PathNodeNames(ctx, *s.Human, ids)
+		} else {
+			ops.PathNodeNames, _ = store.PathNodeNames(ctx, ids)
+		}
 	}
 	ops.ReadComplete = c.ID != "" || c.CanList
 	if next != "" {

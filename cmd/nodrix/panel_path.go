@@ -17,6 +17,21 @@ import (
 
 const pathPage = "/connectivity/path-qualification"
 
+func panelPathNodeName(names map[string]string, id string) string {
+	if name := strings.TrimSpace(names[id]); name != "" && name != id {
+		return name + " (" + id + ")"
+	}
+	return id
+}
+
+func pathIntentNodes(run protocol.PathRun) []string {
+	var ids []string
+	for _, d := range run.Directions {
+		ids = append(ids, d.Sender.Node, d.Receiver.Node)
+	}
+	return ids
+}
+
 func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "path_runs")
 	if !ok {
@@ -36,10 +51,24 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 		return
 	}
 	v.Ops.PathRuns = x.Items
+	var nodeIDs []string
+	for _, run := range x.Items {
+		nodeIDs = append(nodeIDs, run.Sender, run.Receiver)
+		for _, match := range run.Matches {
+			nodeIDs = append(nodeIDs, match.Sender, match.Receiver)
+		}
+	}
 	v.Ops.ReadComplete = true
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.fillPathScheduleList(ctx, &v)
+	for _, schedule := range v.Ops.PathSchedules {
+		for _, direction := range schedule.Directions {
+			nodeIDs = append(nodeIDs, direction.Sender.Node, direction.Receiver.Node)
+		}
+	}
+	// Metadata is optional presentation; retain stable IDs if unavailable.
+	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, nodeIDs)
 	p.render(w, r, v, 200)
 }
 
@@ -59,6 +88,11 @@ func (p *panel) operationalPathNew(w http.ResponseWriter, r *http.Request, s pan
 		f[d+"_rate"] = "1000000"
 	}
 	f["f_sender_deps"] = r.URL.Query().Get("resource")
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	if nodes, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25}); err == nil {
+		v.Ops.Nodes = nodes.Items
+	}
 	p.render(w, r, v, 200)
 }
 
@@ -95,6 +129,7 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	}
 	raw, _ := json.Marshal(prepared)
 	v.Ops.PathPrepared = &prepared
+	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, pathIntentNodes(run))
 	v.Ops.PreparedJSON = string(raw)
 	v.Ops.Signature = operationSignature(s.ViewKey, "path-run:"+string(raw))
 	p.pathScheduleSettings(&v)
@@ -239,6 +274,7 @@ func (p *panel) operationalPath(w http.ResponseWriter, r *http.Request, s panelS
 	}
 	v.Ops.PathRun = &x
 	v.Ops.AsOf = x.AsOf
+	nodeIDs := pathIntentNodes(x.Intent)
 	if id := r.URL.Query().Get("compare"); id != "" {
 		v.Ops.Form["compare"] = id
 		y, e := p.backup.store.PathRun(ctx, id)
@@ -247,7 +283,9 @@ func (p *panel) operationalPath(w http.ResponseWriter, r *http.Request, s panelS
 			return
 		}
 		v.Ops.PathCompare = &y
+		nodeIDs = append(nodeIDs, pathIntentNodes(y.Intent)...)
 	}
+	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, nodeIDs)
 	p.render(w, r, v, 200)
 }
 
@@ -273,6 +311,7 @@ func (p *panel) operationalPathCancel(w http.ResponseWriter, r *http.Request, s 
 
 type pathComparisonRow struct {
 	Direction, State string
+	First, Second    *evidence.ReceiverMeasurement
 }
 
 func pathComparisons(a, b *controller.PathRunView) []pathComparisonRow {
@@ -299,7 +338,11 @@ func pathComparisons(a, b *controller.PathRunView) []pathComparisonRow {
 		if x != nil && y != nil && x.Receiver != nil && y.Receiver != nil {
 			state = evidence.ReceiverParameterComparison(*x.Receiver, *y.Receiver)
 		}
-		out = append(out, pathComparisonRow{direction, state})
+		row := pathComparisonRow{Direction: direction, State: state}
+		if state == "matching_parameters" {
+			row.First, row.Second = x.Receiver, y.Receiver
+		}
+		out = append(out, row)
 	}
 	return out
 }

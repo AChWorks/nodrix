@@ -403,10 +403,9 @@ function bindPanelView() {
       message.textContent = form.dataset.working || "";
       form.appendChild(message);
       for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) {
-        // Preserve the native submitter's formaction and form data on
-        // the unified Connection draft. dataset.submitted still blocks
-        // duplicate submissions.
-        if (form.hasAttribute("data-connection-selection") && button===event.submitter) continue;
+        // Preserve the native submitter's formaction and action value on
+        // these drafts. dataset.submitted still blocks duplicate submissions.
+        if ((form.hasAttribute("data-connection-selection") || form.hasAttribute("data-service-draft")) && button===event.submitter) continue;
         button.disabled = true;
       }
     });
@@ -458,6 +457,178 @@ function bindPanelView() {
   }
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
+
+  // Inventory browsing is independently authorized; the service save still
+  // validates every exact retained reference and its full dependency scope.
+  for (const picker of document.querySelectorAll("[data-service-binding-picker]")) {
+    const form = picker.closest("form"), list = form.querySelector("[data-service-binding-list]");
+    const results = picker.querySelector("[data-binding-results]"), more = picker.querySelector("[data-binding-more]");
+    const search = picker.querySelector("[data-binding-search]");
+    const node = picker.querySelector("[data-binding-node]");
+    let cursor = "", query = "", selectedNode = "", generation = 0;
+    picker.hidden = false;
+    const sameSelection = (a, b) =>
+      ["id", "node", "resource", "source", "operation_id", "epoch", "writer_generation"].every(key => (a[key] || "") === (b[key] || "")) &&
+      (a.fence || 0) === (b.fence || 0) && (a.lifecycle || false) === (b.lifecycle || false);
+    const matching = selection => [...list.querySelectorAll('[name="binding_selection"]')].find(input => {
+      try { const value = JSON.parse(input.value); return value.node === selection.node && value.resource === selection.resource; }
+      catch (_) { return false; }
+    });
+    const state = selection => {
+      const input = matching(selection);
+      return !input ? "add" : sameSelection(JSON.parse(input.value), selection) ? "selected" : "replace";
+    };
+    const refreshButtons = () => {
+      for (const button of results.querySelectorAll("button[data-binding-option]")) {
+        try {
+          const status = state(JSON.parse(button.dataset.bindingOption));
+          button.disabled = status === "selected";
+          button.textContent = picker.dataset[status];
+        } catch (_) { button.disabled = true; }
+      }
+    };
+    const add = selection => {
+      const existing = matching(selection);
+      if (existing) {
+        if (sameSelection(JSON.parse(existing.value), selection)) return;
+        existing.value = JSON.stringify(selection);
+        existing.closest("[data-repeat-row]").querySelector("[data-binding-identity]").textContent =
+          [selection.node, selection.resource, selection.source, selection.operation_id].join(" · ");
+        form.dispatchEvent(new Event("input", {bubbles: true}));
+        return;
+      }
+      const row = document.createElement("div"), name = document.createElement("p"), identity = document.createElement("bdi");
+      const reference = document.createElement("input"), label = document.createElement("label"), endpoints = document.createElement("input"), remove = document.createElement("button");
+      row.className = "record"; row.dataset.repeatRow = "";
+      identity.dataset.bindingIdentity = "";
+      identity.textContent = [selection.node, selection.resource, selection.source, selection.operation_id].join(" · ");
+      name.appendChild(identity);
+      reference.type = "hidden"; reference.name = "binding_selection"; reference.value = JSON.stringify(selection);
+      label.textContent = picker.dataset.endpoints;
+      endpoints.name = "binding_endpoints"; endpoints.dir = "ltr"; label.appendChild(endpoints);
+      remove.type = "button"; remove.dataset.repeatRemove = ""; remove.textContent = picker.dataset.remove;
+      row.append(name, reference, label, remove); list.appendChild(row);
+      form.dispatchEvent(new Event("input", {bubbles: true}));
+    };
+    const load = async (next) => {
+      const current = ++generation;
+      if (!next) { query = search.value.trim(); selectedNode = node.value.trim(); cursor = ""; results.replaceChildren(); }
+      more.hidden = true;
+      const url = new URL(picker.dataset.url, location.href);
+      if (query) url.searchParams.set("q", query);
+      if (selectedNode) url.searchParams.set("node", selectedNode);
+      if (cursor) url.searchParams.set("cursor", cursor);
+      try {
+        const response = await fetch(url, {credentials: "same-origin", cache: "no-store", headers: {Accept: "application/json"}});
+        if (!response.ok) throw new Error("resource browse failed");
+        const page = await response.json();
+        if (current !== generation) return;
+        if (!page.items.length) {
+          const message = document.createElement("p"); message.textContent = picker.dataset.empty; results.appendChild(message);
+        }
+        for (const selection of page.items) {
+          const row = document.createElement("div"), text = document.createElement("bdi"), button = document.createElement("button");
+          row.className = "record";
+          text.textContent = [selection.node, selection.resource, selection.source, selection.operation_id].join(" · ");
+          button.type = "button";
+          button.dataset.bindingOption = JSON.stringify(selection);
+          const status = state(selection);
+          button.disabled = status === "selected";
+          button.textContent = picker.dataset[status];
+          listen(button, "click", () => { add(selection); refreshButtons(); });
+          row.append(text, button); results.appendChild(row);
+        }
+        cursor = page.next_cursor || ""; more.hidden = !cursor;
+      } catch (_) {
+        if (current !== generation) return;
+        const message = document.createElement("p"); message.textContent = picker.dataset.error; results.appendChild(message);
+      }
+    };
+    listen(picker.querySelector("[data-binding-find]"), "click", () => load(false));
+    for (const input of [search, node]) listen(input, "keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) {
+        event.preventDefault();
+        load(false);
+      }
+    });
+    listen(more, "click", () => load(true));
+    listen(list, "click", event => {
+      if (!event.target.closest("[data-repeat-remove]")) return;
+      // The repeat-list handler removes the row first.
+      refreshButtons();
+    });
+  }
+
+  // This is an unvalidated rendering of the operator's draft, not a
+  // Controller preview or a claim that a native path exists.
+  for (const form of document.querySelectorAll("[data-service-draft]")) {
+    listen(form, "keydown", event => {
+      if (event.key === "Enter" && !event.isComposing && event.target instanceof HTMLInputElement &&
+          !["button", "submit", "checkbox", "radio"].includes(event.target.type)) event.preventDefault();
+    });
+    const preview = form.querySelector("[data-service-preview]");
+    if (!preview) continue;
+    const show = (selector, values) => {
+      const target = preview.querySelector(selector);
+      target.replaceChildren();
+      for (const value of values.length ? values : [preview.dataset.empty]) {
+        const row = document.createElement("div"), text = document.createElement("bdi");
+        text.textContent = value;
+        row.appendChild(text);
+        target.appendChild(row);
+      }
+    };
+    const update = () => {
+      const rows = [...form.querySelectorAll("[data-repeat-row]")];
+      const field = (row, name) => row.querySelector(`[name="${name}"]`)?.value.trim() || "";
+      show("[data-preview-endpoints]", rows.filter(row => row.querySelector('[name="endpoint_id"]')).map(row => {
+        const id = field(row, "endpoint_id"), address = field(row, "endpoint_address");
+        const port = field(row, "endpoint_port"), protocol = field(row, "endpoint_protocol");
+        return [id, address + (port ? ":" + port : ""), protocol].filter(Boolean).join(" · ");
+      }).filter(Boolean));
+      show("[data-preview-bindings]", rows.filter(row => row.querySelector('[name="binding_selection"]')).map(row => {
+        try {
+          const s = JSON.parse(field(row, "binding_selection"));
+          return [s.node, s.resource, field(row, "binding_endpoints")].filter(Boolean).join(" · ");
+        } catch (_) { return ""; }
+      }).filter(Boolean));
+      const dependencies = preview.querySelector("[data-preview-dependencies]");
+      dependencies.replaceChildren();
+      const endpoints = rows.filter(row => row.querySelector('[name="endpoint_id"]'));
+      const bindings = rows.filter(row => row.querySelector('[name="binding_selection"]'));
+      const appendText = (parent, text) => {
+        const line = document.createElement("div"), value = document.createElement("bdi");
+        value.textContent = text;
+        line.appendChild(value); parent.appendChild(line);
+      };
+      for (const row of bindings) {
+        let selection;
+        try { selection = JSON.parse(field(row, "binding_selection")); } catch (_) { continue; }
+        const item = document.createElement("div");
+        item.className = "record";
+        appendText(item, [selection.node, selection.resource, selection.source, selection.operation_id].filter(Boolean).join(" · "));
+        const ids = field(row, "binding_endpoints").split(/\s+/).filter(Boolean);
+        if (!ids.length) appendText(item, preview.dataset.serviceWide);
+        for (const id of ids) {
+          const matching = endpoints.filter(endpoint => endpoint.querySelector('[name="endpoint_id"]').value === id);
+          if (!matching.length) appendText(item, id + " · " + preview.dataset.missing);
+          for (const endpoint of matching) {
+            const address = field(endpoint, "endpoint_address"), port = field(endpoint, "endpoint_port");
+            appendText(item, [id, address + (port ? ":" + port : ""), field(endpoint, "endpoint_protocol")].join(" · "));
+          }
+        }
+        dependencies.appendChild(item);
+      }
+      if (!dependencies.childElementCount) appendText(dependencies, preview.dataset.empty);
+      show("[data-preview-paths]", rows.map(row => field(row, "path_run_id")).filter(Boolean));
+    };
+    listen(form, "input", update);
+    listen(form, "change", update);
+    listen(form, "click", event => {
+      if (event.target.closest("[data-repeat-add],[data-repeat-remove]")) update();
+    });
+    update();
+  }
 
   // Applicability comes from the native form profile. Keep inactive
   // draft values in the UI, but exclude their controls from submission.

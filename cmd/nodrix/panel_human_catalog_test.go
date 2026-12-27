@@ -71,6 +71,9 @@ func testHumanLogicalCatalog(t *testing.T, ctx context.Context, store *controlle
 	}
 	list := a.get("/human/services?lang=en&limit=1", 200)
 	requirePanelText(t, list, "fixture-service-a-one")
+	requirePanelText(t, list, "example.invalid")
+	requirePanelText(t, list, "fixture-node-a")
+	requirePanelText(t, list, panelText("en", "service_health_unknown"))
 	denyText(list, "fixture-service-a-two", "fixture-service-b-one", "fixture-service-cross")
 	match := regexp.MustCompile(`href="(\?[^"]*cursor=[^"]*)"`).FindSubmatch(list)
 	if len(match) != 2 {
@@ -97,7 +100,74 @@ func testHumanLogicalCatalog(t *testing.T, ctx context.Context, store *controlle
 	raw := a.get(path+"&lang=en", 200)
 	requirePanelText(t, raw, "Retained record matches")
 	f := url.Values{"service_id": {"fixture-service-a-one"}, "service_name": {"Renamed logical fixture"}, "writer_generation": {opsValue(t, raw, "writer_generation")}, "expected_revision": {opsValue(t, raw, "expected_revision")}, "existing": {"yes"}, "endpoint_id": {"entry"}, "endpoint_address": {"example.invalid"}, "endpoint_protocol": {"tcp"}, "endpoint_port": {"443"}, "binding_selection": {opsValue(t, raw, "binding_selection")}, "binding_endpoints": {"entry"}}
+	draft, err := url.ParseQuery(f.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.Add("endpoint_id", "destination")
+	draft.Add("endpoint_address", "127.0.0.1")
+	draft.Add("endpoint_protocol", "tcp")
+	draft.Add("endpoint_port", "8080")
+	draft.Set("draft_action", "preview")
+	review, _ := a.post("/human/services/save?lang=en", draft, 200)
+	requirePanelText(t, review, `data-preview-dependencies`)
+	requirePanelText(t, review, "example.invalid:443")
+	reviewFA, _ := a.post("/human/catalog-language?lang=fa", humanCatalogViewValues(t, review), 200)
+	requirePanelText(t, reviewFA, panelText("fa", "service_dependency_review"))
+	requirePanelText(t, reviewFA, "example.invalid:443")
+	draft.Set("draft_action", "browse")
+	preview, _ := a.post("/human/services/save?lang=en", draft, 200)
+	requirePanelText(t, preview, `value="127.0.0.1"`)
+	requirePanelText(t, preview, `name="binding_option"`)
+	denyText(preview, "fixture-node-b", "address:hidden")
+	previewValues := humanCatalogViewValues(t, preview)
+	assertHumanCatalogAttemptNoObservation(t, previewValues)
+	var previewAttempt humanCatalogAttempt
+	if err := json.Unmarshal([]byte(previewValues.Get("view_state")), &previewAttempt); err != nil ||
+		!previewAttempt.DraftOnly || previewAttempt.Service == nil || previewAttempt.Failure.Status != 200 {
+		t.Fatalf("invalid draft-only attempt: %#v, %v", previewAttempt, err)
+	}
+	previewFA, _ := a.post("/human/catalog-language?lang=fa", previewValues, 200)
+	requirePanelText(t, previewFA, `value="127.0.0.1"`)
+	requirePanelText(t, previewFA, `name="binding_selection"`)
+	denyText(previewFA, "fixture-node-b", "address:hidden")
+	previewEN, _ := a.post("/human/catalog-language?lang=en", humanCatalogViewValues(t, previewFA), 200)
+	requirePanelText(t, previewEN, `value="127.0.0.1"`)
+	requirePanelText(t, previewEN, `name="binding_selection"`)
+	denyText(previewEN, "fixture-node-b", "address:hidden")
+	var replacement controller.InspectSelection
+	if err := json.Unmarshal([]byte(f.Get("binding_selection")), &replacement); err != nil {
+		t.Fatal(err)
+	}
+	replacement.Source = "returned"
+	draft.Set("draft_action", "add_binding")
+	draft.Set("binding_option", selectionJSON(replacement))
+	replaced, _ := a.post("/human/services/save?lang=en", draft, 200)
+	var replacementAttempt humanCatalogAttempt
+	if err := json.Unmarshal([]byte(humanCatalogViewValues(t, replaced).Get("view_state")), &replacementAttempt); err != nil ||
+		!replacementAttempt.DraftOnly || replacementAttempt.Service == nil || len(replacementAttempt.Service.Bindings) != 1 ||
+		replacementAttempt.Service.Bindings[0].Selection != replacement || replacementAttempt.Service.Bindings[0].Endpoints != "entry" {
+		t.Fatalf("replacement draft: %#v, %v", replacementAttempt.Service, err)
+	}
+	before, err := store.ReadService(ctx, "fixture-service-a-one", 0)
+	if err != nil || before.CurrentRevision != 1 || before.Record.Name != "fixture-service-a-one" {
+		t.Fatal("draft action changed service", before.CurrentRevision, err)
+	}
+	f.Set("service_ui", "1")
+	implicit, _ := a.post("/human/services/save", f, 200)
+	requirePanelText(t, implicit, `value="Renamed logical fixture"`)
+	unchanged, err := store.ReadService(ctx, "fixture-service-a-one", 0)
+	if err != nil || unchanged.CurrentRevision != 1 || unchanged.Record.Name != "fixture-service-a-one" {
+		t.Fatal("implicit UI submission saved service", unchanged.CurrentRevision, err)
+	}
+	draft.Del("draft_action")
+	draft.Set("binding_endpoints", "unknown-endpoint")
+	draftFailure, _ := a.post("/human/services/save?lang=en", draft, 400)
+	requirePanelText(t, draftFailure, `value="127.0.0.1"`)
+	requirePanelText(t, draftFailure, `name="binding_selection"`)
+	requirePanelText(t, draftFailure, `value="unknown-endpoint"`)
 	f.Set("binding_endpoints", "unknown-endpoint")
+	f.Set("draft_action", "save")
 	bad, _ := a.post("/human/services/save?lang=en", f, 400)
 	requirePanelText(t, bad, panelText("en", "service_invalid_binding_endpoint"))
 	requirePanelText(t, bad, panelText("en", "catalog_input_help"))
@@ -137,6 +207,24 @@ func testHumanLogicalCatalog(t *testing.T, ctx context.Context, store *controlle
 	// Exercise contextual creation through the same selected retained
 	// record as Owner. Only logical metadata is written.
 	resources := a.get("/human/resources?lang=en", 200)
+	// The in-place picker uses the independent resources grant, filters
+	// before pagination and returns only exact selectable references.
+	var choices struct {
+		Items      []controller.InspectSelection `json:"items"`
+		NextCursor string                        `json:"next_cursor"`
+	}
+	choicePage := a.get("/human/services/binding-options?limit=1", 200)
+	if err := json.Unmarshal(choicePage, &choices); err != nil || len(choices.Items) != 1 || choices.Items[0].Node != "fixture-node-a" || choices.Items[0].Resource != "address:visible-one" || choices.NextCursor == "" {
+		t.Fatalf("scoped picker page: %s, %v", choicePage, err)
+	}
+	denyText(choicePage, "fixture-node-b", "address:hidden")
+	choiceCursor := url.QueryEscape(choices.NextCursor)
+	b.get("/human/services/binding-options?limit=1&cursor="+choiceCursor, 400)
+	nextChoices := a.get("/human/services/binding-options?limit=1&cursor="+choiceCursor, 200)
+	denyText(nextChoices, "fixture-node-b", "address:hidden")
+	if err := json.Unmarshal(nextChoices, &choices); err != nil || len(choices.Items) != 0 {
+		t.Fatalf("second scoped picker page: %s, %v", nextChoices, err)
+	}
 	attach := regexp.MustCompile(`href="(/human/services\?attach=[^"]+)"`).FindSubmatch(resources)
 	if len(attach) != 2 {
 		t.Fatal("missing scoped service attachment")
@@ -165,7 +253,11 @@ func testHumanLogicalCatalog(t *testing.T, ctx context.Context, store *controlle
 func testHumanSaveOnlyCatalog(t *testing.T, ctx context.Context, store *controller.Store, p *panelTestClient) {
 	t.Helper()
 	p.get("/human/services", 403)
+	p.get("/human/services/binding-options", 403)
 	raw := p.get("/human/services/edit?lang=en", 200)
+	if bytes.Contains(raw, []byte("data-service-binding-picker")) {
+		t.Fatal("save-only session offered resource inventory")
+	}
 	f := url.Values{"service_id": {"fixture-save-only"}, "service_name": {"Save-only logical record"}, "writer_generation": {opsValue(t, raw, "writer_generation")}, "expected_revision": {"0"}}
 	receipt, _ := p.post("/human/services/save", f, 200)
 	requirePanelText(t, receipt, "Service revision saved.")
@@ -299,11 +391,57 @@ func testHumanSaveOnlyMetadata(t *testing.T, ctx context.Context, store *control
 func assertHumanCatalogAttemptNoObservation(t *testing.T, values url.Values) {
 	t.Helper()
 	var raw map[string]json.RawMessage
-	if json.Unmarshal([]byte(values.Get("view_state")), &raw) != nil || len(raw) != 5 {
+	if json.Unmarshal([]byte(values.Get("view_state")), &raw) != nil || len(raw) != 6 {
 		t.Fatal("unexpected signed catalog view")
 	}
+	for _, key := range []string{"AccountRevision", "Node", "Metadata", "Service", "Failure", "DraftOnly"} {
+		if _, ok := raw[key]; !ok {
+			t.Fatalf("missing signed catalog field %q", key)
+		}
+	}
+	checkFields := func(value json.RawMessage, fields ...string) {
+		t.Helper()
+		if string(value) == "null" {
+			return
+		}
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(value, &object); err != nil || len(object) != len(fields) {
+			t.Fatalf("unexpected signed draft fields: %s", value)
+		}
+		for _, field := range fields {
+			if _, ok := object[field]; !ok {
+				t.Fatalf("missing signed draft field %q", field)
+			}
+		}
+	}
+	checkFields(raw["Metadata"], "Writer", "Revision", "Labels", "Groups")
+	checkFields(raw["Service"], "ID", "Name", "Writer", "Revision", "Retired", "Existing", "Endpoints", "Bindings", "Paths", "Options", "OptionNode", "OptionSearch", "OptionNext")
+	checkFields(raw["Failure"], "Status", "RequestID", "Stage", "Class", "Outcome", "SelectionMessage")
 	// The signature is over the caller's draft, not a retained Store view.
 	if bytes.Contains(raw["Service"], []byte("ControllerWriterGeneration")) || bytes.Contains(raw["Service"], []byte("CurrentRevision")) {
 		t.Fatal("server observation carried in signed catalog draft")
+	}
+}
+
+func TestHumanCatalogLanguageStateDraftOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		attempt humanCatalogAttempt
+		valid   bool
+	}{
+		{"service draft", humanCatalogAttempt{Service: &serviceDraft{}, DraftOnly: true, Failure: humanCatalogFailure{Status: 200}}, true},
+		{"service failure", humanCatalogAttempt{Service: &serviceDraft{}, Failure: humanCatalogFailure{Status: 409}}, true},
+		{"metadata failure", humanCatalogAttempt{Metadata: &nodeMetadataDraft{}, Failure: humanCatalogFailure{Status: 422}}, true},
+		{"metadata draft", humanCatalogAttempt{Metadata: &nodeMetadataDraft{}, DraftOnly: true, Failure: humanCatalogFailure{Status: 200}}, false},
+		{"draft failure", humanCatalogAttempt{Service: &serviceDraft{}, DraftOnly: true, Failure: humanCatalogFailure{Status: 409}}, false},
+		{"non-draft success", humanCatalogAttempt{Service: &serviceDraft{}, Failure: humanCatalogFailure{Status: 200}}, false},
+		{"both", humanCatalogAttempt{Service: &serviceDraft{}, Metadata: &nodeMetadataDraft{}, DraftOnly: true, Failure: humanCatalogFailure{Status: 200}}, false},
+		{"neither", humanCatalogAttempt{DraftOnly: true, Failure: humanCatalogFailure{Status: 200}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.attempt.validLanguageState(); got != tc.valid {
+				t.Fatalf("validLanguageState() = %v, want %v", got, tc.valid)
+			}
+		})
 	}
 }

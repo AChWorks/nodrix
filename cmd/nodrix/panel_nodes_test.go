@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,74 @@ func TestNodeInventorySharedScopedPresentation(t *testing.T) {
 	}
 }
 
+func TestNodeInventoryCPUMeter(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, page := range []string{"nodes", "human_nodes"} {
+			v := panelPresentationFixture(lang, page)
+			value := .625
+			entry := v.NodeFleet.Nodes["fixture-node"]
+			entry.CPU = &controller.NodeFleetCPU{
+				NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "unique_retained"}},
+				ObservedAt:           v.NodeFleet.AsOf,
+				Fraction:             &value,
+			}
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(b.String(), `data-node-cpu`) || !strings.Contains(b.String(), `value="0.625"`) {
+				t.Fatalf("%s/%s missing observed CPU meter", lang, page)
+			}
+			entry.CPU.Fraction = nil
+			b.Reset()
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(b.String(), `value="0.625"`) {
+				t.Fatalf("%s/%s rendered missing CPU as an estimate", lang, page)
+			}
+		}
+	}
+}
+
+func TestNodeSearchRolePresentation(t *testing.T) {
+	q, err := opQuery(httptest.NewRequest("GET", "/nodes?q=&group=&contact=&role=", nil), "nodes")
+	if err != nil || q.Role != "" {
+		t.Fatalf("empty form role: %+v %v", q, err)
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, page := range []string{"nodes", "human_nodes"} {
+			v := panelPresentationFixture(lang, page)
+			q := controller.BrowseQuery{Search: "2001:db8", Role: "agent", Group: "fixture-group", Contact: "recent"}
+			if page == "nodes" {
+				v.Ops.Query = q
+			} else {
+				v.HumanView.Query = q
+			}
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{`name="q" value="2001:db8"`, `name="role"`, `value="agent" selected`, `name="group"`, `name="contact"`} {
+				if !strings.Contains(b.String(), want) {
+					t.Fatalf("%s/%s missing %q", lang, page, want)
+				}
+			}
+			if next := nextBrowse(q, "cursor-value"); !strings.Contains(next, "role=agent") || !strings.Contains(next, "q=2001%3Adb8") || !strings.Contains(next, "cursor=cursor-value") {
+				t.Fatalf("continuation lost filters: %s", next)
+			}
+		}
+	}
+}
+
 func TestNodeInventoryEmptyStates(t *testing.T) {
 	tpl, err := newPanelTemplate()
 	if err != nil {
@@ -145,6 +214,34 @@ func TestNodeInventoryEmptyStates(t *testing.T) {
 				}
 				if !strings.Contains(b.String(), panelText(lang, want)) || strings.Contains(b.String(), `href="/node-onboarding"`) != (complete && !human) {
 					t.Fatalf("wrong empty state: lang=%s human=%t complete=%t", lang, human, complete)
+				}
+			}
+		}
+	}
+}
+
+func TestNodeSummarySharedPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, _ := inventoryPresentationFixture()
+	for _, lang := range []string{"en", "fa"} {
+		for _, kind := range []string{"nodes", "human_nodes"} {
+			v := panelPresentationFixture(lang, kind)
+			v.NodeSummary = &controller.NodeSummary{AsOf: at, Nodes: 8, Recent: 2, Stale: 3, Unknown: 1, NotEnrolled: 2}
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "node_inventory_table", map[string]any{"page": v, "nodes": []protocol.NodeInventory{}, "complete": true}); err != nil {
+				t.Fatal(err)
+			}
+			raw := b.String()
+			base := "/nodes"
+			if v.Human {
+				base = "/human/nodes"
+			}
+			for _, want := range []string{`data-node-summary-count="nodes"><bdi>8</bdi>`, `data-node-summary-count="recent"><bdi>2</bdi>`, `data-node-summary-count="stale"><bdi>3</bdi>`, `data-node-summary-count="unknown"><bdi>1</bdi>`, `data-node-summary-count="not_enrolled"><bdi>2</bdi>`, `href="` + base + `?contact=stale"`, panelText(lang, "node_summary_scope")} {
+				if !strings.Contains(raw, want) {
+					t.Fatalf("%s/%s missing %s", lang, kind, want)
 				}
 			}
 		}
@@ -193,6 +290,7 @@ func nodeFleetPresentationFixture(human, detail bool) *controller.NodeFleetSnaps
 		entry.ConnectionPreview = []controller.NodeFleetConnection{{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture-link", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"frp"}, Members: 2}, CanDetail: true, Peers: []controller.NodeFleetPeer{{ID: "fixture-peer", Name: "Fixture peer", CanDetail: !human}}}}
 		entry.Services = &controller.BrowsePage[controller.ServiceSummary]{Items: []controller.ServiceSummary{{ID: "fixture-svc", Name: "Fixture service", Endpoints: 1, Bindings: 2, CanDetail: true}}}
 		entry.Paths = &controller.BrowsePage[controller.PathRunSummary]{Items: []controller.PathRunSummary{{ID: "fixture-run", Sender: "fixture-node", Receiver: "fixture-peer", Children: 2, Finished: 1, CreatedAt: at}}}
+		entry.PathNodeNames = map[string]string{"fixture-node": "Named sender", "fixture-peer": "Named peer"}
 		if !human {
 			entry.Resources.LogicalCPUs = opsPtr(uint64(4))
 			entry.Resources.Interfaces = []evidence.NodeInterfaceReading{{Name: "eth-fixture-counters", State: "observed", Ingress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(123456))}}, Egress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(0))}}}}
@@ -224,7 +322,7 @@ func TestNodeFleetSupplementPresentation(t *testing.T) {
 				}
 			}
 			if kind == "node" || kind == "human_node" {
-				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data", "Fixture connection", "Fixture peer", "Fixture service", "fixture-run", "node-connection-evidence", "node-path-evidence", "data-node-topology"} {
+				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data", "Fixture connection", "Fixture peer", "Fixture service", "fixture-run", "Named sender", "Named peer", "node-connection-evidence", "node-path-evidence", "data-node-topology"} {
 					if !strings.Contains(raw, want) {
 						t.Fatalf("%s/%s missing %s", lang, kind, want)
 					}

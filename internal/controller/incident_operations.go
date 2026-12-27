@@ -54,22 +54,22 @@ type IncidentDomainReport struct {
 }
 
 type IncidentBrowseQuery struct {
-	PolicyID, Revision, Node, Resource, Cursor string
-	Limit                                      int64
+	PolicyID, Revision, Node, Resource, State, Cursor string
+	Limit                                             int64
 }
 
 type incidentPosition struct {
-	Epoch, PolicyID, Revision, Node, Resource string
-	LastPolicy, LastRevision, LastDomain      string
+	Epoch, PolicyID, Revision, Node, Resource, State string
+	LastPolicy, LastRevision, LastDomain             string
 }
 
 func ParseIncidentBrowseQuery(raw string) (IncidentBrowseQuery, error) {
-	v, err := historyValues(raw, "policy", "revision", "node", "resource", "cursor", "limit")
+	v, err := historyValues(raw, "policy", "revision", "node", "resource", "state", "cursor", "limit")
 	if err != nil {
 		return IncidentBrowseQuery{}, err
 	}
 	n, err := historyLimit(v)
-	q := IncidentBrowseQuery{PolicyID: v.Get("policy"), Revision: v.Get("revision"), Node: v.Get("node"), Resource: v.Get("resource"), Cursor: v.Get("cursor"), Limit: n}
+	q := IncidentBrowseQuery{PolicyID: v.Get("policy"), Revision: v.Get("revision"), Node: v.Get("node"), Resource: v.Get("resource"), State: v.Get("state"), Cursor: v.Get("cursor"), Limit: n}
 	if err != nil || !q.valid() {
 		return IncidentBrowseQuery{}, errHistoryQuery
 	}
@@ -77,12 +77,14 @@ func ParseIncidentBrowseQuery(raw string) (IncidentBrowseQuery, error) {
 }
 func (q IncidentBrowseQuery) valid() bool {
 	return (q.PolicyID == "" || incidentText(q.PolicyID)) && (q.Revision == "" || incidentText(q.Revision)) &&
-		(q.Node == "" || protocol.ValidID(q.Node)) && (q.Resource == "" || protocol.TelemetryKind(q.Resource) != "") &&
+		(q.Node == "" || protocol.ValidID(q.Node)) && (q.Resource == "" || protocol.TelemetryKind(q.Resource) != "") && (q.State == "" || q.State == "active") &&
 		q.Limit > 0 && q.Limit < math.MaxInt64
 }
 
 const incidentDomainFields = "d.policy_id,d.revision,d.domain_key,p.fingerprint,p.definition,d.native_scope,d.origin_ns,d.version,d.checkpoint"
 const incidentDomainJoin = " FROM incident_domains d JOIN incident_policy_revisions p USING(policy_id,revision)"
+const incidentCheckpointJSON = "convert_from(d.checkpoint,'UTF8')::jsonb"
+const incidentActivePredicate = "COALESCE(" + incidentCheckpointJSON + "->>'ActiveID','') <> ''"
 
 func scanIncidentDomain(row interface{ Scan(...any) error }) (IncidentDomainReport, error) {
 	var out IncidentDomainReport
@@ -134,7 +136,7 @@ func (s *Store) ListIncidentDomains(ctx context.Context, q IncidentBrowseQuery) 
 	if !q.valid() {
 		return out, diagnostic.Known("incident.list.selection", "validation", errHistoryQuery)
 	}
-	pos := incidentPosition{Epoch: s.epoch, PolicyID: q.PolicyID, Revision: q.Revision, Node: q.Node, Resource: q.Resource}
+	pos := incidentPosition{Epoch: s.epoch, PolicyID: q.PolicyID, Revision: q.Revision, Node: q.Node, Resource: q.Resource, State: q.State}
 	if q.Cursor != "" {
 		var old incidentPosition
 		if cursorDecode(q.Cursor, &old) != nil || !incidentText(old.LastPolicy) || !incidentText(old.LastRevision) || !protocol.ValidDigest(old.LastDomain) {
@@ -156,8 +158,9 @@ func (s *Store) ListIncidentDomains(ctx context.Context, q IncidentBrowseQuery) 
 	rows, err := tx.Query(ctx, "SELECT "+incidentDomainFields+incidentDomainJoin+`
 WHERE (d.policy_id,d.revision,d.domain_key)>($1,$2,$3)
 AND ($4='' OR d.policy_id=$4) AND ($5='' OR d.revision=$5)
-AND ($6='' OR p.definition->>'Node'=$6) AND ($7='' OR p.definition->>'Resource'=$7)
-ORDER BY d.policy_id,d.revision,d.domain_key LIMIT $8`, pos.LastPolicy, pos.LastRevision, pos.LastDomain, q.PolicyID, q.Revision, q.Node, q.Resource, q.Limit+1)
+ AND ($6='' OR p.definition->>'Node'=$6) AND ($7='' OR p.definition->>'Resource'=$7)
+ AND ($8='' OR `+incidentActivePredicate+`)
+ ORDER BY d.policy_id,d.revision,d.domain_key LIMIT $9`, pos.LastPolicy, pos.LastRevision, pos.LastDomain, q.PolicyID, q.Revision, q.Node, q.Resource, q.State, q.Limit+1)
 	if err != nil {
 		return out, diagnostic.Wrap("incident.list", err)
 	}

@@ -215,6 +215,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	for _, path := range []string{"/settings", "/settings/management", "/settings/users", "/settings/access", "/restore", "/nodes", "/operations"} {
 		a.get(path, 403)
 	}
+	a.post("/backups/"+strings.Repeat("a", 32)+"/restore", url.Values{"catalog": {"fixture"}}, 403)
 	a.post("/settings/users/preview", form("operator-b", "fixture-node-a", "", pass, true), 403)
 	body := a.get("/human/nodes?lang=fa", 200)
 	requirePanelText(t, body, "fixture-node-a")
@@ -302,10 +303,12 @@ func TestNativeHumanPanel(t *testing.T) {
 		job := a.get("/human/jobs/fixture-job-a-visible-one?lang="+lang, 200)
 		requirePanelText(t, job, "fixture-job-a-visible-one")
 		requirePanelText(t, job, "address:visible-one")
+		requirePanelText(t, job, `data-job-evidence`)
+		requirePanelText(t, job, panelText(lang, "ops_recorded_progress"))
+		exclude(job, "synthetic retained fixture")
 		if lang == "en" {
 			requirePanelText(t, job, "Agent receipt")
 			requirePanelText(t, job, ">Present</dd>")
-			exclude(job, "synthetic retained fixture")
 		}
 	}
 	a.get("/human/jobs/fixture-job-a-visible-two", 403) // list != detail
@@ -655,6 +658,8 @@ func TestNativeHumanPanel(t *testing.T) {
 					}
 					current, err := store.ReadService(ctx, "fixture-service-b-one", 0)
 					must(err)
+					enterService, err := store.ReadService(ctx, "fixture-service-b-two", 0)
+					must(err)
 					created, err := store.ReadService(ctx, "fixture-service-new-operator-b", 0)
 					must(err)
 					saveOnlyService, err := store.ReadService(ctx, "fixture-save-only", 0)
@@ -667,6 +672,9 @@ func TestNativeHumanPanel(t *testing.T) {
 						t.Fatal("save-only browser draft mutated current state")
 					}
 					if current.CurrentRevision != 2 || current.Record.Name != "Browser current logical fixture" ||
+						enterService.CurrentRevision != 11 || enterService.Record.Name != "fixture-service-b-two" ||
+						len(enterService.Record.Endpoints) != 1 || enterService.Record.Endpoints[0].Address != "example.invalid" ||
+						enterService.Record.UpdatedBy != "human:operator-b" ||
 						created.CurrentRevision != 1 || len(created.Record.Bindings) != 1 ||
 						created.Record.UpdatedBy != "human:operator-b" {
 						t.Fatal("browser catalog durable readback or native queue changed")

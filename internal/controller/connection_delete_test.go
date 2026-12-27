@@ -145,6 +145,7 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	if v := view(sel.WorkflowID); v.Progress.State != "deleting" || v.History.Retirement != nil {
 		t.Fatal(v.Progress)
 	}
+	assertWorkflowProjectionParity(t, ctx, s, pair.NodeA, "frp:direct-a")
 	a, b := next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
 	accept(a, "verified", "present")
 	accept(b, "verified", "present")
@@ -258,6 +259,7 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	if view(sel.WorkflowID).Progress.State != "delete_blocked" {
 		t.Fatal("inspection failure was not blocked")
 	}
+	assertWorkflowProjectionParity(t, ctx, s, pair.NodeA, "frp:retry-a")
 	stale := review(sel)
 	if !protocol.ValidDigest(stale.RetryOf) || len(stale.Targets) != 1 || stale.Targets[0].Node != pair.NodeA {
 		t.Fatal("retry must select only blocked member", stale)

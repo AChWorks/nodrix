@@ -16,12 +16,17 @@ import (
 // the existing diagnosis grant, never a new collection or health vote.
 type MonitoringInstancePage struct {
 	BrowsePage[MonitoringInstance]
+	Discovery []MonitoringInstanceDiscovery
 }
 
 type MonitoringInstance struct {
 	Node, Resource                       string
 	Fence                                int64
 	RecordState, LocalState, LocalReason string
+	Mode, Role                           string
+	LocalAuthority                       bool
+	ConnectionsRead                      bool
+	Connections                          []MonitoringInstanceConnection
 	Selection                            *InspectSelection
 	Runtime                              *RuntimeSelection
 	CanDiagnose, CanHistory, CanPaths    bool
@@ -79,11 +84,12 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 	}
 	keys := make([]accessPair, len(page.Items))
 	positions := make(map[accessPair]int, len(keys))
+	selections := make(map[accessPair]InspectSelection, len(keys))
 	for i, r := range page.Items {
 		k := accessPair{Node: r.Node, Resource: r.Resource}
 		keys[i] = k
 		positions[k] = i
-		out.Items = append(out.Items, MonitoringInstance{Node: r.Node, Resource: r.Resource, Fence: r.Fence, RecordState: "unobserved", LocalState: "unknown", LocalReason: "unobserved",
+		out.Items = append(out.Items, MonitoringInstance{Node: r.Node, Resource: r.Resource, Fence: r.Fence, LocalAuthority: r.LocalAuthority, RecordState: "unobserved", LocalState: "unknown", LocalReason: "unobserved",
 			CanDiagnose: p == nil || p.allows("diagnosis", r.Node, r.Resource, ""),
 			CanHistory:  p == nil || p.allows("history", r.Node, r.Resource, ""),
 			CanPaths:    p == nil || p.allows("path_runs", "*", "*", ""),
@@ -127,6 +133,7 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 				return out, fmt.Errorf("inconsistent current native record")
 			}
 			sel := InspectSelection{Node: k.Node, Resource: k.Resource, Source: r.source, OperationID: r.operation, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration}
+			selections[k] = sel
 			row.RecordState = "retained_match"
 			if !*r.present {
 				row.RecordState = "retained_absent"
@@ -136,6 +143,11 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 				continue
 			}
 			row.Selection = &sel
+			spec, e := r.resource(k.Resource)
+			if e != nil {
+				return out, e
+			}
+			row.Mode, row.Role = monitoringInstanceRecordedModeRole(spec)
 			switch {
 			case snapshot.DesiredLifecycle == protocol.InstanceStopped:
 				row.LocalReason = "intentionally_stopped"
@@ -144,10 +156,6 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 			case !*r.present:
 				row.LocalReason = "managed_configuration_absent"
 			default:
-				spec, e := r.resource(k.Resource)
-				if e != nil {
-					return out, e
-				}
 				expectation, e := runtimeExpectationForRecord(sel, inspectionRecord{Spec: spec, RecordedFence: row.Fence, Present: true, LocalAuthority: r.localAuthority})
 				if e != nil {
 					return out, e
@@ -175,6 +183,9 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 		row := &out.Items[indices[i]]
 		row.Runtime = &v
 		row.LocalState, row.LocalReason = selectedLocalRuntime(v)
+	}
+	if err = s.supplementMonitoringInstances(ctx, tx, at, &out, p, positions, selections); err != nil {
+		return MonitoringInstancePage{}, err
 	}
 	return out, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/localapi"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -41,6 +42,24 @@ type CreationPairCurrentRecord struct {
 	LocalAuthority   bool             `json:"local_authority"`
 	DesiredLifecycle string           `json:"desired_lifecycle,omitempty"`
 	NativeLifecycle  string           `json:"native_lifecycle,omitempty"`
+	// Available only to the evidence projection, not the pair catalog.
+	mode, role string
+}
+
+func connectionRecordModeRole(spec protocol.Resource) (mode, role string) {
+	switch {
+	case spec.Link != nil:
+		mode = spec.Link.Backend
+	case spec.Backhaul != nil:
+		mode, role = spec.Backhaul.Transport, spec.Backhaul.Role
+	case spec.FRP != nil:
+		if spec.FRP.Server != nil {
+			role = "server"
+		} else if spec.FRP.Client != nil {
+			role = "client"
+		}
+	}
+	return
 }
 
 type CreationPairDetails struct {
@@ -200,6 +219,7 @@ func (s *Store) readPairMemberRecord(ctx context.Context, tx pgx.Tx, m *Creation
 		return err
 	}
 	m.Current = &CreationPairCurrentRecord{Selection: current, Present: record.Present, LocalAuthority: record.LocalAuthority, DesiredLifecycle: record.DesiredLifecycle, NativeLifecycle: record.NativeLifecycle}
+	m.Current.mode, m.Current.role = connectionRecordModeRole(record.Spec)
 	m.RecordState = "selection_changed"
 	if samePairSelection(current, sel) {
 		m.RecordState = "retained_match"

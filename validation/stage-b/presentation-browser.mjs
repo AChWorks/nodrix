@@ -156,15 +156,27 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             failures.push({lang,issue:"current filtered page counts",counts});
         await page.goto(url("operations_empty",lang));
         if(await page.locator("[data-page-operation-summary]").count()) failures.push({lang,issue:"empty operations summary"});
-        await page.setViewportSize({width:1024,height:720});
-        await page.goto(url("overview",lang));
-        const summaryHeaders = await page.locator(".overview-grid .summary-card>.section-head").evaluateAll(xs => xs.map(x => ({
-            title:Math.round(x.querySelector("h2").getBoundingClientRect().top),
-            link:Math.round(x.querySelector("a").getBoundingClientRect().top)
-        })));
-        if (summaryHeaders.length !== 3 || new Set(summaryHeaders.map(x=>x.title)).size !== 1 ||
-            new Set(summaryHeaders.map(x=>x.link)).size !== 1)
-            failures.push({lang,issue:"overview heading/action alignment",summaryHeaders});
+        for (const width of [1024,1440]) {
+            await page.setViewportSize({width,height:720});
+            await page.goto(url("overview",lang));
+            const summaryCards = await page.locator(".overview-grid .summary-card").evaluateAll(xs => xs.map(x => {
+                const r=x.getBoundingClientRect();
+                return {top:Math.round(r.top),bottom:Math.round(r.bottom),width:r.width,
+                    overflow:x.scrollWidth>x.clientWidth+1};
+            }));
+            if (summaryCards.length !== 4 || new Set(summaryCards.map(x=>x.top)).size !== 1 ||
+                summaryCards.some(x=>x.overflow) ||
+                await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))
+                failures.push({lang,width,issue:"overview desktop KPI row or overflow",summaryCards});
+        }
+        await page.setViewportSize({width:390,height:844});
+        const narrowCards = await page.locator(".overview-grid .summary-card").evaluateAll(xs => xs.map(x => {
+            const r=x.getBoundingClientRect();
+            return {top:r.top,bottom:r.bottom,overflow:x.scrollWidth>x.clientWidth+1};
+        }));
+        if (narrowCards.length!==4 || narrowCards.some((x,i)=>x.overflow || (i>0 && x.top<narrowCards[i-1].bottom-1)) ||
+            await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))
+            failures.push({lang,issue:"overview narrow KPI reflow or overflow",narrowCards});
         if (await page.locator("#navigation nav a svg.panel-icon").count() !== 8)
             failures.push({lang,issue:"owner navigation icon consistency"});
         // Check wide data composition and task-focused form bounds.
@@ -213,6 +225,15 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             failures.push({lang,issue:"adaptive storage size or exact byte evidence missing"});
         await page.setViewportSize({width:390,height:844});
         await page.goto(url("connection_new",lang));
+        const endpointHelp = await page.evaluate(() => {
+            const help = document.getElementById("connection-endpoint-help");
+            return {text: help?.textContent.trim(), controls: ["server_side","server_host","control_port"].map(name => {
+                const el = document.querySelector(`[name="${name}"]`);
+                return !!el && (el.getAttribute("aria-describedby") || "").split(/\s+/).includes(help?.id);
+            })};
+        });
+        if (!endpointHelp.text || endpointHelp.controls.some(ok => !ok))
+            failures.push({lang,issue:"narrow connection endpoint help association",endpointHelp});
         const field = page.locator("label:has(input:not([type=hidden]):not([type=checkbox]))").first();
         if (await field.count()) {
             const weights = await field.evaluate(el => [Number(getComputedStyle(el).fontWeight),Number(getComputedStyle(el.querySelector("input")).fontWeight)]);
@@ -285,6 +306,14 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.goto(url("settings_access",lang));
         for (const width of [390,1024]) {
             await page.setViewportSize({width,height:720});
+            const summary=page.locator("[data-grant-summary]").first();
+            if (!await summary.count()) failures.push({lang,width,issue:"missing scoped grant summary"});
+            else {
+                if (!await summary.evaluate(el=>el.open)) await summary.locator("summary").click();
+                const scope=await summary.innerText();
+                if (!scope.includes("fixture-node") || await page.evaluate(()=>document.documentElement.scrollWidth)>width+1)
+                    failures.push({lang,width,issue:"grant summary scope or responsive overflow"});
+            }
             for (const theme of ["light","dark"]) {
                 await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
                 const grant = page.locator("[data-repeat-row]").first();
@@ -401,6 +430,102 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             if (!await tables.first().locator("table").isVisible())
                 failures.push({lang,issue:"restore evidence cannot be disclosed"});
         }
+        await page.goto(url("service_edit",lang));
+        const serviceDraft = page.locator("[data-service-draft]");
+        const endpointPreview = serviceDraft.locator("[data-preview-endpoints]");
+        const bindingPreview = serviceDraft.locator("[data-preview-bindings]");
+        const dependencies = serviceDraft.locator("[data-preview-dependencies]");
+        const pathPreview = serviceDraft.locator("[data-preview-paths]");
+        await serviceDraft.locator('[name=endpoint_address]').first().fill("<img src=x>");
+        await serviceDraft.locator('[name=binding_endpoints]').first().fill("entry revised");
+        await serviceDraft.locator('[name=path_run_id]').first().fill("draft-run");
+        if (!(await endpointPreview.textContent()).includes("<img src=x>") ||
+            await endpointPreview.locator("img").count() ||
+            !(await bindingPreview.textContent()).includes("entry revised") ||
+            !(await pathPreview.textContent()).includes("draft-run"))
+            failures.push({lang,issue:"service draft preview not updated safely"});
+        if (!(await dependencies.textContent()).includes("<img src=x>") ||
+            await dependencies.locator("img").count() ||
+            !(await dependencies.textContent()).includes("revised"))
+            failures.push({lang,issue:"service dependency associations not updated safely"});
+        const endpointFields = serviceDraft.locator("fieldset").filter({has:page.locator("[name=endpoint_id]")});
+        await endpointFields.locator("[data-repeat-add]").click();
+        await endpointFields.locator("[name=endpoint_id]").last().fill("second");
+        if (!(await endpointPreview.textContent()).includes("second"))
+            failures.push({lang,issue:"service preview missing added endpoint"});
+        await endpointFields.locator("[data-repeat-row]").last().locator("[data-repeat-remove]").click();
+        if ((await endpointPreview.textContent()).includes("second") ||
+            await serviceDraft.locator('[name=csrf]').inputValue() !== "fixture-csrf")
+            failures.push({lang,issue:"service preview removal or CSRF"});
+        const bindingOptions = /\/connectivity\/services\/binding-options(?:\?.*)?$/;
+        const centralA = {id:"",node:"node-picker-a",resource:"frp:picker-a",source:"central",operation_id:"op-a",fence:1,epoch:"fixture",writer_generation:"fixture"};
+        const returnedA = {...centralA,source:"returned",operation_id:"op-returned",fence:2};
+        const fixtureOptions = async route => {
+            const next = new URL(route.request().url()).searchParams.has("cursor");
+            await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({
+                items:next?[{...centralA,node:"node-picker-b",resource:"frp:picker-b",operation_id:"op-b"}]:[centralA,returnedA,{...centralA,fence:2}],
+                ...(next?{}:{next_cursor:"next-page"})
+            })});
+        };
+        await page.route(bindingOptions, fixtureOptions);
+        const bindingPicker = serviceDraft.locator("[data-service-binding-picker]");
+        const optionA = bindingPicker.locator(".record").filter({hasText:"node-picker-a · frp:picker-a · central · op-a"}).locator("[data-binding-option]");
+        const optionCentral = optionA.first();
+        const optionNewFence = optionA.last();
+        const optionReturned = bindingPicker.locator(".record").filter({hasText:"node-picker-a · frp:picker-a · returned · op-returned"}).locator("[data-binding-option]");
+        const optionB = bindingPicker.locator(".record").filter({hasText:"node-picker-b · frp:picker-b · central · op-b"}).locator("[data-binding-option]");
+        const bindingRows = serviceDraft.locator("[data-service-binding-list] [data-repeat-row]");
+        const addedA = bindingRows.filter({hasText:"node-picker-a · frp:picker-a"});
+        const addedB = bindingRows.filter({hasText:"node-picker-b · frp:picker-b"});
+        await bindingPicker.locator("[data-binding-find]").click();
+        let draftPosts = 0;
+        const countDraftPosts = request => { if (request.method() === "POST" && /\/connectivity\/services\/save/.test(request.url())) draftPosts++; };
+        page.on("request", countDraftPosts);
+        await optionCentral.click();
+        await addedA.locator('[name=binding_endpoints]').fill("entry revised");
+        if (!await optionCentral.isDisabled() || await optionReturned.isDisabled() || await optionNewFence.isDisabled() ||
+            (await optionReturned.textContent()) !== await bindingPicker.getAttribute("data-replace") || await addedA.count() !== 1)
+            failures.push({lang,issue:"first-page binding duplicate protection"});
+        const revisionBeforeReplacement = await serviceDraft.locator('[name=expected_revision]').inputValue();
+        await optionReturned.click();
+        const submitted = await serviceDraft.evaluate(form => {
+            const values = new FormData(form);
+            return {selections:values.getAll("binding_selection").map(JSON.parse), endpoints:values.getAll("binding_endpoints")};
+        });
+        const replacedIndex = submitted.selections.findIndex(value => value.node === returnedA.node && value.resource === returnedA.resource);
+        if (await addedA.count() !== 1 || replacedIndex < 0 ||
+            JSON.stringify(submitted.selections[replacedIndex]) !== JSON.stringify(returnedA) ||
+            submitted.endpoints[replacedIndex] !== "entry revised" ||
+            !await optionReturned.isDisabled() || await optionCentral.isDisabled() ||
+            !(await dependencies.textContent()).includes("returned · op-returned") ||
+            await serviceDraft.locator('[name=expected_revision]').inputValue() !== revisionBeforeReplacement || draftPosts !== 0)
+            failures.push({lang,issue:"binding replacement lost exact selection, endpoints or draft-only state"});
+        await optionCentral.click();
+        if (await addedA.locator('[name=binding_endpoints]').inputValue() !== "entry revised" || !await optionCentral.isDisabled())
+            failures.push({lang,issue:"reverse binding replacement lost endpoints"});
+        await bindingPicker.locator("[data-binding-more]").click();
+        await optionB.click();
+        if (!(await bindingPreview.textContent()).includes("frp:picker-a") ||
+            !(await bindingPreview.textContent()).includes("frp:picker-b") ||
+            await serviceDraft.locator('[name=endpoint_address]').first().inputValue() !== "<img src=x>")
+            failures.push({lang,issue:"service picker lost draft or paginated bindings"});
+        if (!await optionCentral.isDisabled() || !await optionB.isDisabled() ||
+            await addedA.count() !== 1 || await addedB.count() !== 1)
+            failures.push({lang,issue:"paginated binding duplicate protection"});
+        await addedA.locator("[data-repeat-remove]").click();
+        if (await optionCentral.isDisabled() || !await optionB.isDisabled() ||
+            await addedA.count() !== 0 || await addedB.count() !== 1)
+            failures.push({lang,issue:"removed binding selection state"});
+        await optionCentral.click();
+        if (!await optionCentral.isDisabled() || !await optionB.isDisabled() ||
+            await addedA.count() !== 1 || await addedB.count() !== 1)
+            failures.push({lang,issue:"reselected binding duplicate protection"});
+        await bindingPicker.locator("[data-binding-find]").click();
+        await optionCentral.waitFor();
+        if (!await optionCentral.isDisabled() || await addedA.count() !== 1 || await addedB.count() !== 1)
+            failures.push({lang,issue:"binding duplicate protection after lookup"});
+        page.off("request", countDraftPosts);
+        await page.unroute(bindingOptions, fixtureOptions);
     }
     if (!selection.part && !selection.names) {
         await validateStorageComparisonBrowser(page, base);
@@ -646,17 +771,40 @@ export async function validateNativeEngineFormsBrowser(page, base) {
         await page.evaluate(() => window.__nativeFormDocument = true);
     };
     const sameDocument = () => page.evaluate(() => window.__nativeFormDocument === true);
+    async function nodeHelp(p, enhanced, label) {
+        const state = await p.evaluate(() => {
+            const help = document.getElementById("connection-node-help");
+            const group = help?.closest(".field,.field-group");
+            const picker = group?.querySelector("[data-single-node-picker]");
+            const input = picker?.querySelector('input[name="node"]');
+            const summary = picker?.querySelector("[data-node-disclosure] > summary");
+            return {
+                group: !!group && help.parentElement === group && picker?.parentElement === group,
+                description: !!help?.textContent.trim() && [input, summary].every(el =>
+                    (el?.getAttribute("aria-describedby") || "").split(/\s+/).includes(help.id)),
+                gap: help && picker ? help.getBoundingClientRect().top - picker.getBoundingClientRect().bottom : -1,
+                enhanced: !!input?.hidden && !!summary?.getClientRects().length,
+                fallback: !!input && !input.hidden && input.required && !!input.getClientRects().length,
+                value: input?.value,
+                nodeControls: document.querySelectorAll('form[action="/operations/preview"] input[name="node"]').length
+            };
+        });
+        verify(state.group && state.description && state.gap >= 0 && state.gap <= 8 &&
+            (enhanced ? state.enhanced : state.fallback) && state.value === "fixture-node" &&
+            state.nodeControls === 1, label + "/node help " + JSON.stringify(state));
+    }
     for (const lang of ["en","fa"]) {
         await page.setViewportSize({width:390,height:844});
         await goto("stl",lang);
         const backend = form().locator('select[name=backend]');
         verify(same(await backend.locator("option").evaluateAll(es => es.map(e=>e.value)), profiles.plain.map(p=>p.mode)),lang+"/stl catalog");
-        await form().locator("details summary").click();
+        await form().locator('[name="mtu_mode"]').locator("xpath=ancestor::details[1]/summary").click();
         await backend.selectOption("gre");
         await form().locator('[name=key]').fill("0");
         await form().locator('[name=gre_ttl]').fill("64");
         for (const p of profiles.plain) {
             await backend.selectOption(p.mode);
+            await nodeHelp(page, true, lang+"/"+p.mode);
             const submitted = await keys();
             const udp = form().locator('[name=udp_port]');
             verify(submitted.includes("key") === p.gre && submitted.includes("gre_ttl") === p.gre,lang+"/"+p.mode+"/GRE controls");
@@ -704,7 +852,7 @@ export async function validateNativeEngineFormsBrowser(page, base) {
         await goto("backhaul",lang);
         const transport=form().locator('select[name=transport]'), role=form().locator('select[name=role]');
         verify(same(await transport.locator("option").evaluateAll(es=>es.map(e=>e.value)),profiles.backhaul.map(p=>p.mode)),lang+"/Backhaul catalog");
-        await form().locator("details summary").click();
+        await form().locator('[name="bh_server_nodelay"]').locator("xpath=ancestor::details[1]/summary").click();
         await role.selectOption("server");
         await transport.selectOption("tcp");
         await form().locator("[data-repeat-add]").click();
@@ -716,6 +864,7 @@ export async function validateNativeEngineFormsBrowser(page, base) {
             await transport.selectOption(p.mode);
             for (const r of ["server","client"]) {
                 await role.selectOption(r);
+                await nodeHelp(page, true, lang+"/"+p.mode+"/"+r);
                 const submitted=await keys();
                 const activeOptions=submitted.filter(k=>k.startsWith("bh_"));
                 verify(same(activeOptions,p.roles[r]),lang+"/"+p.mode+"/"+r+"/native options");
@@ -737,21 +886,37 @@ export async function validateNativeEngineFormsBrowser(page, base) {
         await goto("frp",lang);
         const frpRole=form().locator('[name=role]');
         await frpRole.selectOption("server");
+        await nodeHelp(page, true, lang+"/frp/server");
         await form().locator('[name=frp_control]').fill("192.0.2.11:7000");
         await frpRole.selectOption("client");
+        await nodeHelp(page, true, lang+"/frp/client");
         verify(!(await keys()).includes("frp_control") && (await keys()).includes("frp_server"),lang+"/FRP role fields");
         await frpRole.selectOption("server");
         verify(await form().locator('[name=frp_control]').inputValue()==="192.0.2.11:7000",lang+"/FRP retained draft");
         await goto("route",lang);
         const attachment=form().locator('[name=attachment_kind]');
         await attachment.selectOption("typed");
+        await nodeHelp(page, true, lang+"/route/typed");
         await form().locator('[name=attachment_engine]').fill("stl");
         await form().locator('[name=attachment_instance]').fill("lnk_11111111111111111111111111111111");
         verify(!(await keys()).includes("link_id") && (await keys()).includes("attachment_instance"),lang+"/typed route fields");
         await attachment.selectOption("stl-link");
+        await nodeHelp(page, true, lang+"/route/stl-link");
         verify((await keys()).includes("link_id") && !(await keys()).includes("attachment_instance"),lang+"/plain route fields");
         await attachment.selectOption("typed");
         verify(await form().locator('[name=attachment_engine]').inputValue()==="stl",lang+"/route retained draft");
+        await goto("address",lang);
+        await nodeHelp(page, true, lang+"/address");
+    }
+    const fallback = await page.context().browser().newContext({javaScriptEnabled:false});
+    try {
+        const p = await fallback.newPage();
+        for (const lang of ["en","fa"]) for (const engine of ["stl","backhaul","frp","address","route"]) {
+            await p.goto(base + "?case=operation_" + engine + "&lang=" + lang);
+            await nodeHelp(p, false, lang+"/"+engine+"/SSR");
+        }
+    } finally {
+        await fallback.close();
     }
     if (failures.length) throw Error(JSON.stringify({checks,failures}));
     return {checks,failures:0};

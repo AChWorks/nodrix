@@ -46,18 +46,19 @@ type ConnectionRecord struct {
 	changeDigest string
 }
 type ConnectionSummary struct {
-	Kind     string                `json:"kind"`
-	ID       string                `json:"id"`
-	Name     string                `json:"name"`
-	Revision int64                 `json:"revision"`
-	Retired  bool                  `json:"retired"`
-	Nodes    []string              `json:"nodes"`
-	Engines  []string              `json:"engines"`
-	Members  int                   `json:"members"`
-	Progress *CreationPlanProgress `json:"progress,omitempty"`
-	// The list is deliberately not a telemetry scan. Detail qualifies
-	// current member evidence independently from receipt-derived progress.
-	RuntimeState string `json:"runtime_state"`
+	Kind           string                  `json:"kind"`
+	ID             string                  `json:"id"`
+	Name           string                  `json:"name"`
+	Revision       int64                   `json:"revision"`
+	Retired        bool                    `json:"retired"`
+	Nodes          []string                `json:"nodes"`
+	Engines        []string                `json:"engines"`
+	Members        int                     `json:"members"`
+	Progress       *CreationPlanProgress   `json:"progress,omitempty"`
+	ManageAllowed  bool                    `json:"manage_allowed,omitempty"`
+	RuntimeState   string                  `json:"runtime_state"`
+	NativeEvidence []ConnectionListMember  `json:"native_evidence,omitempty"`
+	Traffic        []ConnectionListTraffic `json:"traffic,omitempty"`
 }
 type ConnectionSelection struct {
 	Kind     string           `json:"kind"`
@@ -98,13 +99,17 @@ FROM connection_revisions WHERE id=$1 AND ($2=0 OR revision=$2) ORDER BY revisio
 	if err != nil {
 		return out, err
 	}
+	return validateConnectionRecord(out, raw)
+}
+
+func validateConnectionRecord(out ConnectionRecord, raw []byte) (ConnectionRecord, error) {
 	if json.Unmarshal(raw, &out.ConnectionDocument) != nil || out.Revision <= 0 || out.UpdatedBy == "" {
 		return ConnectionRecord{}, connectionIntegrity()
 	}
 	// The persisted document contains the exact reference selection, not
 	// duplicated spec or credential. Verify the canonical submitted edit.
 	v := ConnectionChange{ID: out.ID, CatalogEdit: CatalogEdit{WriterGeneration: out.WriterGeneration, ExpectedRevision: out.Revision - 1}, ConnectionDocument: out.ConnectionDocument}
-	if _, err = normalizeConnectionChange(v); err != nil {
+	if _, err := normalizeConnectionChange(v); err != nil {
 		return ConnectionRecord{}, connectionIntegrity()
 	}
 	digest, err := catalogDigest(v, out.UpdatedBy)
@@ -362,9 +367,9 @@ func (s *Store) qualifyConnectionDetail(ctx context.Context, tx pgx.Tx, at time.
 }
 
 func (s *Store) ListConnections(ctx context.Context, q BrowseQuery) (BrowsePage[ConnectionSummary], error) {
-	return s.listConnections(ctx, q, nil)
+	return s.listConnections(ctx, q, nil, nil, nil, nil, nil)
 }
-func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow connectionAuthorize) (BrowsePage[ConnectionSummary], error) {
+func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow, allowDetail connectionAuthorize, allowStatus func(context.Context, pgx.Tx, string) error, canEvidence, canHistory func(InspectSelection) bool) (BrowsePage[ConnectionSummary], error) {
 	out := BrowsePage[ConnectionSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ConnectionSummary{}}
 	pos, limit, err := s.browsePosition("connections", q)
 	if err != nil {
@@ -385,7 +390,8 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow connec
 	if allow != nil {
 		batchSize = max(batchSize, 64)
 	}
-	err = s.visitConnections(ctx, tx, pos.LastNode, pos.LastResource, nodes, q.Search, batchSize, allow, func(d ConnectionSummary, _ []accessPair) (bool, error) {
+	var visibleMembers [][]CreationPairMember
+	err = s.visitConnections(ctx, tx, pos.LastNode, pos.LastResource, nodes, q.Search, batchSize, allow, func(d ConnectionSummary, scope []accessPair, members []CreationPairMember) (bool, error) {
 		if q.State == "active" && d.Retired || q.State == "retired" && !d.Retired {
 			return true, nil
 		}
@@ -395,10 +401,32 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow connec
 			out.NextCursor, err = cursorEncode(pos)
 			return false, err
 		}
+		d.ManageAllowed = true
+		if allowDetail != nil {
+			if e := allowDetail(scope); errors.Is(e, ErrDenied) {
+				d.ManageAllowed = false
+			} else if e != nil {
+				return false, e
+			}
+		}
+		if !d.ManageAllowed && d.Kind == connectionWorkflow && allowStatus != nil {
+			if e := allowStatus(ctx, tx, d.ID); e == nil {
+				d.ManageAllowed = true
+			} else if !errors.Is(e, ErrDenied) {
+				return false, e
+			}
+		}
 		out.Items = append(out.Items, d)
+		visibleMembers = append(visibleMembers, members)
 		return true, nil
 	})
 	if err != nil {
+		return out, err
+	}
+	if err = s.fillConnectionListEvidence(ctx, tx, at, out.Items, visibleMembers, canEvidence); err != nil {
+		return out, err
+	}
+	if err = s.fillConnectionListTraffic(ctx, tx, out.Items, visibleMembers, canHistory); err != nil {
 		return out, err
 	}
 	return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))
@@ -429,12 +457,20 @@ const connectionCandidates = connectionCandidateCTE + ` SELECT id,kind FROM cand
 // pagination and page-scoped fleet aggregation. A shared association is
 // visited once even when several selected nodes participate. The batch
 // size bounds buffering, not the number of associations examined.
-func (s *Store) visitConnections(ctx context.Context, tx pgx.Tx, afterID, afterKind string, nodes []string, search string, batchSize int64, allow connectionAuthorize, visit func(ConnectionSummary, []accessPair) (bool, error)) error {
+func (s *Store) visitConnections(ctx context.Context, tx pgx.Tx, afterID, afterKind string, nodes []string, search string, batchSize int64, allow connectionAuthorize, visit func(ConnectionSummary, []accessPair, []CreationPairMember) (bool, error)) error {
+	return s.visitConnectionsOfKind(ctx, tx, afterID, afterKind, nodes, search, batchSize, "", allow, visit)
+}
+
+func (s *Store) visitConnectionsOfKind(ctx context.Context, tx pgx.Tx, afterID, afterKind string, nodes []string, search string, batchSize int64, kind string, allow connectionAuthorize, visit func(ConnectionSummary, []accessPair, []CreationPairMember) (bool, error)) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, connectionCandidates, afterID, afterKind, nodes, search, batchSize)
+		query := connectionCandidates
+		if kind == connectionWorkflow {
+			query = connectionCandidateCTE + ` SELECT id,kind FROM candidates WHERE (id,kind)>($1,$2) AND kind='workflow' ORDER BY id,kind LIMIT $5`
+		}
+		rows, err := tx.Query(ctx, query, afterID, afterKind, nodes, search, batchSize)
 		if err != nil {
 			return diagnostic.Wrap("connection.list", err)
 		}
@@ -466,7 +502,7 @@ func (s *Store) visitConnections(ctx context.Context, tx pgx.Tx, afterID, afterK
 					return err
 				}
 			}
-			next, err := visit(d.ConnectionSummary, scope)
+			next, err := visit(d.ConnectionSummary, scope, members)
 			if err != nil || !next {
 				return err
 			}

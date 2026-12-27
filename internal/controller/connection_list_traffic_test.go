@@ -1,0 +1,292 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+type trafficCountingTx struct {
+	*instanceGroupCountingTx
+	denied accessPair
+	leaked bool
+}
+
+func (tx *trafficCountingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if len(args) > 0 {
+		if pairs, ok := args[0].([]accessPair); ok {
+			for _, pair := range pairs {
+				if pair == tx.denied {
+					tx.leaked = true
+				}
+			}
+		}
+	}
+	return tx.instanceGroupCountingTx.Query(ctx, sql, args...)
+}
+
+func TestConnectionListTrafficQualifiedAndRevisionBound(t *testing.T) {
+	const resource = "stl:lnk_11111111111111111111111111111111"
+	digest := protocol.Digest([]byte("spec"))
+	expected := evidence.RuntimeExpectation{Node: "node-a", Epoch: "epoch-a", Resource: resource, Fence: 1, SpecSHA256: digest}
+	sample := func(seq uint64, bytes uint64) evidence.ManagedLinkEvidence {
+		n := int64(seq) * int64(10*time.Second)
+		return evidence.ManagedLinkEvidence{
+			Node: "node-a", Epoch: "epoch-a", Resource: resource, CounterSeries: "fixture-link", CounterSequence: seq,
+			BootID: "boot", NetworkNamespace: "net:[3]", CounterWindow: &evidence.BootTimeWindow{StartNS: n, EndNS: n + int64(time.Second)},
+			StartedAt: time.Unix(100+int64(seq), 0), ObservedAt: time.Unix(100+int64(seq), 1),
+			LocalState: "verified", PeerState: "unmeasured", Fence: fleetPtr(int64(1)), SpecSHA256: digest, Backend: "gre", Local: "192.0.2.1/30", Peer: "192.0.2.2/30",
+			Reading: &engine.NativeLinkReading{Source: engine.LinuxStats64Source, ArtifactSHA256: protocol.Digest([]byte("artifact")), Interface: "stl-fixture", IfIndex: 4, Ingress: engine.DirectionCounters{Bytes: fleetPtr(bytes)}, Egress: engine.DirectionCounters{Bytes: fleetPtr(uint64(0))}},
+		}
+	}
+	check := func(samples []evidence.ManagedLinkEvidence, received []int, want string) ConnectionListTraffic {
+		t.Helper()
+		_, src := monitoringTestSource(t, resource, samples, received, nil)
+		got, err := connectionListTrafficRate(context.Background(), src, expected)
+		if err != nil || got.State != want {
+			t.Fatalf("traffic=%+v err=%v, want %s", got, err, want)
+		}
+		return got
+	}
+	a, b := sample(1, 100), sample(2, 1100)
+	got := check([]evidence.ManagedLinkEvidence{a, b}, []int{1, 2}, "observed")
+	if got.Ingress == nil || *got.Ingress != 100 || got.Egress == nil || *got.Egress != 0 || !got.ReceivedAt.Equal(time.Unix(1002, 0)) {
+		t.Fatalf("wrong direction, measured zero or receipt: %+v", got)
+	}
+	old := a
+	old.Fence = fleetPtr(int64(0))
+	check([]evidence.ManagedLinkEvidence{old, b}, []int{1, 2}, "unavailable")
+	old = b
+	old.SpecSHA256 = protocol.Digest([]byte("old"))
+	check([]evidence.ManagedLinkEvidence{a, old}, []int{1, 2}, "unavailable")
+	check([]evidence.ManagedLinkEvidence{a}, []int{1}, "unavailable")
+	check([]evidence.ManagedLinkEvidence{a, sample(3, 1100)}, []int{1, 2}, "unavailable")
+	check([]evidence.ManagedLinkEvidence{a, sample(2, 1)}, []int{1, 2}, "unavailable")
+	// Do not fall back to an older matching interval when the latest receipt
+	// belongs to a different revision, or ignore competing acquisitions.
+	check([]evidence.ManagedLinkEvidence{a, b, old}, []int{1, 2, 3}, "unavailable")
+	conflict := sample(1, 100)
+	conflict.CounterSeries = "competing"
+	conflict.CounterWindow = &evidence.BootTimeWindow{StartNS: int64(14 * time.Second), EndNS: int64(15 * time.Second)}
+	check([]evidence.ManagedLinkEvidence{a, b, conflict}, []int{1, 3, 2}, "unavailable")
+	many, received := make([]evidence.ManagedLinkEvidence, 300), make([]int, 300)
+	for i := range many {
+		many[i], received[i] = sample(uint64(i+1), uint64(i+1)*100), i
+	}
+	got = check(many, received, "observed")
+	if got.Ingress == nil || *got.Ingress != 10 || got.Egress == nil || *got.Egress != 0 ||
+		!got.ReceivedAt.Equal(time.Unix(1299, 0)) {
+		t.Fatalf("long history rate or latest receipt: %+v", got)
+	}
+	// A competing acquisition received earlier still invalidates the latest
+	// native interval, even when it is beyond the former list cutoff.
+	conflict = sample(1, 100)
+	conflict.CounterSeries = "competing"
+	conflict.CounterWindow = &evidence.BootTimeWindow{StartNS: int64(2995 * time.Second), EndNS: int64(2996 * time.Second)}
+	check(append(many, conflict), append(received, -1), "unavailable")
+	wrongRevision := many[len(many)-1]
+	wrongRevision.SpecSHA256 = protocol.Digest([]byte("different-revision"))
+	many[len(many)-1] = wrongRevision
+	check(many, received, "unavailable")
+}
+
+// The existing isolated access fixture supplies a verified STL record.
+// Test telemetry stays in a rolled-back transaction.
+func checkConnectionListTrafficBatch(t *testing.T, ctx context.Context, s *Store, sel InspectSelection, spec protocol.Resource) {
+	t.Helper()
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, `INSERT INTO telemetry_streams(node,epoch,stream,last_sequence,accepted_sequence) VALUES($1,$2,'list-traffic-fixture',300,300)`, sel.Node, sel.Epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSpec, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var competing evidence.ManagedLinkEvidence
+	for i := 1; i <= 300; i++ {
+		sample := evidence.ManagedLinkEvidence{
+			Node: sel.Node, Epoch: sel.Epoch, Resource: sel.Resource, CounterSeries: "list-traffic", CounterSequence: uint64(i),
+			BootID: "boot", NetworkNamespace: "net:[3]", CounterWindow: &evidence.BootTimeWindow{StartNS: int64(i) * int64(10*time.Second), EndNS: int64(i)*int64(10*time.Second) + int64(time.Second)},
+			StartedAt: base.Add(time.Duration(i) * time.Second), ObservedAt: base.Add(time.Duration(i) * time.Second),
+			LocalState: "verified", PeerState: "unmeasured", Fence: fleetPtr(sel.Fence), SpecSHA256: protocol.Digest(rawSpec), Backend: "gre", Local: "10.0.0.1/30", Peer: "10.0.0.2/30",
+			Reading: &engine.NativeLinkReading{Source: engine.LinuxStats64Source, ArtifactSHA256: protocol.Digest([]byte("artifact")), Interface: "stl-fixture", IfIndex: 4, Ingress: engine.DirectionCounters{Bytes: fleetPtr(uint64(i * 1000))}, Egress: engine.DirectionCounters{Bytes: fleetPtr(uint64(0))}},
+		}
+		if i == 300 {
+			competing = sample
+			competing.CounterSeries = "list-traffic-competing"
+			competing.CounterSequence = 1
+			competing.CounterWindow = &evidence.BootTimeWindow{StartNS: int64(2995 * time.Second), EndNS: int64(2996 * time.Second)}
+			competing.StartedAt = base.Add(time.Second)
+			competing.ObservedAt = competing.StartedAt
+		}
+		raw, e := json.Marshal(sample)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,received_at,payload,payload_sha256)
+ VALUES($1,$2,'list-traffic-fixture',$3,$4,$5,$5,$5,$6,$7)`, sel.Node, sel.Epoch, i, sel.Resource, sample.ObservedAt, raw, protocol.Digest(raw))
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	counted := &instanceGroupCountingTx{Tx: tx}
+	groups := make([][]CreationPairMember, 40)
+	for i := range groups {
+		groups[i] = []CreationPairMember{{Selection: sel}}
+	}
+	stale := sel
+	stale.Fence--
+	groups[1] = append(groups[1], CreationPairMember{Selection: stale})
+	rows := make([]ConnectionSummary, len(groups))
+	if err = s.fillConnectionListTraffic(ctx, counted, rows, groups, nil); err != nil {
+		t.Fatal(err)
+	}
+	if counted.queries != 2 || rows[0].Traffic[0].State != "observed" || rows[0].Traffic[0].Ingress == nil ||
+		*rows[0].Traffic[0].Ingress != 100 || rows[1].Traffic[1].State != "unavailable" {
+		t.Fatalf("batch count, rate or stale revision: queries=%d first=%+v stale=%+v", counted.queries, rows[0].Traffic, rows[1].Traffic)
+	}
+	// Clone the verified fixture within this rollback-only transaction to
+	// exercise distinct resources, interleaved timestamps and an empty history.
+	second, empty := sel, sel
+	second.Resource = "stl:lnk_22222222222222222222222222222222"
+	empty.Resource = "stl:lnk_33333333333333333333333333333333"
+	for _, selection := range []InspectSelection{second, empty} {
+		otherSpec := spec
+		otherSpec.Instance = selection.Resource[len("stl:"):]
+		rawOtherSpec, e := json.Marshal(otherSpec)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = tx.Exec(ctx, `INSERT INTO resource_authority(node,resource,fence,local_authority)
+ SELECT node,$3,fence,local_authority FROM resource_authority WHERE node=$1 AND resource=$2`, sel.Node, sel.Resource, selection.Resource)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = tx.Exec(ctx, `INSERT INTO desired(node,resource,spec,present,verified_fence,operation_id)
+ SELECT node,$3,$4,present,verified_fence,operation_id FROM desired WHERE node=$1 AND resource=$2`, sel.Node, sel.Resource, selection.Resource, rawOtherSpec)
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	secondSpec := spec
+	secondSpec.Instance = second.Resource[len("stl:"):]
+	rawSecondSpec, err := json.Marshal(secondSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO telemetry_streams(node,epoch,stream,last_sequence,accepted_sequence) VALUES($1,$2,'list-traffic-second',2,2)`, sel.Node, sel.Epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		sample := evidence.ManagedLinkEvidence{
+			Node: second.Node, Epoch: second.Epoch, Resource: second.Resource, CounterSeries: "second", CounterSequence: uint64(i),
+			BootID: "boot", NetworkNamespace: "net:[3]", CounterWindow: &evidence.BootTimeWindow{StartNS: int64(i) * int64(10*time.Second), EndNS: int64(i)*int64(10*time.Second) + int64(time.Second)},
+			StartedAt: base.Add(time.Duration(i) * time.Second), ObservedAt: base.Add(time.Duration(i) * time.Second),
+			LocalState: "verified", PeerState: "unmeasured", Fence: fleetPtr(second.Fence), SpecSHA256: protocol.Digest(rawSecondSpec), Backend: "gre", Local: "10.0.0.1/30", Peer: "10.0.0.2/30",
+			Reading: &engine.NativeLinkReading{Source: engine.LinuxStats64Source, ArtifactSHA256: protocol.Digest([]byte("artifact")), Interface: "stl-second", IfIndex: 5, Ingress: engine.DirectionCounters{Bytes: fleetPtr(uint64(i * 2000))}, Egress: engine.DirectionCounters{Bytes: fleetPtr(uint64(0))}},
+		}
+		raw, e := json.Marshal(sample)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,received_at,payload,payload_sha256)
+ VALUES($1,$2,'list-traffic-second',$3,$4,$5,$5,$5,$6,$7)`, second.Node, second.Epoch, i, second.Resource, sample.ObservedAt, raw, protocol.Digest(raw))
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	distinct := [][]CreationPairMember{{{Selection: second}, {Selection: sel}, {Selection: empty}, {Selection: second}}}
+	checkDistinct := func(firstState string) {
+		t.Helper()
+		output := make([]ConnectionSummary, 1)
+		counted.queries = 0
+		if e := s.fillConnectionListTraffic(ctx, counted, output, distinct, nil); e != nil {
+			t.Fatal(e)
+		}
+		traffic := output[0].Traffic
+		if counted.queries != 2 || len(traffic) != 4 || traffic[0].State != "observed" ||
+			traffic[0].Ingress == nil || *traffic[0].Ingress != 200 || traffic[1].State != firstState ||
+			traffic[2].State != "unavailable" || traffic[3] != traffic[0] {
+			t.Fatalf("distinct resource batch: queries=%d traffic=%+v", counted.queries, traffic)
+		}
+	}
+	checkDistinct("observed")
+	denied := sel
+	denied.Resource = second.Resource
+	mixed := [][]CreationPairMember{{{Selection: sel}, {Selection: denied}}}
+	mixedRows := make([]ConnectionSummary, 1)
+	scoped := &trafficCountingTx{instanceGroupCountingTx: &instanceGroupCountingTx{Tx: tx}, denied: accessPair{denied.Node, denied.Resource}}
+	if err = s.fillConnectionListTraffic(ctx, scoped, mixedRows, mixed, func(v InspectSelection) bool { return v.Resource == sel.Resource }); err != nil ||
+		scoped.queries != 2 || scoped.leaked || mixedRows[0].Traffic[0].State != "observed" || mixedRows[0].Traffic[1].State != "not_read" {
+		t.Fatalf("partial scope leaked or missing: queries=%d leaked=%v rows=%+v err=%v", scoped.queries, scoped.leaked, mixedRows, err)
+	}
+	counted.queries = 0
+	rows = make([]ConnectionSummary, len(groups))
+	if err = s.fillConnectionListTraffic(ctx, counted, rows, groups, func(InspectSelection) bool { return false }); err != nil || counted.queries != 0 || rows[0].Traffic[0].State != "not_read" {
+		t.Fatalf("denied history queried: %d %+v %v", counted.queries, rows[0].Traffic, err)
+	}
+	// The competing sample is early in SQL wall-time order, but lies between
+	// the last two native acquisitions. It must not be dropped or selected as
+	// the latest receipt.
+	_, err = tx.Exec(ctx, `INSERT INTO telemetry_streams(node,epoch,stream,last_sequence,accepted_sequence) VALUES($1,$2,'list-traffic-competing',1,1)`, sel.Node, sel.Epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(competing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,received_at,payload,payload_sha256)
+ VALUES($1,$2,'list-traffic-competing',1,$3,$4,$4,$5,$6,$7)`, sel.Node, sel.Epoch, sel.Resource, competing.ObservedAt, base.Add(299*time.Second), raw, protocol.Digest(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted.queries = 0
+	rows = make([]ConnectionSummary, len(groups))
+	if err = s.fillConnectionListTraffic(ctx, counted, rows, groups, nil); err != nil || counted.queries != 2 || rows[0].Traffic[0].State != "unavailable" {
+		t.Fatalf("competing acquisition: queries=%d traffic=%+v err=%v", counted.queries, rows[0].Traffic, err)
+	}
+	checkDistinct("unavailable")
+}
+
+func TestConnectionListTrafficHistoryGrant(t *testing.T) {
+	sel := InspectSelection{Node: "node-a", Resource: "stl:lnk_11111111111111111111111111111111"}
+	for _, tc := range []struct {
+		grants []AccessGrant
+		want   bool
+	}{
+		{nil, false},
+		{[]AccessGrant{{Operation: "connections", Node: sel.Node, Resource: sel.Resource}}, false},
+		{[]AccessGrant{{Operation: "diagnosis", Node: sel.Node, Resource: sel.Resource}}, false},
+		{[]AccessGrant{{Operation: "history", Node: sel.Node, Resource: "stl:other"}}, false},
+		{[]AccessGrant{{Operation: "history", Node: sel.Node, Resource: sel.Resource}}, true},
+	} {
+		p := accessPrincipal{ID: "fixture", Revision: "revision", Grants: tc.grants}
+		if got := p.connectionListHistoryAllowed(sel); got != tc.want {
+			t.Fatalf("grants=%v: got %v", tc.grants, got)
+		}
+	}
+	// An unauthorized member must not cause even a record query.
+	rows := make([]ConnectionSummary, 1)
+	tx := &instanceGroupCountingTx{}
+	s := &Store{}
+	if err := s.fillConnectionListTraffic(context.Background(), tx, rows, [][]CreationPairMember{{{Selection: sel}}}, func(InspectSelection) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if tx.queries != 0 || len(rows[0].Traffic) != 1 || rows[0].Traffic[0].State != "not_read" {
+		t.Fatalf("unauthorized read: %+v queries=%d", rows, tx.queries)
+	}
+}

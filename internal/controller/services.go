@@ -181,15 +181,25 @@ func serviceScope(id string, d ServiceDocument) []accessPair {
 	})
 	return slices.Compact(out)
 }
+
+func serviceDocumentWithScope(id string, raw, scopeRaw []byte) (ServiceDocument, []accessPair, error) {
+	var document ServiceDocument
+	var scope []accessPair
+	if json.Unmarshal(raw, &document) != nil || json.Unmarshal(scopeRaw, &scope) != nil ||
+		!slices.Equal(scope, serviceScope(id, document)) {
+		return ServiceDocument{}, nil, diagnostic.Known("service.read", "integrity", errors.New("invalid retained service revision or scope"))
+	}
+	return document, scope, nil
+}
+
 func scanService(row pgx.Row) (out ServiceRecord, err error) {
 	var raw, scope []byte
 	err = row.Scan(&out.ID, &out.Revision, &out.WriterGeneration, &raw, &scope, &out.changeDigest, &out.UpdatedBy, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
-	if json.Unmarshal(raw, &out.ServiceDocument) != nil || json.Unmarshal(scope, &out.scope) != nil ||
-		!protocol.ValidID(out.ID) || out.Revision <= 0 || !protocol.ValidWriterGeneration(out.WriterGeneration) || !protocol.ValidDigest(out.changeDigest) ||
-		!slices.Equal(out.scope, serviceScope(out.ID, out.ServiceDocument)) {
+	out.ServiceDocument, out.scope, err = serviceDocumentWithScope(out.ID, raw, scope)
+	if err != nil || !protocol.ValidID(out.ID) || out.Revision <= 0 || !protocol.ValidWriterGeneration(out.WriterGeneration) || !protocol.ValidDigest(out.changeDigest) {
 		return ServiceRecord{}, diagnostic.Known("service.read", "integrity", errors.New("invalid retained service revision or scope"))
 	}
 	return out, nil
@@ -478,6 +488,26 @@ type ServiceSummary struct {
 	Bindings  int    `json:"bindings"`
 	// Presentation-only independent detail-read hint, not a public API field.
 	CanDetail bool `json:"-"`
+	// Detail is populated only when the independent detail grant permits it.
+	// It is a presentation projection, not a change to the list API.
+	Detail *ServiceSummaryDetail `json:"-"`
+}
+
+type ServiceSummaryDetail struct {
+	Endpoints []ServiceEndpoint
+	Bindings  []ServiceBinding
+	Paths     []ServicePathEvidence
+}
+
+func serviceSummaryDetail(id string, raw, scopeRaw []byte, permitted bool) (*ServiceSummaryDetail, error) {
+	if !permitted {
+		return nil, nil
+	}
+	document, _, err := serviceDocumentWithScope(id, raw, scopeRaw)
+	if err != nil {
+		return nil, err
+	}
+	return &ServiceSummaryDetail{Endpoints: document.Endpoints, Bindings: document.Bindings, Paths: document.Paths}, nil
 }
 
 // Scoped list authorization covers every participant before sorting and
@@ -502,7 +532,7 @@ func (s *Store) listServicesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 		return out, err
 	}
 	out.AsOf = at
-	rows, err := tx.Query(ctx, `SELECT s.id,s.revision,r.document->>'name',(r.document->>'retired')::boolean,jsonb_array_length(r.document->'endpoints'),jsonb_array_length(r.document->'bindings'),r.scope
+	rows, err := tx.Query(ctx, `SELECT s.id,s.revision,r.document->>'name',(r.document->>'retired')::boolean,jsonb_array_length(r.document->'endpoints'),jsonb_array_length(r.document->'bindings'),r.scope,r.document
 FROM services s JOIN service_revisions r ON r.service=s.id AND r.revision=s.revision
 WHERE s.id>$1 AND ($2='' OR strpos(lower(s.id),lower($2))>0 OR strpos(lower(r.document->>'name'),lower($2))>0)
 AND ($5='' OR EXISTS (SELECT 1 FROM jsonb_to_recordset(r.scope) AS dep(node text,resource text) WHERE dep.node=$5))
@@ -517,8 +547,8 @@ ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessS
 	defer rows.Close()
 	for rows.Next() {
 		var v ServiceSummary
-		var scopeRaw []byte
-		if err = rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Retired, &v.Endpoints, &v.Bindings, &scopeRaw); err != nil {
+		var scopeRaw, documentRaw []byte
+		if err = rows.Scan(&v.ID, &v.Revision, &v.Name, &v.Retired, &v.Endpoints, &v.Bindings, &scopeRaw, &documentRaw); err != nil {
 			return out, err
 		}
 		if int64(len(out.Items)) == limit {
@@ -534,6 +564,10 @@ ORDER BY s.id LIMIT $3`, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessS
 			return out, catalogInvalid("service.scope")
 		}
 		v.CanDetail = allowDetail == nil || allowDetail(scope) == nil
+		v.Detail, err = serviceSummaryDetail(v.ID, documentRaw, scopeRaw, v.CanDetail)
+		if err != nil {
+			return out, err
+		}
 		out.Items = append(out.Items, v)
 	}
 	rows.Close()

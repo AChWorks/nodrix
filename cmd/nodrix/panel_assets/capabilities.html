@@ -25,9 +25,11 @@
 <dl><dt>{{t $.Lang "observed_at"}}</dt><dd><bdi>{{date .ObservedAt}}</bdi></dd><dt>{{t $.Lang "reported_adapters"}}</dt><dd>{{range .Configured}}<span class="chip"><bdi>{{.}}</bdi></span> {{else}}{{t $.Lang "no_adapters"}}{{end}}</dd>{{if .FailureClass}}<dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.FailureClass}}</bdi></dd>{{end}}</dl>
 {{range .Adapters}}<article class="record">
 <div class="section-head"><h3><bdi>{{.Adapter}}</bdi></h3><span class="chip">{{t $.Lang (printf "cap_state_%s" .Qualification)}}</span></div>
-{{with .Artifact}}<dl><dt>{{t $.Lang "capability_version"}}</dt><dd><bdi>{{if .Version}}{{.Version}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd>
-<dt>{{t $.Lang "capability_artifact"}}</dt><dd><bdi>{{.Path}}</bdi></dd>
-<dt>{{t $.Lang "capability_digest"}}</dt><dd><bdi class="mono">{{if .VerifiedSHA256}}{{.VerifiedSHA256}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd></dl>{{end}}
+ {{with .Artifact}}<dl><dt>{{t $.Lang "capability_version"}}</dt><dd><bdi>{{if .Version}}{{.Version}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd>
+ <dt>{{t $.Lang "capability_artifact"}}</dt><dd><bdi>{{.Path}}</bdi></dd>
+ <dt>{{t $.Lang "capability_digest"}}</dt><dd><bdi class="mono">{{if .VerifiedSHA256}}{{.VerifiedSHA256}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd></dl>{{end}}
+ {{range .RoleArtifacts}}<dl><dt>{{t $.Lang "capability_role_artifact"}}</dt><dd><bdi>{{.Role}}</bdi></dd><dt>{{t $.Lang "capability_version"}}</dt><dd><bdi>{{if .Artifact.Version}}{{.Artifact.Version}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd><dt>{{t $.Lang "capability_artifact"}}</dt><dd><bdi>{{.Artifact.Path}}</bdi></dd><dt>{{t $.Lang "capability_digest"}}</dt><dd><bdi class="mono">{{if .Artifact.VerifiedSHA256}}{{.Artifact.VerifiedSHA256}}{{else}}{{t $.Lang "unknown"}}{{end}}</bdi></dd></dl>{{end}}
+ {{if and (not .Artifact) (not .RoleArtifacts)}}<p class="sub">{{t $.Lang "capability_artifact_unknown"}}</p>{{end}}
 <h4>{{t $.Lang "capability_checks"}}</h4>
 {{range .Checks}}<div class="summary-row"><span><bdi>{{.Name}}</bdi>{{if .Reason}}<small class="sub"><bdi>{{.Reason}}</bdi></small>{{end}}</span><strong>{{t $.Lang (printf "cap_state_%s" .State)}}</strong></div>{{else}}<p class="sub">{{t $.Lang "unknown"}}</p>{{end}}
 <details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "capability_profiles"}} · <bdi>{{len .Profiles}}</bdi></summary>

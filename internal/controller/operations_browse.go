@@ -7,9 +7,11 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -18,15 +20,18 @@ import (
 // data-plane inventory. They deliberately exclude credentials, raw command
 // payloads and native configuration. An absent snapshot is not "absent".
 type BrowseQuery struct {
-	Node, Engine, State, Search, Cursor, Group string
+	Node, Engine, State, Search, Cursor, Group             string
+	Source, Destination, Direction, Workload, Since, Until string
 	// Exact declared PathRun dependency (canonical JSON); path_runs only.
 	Dependency string
 	// Contact is an advisory authenticated-contact filter, not an outage.
 	Contact string
+	Role    string
 	Limit   int64
 	// Private authorization projection; never accepted from query/JSON input.
-	accessScope   []accessPair
-	accessBinding string
+	accessScope     []accessPair
+	accessBinding   string
+	capabilityScope []accessPair
 	// Internal Monitoring view: exclude non-native resource families before paging.
 	nativeOnly bool
 }
@@ -82,11 +87,18 @@ type OperationalOverview struct {
 }
 type browsePosition struct {
 	Kind, Epoch, Writer, Node, Engine, State, Search, Group string
+	Source                                                  string `json:",omitempty"`
+	Destination                                             string `json:",omitempty"`
+	Direction                                               string `json:",omitempty"`
+	Workload                                                string `json:",omitempty"`
+	Since                                                   string `json:",omitempty"`
+	Until                                                   string `json:",omitempty"`
 	LastNode, LastResource                                  string
 	LastSequence                                            int64
 	AccessBinding                                           string `json:",omitempty"`
 	Dependency                                              string `json:",omitempty"`
 	Contact                                                 string `json:",omitempty"`
+	Role                                                    string `json:",omitempty"`
 	NativeOnly                                              bool   `json:",omitempty"`
 }
 
@@ -96,13 +108,13 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	names := []string{"cursor", "limit", "q"}
 	switch kind {
 	case "nodes":
-		names = append(names, "group", "contact")
+		names = append(names, "group", "contact", "role")
 	case "services":
 		names = append(names, "node")
 	case "connections":
 		names = append(names, "node", "state")
 	case "path_runs":
-		names = append(names, "node", "dependency")
+		names = append(names, "node", "dependency", "source", "destination", "direction", "workload", "since", "until")
 	case "probe_definitions", "creation_pairs":
 		names = append(names, "node")
 	case "resources":
@@ -120,8 +132,32 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	if err != nil {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
-	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit, Contact: v.Get("contact")}
+	q := BrowseQuery{Node: v.Get("node"), Engine: v.Get("engine"), State: v.Get("state"), Search: v.Get("q"), Group: v.Get("group"), Cursor: v.Get("cursor"), Limit: limit, Contact: v.Get("contact"), Role: v.Get("role"), Source: v.Get("source"), Destination: v.Get("destination"), Direction: v.Get("direction"), Workload: v.Get("workload"), Since: v.Get("since"), Until: v.Get("until")}
+	if q.Source != "" && !protocol.ValidID(q.Source) || q.Destination != "" && !protocol.ValidID(q.Destination) ||
+		q.Direction != "" && !slices.Contains([]string{"a_to_b", "b_to_a"}, q.Direction) ||
+		q.Workload != "" && !slices.Contains([]string{"tcp", "udp"}, q.Workload) {
+		return BrowseQuery{}, ErrBrowseQuery
+	}
+	var since, until time.Time
+	if q.Since != "" {
+		since, err = time.Parse(time.RFC3339, q.Since)
+		if err != nil {
+			return BrowseQuery{}, ErrBrowseQuery
+		}
+	}
+	if q.Until != "" {
+		until, err = time.Parse(time.RFC3339, q.Until)
+		if err != nil {
+			return BrowseQuery{}, ErrBrowseQuery
+		}
+	}
+	if q.Since != "" && q.Until != "" && !since.Before(until) {
+		return BrowseQuery{}, ErrBrowseQuery
+	}
 	if q.Contact != "" && !slices.Contains([]string{"recent", "stale", "unknown", "revoked", "not_enrolled"}, q.Contact) {
+		return BrowseQuery{}, ErrBrowseQuery
+	}
+	if q.Role != "" && q.Role != "agent" {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
 	if v.Has("dependency") {
@@ -138,7 +174,7 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 // BrowseValues provides a common query contract to local API, CLI and panel.
 func (q BrowseQuery) Values() url.Values {
 	v := url.Values{}
-	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor, "dependency": q.Dependency, "contact": q.Contact} {
+	for k, x := range map[string]string{"node": q.Node, "engine": q.Engine, "state": q.State, "q": q.Search, "group": q.Group, "cursor": q.Cursor, "dependency": q.Dependency, "contact": q.Contact, "role": q.Role, "source": q.Source, "destination": q.Destination, "direction": q.Direction, "workload": q.Workload, "since": q.Since, "until": q.Until} {
 		if x != "" {
 			v.Set(k, x)
 		}
@@ -156,7 +192,7 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
-	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency, Contact: parsed.Contact, NativeOnly: q.nativeOnly}
+	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency, Contact: parsed.Contact, Role: parsed.Role, NativeOnly: q.nativeOnly, Source: parsed.Source, Destination: parsed.Destination, Direction: parsed.Direction, Workload: parsed.Workload, Since: parsed.Since, Until: parsed.Until}
 	if q.Cursor != "" {
 		var c browsePosition
 		if err := cursorDecode(q.Cursor, &c); err != nil {
@@ -203,51 +239,122 @@ func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q Br
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id,enrolled,revoked,
+	// Search against independently authorized discovery evidence must occur
+	// before the result limit. Scan bounded inventory batches in this same
+	// snapshot, retaining only the first limit+1 matching nodes.
+	last := p.LastNode
+	batchSize := int64(64)
+	if q.Search == "" && q.Role == "" {
+		batchSize = min(batchSize, limit+1)
+	}
+	for {
+		rows, err := tx.Query(ctx, `SELECT id,enrolled,revoked,
        CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN last_seen END,
-       CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime, `+nodeMetadataJSON+`
+       CASE WHEN contact_generation=$1 AND writer_generation=$1 THEN configured_adapters END,writer_generation,agent_runtime, `+nodeMetadataJSON+`,
+       COALESCE(($3='' OR strpos(lower(id),lower($3))>0 OR EXISTS(SELECT 1 FROM jsonb_each_text(m.labels) l WHERE strpos(lower(l.key),lower($3))>0 OR strpos(lower(l.value),lower($3))>0) OR EXISTS(SELECT 1 FROM unnest(m.groups) g WHERE strpos(lower(g),lower($3))>0)
+         OR (contact_generation=$1 AND writer_generation=$1 AND EXISTS(
+           SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(configured_adapters)='array' THEN configured_adapters ELSE '[]'::jsonb END) adapter
+           WHERE strpos(lower(adapter),lower($3))>0))), false)
        FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id>$2
-       AND ($3='' OR strpos(lower(id),lower($3))>0 OR EXISTS(SELECT 1 FROM jsonb_each_text(m.labels) l WHERE strpos(lower(l.key),lower($3))>0 OR strpos(lower(l.value),lower($3))>0) OR EXISTS(SELECT 1 FROM unnest(m.groups) g WHERE strpos(lower(g),lower($3))>0))
        AND ($6='' OR m.groups @> ARRAY[$6]::text[])
        AND ($7='' OR (`+managementContactStateSQL("$1", "$8", "$9")+`)=$7)
- AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
- ORDER BY id LIMIT $4`, s.writerGeneration, p.LastNode, q.Search, limit+1, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
-	if err != nil {
-		return out, diagnostic.Wrap("operations.nodes.query", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var n protocol.NodeInventory
-		var raw, runtimeRaw, metadataRaw []byte
-		n.ControllerWriterGeneration = s.writerGeneration
-		if err = rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &n.LastSeen, &raw, &n.WriterGeneration, &runtimeRaw, &metadataRaw); err != nil {
-			return out, diagnostic.Wrap("operations.nodes.decode", err)
-		}
-		if raw != nil {
-			if err = json.Unmarshal(raw, &n.ConfiguredAdapters); err != nil {
-				return out, diagnostic.Wrap("operations.nodes.adapters", err)
-			}
-		}
-		n.LastRuntime = decodeAgentRuntime(n, runtimeRaw)
-		n.Metadata, err = decodeNodeMetadata(metadataRaw)
+  AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
+ ORDER BY id LIMIT $4`, s.writerGeneration, last, q.Search, batchSize, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
 		if err != nil {
-			return out, err
+			return out, diagnostic.Wrap("operations.nodes.query", err)
 		}
-		if int64(len(out.Items)) == limit {
-			p.LastNode = out.Items[len(out.Items)-1].Node
-			out.NextCursor, err = cursorEncode(p)
+		type candidate struct {
+			node    protocol.NodeInventory
+			matches bool
+		}
+		var batch []candidate
+		for rows.Next() {
+			var n protocol.NodeInventory
+			var raw, runtimeRaw, metadataRaw []byte
+			var matches bool
+			n.ControllerWriterGeneration = s.writerGeneration
+			if err = rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &n.LastSeen, &raw, &n.WriterGeneration, &runtimeRaw, &metadataRaw, &matches); err != nil {
+				rows.Close()
+				return out, diagnostic.Wrap("operations.nodes.decode", err)
+			}
+			if raw != nil {
+				if err = json.Unmarshal(raw, &n.ConfiguredAdapters); err != nil {
+					rows.Close()
+					return out, diagnostic.Wrap("operations.nodes.adapters", err)
+				}
+			}
+			n.LastRuntime = decodeAgentRuntime(n, runtimeRaw)
+			n.Metadata, err = decodeNodeMetadata(metadataRaw)
 			if err != nil {
+				rows.Close()
 				return out, err
 			}
+			if q.Search != "" && !matches {
+				if route := ReportedNodeRoute(n); route != nil {
+					matches = strings.Contains(strings.ToLower(route.Locator), strings.ToLower(q.Search))
+				}
+			}
+			batch = append(batch, candidate{n, matches})
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return out, diagnostic.Wrap("operations.nodes.iterate", err)
+		}
+		var scopes []retainedScope
+		for _, c := range batch {
+			if q.Search != "" && !c.matches && (q.Role == "" || c.node.LastRuntime != nil) && nodeCapabilityAllowed(q, c.node.Node) {
+				scopes = append(scopes, retainedScope{c.node.Node, s.epoch, protocol.TelemetryCapabilityResource})
+			}
+		}
+		matchedAddresses := map[string]bool{}
+		if len(scopes) > 0 {
+			policy := DefaultDiscoveryPolicy()
+			results, e := readRetainedSelections[evidence.CapabilityEvidence](ctx, s, tx, at, scopes, policy.SourceMaxAge, policy.ReceiptMaxAge)
+			if e != nil {
+				return out, e
+			}
+			for i, result := range results {
+				network := fleetDiscovery(result).Network()
+				if network == nil {
+					continue
+				}
+				for _, address := range network.Addresses {
+					if strings.Contains(strings.ToLower(address.Prefix), strings.ToLower(q.Search)) {
+						matchedAddresses[scopes[i].Node] = true
+						break
+					}
+				}
+			}
+		}
+		for _, c := range batch {
+			if q.Role == "agent" && c.node.LastRuntime == nil || !c.matches && !matchedAddresses[c.node.Node] {
+				continue
+			}
+			if int64(len(out.Items)) == limit {
+				p.LastNode = out.Items[len(out.Items)-1].Node
+				out.NextCursor, err = cursorEncode(p)
+				return out, err
+			}
+			out.Items = append(out.Items, c.node)
+		}
+		if int64(len(batch)) < batchSize {
 			break
 		}
-		out.Items = append(out.Items, n)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return out, diagnostic.Wrap("operations.nodes.iterate", err)
+		last = batch[len(batch)-1].node.Node
 	}
 	return out, nil
+}
+
+func nodeCapabilityAllowed(q BrowseQuery, node string) bool {
+	if q.accessScope == nil {
+		return true
+	}
+	for _, g := range q.capabilityScope {
+		if accessMatch(g.Node, node) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) ListResources(ctx context.Context, q BrowseQuery) (BrowsePage[ResourceInventory], error) {

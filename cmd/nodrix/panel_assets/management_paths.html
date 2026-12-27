@@ -20,7 +20,7 @@
 {{end}}
 {{define "node_management_paths"}}
 {{with .Ops.ManagementPaths}}{{$v := .}}
-<div class="page-head section-head"><div><a class="back-link" href="/nodes/{{.Node}}">{{template "panel_icon" "chevron-right"}}<bdi>{{.Node}}</bdi></a><h1>{{t $.Lang "node_management"}}</h1><p>{{t $.Lang "management_intro"}}</p></div><a class="button" href="/nodes/{{.Node}}/management{{with .Operation}}?operation={{.Request.ID}}{{end}}">{{t $.Lang "refresh"}}</a></div>
+<div class="page-head section-head"><div><a class="back-link" href="/nodes/{{.Node}}">{{template "panel_icon" "chevron-right"}}<bdi dir="auto">{{if .Name}}{{.Name}}{{else}}{{.Node}}{{end}}</bdi></a>{{if and .Name (ne .Name .Node)}}<small class="sub"><bdi dir="ltr">{{.Node}}</bdi></small>{{end}}<h1>{{t $.Lang "node_management"}}</h1><p>{{t $.Lang "management_intro"}}</p></div><a class="button" href="/nodes/{{.Node}}/management{{with .Operation}}?operation={{.Request.ID}}{{end}}">{{t $.Lang "refresh"}}</a></div>
 <section class="card fields" id="address-review">
 <h2>{{t $.Lang "address_review_title"}}</h2>
 <p class="sub">{{t $.Lang "address_review_help"}}</p>
@@ -38,7 +38,7 @@
 <div class="table-wrap"><table>
 <thead><tr><th>{{t $.Lang "address_review_node"}}</th><th>{{t $.Lang "address_review_object"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "address_review_references"}}</th></tr></thead>
 <tbody>{{range .Items}}<tr>
-<td data-label="{{t $.Lang "address_review_node"}}">{{if .Node}}<a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a>{{else}}—{{end}}</td>
+<td data-label="{{t $.Lang "address_review_node"}}">{{if .Node}}<a href="/nodes/{{.Node}}"><bdi dir="auto">{{pathNodeName $v.AddressNodeNames .Node}}</bdi></a>{{else}}—{{end}}</td>
 <td data-label="{{t $.Lang "address_review_object"}}">{{t $.Lang (printf "address_review_kind_%s" .Kind)}}<div>{{if or (eq .Kind "native") (eq .Kind "local_prior") (eq .Kind "local_evidence")}}<a href="{{nativeResourceCatalogURL .Node .Object}}"><bdi>{{.Object}}</bdi></a>{{else if eq .Kind "service"}}<a href="{{serviceEditURL .Object ""}}"><bdi>{{.Object}}</bdi></a>{{else if eq .Kind "management"}}<a href="/nodes/{{.Node}}/management"><bdi>{{.Object}}</bdi></a>{{else}}<bdi>{{.Object}}</bdi>{{end}}</div>{{if .Record}}<div class="sub">{{if eq .Kind "operation"}}<a href="/operations/{{.Record}}"><bdi>{{.Record}}</bdi></a>{{else if eq .Kind "maintenance"}}<a href="/nodes/{{.Node}}/management?operation={{.Record}}"><bdi>{{.Record}}</bdi></a>{{else}}<bdi>{{.Record}}</bdi>{{end}}</div>{{end}}</td>
 <td data-label="{{t $.Lang "state"}}">{{t $.Lang (printf "address_review_state_%s" .State)}}{{if .PriorWriter}}<div class="sub">{{t $.Lang "address_review_prior_writer"}}</div>{{end}}{{with .ObservedAt}}<div class="sub"><bdi>{{date .}}</bdi></div>{{end}}</td>
 <td data-label="{{t $.Lang "address_review_references"}}">{{range .References}}<div><bdi>{{.Field}}</bdi> · {{t $.Lang (printf "address_review_role_%s" .Role)}} · {{t $.Lang (printf "address_review_match_%s" .Match)}}</div>{{end}}</td>
@@ -51,14 +51,14 @@
 <div class="workspace-grid two-col">
 <section class="card">
 <h2>{{t $.Lang "management_reported"}}</h2>
-{{with .Runtime}}{{with .ManagementPaths}}
+{{if .Reported}}{{with .Runtime}}{{with .ManagementPaths}}
 <dl><dt>{{t $.Lang "management_authority"}}</dt><dd><bdi>{{.ControllerURL}}</bdi></dd>{{if .ServerName}}<dt>{{t $.Lang "management_tls_name"}}</dt><dd><bdi>{{.ServerName}}</bdi></dd>{{end}}<dt>{{t $.Lang "last_contact"}}</dt><dd><bdi>{{date $v.Runtime.ReceivedAt}}</bdi></dd></dl>
 <div class="table-wrap"><table><thead><tr><th>{{t $.Lang "management_order"}}</th><th>{{t $.Lang "management_locator"}}</th><th>{{t $.Lang "state"}}</th></tr></thead><tbody>
 <tr><td data-label="{{t $.Lang "management_order"}}">{{t $.Lang "management_primary"}}</td><td data-label="{{t $.Lang "management_locator"}}">{{if .Primary}}<bdi>{{.Primary}}</bdi>{{else}}{{t $.Lang "management_direct"}}{{end}}</td><td data-label="{{t $.Lang "state"}}">{{if eq $v.Runtime.ManagementPath 0}}<span class="status s-verified">{{t $.Lang "management_active"}}</span>{{else}}—{{end}}</td></tr>
 {{range $i,$a := .Alternates}}<tr><td data-label="{{t $.Lang "management_order"}}">{{t $.Lang "management_alternates"}} <bdi>{{routeOrder $i}}</bdi></td><td data-label="{{t $.Lang "management_locator"}}"><bdi>{{$a}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{if eq $v.Runtime.ManagementPath (routeOrder $i)}}<span class="status s-verified">{{t $.Lang "management_active"}}</span>{{else}}—{{end}}</td></tr>{{end}}
 </tbody></table></div>
 <p class="sub">{{t $.Lang "management_reported_help"}}</p>
-{{else}}<p class="empty">{{t $.Lang "management_no_report"}}</p>{{end}}{{else}}<p class="empty">{{t $.Lang "management_no_report"}}</p>{{end}}
+{{else}}<p class="empty">{{t $.Lang "management_no_report"}}</p>{{end}}{{else}}<p class="empty">{{t $.Lang "management_no_report"}}</p>{{end}}{{else}}<p class="empty">{{t $.Lang "management_no_report"}}</p>{{end}}
 </section>
 <section class="card fields"><h2>{{t $.Lang "management_edit"}}</h2>
 {{if .Review}}
