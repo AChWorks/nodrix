@@ -143,6 +143,130 @@ func TestNativeConfigurationFormValues(t *testing.T) {
 	}
 }
 
+// Exercise actual signed language POSTs against the retained inspection for
+// both engines and roles. The native receipts remain synthetic.
+func testNativeConfigurationLanguageScope(t *testing.T, ctx context.Context, store *controller.Store, inspection protocol.Command, receipt protocol.Receipt) {
+	t.Helper()
+	cfg := panelTestConfig(t, t.TempDir())
+	owner := openPanelTestClient(t, ctx, cfg, &backupManager{store: store}, "")
+	owner.login()
+	account, err := store.SaveHumanAccount(ctx, controller.HumanAccountChange{
+		HumanAccount: controller.HumanAccount{
+			ID: "scope-" + inspection.Node, Revision: diagnostic.NewRequestID(), Enabled: true,
+			Grants: []controller.AccessGrant{
+				{Operation: "job", Node: inspection.Node, Resource: inspection.Resource.Key()},
+				{Operation: "operation_preview", Node: inspection.Node, Resource: inspection.Resource.Key(), Action: protocol.NativeConfigurationAction},
+			},
+		},
+		PasswordHash: cfg.PasswordHash,
+	}, "fixture-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	human := panelClientAt(t, owner.server)
+	human.post("/login", url.Values{"owner": {account.ID}, "password": {panelTestPassword}}, 303)
+	human.csrf = opsValue(t, human.get("/human/settings?lang=en", 200), "csrf")
+
+	j := controller.Job{State: "verified", Command: inspection, Receipt: &receipt}
+	o := &panelOperations{}
+	fillConfigurationForm(o, j)
+	if o.NativeEdit == nil {
+		t.Fatal("missing inspected editor")
+	}
+	initial := configurationLanguageValues(o)
+	var active, inactive, corrected string
+	if b := inspection.Resource.Backhaul; b != nil {
+		active, corrected = "tunnel", "127.0.0.1:19002"
+		if b.Role == "client" {
+			inactive = "accept_udp"
+		} else if b.Native == nil {
+			inactive = "bh_server_pprof"
+		} else {
+			inactive = "bh_client_retry_interval"
+		}
+	} else if inspection.Resource.FRP.Server != nil {
+		active, inactive, corrected = "frp_port_start", "frp_server", "19004"
+	} else {
+		active, inactive, corrected = "frp_proxy_port", "frp_control", "19007"
+	}
+	for _, role := range []struct {
+		name, path, languagePath string
+		client                   *panelTestClient
+	}{
+		{"owner", "/operations/" + inspection.ID + "/configuration-preview", "/view-language", owner},
+		{"human", "/human/jobs/" + inspection.ID + "/configuration-preview", "/human/catalog-language", human},
+	} {
+		for _, first := range []string{"en", "fa"} {
+			second := "fa"
+			if first == "fa" {
+				second = "en"
+			}
+			input := make(url.Values)
+			for key, values := range initial {
+				input[key] = append([]string(nil), values...)
+			}
+			id := role.name + "-" + first + "-scope"
+			input.Set("id", id)
+			input.Set(active, "invalid-value")
+			input.Set(inactive, "inactive-must-not-survive")
+			input.Set("frp_key", "submitted-secret-must-not-survive")
+			body, _ := role.client.post(role.path+"?lang="+first, input, 422)
+			for _, lang := range []string{second, first} {
+				state := humanCatalogViewValues(t, body)
+				var draft configurationLanguageDraft
+				if err := json.Unmarshal([]byte(state.Get("view_state")), &draft); err != nil {
+					t.Fatal(err)
+				}
+				if draft.Values.Get(active) != "invalid-value" {
+					t.Fatalf("%s lost invalid active field %s: %v", role.name, active, draft.Values)
+				}
+				if _, ok := draft.Values[inactive]; ok {
+					t.Fatalf("%s signed inactive field %s", role.name, inactive)
+				}
+				for _, forbidden := range []string{"submitted-secret-must-not-survive", "fixture-token", "fixture-admin"} {
+					if strings.Contains(state.Get("view_state"), forbidden) {
+						t.Fatalf("%s signed protected value", role.name)
+					}
+				}
+				body, _ = role.client.post(role.languagePath+"?lang="+lang, state, 422)
+				requirePanelText(t, body, `<html lang="`+lang+`"`)
+				requirePanelText(t, body, "invalid-value")
+				excludeConnectionText(t, body, "inactive-must-not-survive", "submitted-secret-must-not-survive", `name="prepared"`)
+			}
+			form := nativeConfigurationFormValues(t, body, role.path)
+			form.Set(active, corrected)
+			review, _ := role.client.post(role.path, form, 200)
+			var command protocol.Command
+			if err := json.Unmarshal([]byte(opsValue(t, review, "prepared")), &command); err != nil {
+				t.Fatal(err)
+			}
+			if command.ID != id || command.ConfigurationApplication == nil ||
+				command.ConfigurationApplication.Selection.NativeRevision != receipt.NativeInstanceRevision ||
+				command.ConfigurationApplication.Selection.NativeIdentity != receipt.NativeInstanceIdentity {
+				t.Fatal("corrected preview lost selected inspection")
+			}
+			target := command.ConfigurationApplication.Target
+			switch active {
+			case "tunnel":
+				if target.Backhaul == nil || target.Backhaul.Tunnel != corrected {
+					t.Fatal("corrected Backhaul value lost")
+				}
+			case "frp_port_start":
+				if target.FRP == nil || target.FRP.Server == nil || len(target.FRP.Server.AllowPorts) != 1 || target.FRP.Server.AllowPorts[0].Start != 19004 {
+					t.Fatal("corrected FRP server range lost")
+				}
+			case "frp_proxy_port":
+				if target.FRP == nil || target.FRP.Client == nil || len(target.FRP.Client.Proxies) != 1 || target.FRP.Client.Proxies[0].RemotePort != 19007 {
+					t.Fatal("corrected FRP client proxy lost")
+				}
+			}
+			if _, err := store.Job(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
+				t.Fatal("draft or preview admitted a job", err)
+			}
+		}
+	}
+}
+
 // Called inside the native-server PostgreSQL fixture before the selected
 // configuration changes. The returned check runs after its verified edit.
 func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *controller.Store, inspection protocol.Command, receipt protocol.Receipt) func() {

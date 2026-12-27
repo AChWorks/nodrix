@@ -170,3 +170,93 @@ func TestNativeConfigurationSubmittedFRPDraft(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeConfigurationEditableFieldScope(t *testing.T) {
+	cases := []struct {
+		name     string
+		resource protocol.Resource
+		active   string
+		inactive []string
+	}{
+		{"frp-client", protocol.Resource{FRP: &protocol.FRP{Client: &protocol.FRPClient{}}}, "frp_proxy_port", []string{"frp_control", "frp_port_start", "frp_registration_bind"}},
+		{"frp-server", protocol.Resource{FRP: &protocol.FRP{Server: &protocol.FRPServer{}}}, "frp_port_start", []string{"frp_server", "frp_proxy_port", "frp_proxies_empty"}},
+		{"backhaul-native-client", protocol.Resource{Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp", Native: &protocol.BackhaulNativeConfig{}}}, "bh_client_retry_interval", []string{"entry", "backend", "accept_udp", "bh_server_pprof"}},
+		{"backhaul-native-server", protocol.Resource{Backhaul: &protocol.Backhaul{Role: "server", Transport: "tcp", Native: &protocol.BackhaulNativeConfig{}}}, "entry", []string{"backend_endpoint", "bh_client_retry_interval", "bh_server_mux_version"}},
+		{"backhaul-legacy-server", protocol.Resource{Backhaul: &protocol.Backhaul{Role: "server", Transport: "tcp"}}, "entry", []string{"backend", "bh_server_pprof"}},
+		{"backhaul-legacy-client", protocol.Resource{Backhaul: &protocol.Backhaul{Role: "client", Transport: "tcp"}}, "tunnel", []string{"entry", "backend_endpoint", "accept_udp", "bh_client_retry_interval"}},
+		{"backhaul-udp-inapplicable", protocol.Resource{Backhaul: &protocol.Backhaul{Role: "server", Transport: "wss", Native: &protocol.BackhaulNativeConfig{}}}, "entry", []string{"accept_udp", "bh_client_retry_interval"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fields, rows := configurationEditableFields(tc.resource)
+			allowed := append(append([]string{}, fields...), rows...)
+			has := func(key string) bool {
+				for _, item := range allowed {
+					if item == key {
+						return true
+					}
+				}
+				return false
+			}
+			if !has(tc.active) {
+				t.Fatalf("missing editable field %s", tc.active)
+			}
+			for _, key := range tc.inactive {
+				if has(key) {
+					t.Fatalf("inactive field %s allowed", key)
+				}
+			}
+			// Projection must also filter pre-existing values, not just input
+			// copied by fillSubmittedConfiguration on an initial failure.
+			o := &panelOperations{NativeEdit: &nativeEditDraft{Resource: tc.resource, Values: make(url.Values)}, Form: make(map[string]string)}
+			for _, key := range append(append([]string{}, tc.inactive...), tc.active) {
+				o.NativeEdit.Values.Set(key, "injected")
+				o.Form[key] = "injected"
+			}
+			got := configurationLanguageValues(o)
+			for _, key := range tc.inactive {
+				if _, ok := got[key]; ok {
+					t.Fatalf("projected inactive %s", key)
+				}
+			}
+			j := controller.Job{
+				State:   "verified",
+				Command: protocol.Command{Action: "inspect", Resource: tc.resource, InstanceLifecycle: &protocol.InstanceLifecycleSelection{}},
+				Receipt: &protocol.Receipt{DesiredLifecycle: protocol.InstanceActive, LifecycleRevision: "owned", NativeInstanceIdentity: "instance", NativeInstanceRevision: "native"},
+			}
+			submitted := make(url.Values)
+			for _, key := range allowed {
+				submitted.Set(key, "active-value")
+			}
+			for _, key := range tc.inactive {
+				submitted.Set(key, "inactive-value")
+			}
+			for i := 0; i < 2; i++ {
+				editor := &panelOperations{}
+				fillSubmittedConfiguration(editor, j, submitted)
+				if editor.NativeEdit == nil {
+					t.Fatal("missing editor")
+				}
+				raw, err := json.Marshal(editNativeFieldValues(editor))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if bytes.Contains(raw, []byte("inactive-value")) {
+					t.Fatal("inactive value reached editor")
+				}
+				submitted = configurationLanguageValues(editor)
+				if submitted.Get(tc.active) != "active-value" {
+					t.Fatalf("lost active %s on projection %d", tc.active, i)
+				}
+				// Replay must apply the same filter even to an older signed
+				// draft that contained a now-inactive field.
+				for _, key := range tc.inactive {
+					if _, ok := submitted[key]; ok {
+						t.Fatalf("signed inactive %s", key)
+					}
+					submitted.Set(key, "inactive-value")
+				}
+			}
+		})
+	}
+}

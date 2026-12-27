@@ -108,6 +108,38 @@ func readNativeConfigurationTarget(from protocol.Resource, v url.Values) (protoc
 	return to, to.Validate()
 }
 
+// Match the controls rendered for the inspected representation, not the
+// browser-supplied role, transport or engine.
+func configurationEditableFields(r protocol.Resource) (fields, rows []string) {
+	if b := r.Backhaul; b != nil {
+		fields = append(fields, "tunnel")
+		if b.Role == "server" {
+			if connectionAcceptUDP("backhaul:" + b.Transport) {
+				fields = append(fields, "accept_udp")
+			}
+			if b.Native == nil {
+				fields = append(fields, "entry", "backend_endpoint")
+			} else {
+				rows = backhaulMappingFields
+			}
+		}
+		if b.Native != nil {
+			for _, field := range backhaulFormFields(b.Transport, b.Role) {
+				fields = append(fields, field.Key)
+			}
+		}
+	} else if f := r.FRP; f != nil {
+		if f.Server != nil {
+			fields = []string{"frp_control", "frp_proxy_bind", "frp_force_tls", "frp_registration_bind"}
+			rows = frpPortFields
+		} else if f.Client != nil {
+			fields = []string{"frp_server", "frp_source", "frp_enable_tls", "frp_server_name", "frp_system_ca", "frp_login_fail_exit", "frp_client_id", "frp_user", "frp_proxies_empty"}
+			rows = frpProxyFields
+		}
+	}
+	return fields, rows
+}
+
 // Project only editable public fields. In particular, never copy submitted
 // credential or TLS material into the response.
 func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url.Values) {
@@ -118,31 +150,24 @@ func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url
 	if protocol.ValidID(values.Get("id")) {
 		o.DraftID = values.Get("id")
 	}
-	if b := j.Command.Resource.Backhaul; b != nil {
-		keys := []string{"tunnel", "accept_udp"}
-		if b.Native == nil {
-			keys = append(keys, "entry", "backend_endpoint")
-		}
-		for _, field := range backhaulFormFields(b.Transport, b.Role) {
-			keys = append(keys, field.Key)
-		}
+	keys, rows := configurationEditableFields(j.Command.Resource)
+	if j.Command.Resource.Backhaul != nil {
 		for _, key := range keys {
 			o.NativeEdit.Values[key] = append([]string(nil), values[key]...)
 		}
-		if b.Native != nil {
-			o.NativeEdit.Mappings, _ = nativeFormRows(values, backhaulMappingFields)
+		if len(rows) != 0 {
+			o.NativeEdit.Mappings, _ = nativeFormRows(values, rows)
 		}
 		return
 	}
-	for _, key := range frpFormFields {
-		switch key {
-		case "frp_certificate", "frp_key", "frp_trusted_ca", "frp_registration_credential":
-			continue
-		}
+	for _, key := range keys {
 		o.Form[key] = values.Get(key)
 	}
-	o.FRPPortRows, _ = nativeFormRows(values, frpPortFields)
-	o.FRPProxyRows, _ = nativeFormRows(values, frpProxyFields)
+	if f := j.Command.Resource.FRP; f != nil && f.Server != nil {
+		o.FRPPortRows, _ = nativeFormRows(values, rows)
+	} else if f != nil && f.Client != nil {
+		o.FRPProxyRows, _ = nativeFormRows(values, rows)
+	}
 }
 
 // The signed language state contains only editable fields and inspection
@@ -160,24 +185,12 @@ func configurationLanguageValues(o *panelOperations) url.Values {
 			safe[key] = append([]string(nil), values...)
 		}
 	}
-	if o.NativeEdit.Resource.Backhaul != nil {
-		for key := range o.NativeEdit.Values {
-			copyField(key)
-		}
-		for _, key := range backhaulMappingFields {
-			copyField(key)
-		}
-	} else {
-		for _, key := range frpFormFields {
-			switch key {
-			case "frp_certificate", "frp_key", "frp_trusted_ca", "frp_registration_credential":
-				continue
-			}
-			copyField(key)
-		}
-		for _, key := range append(append([]string{}, frpPortFields...), frpProxyFields...) {
-			copyField(key)
-		}
+	fields, rows := configurationEditableFields(o.NativeEdit.Resource)
+	for _, key := range fields {
+		copyField(key)
+	}
+	for _, key := range rows {
+		copyField(key)
 	}
 	if o.DraftID != "" {
 		safe.Set("id", o.DraftID)

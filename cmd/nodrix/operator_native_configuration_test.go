@@ -123,6 +123,9 @@ func TestNativeConfigurationOperatorPG(t *testing.T) {
 				return c, r
 			}
 			inspection, receipt := inspect("inspect", created)
+			if tc.name == "native-server" || tc.name == "native-client" || tc.name == "legacy-server" || tc.name == "legacy-client" || tc.name == "frp-server" || tc.name == "frp-client" {
+				testNativeConfigurationLanguageScope(t, ctx, s, inspection, receipt)
+			}
 			var checkStaleDraft func()
 			if tc.name == "native-server" {
 				checkStaleDraft = testNativeConfigurationDrafts(t, ctx, s, inspection, receipt)
