@@ -144,9 +144,27 @@ func TestNativeHumanPanel(t *testing.T) {
 	}
 	create("operator-a", "fixture-node-a")
 	create("operator-b", "fixture-node-b")
+	// The test client does not follow the save redirect. Its pending flash
+	// names operator-b even though the filtered account table must not.
+	pendingSearch := owner.get("/settings/users?q=OPERATOR-A&lang=en", 200)
+	requirePanelText(t, pendingSearch, `id="operation-notice"`)
+	requirePanelText(t, pendingSearch, `<bdi class="mono">operator-b</bdi>`)
+	requirePanelText(t, pendingSearch, `href="/settings/users/operator-a"`)
+	excludeConnectionText(t, pendingSearch, `href="/settings/users/operator-b"`)
 	searchPage := owner.get("/settings/users?q=OPERATOR-A&lang=en", 200)
 	requirePanelText(t, searchPage, "operator-a")
+	requirePanelText(t, searchPage, `href="/settings/users/operator-a"`)
 	excludeConnectionText(t, searchPage, "operator-b")
+	filtered, err := store.SearchHumanAccounts(ctx, 0, "", "OPERATOR-A")
+	must(err)
+	if len(filtered.Accounts) != 1 || filtered.Accounts[0].ID != "operator-a" || filtered.NextCursor != "" {
+		t.Fatal("case-insensitive account search returned incorrect rows")
+	}
+	cursorPage := owner.get("/settings/users?cursor=operator-a&q=OPERATOR-A&lang=en", 200)
+	excludeConnectionText(t, cursorPage, `href="/settings/users/operator-a"`, `href="/settings/users/operator-b"`)
+	nextSearchPage := owner.get("/settings/users?cursor=operator-a&q=OPERATOR-&lang=en", 200)
+	requirePanelText(t, nextSearchPage, `href="/settings/users/operator-b"`)
+	excludeConnectionText(t, nextSearchPage, `href="/settings/users/operator-a"`)
 	found, err := store.SearchHumanAccounts(ctx, 1, "", "operator-")
 	must(err)
 	if len(found.Accounts) != 1 || found.NextCursor == "" {
@@ -659,6 +677,30 @@ func TestNativeHumanPanel(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestHumanAccountSearchPaginationLink(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := panelPage{Page: "human_settings", Lang: "en", Dir: "ltr", HumanView: &panelHumanView{
+		Base: "/settings/users", Back: "/settings/users", Observed: true,
+		Search: "OPERATOR- &+", Next: "operator-a",
+		Accounts: []controller.HumanAccount{{ID: "operator-a"}},
+	}}
+	var rendered bytes.Buffer
+	if err := tpl.ExecuteTemplate(&rendered, "panel.html", page); err != nil {
+		t.Fatal(err)
+	}
+	link := regexp.MustCompile(`href="(/settings/users\?cursor=[^"]+)"`).FindStringSubmatch(rendered.String())
+	if len(link) != 2 {
+		t.Fatal("missing account search pagination link")
+	}
+	u, err := url.Parse(html.UnescapeString(link[1]))
+	if err != nil || u.Query().Get("cursor") != "operator-a" || u.Query().Get("q") != "OPERATOR- &+" {
+		t.Fatal("account pagination did not preserve search and cursor")
 	}
 }
 
