@@ -1,3 +1,4 @@
+import {validateConnectionKeyboardBrowser} from "./connection-keyboard-browser.mjs";
 // Disposable private TestNativeHumanPanel fixture only. No native Jobs.
 export async function validateHumanConnectionWorkflowsBrowser(page, base) {
     page.setDefaultTimeout(8000);
@@ -9,6 +10,7 @@ export async function validateHumanConnectionWorkflowsBrowser(page, base) {
     await page.locator('form[action="/login"] input[name=owner]').fill("operator-connection-browser");
     await page.locator('form[action="/login"] input[name=password]').fill("fixture-human-password-only");
     await page.locator('form[action="/login"] button').click();
+    await validateConnectionKeyboardBrowser(page, base, path, ["fixture-node-a", "fixture-node-b"]);
     const query="?workflow_id=browser-human-connection&node_a=fixture-node-a&node_b=fixture-node-b&connectivity=direct&transfer=none";
     let matrixCount=0;
     for(const lang of ["en","fa"])for(const theme of ["light","dark"])for(const [width,height] of [[1440,900],[768,1024],[390,844]]){

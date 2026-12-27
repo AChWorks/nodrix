@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +18,22 @@ type trafficCountingTx struct {
 	*instanceGroupCountingTx
 	denied accessPair
 	leaked bool
+}
+
+type trafficHistoryCountingTx struct {
+	*instanceGroupCountingTx
+	historyRows int
+}
+
+func (tx *trafficHistoryCountingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	rows, err := tx.instanceGroupCountingTx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(sql, "jsonb_array_elements($1::jsonb) WITH ORDINALITY") {
+		return &fleetCPUCountingRows{Rows: rows, count: &tx.historyRows}, nil
+	}
+	return rows, nil
 }
 
 func (tx *trafficCountingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -96,6 +114,58 @@ func TestConnectionListTrafficQualifiedAndRevisionBound(t *testing.T) {
 	check(many, received, "unavailable")
 }
 
+func TestConnectionListTrafficStreamDistinctNodes(t *testing.T) {
+	ctx := context.Background()
+	targets := map[accessPair][]connectionListTrafficTarget{}
+	entries := make([]ConnectionListTraffic, 3)
+	stream := connectionListTrafficStream{ctx: ctx, epoch: "epoch-a", targets: targets}
+	digest := protocol.Digest([]byte("spec"))
+	for n := range entries {
+		key := accessPair{fmt.Sprintf("node-%d", n), fmt.Sprintf("stl:lnk_%032x", n+1)}
+		expected := evidence.RuntimeExpectation{Node: key.Node, Epoch: "epoch-a", Resource: key.Resource, Fence: 1, SpecSHA256: digest}
+		targets[key] = []connectionListTrafficTarget{{entry: &entries[n], expected: expected}}
+		for i := 1; i <= 300; i++ {
+			window := int64(i) * int64(10*time.Second)
+			sample := evidence.ManagedLinkEvidence{
+				Node: key.Node, Epoch: "epoch-a", Resource: key.Resource, CounterSeries: "native", CounterSequence: uint64(i),
+				BootID: "boot", NetworkNamespace: "net:[3]", CounterWindow: &evidence.BootTimeWindow{StartNS: window, EndNS: window + int64(time.Second)},
+				StartedAt: time.Unix(int64(100+i), 0), ObservedAt: time.Unix(int64(100+i), 1),
+				LocalState: "verified", PeerState: "unmeasured", Fence: fleetPtr(int64(1)), SpecSHA256: digest, Backend: "gre", Local: "192.0.2.1/30", Peer: "192.0.2.2/30",
+				Reading: &engine.NativeLinkReading{Source: engine.LinuxStats64Source, ArtifactSHA256: protocol.Digest([]byte("artifact")), Interface: "stl-fixture", IfIndex: 4, Ingress: engine.DirectionCounters{Bytes: fleetPtr(uint64(i * (n + 1) * 100))}, Egress: engine.DirectionCounters{Bytes: fleetPtr(uint64(0))}},
+			}
+			appendSample := func(sample evidence.ManagedLinkEvidence, streamName string, seq int64, received int64) {
+				t.Helper()
+				raw, err := json.Marshal(sample)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ref := CounterObservationRef{Stream: streamName, Sequence: seq, ReceivedAt: time.Unix(received, 0), PayloadSHA256: protocol.Digest(raw)}
+				if err := stream.append(key, ref, raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			appendSample(sample, "native", int64(i), int64(1000+i))
+			if n == 1 && i == 1 {
+				sample.CounterSeries = "old-competitor"
+				sample.CounterWindow = &evidence.BootTimeWindow{StartNS: int64(2995 * time.Second), EndNS: int64(2996 * time.Second)}
+				appendSample(sample, "old", 1, 999)
+			}
+		}
+	}
+	if err := stream.finish(); err != nil {
+		t.Fatal(err)
+	}
+	for n, entry := range entries {
+		if n == 1 {
+			if entry.State != "unavailable" {
+				t.Fatalf("competing node: %+v", entry)
+			}
+		} else if entry.State != "observed" || entry.Ingress == nil || *entry.Ingress != float64((n+1)*10) {
+			t.Fatalf("node %d: %+v", n, entry)
+		}
+	}
+}
+
 // The existing isolated access fixture supplies a verified STL record.
 // Test telemetry stays in a rolled-back transaction.
 func checkConnectionListTrafficBatch(t *testing.T, ctx context.Context, s *Store, sel InspectSelection, spec protocol.Resource) {
@@ -141,7 +211,7 @@ func checkConnectionListTrafficBatch(t *testing.T, ctx context.Context, s *Store
 			t.Fatal(e)
 		}
 	}
-	counted := &instanceGroupCountingTx{Tx: tx}
+	counted := &trafficHistoryCountingTx{instanceGroupCountingTx: &instanceGroupCountingTx{Tx: tx}}
 	groups := make([][]CreationPairMember, 40)
 	for i := range groups {
 		groups[i] = []CreationPairMember{{Selection: sel}}
@@ -153,9 +223,9 @@ func checkConnectionListTrafficBatch(t *testing.T, ctx context.Context, s *Store
 	if err = s.fillConnectionListTraffic(ctx, counted, rows, groups, nil); err != nil {
 		t.Fatal(err)
 	}
-	if counted.queries != 2 || rows[0].Traffic[0].State != "observed" || rows[0].Traffic[0].Ingress == nil ||
+	if counted.queries != 2 || counted.historyRows != 300 || rows[0].Traffic[0].State != "observed" || rows[0].Traffic[0].Ingress == nil ||
 		*rows[0].Traffic[0].Ingress != 100 || rows[1].Traffic[1].State != "unavailable" {
-		t.Fatalf("batch count, rate or stale revision: queries=%d first=%+v stale=%+v", counted.queries, rows[0].Traffic, rows[1].Traffic)
+		t.Fatalf("batch count, rate or stale revision: queries=%d history rows=%d first=%+v stale=%+v", counted.queries, counted.historyRows, rows[0].Traffic, rows[1].Traffic)
 	}
 	// Clone the verified fixture within this rollback-only transaction to
 	// exercise distinct resources, interleaved timestamps and an empty history.
@@ -212,15 +282,19 @@ func checkConnectionListTrafficBatch(t *testing.T, ctx context.Context, s *Store
 	checkDistinct := func(firstState string) {
 		t.Helper()
 		output := make([]ConnectionSummary, 1)
-		counted.queries = 0
+		counted.queries, counted.historyRows = 0, 0
 		if e := s.fillConnectionListTraffic(ctx, counted, output, distinct, nil); e != nil {
 			t.Fatal(e)
 		}
 		traffic := output[0].Traffic
-		if counted.queries != 2 || len(traffic) != 4 || traffic[0].State != "observed" ||
+		expectedRows := 302
+		if firstState == "unavailable" {
+			expectedRows++
+		}
+		if counted.queries != 2 || counted.historyRows != expectedRows || len(traffic) != 4 || traffic[0].State != "observed" ||
 			traffic[0].Ingress == nil || *traffic[0].Ingress != 200 || traffic[1].State != firstState ||
 			traffic[2].State != "unavailable" || traffic[3] != traffic[0] {
-			t.Fatalf("distinct resource batch: queries=%d traffic=%+v", counted.queries, traffic)
+			t.Fatalf("distinct resource batch: queries=%d history rows=%d traffic=%+v", counted.queries, counted.historyRows, traffic)
 		}
 	}
 	checkDistinct("observed")

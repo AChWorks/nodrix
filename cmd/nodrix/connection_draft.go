@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +17,62 @@ var connectionSuggestionFields = []string{
 	"carrier_port", "carrier_forward_udp_port", "control_port",
 }
 var connectionSelectionFields = []string{"node_a", "node_b", "connectivity", "mode", "transfer"}
+
+// Row actions are presentation-only POSTs. Keep positional columns together,
+// including empty values, and never interpret an invalid action as a review.
+func editConnectionRows(v url.Values, action string) error {
+	parts := strings.Split(action, ":")
+	if len(parts) < 2 {
+		return connectionFormError("Invalid row action.")
+	}
+	var fields []string
+	switch parts[0] {
+	case "mapping":
+		if !strings.HasPrefix(v.Get("transfer"), "backhaul:") {
+			return connectionFormError("Invalid row action.")
+		}
+		fields = backhaulMappingFields
+	case "proxy":
+		if v.Get("transfer") != "frp" {
+			return connectionFormError("Invalid row action.")
+		}
+		fields = []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"}
+	case "range":
+		if v.Get("transfer") != "frp" {
+			return connectionFormError("Invalid row action.")
+		}
+		fields = frpPortFields
+	default:
+		return connectionFormError("Invalid row action.")
+	}
+	rows, complete := nativeFormRows(v, fields)
+	if !complete {
+		return connectionFormError("Incomplete row.")
+	}
+	switch {
+	case len(parts) == 2 && parts[1] == "add":
+		row := map[string]string{}
+		if parts[0] == "proxy" {
+			row["proxy_protocol"] = "tcp"
+		}
+		rows = append(rows, row)
+	case len(parts) == 3 && parts[1] == "remove":
+		i, err := strconv.Atoi(parts[2])
+		if err != nil || i < 0 || i >= len(rows) {
+			return connectionFormError("Invalid row action.")
+		}
+		rows = slices.Delete(rows, i, i+1)
+	default:
+		return connectionFormError("Invalid row action.")
+	}
+	for _, field := range fields {
+		v.Del(field)
+		for _, row := range rows {
+			v.Add(field, row[field])
+		}
+	}
+	return nil
+}
 
 // Existing connectivity has no automatically derived host. Keep the
 // shared Web and TUI prompts truthful without constraining manual overrides.

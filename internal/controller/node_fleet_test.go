@@ -1115,6 +1115,58 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if cpuHuman.Nodes[b].CPU == nil || cpuHuman.Nodes[b].CPU.Fraction == nil || *cpuHuman.Nodes[b].CPU.Fraction != .625 {
 		t.Fatal("authorized retained CPU interval missing", cpuHuman.Nodes[b].CPU)
 	}
+	// Populate two independent node histories through the real publication
+	// path. A previously received competing acquisition must still arbitrate
+	// node a's last interval, while node b remains qualified.
+	for _, id := range []string{a, b} {
+		start := uint64(1)
+		if id == b {
+			start = 3
+		}
+		for seq := start; seq <= 32; seq++ {
+			clock := poll(id).SourceAnchor
+			cpuSample := monitoringTestNode(seq, "fleet-cpu-boot")
+			cpuSample.Node, cpuSample.Epoch = id, s.epoch
+			cpuSample.StartedAt, cpuSample.ObservedAt = time.Now().UTC(), time.Now().UTC()
+			cpuSample.SourceAnchor = clock
+			cpuSample.Memory = sample.Memory
+			cpuSample.Filesystems = []evidence.NodeFilesystemObservation{}
+			if id == a && seq == 30 {
+				cpuSample.CounterSeries = "fleet-cpu-competing"
+				cpuSample.CounterSequence = 1
+				cpuSample.CPU.Value.CounterWindow = &evidence.BootTimeWindow{StartNS: int64(315 * time.Second), EndNS: int64(316 * time.Second)}
+			}
+			raw, e := json.Marshal(cpuSample)
+			must(e)
+			stream := "fleet-cpu-populated"
+			if id == b {
+				stream = "fleet-cpu-two"
+			}
+			_, e = s.AcceptTelemetry(ctx, id, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: id, Epoch: s.epoch, Stream: stream, Sequence: int64(seq), LastSequence: int64(seq), PayloadSHA256: protocol.Digest(raw)}, Observation: raw})
+			must(e)
+		}
+	}
+	txPopulated, atPopulated, e := beginBrowse(ctx, s)
+	must(e)
+	countedPopulated := &fleetCPUCountingTx{Tx: txPopulated}
+	for _, ids := range [][]string{{b}, {a, b}} {
+		entries := make(map[string]*NodeFleetEntry, len(ids))
+		for _, id := range ids {
+			entries[id] = &NodeFleetEntry{}
+		}
+		countedPopulated.queries, countedPopulated.historyRows = 0, 0
+		must(s.readFleetCPU(ctx, countedPopulated, atPopulated, ids, nil, entries))
+		if countedPopulated.queries != 4 || countedPopulated.historyRows != 32*len(ids) {
+			t.Fatalf("populated CPU database work nodes=%d queries=%d history rows=%d", len(ids), countedPopulated.queries, countedPopulated.historyRows)
+		}
+		if got := entries[b].CPU.Fraction; got == nil || *got != .625 {
+			t.Fatalf("node b lost qualified CPU: %v", got)
+		}
+		if len(ids) == 2 && entries[a].CPU.Fraction != nil {
+			t.Fatal("node a ignored competing acquisition", *entries[a].CPU.Fraction)
+		}
+	}
+	must(txPopulated.Rollback(ctx))
 	t.Log("MONITORING_OPERATIONS_POSTGRES_PASS: exact native FRP readiness and Backhaul component failure, native-only pagination, current record precedence, native cursor isolation, independent authorization, fleet contact aggregate and scoped filters")
 	t.Log("NODE_FLEET_POSTGRES_PASS: batched exact catalog, distinct peers, shared membership, current-fence precedence, scoped counts/addresses/capacity/history and live grant change")
 }

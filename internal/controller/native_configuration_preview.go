@@ -49,6 +49,28 @@ func (s *Store) PreviewNativeConfiguration(ctx context.Context, v NativeConfigur
 	}
 	return s.PreviewOperation(ctx, c, actor)
 }
+
+// CheckNativeConfigurationInspection checks the same retained authority and
+// managed intent as preview, without requiring a valid proposed target. It is
+// read-only and does not replace authorization or the eventual preview.
+func (s *Store) CheckNativeConfigurationInspection(ctx context.Context, id, actor string) (Job, error) {
+	j, err := s.Job(ctx, id)
+	if err != nil {
+		return Job{}, err
+	}
+	if !NativeConfigurationAvailable(j) || (j.Receipt.NativeLifecycle != protocol.InstanceActive &&
+		j.Receipt.NativeLifecycle != protocol.InstanceStopped && j.Receipt.NativeLifecycle != protocol.InstanceDrifted) {
+		return Job{}, diagnostic.Known("configuration.inspection", "validation", errors.New("select a verified native lifecycle inspection"))
+	}
+	c, err := protocol.InstanceActionFromInspection(j.Command, *j.Receipt, "configuration-draft-check", "start")
+	if err != nil {
+		return Job{}, diagnostic.Known("configuration.inspection", "validation", err)
+	}
+	if _, err = s.PreviewOperation(ctx, c, actor); err != nil {
+		return Job{}, err
+	}
+	return j, nil
+}
 func (h *HumanAccess) PreviewSelectedConfiguration(ctx context.Context, session HumanAccessSession, v NativeConfigurationPreview) (int, accessResult) {
 	id := diagnostic.NewRequestID()
 	p, err := h.store.humanSessionPrincipal(ctx, session)

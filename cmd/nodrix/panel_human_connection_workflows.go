@@ -19,6 +19,8 @@ import (
 // independent grants; none is a prerequisite to an authorized preview,
 // confirmation, or logical save.
 func (p *panel) fillHumanConnectionDraft(ctx context.Context, s panelSession, d *panelConnectionDraft) {
+	defer qualifyConnectionChoices(d)
+	d.Capabilities = nil
 	nodes, failed := humanCatalogCall[controller.BrowsePage[protocol.NodeInventory]](p, ctx, s, "nodes", humanBrowseInput(controller.BrowseQuery{Limit: 25}))
 	if failed == nil {
 		d.Nodes = nodes.Items
@@ -224,19 +226,30 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	revision := v.HumanView.Selected.Revision
+	rowAction := r.PostForm.Get("row_action")
+	r.PostForm.Del("row_action")
 	d := newPanelConnectionDraft(r.PostForm)
+	var rowErr error
+	if rowAction != "" && !d.SelectionChanged && v.HumanView.CanConnectionNew {
+		rowErr = editConnectionRows(d.Values, rowAction)
+		d = newPanelConnectionDraft(d.Values)
+	}
 	d.Values.Del("csrf")
 	editDraft := d.Values.Get("edit_draft") == "yes"
 	d.Values.Del("edit_draft")
-	if editDraft || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+	if editDraft || rowAction != "" || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
 		if !v.HumanView.CanConnectionNew {
 			p.renderHumanConnection(w, r, s, v, nil, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"}, revision)
 			return
 		}
 		ctx, cancel := p.operationContext(r)
-		p.fillConnectionSuggestions(ctx, s, d, !editDraft)
+		p.fillConnectionSuggestions(ctx, s, d, !editDraft && (rowAction == "" || d.SelectionChanged))
 		cancel()
-		p.renderHumanConnection(w, r, s, v, d, nil, revision)
+		var failure *humanCatalogFailure
+		if rowErr != nil {
+			failure = localCatalogFailure(rowErr)
+		}
+		p.renderHumanConnection(w, r, s, v, d, failure, revision)
 		return
 	}
 	draft, err := connectionFormDraft(d.Values)

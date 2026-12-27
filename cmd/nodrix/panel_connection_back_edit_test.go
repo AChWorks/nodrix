@@ -231,6 +231,111 @@ func TestPanelConnectionBackEditPostgres(t *testing.T) {
 		{"owner", "/connectivity/connections", owner, false},
 		{"human", "/human/connections", human, true},
 	} {
+		for _, lang := range []string{"en", "fa"} {
+			for _, transfer := range []string{"backhaul:tcp", "frp"} {
+				t.Run(role.name+"/rows/"+lang+"/"+transfer, func(t *testing.T) {
+					beforeJobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
+					must(err)
+					v := connectionFixtureForm()
+					v.Set("workflow_id", "keyboard-"+role.name+"-"+lang+"-"+strings.ReplaceAll(transfer, ":", "-"))
+					v.Set("node_a", nodes[0])
+					v.Set("node_b", nodes[1])
+					v.Set("name", `Retained & "draft"`)
+					v.Set("transfer", transfer)
+					for _, key := range connectionSelectionFields {
+						v.Set("configured_"+key, v.Get(key))
+					}
+					kind, firstField, second := "mapping", "entry", "192.0.2.11:19943"
+					if transfer == "frp" {
+						kind, firstField, second = "proxy", "proxy_name", "second-proxy"
+						v.Set("proxy_name", "first-proxy")
+						v.Set("proxy_protocol", "tcp")
+						v.Set("proxy_backend", "127.0.0.1:18888")
+						v.Set("proxy_port", "19942")
+						v.Set("frp_port_start", "")
+						v.Set("frp_port_end", "")
+					}
+					v.Set("row_action", kind+":add")
+					role.client.request("POST", role.base+"/preview?lang="+lang, "application/x-www-form-urlencoded", strings.NewReader(v.Encode()), 403)
+					added, _ := role.client.post(role.base+"/preview?lang="+lang, v, 200)
+					excludeConnectionText(t, added, `name="prepared"`)
+					requirePanelText(t, added, "Retained &amp; &#34;draft&#34;")
+					requirePanelText(t, added, kind+":remove:1")
+					if _, err := store.ReadCreationPlan(ctx, v.Get("workflow_id")); !errors.Is(err, pgx.ErrNoRows) {
+						t.Fatal("row action persisted workflow", err)
+					}
+					v.Del("row_action")
+					if transfer == "frp" {
+						v["proxy_name"] = []string{"first-proxy", second}
+						v["proxy_protocol"] = []string{"tcp", "udp"}
+						v["proxy_backend"] = []string{"127.0.0.1:18888", "127.0.0.1:18889"}
+						v["proxy_port"] = []string{"19942", "19943"}
+					} else {
+						v["entry"] = []string{"192.0.2.11:19942", second}
+						v["end_port"] = []string{"", ""}
+						v["backend"] = []string{"127.0.0.1:18888", "127.0.0.1:18889"}
+					}
+					// This is the native implicit submission: no submitter value.
+					reviewPage, _ := role.client.post(role.base+"/preview?lang="+lang, v, 200)
+					var review controller.CreationOwnerReview
+					must(json.Unmarshal([]byte(opsValue(t, reviewPage, "prepared")), &review))
+					noPlan(review)
+					foundRows := false
+					for _, stage := range review.Plan.Stages {
+						for _, command := range stage.Commands {
+							if b := command.Resource.Backhaul; transfer != "frp" && b != nil && b.Role == "server" {
+								rows := b.PortMappings()
+								foundRows = len(rows) == 2 && rows[1].Bind == second && rows[1].Backend == "127.0.0.1:18889"
+							}
+							if f := command.Resource.FRP; transfer == "frp" && f != nil && f.Client != nil {
+								rows := f.Client.Proxies
+								foundRows = len(rows) == 2 && rows[1].Name == second && rows[1].Backend == "127.0.0.1:18889"
+							}
+						}
+					}
+					if !foundRows {
+						t.Fatal("reviewed native commands lost the second mapping")
+					}
+					back := backEditValues(t, reviewPage, role.base)
+					if !reflect.DeepEqual(back[firstField], v[firstField]) {
+						t.Fatal("review lost repeated rows", back)
+					}
+					editable, _ := role.client.post(role.base+"/preview?lang="+lang, back, 200)
+					requirePanelText(t, editable, second)
+					noPlan(review)
+					back.Del("edit_draft")
+					back.Set("row_action", kind+":remove:0")
+					removed, _ := role.client.post(role.base+"/preview?lang="+lang, back, 200)
+					requirePanelText(t, removed, second)
+					excludeConnectionText(t, removed, `name="prepared"`)
+					noPlan(review)
+					back.Del("row_action")
+					back.Set("node_b", nodes[0])
+					changed, _ := role.client.post(role.base+"/preview?lang="+lang, back, 200)
+					excludeConnectionText(t, changed, `name="prepared"`)
+					requirePanelText(t, changed, second)
+					noPlan(review)
+					afterJobs, err := store.ListJobs(ctx, controller.BrowseQuery{Limit: 25})
+					must(err)
+					if !reflect.DeepEqual(beforeJobs.Items, afterJobs.Items) || beforeJobs.NextCursor != afterJobs.NextCursor {
+						t.Fatal("draft, review or back-to-edit changed the queue")
+					}
+				})
+			}
+		}
+		if role.human {
+			t.Run(role.name+"/row-current-grants", func(t *testing.T) {
+				v := connectionFixtureForm()
+				v.Set("node_a", nodes[0])
+				v.Set("node_b", nodes[1])
+				v.Set("name", "restricted draft")
+				v.Set("row_action", "mapping:add")
+				grants(false, false)
+				denied, _ := role.client.post(role.base+"/preview?lang=en", v, 403)
+				excludeConnectionText(t, denied, "restricted draft", `name="entry"`)
+				grants(true, true)
+			})
+		}
 		t.Run(role.name+"/native", func(t *testing.T) {
 			v := connectionFixtureForm()
 			v.Set("workflow_id", "back-edit-native-"+role.name)

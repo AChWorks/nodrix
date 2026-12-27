@@ -367,6 +367,7 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /login", p.login)
 	p.mux.HandleFunc("POST /logout", p.withSession(p.logout))
 	p.mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	p.mux.HandleFunc("GET /assets/connection-no-script.css", p.asset("connection-no-script.css", "text/css; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	p.mux.HandleFunc("GET /backups", p.withOwner(p.backups))
 	p.mux.HandleFunc("POST /backups/create", p.withOwner(p.createBackup))

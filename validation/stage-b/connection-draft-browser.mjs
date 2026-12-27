@@ -1,3 +1,4 @@
+import {validateConnectionKeyboardBrowser} from "./connection-keyboard-browser.mjs";
 // Disposable TestNativeOperationalWorkspace only. No native confirmation.
 export async function validateConnectionDraftBrowser(page, base) {
     const origin = new URL(base);
@@ -12,6 +13,7 @@ export async function validateConnectionDraftBrowser(page, base) {
     await login.locator('input[name=password]').fill("synthetic-panel-test-password-only");
     await login.locator("button").click();
     const path = "/connectivity/connections";
+    await validateConnectionKeyboardBrowser(page, base, path, ["fixture-planning-a", "fixture-planning-b"]);
     const query = "?workflow_id=browser-planning&node_a=fixture-planning-a&node_b=fixture-planning-b&connectivity=new&mode=gre&transfer=backhaul%3Atcp";
     const form = page.locator("[data-connection-selection]");
     const field = name => form.locator('[name="' + name + '"]');

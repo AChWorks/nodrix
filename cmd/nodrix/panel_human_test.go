@@ -502,6 +502,9 @@ func TestNativeHumanPanel(t *testing.T) {
 		}
 		for _, grant := range grants {
 			addHumanServiceGrant(f, grant[0], grant[1], grant[2])
+			if grant[0] == "creation_pair_preview" {
+				f["grant_action"][len(f["grant_action"])-1] = "ensure"
+			}
 		}
 		raw, _ := owner.post("/settings/users/preview", f, 200)
 		submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
@@ -605,7 +608,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	if browserMode == "connections" {
 		var grants [][3]string
 		for _, node := range []string{"fixture-node-a", "fixture-node-b"} {
-			for _, operation := range []string{"connection_save", "connection_detail", "connections"} {
+			for _, operation := range []string{"connection_save", "connection_detail", "connections", "creation_pair_preview"} {
 				grants = append(grants, [3]string{operation, node, "*"})
 			}
 		}

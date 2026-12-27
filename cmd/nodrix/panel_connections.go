@@ -26,21 +26,24 @@ type panelConnectionChoice struct {
 type panelConnectionCapability struct {
 	Node, State string
 	Profiles    []string
+	Discovery   *controller.NodeDiscovery
 }
 type panelConnectionDraft struct {
-	Values                        url.Values
-	Nodes                         []protocol.NodeInventory
-	Choices                       []panelConnectionChoice
-	Capabilities                  []panelConnectionCapability
-	Suggestions                   *controller.ConnectionSuggestions
-	SelectionChanged              bool
-	Review                        *controller.CreationOwnerReview
-	Raw, Signature, Outcome       string
-	ReviewRevision                string
-	AdvisoryIncomplete            bool
-	ReuseIncomplete               bool
-	Group                         *controller.ConnectionChange
-	Mappings, Proxies, PortRanges []map[string]string
+	Values                         url.Values
+	Nodes                          []protocol.NodeInventory
+	Choices                        []panelConnectionChoice
+	Capabilities                   []panelConnectionCapability
+	Suggestions                    *controller.ConnectionSuggestions
+	SelectionChanged               bool
+	Review                         *controller.CreationOwnerReview
+	Raw, Signature, Outcome        string
+	ReviewRevision                 string
+	AdvisoryIncomplete             bool
+	ReuseIncomplete                bool
+	Group                          *controller.ConnectionChange
+	Mappings, Proxies, PortRanges  []map[string]string
+	ModeEvidence, TransferEvidence map[string]string
+	ModeUnspecified                bool
 }
 
 func connectionBase(human bool) string {
@@ -222,7 +225,7 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	if values == nil {
 		values = url.Values{}
 	}
-	d := &panelConnectionDraft{Values: values}
+	d := &panelConnectionDraft{Values: values, ModeUnspecified: values.Get("mode") == "" && !values.Has("configured_mode")}
 	if d.Values.Get("workflow_id") == "" {
 		d.Values.Set("workflow_id", "connection-"+diagnostic.NewRequestID())
 	}
@@ -255,6 +258,8 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 }
 func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft) error {
 	defer preserveConnectionReuseChoices(d)
+	defer qualifyConnectionChoices(d)
+	d.Capabilities = nil
 	// A page of suggestions is not a fleet admission cap. Exact node
 	// identifiers remain editable; the selected pair is checked by Store.
 	page, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25})
@@ -426,18 +431,29 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
+	rowAction := r.PostForm.Get("row_action")
+	r.PostForm.Del("row_action")
 	d := newPanelConnectionDraft(r.PostForm)
+	var rowErr error
+	if rowAction != "" && !d.SelectionChanged {
+		rowErr = editConnectionRows(d.Values, rowAction)
+		d = newPanelConnectionDraft(d.Values)
+	}
 	d.Values.Del("csrf")
 	editDraft := d.Values.Get("edit_draft") == "yes"
 	d.Values.Del("edit_draft")
 	v.Ops.ConnectionDraft = d
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	if editDraft || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+	if editDraft || rowAction != "" || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
 		if err := p.fillConnectionDraft(ctx, d); err != nil {
 			d.AdvisoryIncomplete = true
 		}
-		p.fillConnectionSuggestions(ctx, s, d, !editDraft)
+		p.fillConnectionSuggestions(ctx, s, d, !editDraft && (rowAction == "" || d.SelectionChanged))
+		if rowErr != nil {
+			p.fail(w, r, v, "connections.preview", rowErr)
+			return
+		}
 		p.render(w, r, v, http.StatusOK)
 		return
 	}
@@ -718,6 +734,7 @@ func connectionCapability(node string, r *controller.NodeDiscovery) panelConnect
 		return c
 	}
 	c.State = r.Selection.State
+	c.Discovery = r
 	if r.Report != nil {
 		for _, a := range r.Report.Adapters {
 			for _, m := range a.Profiles {

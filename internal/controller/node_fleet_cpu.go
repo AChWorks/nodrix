@@ -48,6 +48,44 @@ func fleetCPUProjection(ctx context.Context, src evidence.RetainedSnapshot[evide
 	return nil, nil
 }
 
+// SQL delivers each selected node contiguously. Only one exact node's
+// decoded history is retained while all of its acquisitions are qualified.
+type fleetCPUStream struct {
+	ctx     context.Context
+	epoch   string
+	entries map[string]*NodeFleetEntry
+	heads   map[string]CounterObservationRef
+	node    string
+	active  bool
+	builder evidence.RetainedBuilder[evidence.NodeResourceEvidence]
+}
+
+func (s *fleetCPUStream) finish() error {
+	if !s.active {
+		return nil
+	}
+	src := s.builder.Seal()
+	s.builder = evidence.RetainedBuilder[evidence.NodeResourceEvidence]{}
+	s.active = false
+	fraction, err := fleetCPUProjection(s.ctx, src, s.heads[s.node])
+	if err != nil {
+		return err
+	}
+	s.entries[s.node].CPU.Fraction = fraction
+	return nil
+}
+
+func (s *fleetCPUStream) append(node string, ref CounterObservationRef, raw []byte) error {
+	if !s.active || s.node != node {
+		if err := s.finish(); err != nil {
+			return err
+		}
+		s.node, s.active = node, true
+		s.builder = evidence.NewRetainedBuilder[evidence.NodeResourceEvidence](node, s.epoch, protocol.TelemetryNodeResource)
+	}
+	return s.builder.Append(ref, raw)
+}
+
 // One history query covers the authorized page; qualification still considers
 // every retained acquisition in each exact node/resource scope.
 func (s *Store) readFleetCPU(ctx context.Context, tx pgx.Tx, at time.Time, nodes []string, p *accessPrincipal, entries map[string]*NodeFleetEntry) error {
@@ -65,7 +103,6 @@ func (s *Store) readFleetCPU(ctx context.Context, tx pgx.Tx, at time.Time, nodes
 	if err != nil {
 		return err
 	}
-	builders := make(map[string]evidence.RetainedBuilder[evidence.NodeResourceEvidence])
 	heads := make(map[string]CounterObservationRef)
 	var selected []string
 	for i, r := range results {
@@ -76,20 +113,23 @@ func (s *Store) readFleetCPU(ctx context.Context, tx pgx.Tx, at time.Time, nodes
 		}
 		entries[node].CPU.ObservedAt = r.candidate.Observation.(evidence.NodeResourceEvidence).ObservedAt
 		heads[node] = r.candidate.Reference
-		builders[node] = evidence.NewRetainedBuilder[evidence.NodeResourceEvidence](node, s.epoch, protocol.TelemetryNodeResource)
 		selected = append(selected, node)
 	}
 	if len(selected) == 0 {
 		return nil
 	}
-	rows, err := tx.Query(ctx, `SELECT o.node,o.stream,o.sequence,o.received_at,o.payload,o.payload_sha256
-FROM unnest($1::text[]) k(node)
-CROSS JOIN LATERAL (SELECT node,stream,sequence,received_at,payload,payload_sha256
- FROM telemetry_observations WHERE node=k.node AND epoch=$2 AND resource=$3 OFFSET 0) o`, selected, s.epoch, protocol.TelemetryNodeResource)
+	// Include older and competing acquisitions; only ordering, not the
+	// retained scope, differs from the ungrouped scan.
+	rows, err := tx.Query(ctx, `SELECT k.node,o.stream,o.sequence,o.received_at,o.payload,o.payload_sha256
+FROM unnest($1::text[]) WITH ORDINALITY k(node,ordinality)
+CROSS JOIN LATERAL (SELECT stream,sequence,observed_at,received_at,payload,payload_sha256
+ FROM telemetry_observations WHERE node=k.node AND epoch=$2 AND resource=$3 ORDER BY observed_at,stream,sequence) o
+ORDER BY k.ordinality,o.observed_at,o.stream,o.sequence`, selected, s.epoch, protocol.TelemetryNodeResource)
 	if err != nil {
 		return diagnostic.Wrap("nodes.cpu.query", err)
 	}
 	defer rows.Close()
+	stream := fleetCPUStream{ctx: ctx, epoch: s.epoch, entries: entries, heads: heads}
 	for rows.Next() {
 		var node string
 		var ref CounterObservationRef
@@ -97,7 +137,7 @@ CROSS JOIN LATERAL (SELECT node,stream,sequence,received_at,payload,payload_sha2
 		if err = rows.Scan(&node, &ref.Stream, &ref.Sequence, &ref.ReceivedAt, &raw, &ref.PayloadSHA256); err != nil {
 			return diagnostic.Wrap("nodes.cpu.scan", err)
 		}
-		if err = builders[node].Append(ref, raw); err != nil {
+		if err = stream.append(node, ref, raw); err != nil {
 			return err
 		}
 	}
@@ -105,12 +145,5 @@ CROSS JOIN LATERAL (SELECT node,stream,sequence,received_at,payload,payload_sha2
 	if err = rows.Err(); err != nil {
 		return diagnostic.Wrap("nodes.cpu.iterate", err)
 	}
-	for _, node := range selected {
-		fraction, err := fleetCPUProjection(ctx, builders[node].Seal(), heads[node])
-		if err != nil {
-			return err
-		}
-		entries[node].CPU.Fraction = fraction
-	}
-	return nil
+	return stream.finish()
 }

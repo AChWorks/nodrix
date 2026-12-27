@@ -123,6 +123,10 @@ func TestNativeConfigurationOperatorPG(t *testing.T) {
 				return c, r
 			}
 			inspection, receipt := inspect("inspect", created)
+			var checkStaleDraft func()
+			if tc.name == "native-server" {
+				checkStaleDraft = testNativeConfigurationDrafts(t, ctx, s, inspection, receipt)
+			}
 			if tc.stopped {
 				stop, e := protocol.InstanceActionFromInspection(inspection, receipt, node+"-stop", "stop")
 				must(e)
@@ -230,6 +234,9 @@ func TestNativeConfigurationOperatorPG(t *testing.T) {
 			must(e)
 			if job.State != "verified" || job.Receipt == nil || job.Receipt.ValidateFor(prepared, "remote") != nil {
 				t.Fatal("missing exact verified receipt")
+			}
+			if checkStaleDraft != nil {
+				checkStaleDraft()
 			}
 			state, e := s.Authority(ctx, node, source.Key())
 			must(e)

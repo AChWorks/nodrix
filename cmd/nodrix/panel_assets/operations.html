@@ -148,6 +148,8 @@
 nodrix controller
 nodrix agent
 nodrix ops -help</pre></details></section>
+{{else if eq .Page "native_configuration_draft"}}
+{{template "native_configuration_edit" (dict "page" . "job" .Ops.Job)}}
 {{else if eq .Page "job"}}
 {{if not .Ops.Job}}<div class="page-head"><h1>{{t .Lang "lookup_operation"}}</h1><p><bdi>{{.Ops.DraftID}}</bdi></p><a class="button" href="/operations/{{.Ops.DraftID}}">{{t .Lang "refresh"}}</a></div>{{end}}{{with .Ops.Job}}<div class="page-head"><a class="back-link" href="/operations?node={{.Command.Node}}">{{template "panel_icon" "chevron-right"}}{{t $.Lang "operations"}}</a><h1>{{t $.Lang .Command.Action}} · <bdi>{{.Command.Resource.Key}}</bdi></h1><p><bdi class="mono">{{.Command.ID}}</bdi></p></div>
 {{template "ops_job_evidence" (dict "page" $ "job" .)}}
