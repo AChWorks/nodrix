@@ -195,7 +195,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     gap:nav.nextElementSibling.getBoundingClientRect().top-nav.getBoundingClientRect().bottom,
                     scroll:document.documentElement.scrollWidth
                 })));
-                if(settings.length!==1||JSON.stringify(settings[0].paths)!==JSON.stringify(["/settings","/settings/users","/settings/access"])||
+                if(settings.length!==1||JSON.stringify(settings[0].paths)!==JSON.stringify(["/settings","/settings/management","/settings/users","/settings/access"])||
                     JSON.stringify(settings[0].current)!==JSON.stringify([active])||settings[0].gap<8||settings[0].scroll>width+1)
                     failures.push({name,lang,width,issue:"settings navigation and spacing",settings});
             }
