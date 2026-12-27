@@ -176,6 +176,9 @@ func TestPanelSessionAndOfflineImport(t *testing.T) {
 	raw := p.get("/login?lang=fa", 200)
 	requirePanelText(t, raw, `lang="fa" dir="rtl"`)
 	requirePanelText(t, raw, "ورود")
+	if bytes.Contains(raw, []byte(`id="navigation"`)) || bytes.Contains(raw, []byte(`class="mode"`)) {
+		t.Fatal("login displayed the authenticated shell")
+	}
 	if bytes.Contains(raw, []byte(c.PasswordHash)) {
 		t.Fatal("password hash rendered")
 	}

@@ -672,12 +672,17 @@ func humanPageLimit(limit int64, after string) (int64, error) {
 	return limit, nil
 }
 func (s *Store) ListHumanAccounts(ctx context.Context, limit int64, after string) (HumanAccountPage, error) {
+	return s.SearchHumanAccounts(ctx, limit, after, "")
+}
+
+// SearchHumanAccounts filters before paging and is used by the owner inventory.
+func (s *Store) SearchHumanAccounts(ctx context.Context, limit int64, after, search string) (HumanAccountPage, error) {
 	out := HumanAccountPage{Accounts: []HumanAccount{}}
 	limit, e := humanPageLimit(limit, after)
 	if e != nil {
 		return out, e
 	}
-	rows, e := s.db.Query(ctx, "SELECT "+humanAccountColumns+" FROM human_accounts WHERE id>$1 ORDER BY id LIMIT $2", after, limit+1)
+	rows, e := s.db.Query(ctx, "SELECT "+humanAccountColumns+" FROM human_accounts WHERE id>$1 AND strpos(lower(id), lower($3))>0 ORDER BY id LIMIT $2", after, limit+1, search)
 	if e != nil {
 		return out, e
 	}

@@ -1,3 +1,17 @@
+{{define "management_inventory"}}
+<div class="page-head"><h1>{{t .Lang "settings"}}</h1><p>{{t .Lang "management_inventory_help"}}</p></div>
+{{template "settings_tabs" .}}
+{{if .Ops}}
+<section class="card"><h2>{{t .Lang "management_reported"}}</h2>
+<form method="get" action="/settings/management" class="inline-form"><label>{{t .Lang "search"}}<input type="search" name="q" value="{{.Ops.Query.Search}}" dir="auto"></label><button>{{t .Lang "show"}}</button></form>
+{{if .Ops.ReadComplete}}
+<p class="sub">{{t .Lang "management_reported_help"}} {{t .Lang "as_of"}}: <bdi>{{date .Ops.AsOf}}</bdi></p>
+<div class="table-wrap"><table><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "management_authority"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "details"}}</th></tr></thead><tbody>
+{{range .Ops.Nodes}}<tr><td data-label="{{t $.Lang "node"}}">{{template "node_name" .}}</td><td data-label="{{t $.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $ "node" .)}}</td><td data-label="{{t $.Lang "management_authority"}}">{{with .LastRuntime}}{{with .ManagementPaths}}<bdi dir="ltr">{{.ControllerURL}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}{{else}}{{t $.Lang "unknown"}}{{end}}</td><td data-label="{{t $.Lang "last_contact"}}">{{with .LastRuntime}}<bdi>{{date .ReceivedAt}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</td><td><a class="button" href="/nodes/{{.Node}}/management">{{t $.Lang "details"}}</a></td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}
+</tbody></table></div>{{with .Ops.Next}}<a class="button" href="/settings/management{{.}}">{{t $.Lang "access_next"}}</a>{{end}}{{end}}</section>
+{{end}}
+{{end}}
+
 {{define "management_route_values"}}
 <dl>
 <dt>{{t .lang "management_primary"}}</dt><dd>{{if .paths.Primary}}<bdi>{{.paths.Primary}}</bdi>{{else}}{{t .lang "management_direct"}}{{end}}</dd>

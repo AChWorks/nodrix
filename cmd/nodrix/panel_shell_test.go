@@ -1,0 +1,62 @@
+package main
+
+import (
+	"bytes"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The shell identifies the stable home of each server-rendered view without
+// manufacturing navigation destinations or exposing owner links to humans.
+func TestPanelShellNavigation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string][]string{
+		"/overview":                 {"overview", "overview_empty"},
+		"/nodes":                    {"nodes", "node", "node_management", "capabilities", "register", "node_add", "onboarding_new", "onboarding_create", "onboarding_identity_requested"},
+		"/connectivity/connections": {"connectivity", "connections", "connection_new", "connection_detail", "services", "service_edit", "diagnosis", "path_runs", "path_new", "path_detail", "frp_registration"},
+		"/monitoring":               {"monitoring", "monitoring_fleet", "monitoring_collection", "monitoring_retention", "reachability", "probe_detail", "probe_definitions", "probe_definition", "probe_definition_form"},
+		"/operations":               {"operations", "job", "operation_new"},
+		"/backups":                  {"backups", "backup", "schedules", "restore", "import", "plan"},
+		"/storage":                  {"storage", "storage_empty"},
+		"/settings":                 {"settings", "settings_access", "owner_users"},
+		"/human/nodes":              {"human_nodes", "human_node", "human_node_limited"},
+		"/human/connections/new":    {"human_resources"},
+		"/human/connections":        {"human_connection_detail"},
+		"/human/monitoring":         {"human_monitoring_fleet"},
+		"/human/jobs":               {"human_jobs", "human_job"},
+		"/human/settings":           {"human_settings"},
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for href, pages := range groups {
+			for _, name := range pages {
+				t.Run(lang+"/"+name, func(t *testing.T) {
+					v := panelPresentationFixture(lang, name)
+					var b bytes.Buffer
+					if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+						t.Fatal(err)
+					}
+					html := b.String()
+					start, end := strings.Index(html, `<aside id="navigation"`), strings.Index(html, `</aside>`)
+					if start < 0 || end < start {
+						t.Fatal("missing authenticated navigation")
+					}
+					nav := html[start:end]
+					if strings.Count(nav, `aria-current="page"`) != 1 ||
+						!regexp.MustCompile(`<a href="`+regexp.QuoteMeta(href)+`"[^>]*aria-current="page"`).MatchString(nav) {
+						t.Errorf("expected exactly one current link to %s", href)
+					}
+					if !strings.Contains(html, `aria-controls="navigation" hidden`) || strings.Contains(nav, `data-nav-enhanced`) {
+						t.Error("no-script shell must expose navigation and hide the enhancement toggle")
+					}
+					if v.Human && (strings.Contains(nav, `href="/overview"`) || strings.Contains(nav, `href="/backups"`)) {
+						t.Error("human shell exposed owner navigation")
+					}
+				})
+			}
+		}
+	}
+}

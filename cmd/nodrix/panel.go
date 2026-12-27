@@ -84,8 +84,10 @@ type panelPage struct {
 	Offline                                                bool
 	Catalogs                                               []panelCatalogChoice
 	Catalog                                                string
+	BackupQuery                                            string
 	CatalogObserved                                        bool
 	Overview                                               controller.BackupCatalogOverview
+	LastBackup                                             *controller.BackupEntry
 	Backup                                                 *controller.BackupEntry
 	Deliveries                                             []controller.BackupDeliveryEntry
 	Schedules                                              []panelScheduleView
@@ -743,7 +745,14 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 		return
 	}
 	v.CatalogObserved = true
-	if q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); q != "" {
+	for i := range v.Overview.Catalog.Entries {
+		if v.Overview.Catalog.Entries[i].ID == v.Overview.Catalog.LastCompletedID {
+			v.LastBackup = &v.Overview.Catalog.Entries[i]
+			break
+		}
+	}
+	v.BackupQuery = r.URL.Query().Get("q")
+	if q := strings.ToLower(strings.TrimSpace(v.BackupQuery)); q != "" {
 		var filtered []controller.BackupEntry
 		for _, e := range v.Overview.Catalog.Entries {
 			hay := e.ID + " " + e.State + " " + e.ArtifactState

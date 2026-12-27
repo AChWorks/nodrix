@@ -63,6 +63,16 @@ func testPanelAccessLifecycle(t *testing.T, ctx context.Context, p *panelTestCli
 	if err != nil || client.Revision != selected.Change.Revision || client.UpdatedBy != "panel-owner:fixture-owner" || len(client.Grants) != 2 {
 		t.Fatal("client readback mismatch", err)
 	}
+	search := p.get("/settings/access?q=WEB-FIXTURE&lang=en", 200)
+	requirePanelText(t, search, "web-fixture")
+	none := p.get("/settings/access?q=unmatched-fixture&lang=en", 200)
+	if bytes.Contains(none, []byte("/settings/access/web-fixture")) {
+		t.Fatal("unmatched client rendered")
+	}
+	clients, err := store.SearchAccessClients(ctx, 1, "", "WEB-FIXTURE")
+	if err != nil || len(clients.Clients) != 1 || clients.Clients[0].ID != "web-fixture" {
+		t.Fatal("filtered clients mismatch", err)
+	}
 	detail := p.get(loc+"?lang=fa", 200)
 	if bytes.Contains(detail, []byte(token)) || bytes.Contains(detail, []byte(selected.Change.CredentialSHA256)) {
 		t.Fatal("retained credential leaked")

@@ -254,14 +254,14 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 			out.Nodes[capabilityScopes[i].Node].Discovery = fleetDiscovery(r)
 		}
 	}
-	if detail {
-		resources, e := s.readFleetResources(ctx, tx, at, nodes, principal, true)
-		if e != nil {
-			return NodeFleetSnapshot{}, e
-		}
-		for id, resource := range resources {
-			out.Nodes[id].Resources = resource
-		}
+	// Inventory needs the same independently authorized capacity gauge as
+	// detail. History remains detail-only and separately authorized.
+	resources, e := s.readFleetResources(ctx, tx, at, nodes, principal, detail)
+	if e != nil {
+		return NodeFleetSnapshot{}, e
+	}
+	for id, resource := range resources {
+		out.Nodes[id].Resources = resource
 	}
 	if len(instanceNodes) > 0 {
 		if err = s.readFleetInstanceCounts(ctx, tx, out.Nodes, instanceNodes, resourceAccess); err != nil {

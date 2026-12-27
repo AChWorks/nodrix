@@ -28,6 +28,31 @@ type panelManagementPaths struct {
 	AddressReview                                            *controller.AddressReviewPage
 }
 
+// Management inventory uses the same owner-only, paginated node evidence as
+// the fleet view. Route changes remain exclusively node-scoped and reviewed.
+func (p *panel) managementInventory(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "settings_management")
+	if !ok {
+		return
+	}
+	q, err := opQuery(r, "nodes")
+	if err != nil {
+		p.fail(w, r, v, "management", err)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	x, err := p.backup.store.ListNodes(ctx, q)
+	if err != nil {
+		p.fail(w, r, v, "management", err)
+		return
+	}
+	v.Ops.Query, v.Ops.Nodes, v.Ops.AsOf = q, x.Items, x.AsOf
+	v.Ops.ReadComplete = true
+	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.render(w, r, v, http.StatusOK)
+}
+
 func managementPathsURL(node, operation string) string {
 	path := "/nodes/" + url.PathEscape(node) + "/management"
 	if operation != "" {

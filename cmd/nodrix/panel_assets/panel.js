@@ -365,12 +365,26 @@ function bindPanelView() {
     root.dataset.theme = dark ? "light" : "dark";
     try { localStorage.setItem("nodrix-theme", root.dataset.theme); } catch (_) {}
   });
-  listen(document.getElementById("nav-toggle"),"click", event => {
-    const nav = document.getElementById("navigation");
+  const toggle = document.getElementById("nav-toggle");
+  const nav = document.getElementById("navigation");
+  listen(toggle,"click", event => {
     const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
     nav.dataset.open = String(open);
     event.currentTarget.setAttribute("aria-expanded", String(open));
   });
+  listen(document,"keydown", event => {
+    if (event.key !== "Escape" || !nav || nav.dataset.open !== "true" ||
+        !matchMedia("(max-width: 800px)").matches) return;
+    nav.dataset.open = "false";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.focus();
+  });
+  // Navigation remains visible when scripts are unavailable or fail before
+  // binding. Only collapse it after the toggle is operational.
+  if (toggle && nav) {
+    toggle.hidden = false;
+    nav.dataset.navEnhanced = "true";
+  }
   for (const form of document.querySelectorAll(".busy-form")) {
     listen(form,"submit", event => {
       if (form.dataset.submitted === "true") { event.preventDefault(); return; }

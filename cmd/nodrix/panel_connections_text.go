@@ -26,6 +26,7 @@ var panelConnectionMessages = map[string][2]string{
 	"connection_credential_unavailable":         {"Reference suggestions unavailable. Enter a known reference or leave empty.", "پیشنهاد مرجع در دسترس نیست. مرجع شناخته‌شده را وارد کنید یا خالی بگذارید."},
 	"connection_reconfigure":                    {"Apply selection changes", "اعمال تغییرات انتخاب"},
 	"connection_reconfigured":                   {"Selection updated. Related suggestions were re-evaluated where observations were available; review your retained custom settings.", "انتخاب به‌روز شد. پیشنهادهای وابسته در صورت وجود مشاهده بازخوانی شدند؛ تنظیمات دستی حفظ‌شده را بررسی کنید."},
+	"connection_back_edit":                      {"Back to configuration", "بازگشت به پیکربندی"},
 	"connection_origin_automatic":               {"Suggested · editable", "پیشنهادی · قابل ویرایش"},
 	"connection_origin_custom":                  {"Custom value", "مقدار دستی"},
 	"connection_origin_empty":                   {"Enter manually or refresh", "ورود دستی یا بازخوانی پیشنهاد"},

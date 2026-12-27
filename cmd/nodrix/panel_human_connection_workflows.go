@@ -210,7 +210,7 @@ func (p *panel) humanConnectionLanguage(w http.ResponseWriter, r *http.Request, 
 		p.render(w, r, v, http.StatusConflict)
 		return true
 	}
-	d := &panelConnectionDraft{Group: view.Group, Raw: view.Raw, Signature: view.Signature, ReviewRevision: view.ReviewRevision, Outcome: view.Outcome}
+	d := &panelConnectionDraft{Values: view.Values, Group: view.Group, Raw: view.Raw, Signature: view.Signature, ReviewRevision: view.ReviewRevision, Outcome: view.Outcome}
 	if view.Raw != "" {
 		var review controller.CreationOwnerReview
 		if !hmac.Equal([]byte(humanConnectionSignature(s, view.ReviewRevision, view.Raw)), []byte(view.Signature)) || json.Unmarshal([]byte(view.Raw), &review) != nil {
@@ -236,13 +236,15 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 	revision := v.HumanView.Selected.Revision
 	d := newPanelConnectionDraft(r.PostForm)
 	d.Values.Del("csrf")
-	if strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+	editDraft := d.Values.Get("edit_draft") == "yes"
+	d.Values.Del("edit_draft")
+	if editDraft || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
 		if !v.HumanView.CanConnectionNew {
 			p.renderHumanConnection(w, r, s, v, nil, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"}, revision)
 			return
 		}
 		ctx, cancel := p.operationContext(r)
-		p.fillConnectionSuggestions(ctx, s, d, true)
+		p.fillConnectionSuggestions(ctx, s, d, !editDraft)
 		cancel()
 		p.renderHumanConnection(w, r, s, v, d, nil, revision)
 		return
@@ -255,14 +257,13 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 		// Preview is only the submitted logical association, not an
 		// authorized save or a native Job. Use the verified session writer.
 		group := connectionGroupDraft(draft, s.Human.WriterGeneration())
-		d = &panelConnectionDraft{Group: &group}
+		d.Group = &group
 	} else {
 		ctx, cancel := p.operationContext(r)
 		review, failed := humanCatalogCall[controller.CreationOwnerReview](p, ctx, s, "creation_pair_preview", draft)
 		cancel()
 		failure = failed
 		if failure == nil {
-			d = &panelConnectionDraft{}
 			if err = prepareHumanConnection(d, review, s, revision); err != nil {
 				failure = localCatalogFailure(err)
 			}

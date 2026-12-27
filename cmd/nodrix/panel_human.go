@@ -35,6 +35,7 @@ type panelHumanView struct {
 	Selected             *controller.HumanAccount
 	Connections          []controller.LinkedConnection
 	Next, ConnectionNext string
+	Search               string
 	Operations           []string
 	Catalogs             []controller.RecoveryCatalogSelection
 	Prepared             *panelHumanPrepared
@@ -248,7 +249,8 @@ func (p *panel) humanSettings(w http.ResponseWriter, r *http.Request, s panelSes
 				h.Back = h.Base + "/" + url.PathEscape(a.ID)
 			}
 		} else {
-			a, err := p.backup.store.ListHumanAccounts(ctx, 0, r.URL.Query().Get("cursor"))
+			h.Search = r.URL.Query().Get("q")
+			a, err := p.backup.store.SearchHumanAccounts(ctx, 0, r.URL.Query().Get("cursor"), h.Search)
 			e = err
 			h.Accounts, h.Next = a.Accounts, a.NextCursor
 		}

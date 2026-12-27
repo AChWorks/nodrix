@@ -106,6 +106,7 @@ func (p *panel) operationalRoutes() {
 		handler ownerHandler
 	}{
 		{"GET /overview", p.operationalOverview},
+		{"GET /settings/management", p.managementInventory},
 		{"GET /nodes", p.operationalNodes},
 		{"GET /node-onboarding", p.onboardingAddPage},
 		{"GET /node-onboarding/bundles", p.onboardingCatalogPage},
@@ -283,10 +284,17 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 		p.fail(w, r, v, "overview.link", err)
 		return
 	}
+	times, from, until, err := overviewTimeQuery(r)
+	if err != nil {
+		p.fail(w, r, v, "overview.link", err)
+		return
+	}
+	v.Ops.MonitoringFrom, v.Ops.MonitoringUntil = from, until
 	if selected {
 		v.Ops.OverviewLink = node + "/" + resource
 		v.Ops.Query.Node, v.Ops.Resource = node, resource
 		values := url.Values{"resource": {resource}, "limit": {"25"}}
+		monitoringTimeValues(values, times)
 		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, values.Encode(), "")
 		if e != nil {
 			v.Ops.OverviewLinkUnavailable = true

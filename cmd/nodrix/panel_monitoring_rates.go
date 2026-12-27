@@ -171,6 +171,46 @@ func overviewLinkQuery(r *http.Request) (node, resource string, selected bool, e
 	}
 	return node, resource, true, nil
 }
+
+// Overview uses the same receipt-time interval semantics as exact
+// Monitoring history. No interval is inferred when the fields are empty.
+func overviewTimeQuery(r *http.Request) (url.Values, string, string, error) {
+	raw, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, "", "", controller.ErrBrowseQuery
+	}
+	values := url.Values{}
+	display := map[string]string{}
+	var from, until time.Time
+	for _, key := range []string{"from", "until"} {
+		v, ok := raw[key]
+		if !ok {
+			continue
+		}
+		if len(v) != 1 {
+			return nil, "", "", controller.ErrBrowseQuery
+		}
+		t, e := monitoringTime(v[0])
+		if e != nil {
+			return nil, "", "", controller.ErrBrowseQuery
+		}
+		if t.IsZero() {
+			continue
+		}
+		values.Set(key, t.Format(time.RFC3339Nano))
+		display[key] = t.Format("2006-01-02T15:04:05.999999999")
+		if key == "from" {
+			from = t
+		} else {
+			until = t
+		}
+	}
+	if !from.IsZero() && !until.IsZero() && !from.Before(until) {
+		return nil, "", "", controller.ErrBrowseQuery
+	}
+	return values, display["from"], display["until"], nil
+}
+
 func panelOverviewLinkChoices(v panelPage) []string {
 	var out []string
 	if v.Ops.MonitoringOverview != nil {

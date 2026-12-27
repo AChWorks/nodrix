@@ -6,6 +6,33 @@ export async function validateReadNavigationBrowser(page, base) {
     const errors=[];
     page.on("request",r=>requests.push({url:r.url(),method:r.method(),type:r.resourceType()}));
     page.on("pageerror",e=>errors.push(String(e)));
+    // Navigation is a native list until the enhancement has actually bound.
+    // Exercise both owner and scoped-human shells in both directions.
+    await page.setViewportSize({width:390,height:900});
+    await page.route("**/assets/panel.js",r=>r.abort());
+    for (const lang of ["en","fa"]) for (const path of ["/overview","/human/nodes"]) {
+        await page.goto(base+path+"?lang="+lang);
+        assert(await page.locator("#navigation").isVisible(),"no-script navigation hidden: "+path+" "+lang);
+        assert(!await page.locator("#nav-toggle").isVisible(),"nonfunctional no-script toggle visible");
+        assert(await page.locator("#navigation a").count()>0,"no-script navigation has no links");
+    }
+    await page.unroute("**/assets/panel.js");
+    for (const lang of ["en","fa"]) {
+        await page.goto(base+"/overview?lang="+lang);
+        const toggle=page.locator("#nav-toggle"), nav=page.locator("#navigation");
+        assert(await toggle.isVisible() && !await nav.isVisible(),"mobile navigation did not collapse");
+        await toggle.click();
+        assert(await nav.isVisible() && await toggle.getAttribute("aria-expanded")==="true","mobile navigation did not open");
+        await page.keyboard.press("Escape");
+        assert(!await nav.isVisible() && await toggle.getAttribute("aria-expanded")==="false" &&
+            await toggle.evaluate(el=>el===document.activeElement),"Escape did not close navigation and restore focus");
+        await toggle.click();
+        await nav.locator('a[href="/nodes"]').click();
+        await page.waitForURL(u=>u.pathname==="/nodes");
+        await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
+        assert(!await page.locator("#navigation").isVisible() &&
+            await page.locator("#nav-toggle").getAttribute("aria-expanded")==="false","navigation remained open after route change");
+    }
     await page.setViewportSize({width:1440,height:900});
     await page.goto(base+"/overview?lang=en");
     await page.evaluate(()=>{

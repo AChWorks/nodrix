@@ -144,6 +144,19 @@ func TestNativeHumanPanel(t *testing.T) {
 	}
 	create("operator-a", "fixture-node-a")
 	create("operator-b", "fixture-node-b")
+	searchPage := owner.get("/settings/users?q=OPERATOR-A&lang=en", 200)
+	requirePanelText(t, searchPage, "operator-a")
+	excludeConnectionText(t, searchPage, "operator-b")
+	found, err := store.SearchHumanAccounts(ctx, 1, "", "operator-")
+	must(err)
+	if len(found.Accounts) != 1 || found.NextCursor == "" {
+		t.Fatal("filtered account pagination missing")
+	}
+	foundNext, err := store.SearchHumanAccounts(ctx, 1, found.NextCursor, "operator-")
+	must(err)
+	if len(foundNext.Accounts) != 1 || foundNext.Accounts[0].ID != "operator-b" {
+		t.Fatal("filtered account pagination incorrect")
+	}
 	saveOnly := form("operator-c", "fixture-node-a", "", pass, true)
 	saveOnly["grant_operation"] = []string{"service_save", "node_metadata_save"}
 	saveOnly["grant_node"] = []string{"*", "fixture-node-a"}
@@ -181,7 +194,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	a.request("POST", "/human/settings/preview", "application/x-www-form-urlencoded", strings.NewReader("kind=channels"), http.StatusForbidden)
 	// An independent account's valid confirmation material is not a substitute.
 	a.request("POST", "/human/settings/preview", "application/x-www-form-urlencoded", strings.NewReader(url.Values{"csrf": {b.csrf}, "kind": {"channels"}}.Encode()), http.StatusForbidden)
-	for _, path := range []string{"/settings", "/settings/users", "/settings/access", "/restore", "/nodes", "/operations"} {
+	for _, path := range []string{"/settings", "/settings/management", "/settings/users", "/settings/access", "/restore", "/nodes", "/operations"} {
 		a.get(path, 403)
 	}
 	a.post("/settings/users/preview", form("operator-b", "fixture-node-a", "", pass, true), 403)

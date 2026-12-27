@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,36 @@ func TestOverviewLinkQuery(t *testing.T) {
 		node, key, selected, err := overviewLinkQuery(httptest.NewRequest("GET", "/overview?"+tc.query, nil))
 		if selected != tc.selected || (err != nil) != tc.invalid || selected && (node != "fixture-node" || key != resource) {
 			t.Fatalf("%s: %s %s %v %v", tc.query, node, key, selected, err)
+		}
+	}
+}
+
+func TestOverviewTimeQuery(t *testing.T) {
+	q := url.Values{"from": {"2026-12-14T11:00"}, "until": {"2026-12-14T15:00:00+02:00"}}
+	values, from, until, err := overviewTimeQuery(httptest.NewRequest("GET", "/overview?"+q.Encode(), nil))
+	if err != nil || values.Get("from") != "2026-12-14T11:00:00Z" || values.Get("until") != "2026-12-14T13:00:00Z" || from != "2026-12-14T11:00:00" || until != "2026-12-14T13:00:00" {
+		t.Fatal(values, from, until, err)
+	}
+	for _, query := range []string{"from=invalid", "from=2026-12-14T11:00&until=2026-12-14T10:00", "from=&from="} {
+		if _, _, _, err = overviewTimeQuery(httptest.NewRequest("GET", "/overview?"+query, nil)); err == nil {
+			t.Fatal("invalid time accepted", query)
+		}
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "overview")
+		v.Ops.MonitoringFrom, v.Ops.MonitoringUntil = from, until
+		tpl, e := newPanelTemplate()
+		if e != nil {
+			t.Fatal(e)
+		}
+		var b bytes.Buffer
+		if e = tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
+			t.Fatal(e)
+		}
+		for _, want := range []string{"data-monitoring-page-coverage", `name="from"`, `name="until"`, "from=2026-12-14T11%3A00%3A00Z", "until=2026-12-14T13%3A00%3A00Z"} {
+			if !strings.Contains(b.String(), want) {
+				t.Fatalf("%s missing %s", lang, want)
+			}
 		}
 	}
 }

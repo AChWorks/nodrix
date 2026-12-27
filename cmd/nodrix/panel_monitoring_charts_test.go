@@ -25,7 +25,7 @@ func TestMonitoringFleetPresentation(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw := b.String()
-			for _, want := range []string{"data-monitoring-fleet", "Example Tehran", "30.0%", "/fixture-data", "fixture-unknown", panelText(lang, "monitoring_fleet_notice"), panelText(lang, "cap_state_stale"), "cursor=fixture-next", panelText(lang, "monitoring_exact")} {
+			for _, want := range []string{"data-monitoring-fleet", "data-monitoring-page-coverage", panelText(lang, "monitoring_page_coverage_notice"), "Example Tehran", "30.0%", "/fixture-data", "fixture-unknown", panelText(lang, "monitoring_fleet_notice"), panelText(lang, "cap_state_stale"), "cursor=fixture-next", panelText(lang, "monitoring_exact")} {
 				if !strings.Contains(raw, want) {
 					t.Fatalf("%s/%s missing %s", lang, kind, want)
 				}

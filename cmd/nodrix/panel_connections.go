@@ -323,14 +323,16 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	}
 	d := newPanelConnectionDraft(r.PostForm)
 	d.Values.Del("csrf")
+	editDraft := d.Values.Get("edit_draft") == "yes"
+	d.Values.Del("edit_draft")
 	v.Ops.ConnectionDraft = d
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	if strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+	if editDraft || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
 		if err := p.fillConnectionDraft(ctx, d); err != nil {
 			d.AdvisoryIncomplete = true
 		}
-		p.fillConnectionSuggestions(ctx, s, d, true)
+		p.fillConnectionSuggestions(ctx, s, d, !editDraft)
 		p.render(w, r, v, http.StatusOK)
 		return
 	}

@@ -47,6 +47,7 @@ type panelAccessView struct {
 	ListObserved   bool
 	Clients        []controller.AccessClient
 	NextCursor     string
+	Search         string
 	Limit          int64
 	Selected       *controller.AccessClient
 	Draft          *panelAccessDraft
@@ -113,12 +114,14 @@ func (p *panel) accessList(w http.ResponseWriter, r *http.Request, s panelSessio
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	page, err := p.backup.store.ListAccessClients(ctx, limit, q.Get("cursor"))
+	search := q.Get("q")
+	page, err := p.backup.store.SearchAccessClients(ctx, limit, q.Get("cursor"), search)
 	if err != nil {
 		p.fail(w, r, v, "access.list", err)
 		return
 	}
 	v.Access.ListObserved = true
+	v.Access.Search = search
 	v.Access.Clients, v.Access.NextCursor, v.Access.Limit = page.Clients, page.NextCursor, limit
 	v.Access.Draft = &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}
 	p.render(w, r, v, 200)

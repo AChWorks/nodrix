@@ -190,7 +190,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if len(view.Nodes) != 3 || view.AsOf.IsZero() {
 		t.Fatal("wrong selected page", view)
 	}
-	if x := view.Nodes[a]; *x.Connections != (NodeConnectionCounts{67 + 1, 2}) || x.Discovery.Network() == nil || len(x.Discovery.Network().Addresses) != 2 || x.Resources != nil {
+	if x := view.Nodes[a]; *x.Connections != (NodeConnectionCounts{67 + 1, 2}) || x.Discovery.Network() == nil || len(x.Discovery.Network().Addresses) != 2 || x.Resources == nil || x.Resources.Capacity != nil || x.Resources.HistoryAllowed {
 		t.Fatalf("bad node a: %+v counts=%+v", x, *x.Connections)
 	}
 	if x := view.Nodes[b]; *x.Connections != (NodeConnectionCounts{67, 1}) || x.Discovery.Report != nil {
@@ -198,6 +198,9 @@ func TestNodeFleetPostgres(t *testing.T) {
 	}
 	if x := view.Nodes[n]; *x.Connections != (NodeConnectionCounts{3, 1}) || *x.Instances != (NodeInstanceCounts{2, 1}) {
 		t.Fatalf("bad node c: counts=%+v instances=%+v", *x.Connections, *x.Instances)
+	}
+	if r := view.Nodes[n].Resources; r == nil || r.Capacity == nil || r.Capacity.Capacity.MemoryUnavailable.UsedFraction == nil || *r.Capacity.Capacity.MemoryUnavailable.UsedFraction != .3 || r.HistoryAllowed || r.Interfaces != nil {
+		t.Fatalf("inventory capacity or history scope incorrect: %+v", r)
 	}
 	// An independent exact catalog scan agrees across every visible page.
 	count := 0
@@ -270,10 +273,10 @@ func TestNodeFleetPostgres(t *testing.T) {
 	must(e)
 	scoped, e := h.ReadNodeFleet(ctx, session, []string{a, n}, false)
 	must(e)
-	if x := scoped.Nodes[a]; x.Discovery != nil || x.Instances != nil || *x.Connections != (NodeConnectionCounts{67, 1}) {
+	if x := scoped.Nodes[a]; x.Discovery != nil || x.Instances != nil || x.Resources != nil || *x.Connections != (NodeConnectionCounts{67, 1}) {
 		t.Fatalf("wrong human a scope %+v", x)
 	}
-	if x := scoped.Nodes[n]; x.Connections != nil || x.Discovery != nil || *x.Instances != (NodeInstanceCounts{1, 0}) {
+	if x := scoped.Nodes[n]; x.Connections != nil || x.Discovery != nil || *x.Instances != (NodeInstanceCounts{1, 0}) || x.Resources == nil || x.Resources.Capacity == nil || x.Resources.HistoryAllowed || x.Resources.Interfaces != nil {
 		t.Fatalf("wrong human c scope %+v", x)
 	}
 	if _, e = h.ReadNodeFleet(ctx, session, []string{b}, false); !errors.Is(e, ErrDenied) {

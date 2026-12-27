@@ -23,9 +23,10 @@
 {{if not $.Human}}
 {{if not .Selected}}
 <section class="card"><h2>{{t $.Lang "human_users"}}</h2>
+<form method="get" action="/settings/users" class="inline-form"><label>{{t $.Lang "search"}}<input type="search" name="q" value="{{.Search}}" dir="auto"></label><button>{{t $.Lang "show"}}</button></form>
 <div class="table-wrap"><table><thead><tr><th>{{t $.Lang "human_account"}}</th><th>{{t $.Lang "state"}}</th><th>API</th><th>MCP</th><th>{{t $.Lang "details"}}</th></tr></thead><tbody>
 {{range .Accounts}}<tr><td data-label="{{t $.Lang "human_account"}}"><bdi>{{.ID}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{if .Enabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td data-label="API">{{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td data-label="MCP">{{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td><a class="button" href="/settings/users/{{.ID}}">{{t $.Lang "details"}}</a></td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "human_no_accounts"}}</td></tr>{{end}}</tbody></table></div>
-{{if .Next}}<a class="button" href="/settings/users?cursor={{.Next}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
+{{if .Next}}<a class="button" href="/settings/users?cursor={{.Next | urlquery}}&amp;q={{.Search | urlquery}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
 {{end}}
 <section class="card"><h2>{{if .Selected}}{{t $.Lang "human_edit_account"}}{{else}}{{t $.Lang "human_add_account"}}{{end}}</h2>
 {{with .Selected}}{{template "human_account_record" (dict "lang" $.Lang "account" .)}}{{end}}

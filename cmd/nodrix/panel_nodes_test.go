@@ -151,6 +151,33 @@ func TestNodeInventoryEmptyStates(t *testing.T) {
 	}
 }
 
+func TestNodeInventoryFilteredEmptyDoesNotImplyEmptyFleet(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, kind := range []string{"nodes", "human_nodes"} {
+			for _, query := range []controller.BrowseQuery{{Search: "missing"}, {Group: "missing"}, {Contact: "stale"}, {Cursor: "next"}} {
+				v := panelPresentationFixture(lang, kind)
+				if v.Human {
+					v.HumanView.Query = query
+				} else {
+					v.Ops.Query = query
+				}
+				var b bytes.Buffer
+				err = tpl.ExecuteTemplate(&b, "node_inventory_table", map[string]any{"page": v, "nodes": []protocol.NodeInventory{}, "complete": true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(b.String(), panelText(lang, "no_operational_records")) || strings.Contains(b.String(), `href="/node-onboarding"`) {
+					t.Fatalf("%s/%s filtered empty state: %s", lang, kind, b.String())
+				}
+			}
+		}
+	}
+}
+
 func nodeFleetPresentationFixture(human, detail bool) *controller.NodeFleetSnapshot {
 	at, _ := inventoryPresentationFixture()
 	obs := controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "unique_retained"}, Source: &evidence.SourceFreshness{State: "stale"}, Receipt: &evidence.ReceiptFreshness{State: "recent", ReceivedAt: at}}
@@ -161,11 +188,11 @@ func nodeFleetPresentationFixture(human, detail bool) *controller.NodeFleetSnaps
 	}}
 	used := evidence.CapacityUsage{State: "observed", TotalBytes: opsPtr(uint64(100000000)), RemainingBytes: opsPtr(uint64(70000000)), UsedBytes: opsPtr(uint64(30000000)), UsedFraction: opsPtr(.3)}
 	entry := &controller.NodeFleetEntry{Discovery: discovery, Connections: &controller.NodeConnectionCounts{Connections: 3, Peers: 2}, Instances: &controller.NodeInstanceCounts{Present: 1, Unqualified: 2}}
+	entry.Resources = &controller.NodeFleetResources{NodeFleetObservation: obs, CapacityAllowed: true, ObservedAt: at, Capacity: &controller.CapacityObservation{Filesystems: []string{"/fixture-data"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: used, SwapUsed: evidence.CapacityUsage{State: "unknown"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: used}}}}, HistoryAllowed: detail && !human}
 	if detail {
 		entry.ConnectionPreview = []controller.NodeFleetConnection{{ConnectionSummary: controller.ConnectionSummary{Kind: "group", ID: "fixture-link", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"frp"}, Members: 2}, CanDetail: true, Peers: []controller.NodeFleetPeer{{ID: "fixture-peer", Name: "Fixture peer", CanDetail: !human}}}}
 		entry.Services = &controller.BrowsePage[controller.ServiceSummary]{Items: []controller.ServiceSummary{{ID: "fixture-svc", Name: "Fixture service", Endpoints: 1, Bindings: 2, CanDetail: true}}}
 		entry.Paths = &controller.BrowsePage[controller.PathRunSummary]{Items: []controller.PathRunSummary{{ID: "fixture-run", Sender: "fixture-node", Receiver: "fixture-peer", Children: 2, Finished: 1, CreatedAt: at}}}
-		entry.Resources = &controller.NodeFleetResources{NodeFleetObservation: obs, CapacityAllowed: true, ObservedAt: at, Capacity: &controller.CapacityObservation{Filesystems: []string{"/fixture-data"}, Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: used, SwapUsed: evidence.CapacityUsage{State: "unknown"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: used}}}}, HistoryAllowed: !human}
 		if !human {
 			entry.Resources.LogicalCPUs = opsPtr(uint64(4))
 			entry.Resources.Interfaces = []evidence.NodeInterfaceReading{{Name: "eth-fixture-counters", State: "observed", Ingress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(123456))}}, Egress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(0))}}}}
@@ -197,7 +224,7 @@ func TestNodeFleetSupplementPresentation(t *testing.T) {
 				}
 			}
 			if kind == "node" || kind == "human_node" {
-				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data", "Fixture connection", "Fixture peer", "Fixture service", "fixture-run", "node-connection-evidence", "node-path-evidence"} {
+				for _, want := range []string{"fixture-v1", "fixture-frps-v2", "/fixture-data", "Fixture connection", "Fixture peer", "Fixture service", "fixture-run", "node-connection-evidence", "node-path-evidence", "data-node-topology"} {
 					if !strings.Contains(raw, want) {
 						t.Fatalf("%s/%s missing %s", lang, kind, want)
 					}
@@ -205,8 +232,13 @@ func TestNodeFleetSupplementPresentation(t *testing.T) {
 				if strings.Contains(raw, "eth-fixture-counters") != (kind == "node") {
 					t.Fatal("history projection mismatch")
 				}
-			} else if !strings.Contains(raw, `data-node-count="connections">—`) {
-				t.Fatal("unavailable count became zero")
+			} else {
+				if !strings.Contains(raw, `data-node-count="connections">—`) {
+					t.Fatal("unavailable count became zero")
+				}
+				if !strings.Contains(raw, `data-node-capacity`) || !strings.Contains(raw, `<meter min="0" max="1" value="0.3"`) {
+					t.Fatal("observed inventory capacity missing")
+				}
 			}
 		}
 	}

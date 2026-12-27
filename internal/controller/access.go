@@ -184,6 +184,11 @@ type AccessClientPage struct {
 }
 
 func (s *Store) ListAccessClients(ctx context.Context, limit int64, after string) (AccessClientPage, error) {
+	return s.SearchAccessClients(ctx, limit, after, "")
+}
+
+// SearchAccessClients filters before paging; the legacy list remains unchanged.
+func (s *Store) SearchAccessClients(ctx context.Context, limit int64, after, search string) (AccessClientPage, error) {
 	out := AccessClientPage{Clients: []AccessClient{}}
 	if after != "" && !protocol.ValidID(after) || limit < 0 || limit == math.MaxInt64 {
 		return out, accessInvalid()
@@ -191,7 +196,7 @@ func (s *Store) ListAccessClients(ctx context.Context, limit int64, after string
 	if limit == 0 {
 		limit = 100
 	}
-	rows, err := s.db.Query(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE human_account_id IS NULL AND id>$2 ORDER BY id LIMIT $3", s.writerGeneration, after, limit+1)
+	rows, err := s.db.Query(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE human_account_id IS NULL AND id>$2 AND strpos(lower(id), lower($4))>0 ORDER BY id LIMIT $3", s.writerGeneration, after, limit+1, search)
 	if err != nil {
 		return out, diagnostic.Wrap("access.list", err)
 	}

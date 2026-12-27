@@ -164,13 +164,13 @@ button .panel-icon,.button .panel-icon { width: 18px; height: 18px; }
   :root:not([data-theme=light]) #theme .icon-moon { display: none; }
   :root:not([data-theme=light]) #theme .icon-sun { display: inline; }
 }
-.layout { display: grid; grid-template-columns: minmax(210px,240px) minmax(0,1fr); min-height: calc(100vh - var(--header-height)); align-items: start; }
+.layout { display: grid; grid-template-columns: 220px minmax(0,1fr); min-height: calc(100vh - var(--header-height)); align-items: start; }
 aside { background: var(--surface); border-inline-end: 1px solid var(--line); padding: var(--s5) var(--s3); display: flex; flex-direction: column; gap: var(--s5); }
 aside nav { display: flex; flex-direction: column; gap: var(--s1); }
 .nav-caption { color: var(--muted); font-size: .76rem; margin: var(--s1) var(--s3) var(--s2); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
 aside nav a {
-  padding: var(--s3); display: flex; align-items: center; gap: var(--s3); color: var(--ink);
-  text-decoration: none; border-radius: var(--radius-small); font-size: .93rem; min-height: var(--control-height);
+  padding: var(--s3); display: flex; align-items: center; gap: var(--s3); color: var(--muted);
+  text-decoration: none; border-radius: var(--radius-small); font-size: .93rem; font-weight: 570; min-height: var(--control-height);
 }
 aside nav .panel-icon { color: var(--muted); }
 aside nav a[aria-current=page],aside nav a:hover { background: var(--hover); color: var(--accent); text-decoration: none; }
@@ -182,7 +182,7 @@ aside nav a[aria-current=page] .panel-icon,aside nav a:hover .panel-icon { color
 .avatar .panel-icon { width: 24px; height: 24px; }
 .nav-toggle { display: none; }
 main {
-  width: 100%; padding: var(--s6) clamp(16px,2.4vw,48px);
+  width: 100%; max-inline-size: 1530px; margin-inline: auto; padding: var(--s6) clamp(16px,2.4vw,48px);
   min-width: 0; display: flex; flex-direction: column; gap: var(--s5); align-self: start;
 }
 main.focused-page > .card,main.focused-page > .workspace-grid {
@@ -457,7 +457,8 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
   .language-switch a[lang],.language-switch button[lang] { min-width: 30px; padding-inline: var(--s1); }
   .top-actions button { padding-inline: var(--s2); }
   .nav-toggle { display: flex; align-self: flex-start; margin: var(--s3) var(--s4) 0; }
-  aside { display: none; border-inline-end: 0; border-block-end: 1px solid var(--line); padding: var(--s2) var(--s4); }
+  aside { border-inline-end: 0; border-block-end: 1px solid var(--line); padding: var(--s2) var(--s4); }
+  aside[data-nav-enhanced=true] { display: none; }
   aside[data-open=true] { display: flex; }
   aside .owner-label { display: none; }
   main { padding: var(--s4); gap: var(--s4); }

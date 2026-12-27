@@ -2,6 +2,12 @@ package main
 
 var panelMonitoringMessages = map[string][2]string{
 	"overview_management_coverage":             {"Authenticated contact", "تماس احرازشده"},
+	"monitoring_page_coverage":                 {"Node resource sample coverage on this page", "پوشش نمونه منابع نود در این صفحه"},
+	"monitoring_page_coverage_notice":          {"Counts cover only the displayed nodes. Recent means a uniquely retained sample with recent source and receipt; it does not establish valid gauges, continuous collection or current health.", "تعدادها فقط نودهای نمایش‌داده‌شده را پوشش می‌دهند. اخیر یعنی نمونه یکتای ثبت‌شده با منبع و دریافت اخیر؛ این به معنی معتبر بودن سنجه‌ها، جمع‌آوری پیوسته یا سلامت فعلی نیست."},
+	"monitoring_page_recent":                   {"Recent sample", "نمونه اخیر"},
+	"monitoring_page_stale":                    {"Stale sample", "نمونه قدیمی"},
+	"monitoring_page_unqualified":              {"Missing or unqualified", "ناموجود یا تأییدنشده"},
+	"monitoring_page_outside_scope":            {"Outside capacity scope", "خارج از محدوده ظرفیت"},
 	"monitoring_contact_recent":                {"Recent", "اخیر"},
 	"monitoring_contact_stale":                 {"Outside freshness window", "خارج از بازه تازگی"},
 	"monitoring_contact_unknown":               {"Not qualified", "تأیید نشده"},
