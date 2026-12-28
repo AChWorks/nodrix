@@ -306,10 +306,8 @@ func TestNativeHumanPanel(t *testing.T) {
 		requirePanelText(t, job, `data-job-evidence`)
 		requirePanelText(t, job, panelText(lang, "ops_recorded_progress"))
 		exclude(job, "synthetic retained fixture")
-		if lang == "en" {
-			requirePanelText(t, job, "Agent receipt")
-			requirePanelText(t, job, ">Present</dd>")
-		}
+		requirePanelText(t, job, panelText(lang, "receipt"))
+		requirePanelText(t, job, panelText(lang, "ops_recorded_observation")+" · "+panelText(lang, "present"))
 	}
 	a.get("/human/jobs/fixture-job-a-visible-two", 403) // list != detail
 	a.get("/human/jobs/fixture-job-a-hidden", 403)

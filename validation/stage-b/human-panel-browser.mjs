@@ -262,7 +262,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.locator('main a[href="/human/jobs/fixture-job-b-visible-one"]').click();
     await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await readMain()).includes("fixture-job-b-visible-one"),"exact authorized detail missing");
-    assert((await readMain()).includes("address:visible-one")&&(await readMain()).includes("Agent receipt")&&(await page.locator("main dd").filter({hasText:/^Present$/}).count())===1,"receipt evidence not rendered");
+    assert((await readMain()).includes("address:visible-one")&&(await readMain()).includes("Agent receipt")&&(await page.locator("[data-job-evidence] p").filter({hasText:/^Receipt observation · Present$/}).count())===1,"receipt evidence not rendered");
     assert(!(await readMain()).includes("synthetic retained fixture"),"raw receipt detail rendered");
     for (const path of ["/human/jobs/fixture-job-a-visible-one","/human/jobs/fixture-job-b-visible-two"]) {
         const result=await page.goto(base+path+"?lang=en");
