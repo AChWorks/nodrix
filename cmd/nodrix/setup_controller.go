@@ -159,7 +159,7 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 // Parser provenance applies to the original input only, not guided retries.
 // Each attempt and the retry menu share the same effective selection.
 type controllerSelectionSource struct {
-	command, omittedIP bool
+	command, omittedIP, panelListenSet bool
 }
 
 func runControllerDashboardSetup(ctx context.Context, p *controllerHostSelection, credentials setupCredentials, source controllerSelectionSource, attempt func(*controllerHostSelection, controllerSelectionSource) (controllerHostResult, error)) (controllerHostResult, error) {
@@ -220,7 +220,7 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 	if err := f.Parse(args); err != nil {
 		return parsed, err
 	}
-	parsed.selectionSource = controllerSelectionSource{command: true, omittedIP: true}
+	parsed.selectionSource = controllerSelectionSource{command: true, omittedIP: true, panelListenSet: p.PanelListen != ""}
 	f.Visit(func(v *flag.Flag) {
 		if v.Name == "ip" {
 			parsed.selectionSource.omittedIP = false
@@ -268,6 +268,8 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 		}
 		if parsed.selectionSource.omittedIP {
 			p.IP = ip.String()
+		} else if p.Certificate == "" {
+			p.DashboardInitialIP = ip.String()
 		}
 	}
 	if p.PanelURL != "" {
@@ -277,8 +279,12 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 		}
 		// A selected domain origin without a certificate uses an existing
 		// trusted HTTPS ingress, even if the machine identity is an IP.
-		if parsed.selectionSource.omittedIP && p.IP == "" && p.Certificate == "" && net.ParseIP(panelURL.Hostname()) != nil {
-			p.IP = net.ParseIP(panelURL.Hostname()).String()
+		if ip := net.ParseIP(panelURL.Hostname()); p.IP == "" && p.Certificate == "" && ip != nil {
+			if parsed.selectionSource.omittedIP {
+				p.IP = ip.String()
+			} else {
+				p.DashboardInitialIP = ip.String()
+			}
 		}
 	}
 	if p.PanelListen == "" {
@@ -296,7 +302,11 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 	}
 	if p.Certificate != "" && p.PanelURL == "" {
 		_, port, _ := net.SplitHostPort(p.PanelListen)
-		p.PanelURL = "https://" + net.JoinHostPort(p.IP, port)
+		host := p.IP
+		if host == "" {
+			host = u.Hostname()
+		}
+		p.PanelURL = "https://" + net.JoinHostPort(host, port)
 	}
 	f.Visit(func(v *flag.Flag) {
 		parsed.credentials.ownerSet = parsed.credentials.ownerSet || v.Name == "owner"
@@ -374,12 +384,17 @@ func resumeControllerDashboardSelection(p *controllerHostSelection, retained con
 	if !sameControllerNonPanelSelection(retained, *p) {
 		return
 	}
-	host, _, err := net.SplitHostPort(p.PanelListen)
 	sameOrigin := sameControllerDashboardOrigin(p.PanelURL, retained.PanelURL)
 	sameMethod := p.Certificate == "" && p.Key == "" && p.ACMEDomain == ""
+	if sameOrigin && sameMethod && retained.DashboardIngress && !source.panelListenSet &&
+		p.PanelListen == ":7788" && retained.PanelListen == "127.0.0.1:7788" {
+		p.PanelListen = retained.PanelListen
+	}
+	host, _, err := net.SplitHostPort(p.PanelListen)
 	if retained.DashboardIngress && sameMethod && sameOrigin &&
 		(p.PanelListen == retained.PanelListen || err == nil && panelLoopback(host)) {
 		p.DashboardIngress = true
+		p.DashboardInitialIP = ""
 		return
 	}
 	if sameOrigin && sameMethod && retained.DashboardInitialIP != "" {

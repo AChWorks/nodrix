@@ -96,7 +96,7 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 			if initialOrigin == "https://192.0.2.7" {
 				wantIP = "192.0.2.7"
 			}
-			if initial.selection.IP != wantIP || initial.selectionSource != (controllerSelectionSource{command: true, omittedIP: true}) {
+			if initial.selection.IP != wantIP || initial.selectionSource != (controllerSelectionSource{command: true, omittedIP: true, panelListenSet: true}) {
 				t.Fatalf("initial parser provenance: %+v source=%v", initial.selection, initial.selectionSource)
 			}
 			var output bytes.Buffer
