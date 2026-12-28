@@ -396,6 +396,7 @@ function bindPanelView() {
   }
   for (const form of document.querySelectorAll(".busy-form")) {
     listen(form,"submit", event => {
+      if (event.defaultPrevented) return;
       if (form.dataset.submitted === "true") { event.preventDefault(); return; }
       form.dataset.submitted = "true";
       const message = document.createElement("p");

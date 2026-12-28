@@ -1,5 +1,7 @@
+import {checkNodePickerRetry} from "./node-picker-retry.mjs";
+
 // Shared presentation regression. Uses actual embedded assets and synthetic
-// views only; never submits forms or calls the Controller.
+// views only. The retry check intercepts the submit event before any Controller request.
 export async function validatePanelPresentationBrowser(page, base, selection = {}) {
     const cases = await (await page.request.get(base + "/cases")).json();
     const errors = [];
@@ -119,6 +121,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     }
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
+        await checkNodePickerRetry(page, base, lang);
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         // The overview prioritizes the observed chart and contact evidence, not
