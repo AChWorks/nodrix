@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -343,9 +344,28 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.HumanView = &panelHumanView{CanConnectionNew: true}
 		}
 	case "connection_review", "connection_initial_review":
-		review, err := connectionReviewFixture()
+		form := connectionFixtureForm()
+		draft, err := connectionFormDraft(form)
 		if err != nil {
 			panic(err)
+		}
+		review := controller.CreationOwnerReview{Plan: controller.CreationPlanRecord{WorkflowID: draft.WorkflowID, Pair: &draft.Pair}}
+		for i, endpoints := range [][]controller.PairEndpoint{draft.Connectivity, draft.Transfer} {
+			stage := controller.CreationPlannedStage{ID: []string{"fixture-link", "fixture-forward"}[i]}
+			for _, endpoint := range endpoints {
+				stage.Commands = append(stage.Commands, protocol.Command{Node: endpoint.Node, Resource: endpoint.Resource, Action: "ensure"})
+			}
+			review.Plan.Stages = append(review.Plan.Stages, stage)
+		}
+		if page == "connection_review" {
+			// A correction review covers the remaining stage, retaining one
+			// verified member and correcting the other member's tunnel.
+			review.Plan.Stages = review.Plan.Stages[1:]
+			commands := review.Plan.Stages[0].Commands
+			commands[0].ID = "fixture-retained"
+			commands[1].ID = "fixture-corrected"
+			commands[1].Resource.Backhaul.Tunnel = "10.211.0.1:29941"
+			review.RetainedJobs = map[string]string{"fixture-retained": "verified"}
 		}
 		raw, err := json.Marshal(review)
 		if err != nil {
@@ -354,7 +374,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Page = "connection_new"
 		v.Ops.ConnectionDraft = &panelConnectionDraft{Review: &review, Raw: string(raw), Signature: "fixture-exact-review"}
 		if page == "connection_initial_review" {
-			v.Ops.ConnectionDraft.Values = connectionFixtureForm()
+			v.Ops.ConnectionDraft.Values = form
 		}
 	case "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done":
 		v.Page = "connection_detail"
@@ -522,6 +542,89 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 				body := out.String()
 				if !strings.Contains(body, tc.present) || (tc.absent != "" && strings.Contains(body, tc.absent)) {
 					t.Fatalf("fixture %s: missing %q or unexpectedly contains %q", tc.name, tc.present, tc.absent)
+				}
+			})
+		}
+		for _, name := range []string{"overview", "overview_empty"} {
+			t.Run(lang+"/"+name+"/plot", func(t *testing.T) {
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", panelPresentationFixture(lang, name)); err != nil {
+					t.Fatal(err)
+				}
+				for _, marker := range []string{"data-overview-traffic", "data-link-rate-chart", "data-overview-node-capacity"} {
+					want := marker == "data-overview-traffic" || name == "overview"
+					if strings.Contains(out.String(), marker) != want {
+						t.Fatalf("%s: unexpected %s presence", name, marker)
+					}
+				}
+			})
+		}
+		for _, name := range []string{"connection_initial_review", "connection_review"} {
+			t.Run(lang+"/"+name+"/effects", func(t *testing.T) {
+				page := panelPresentationFixture(lang, name)
+				review := page.Ops.ConnectionDraft.Review
+				prepared, err := json.Marshal(review)
+				if err != nil || string(prepared) != page.Ops.ConnectionDraft.Raw {
+					t.Fatalf("prepared review differs from displayed review: %v", err)
+				}
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", page); err != nil {
+					t.Fatal(err)
+				}
+				body := out.String()
+				if strings.Contains(body, "fixture-frp") || strings.Contains(body, "fixture-protected") {
+					t.Fatal("unrelated effects in review")
+				}
+				if name == "connection_initial_review" {
+					draft, err := connectionFormDraft(page.Ops.ConnectionDraft.Values)
+					if err != nil || len(review.Plan.Stages) != 2 || len(review.RetainedJobs) != 0 {
+						t.Fatalf("initial review shape: %v", err)
+					}
+					for i, endpoints := range [][]controller.PairEndpoint{draft.Connectivity, draft.Transfer} {
+						if len(review.Plan.Stages[i].Commands) != len(endpoints) {
+							t.Fatal("initial commands differ from draft")
+						}
+						for j, endpoint := range endpoints {
+							command := review.Plan.Stages[i].Commands[j]
+							if command.Node != endpoint.Node || !reflect.DeepEqual(command.Resource, endpoint.Resource) {
+								t.Fatal("initial effect differs from draft")
+							}
+						}
+					}
+					for _, want := range []string{"STL: GRE", "Backhaul: TCP", "10.211.0.1:19941"} {
+						if !strings.Contains(body, want) {
+							t.Fatalf("initial review missing %q", want)
+						}
+					}
+					if strings.Contains(body, "10.211.0.1:29941") || strings.Contains(body, connectionReviewDisposition(lang, "verified")) {
+						t.Fatal("initial review contains correction evidence")
+					}
+				} else {
+					if len(review.Plan.Stages) != 1 || len(review.Plan.Stages[0].Commands) != 2 || review.RetainedJobs["fixture-retained"] != "verified" || len(review.RetainedJobs) != 1 {
+						t.Fatal("correction lacks retained and corrected effects")
+					}
+					commands := review.Plan.Stages[0].Commands
+					if commands[0].ID != "fixture-retained" || commands[1].ID != "fixture-corrected" || commands[1].Resource.Backhaul.Tunnel != "10.211.0.1:29941" {
+						t.Fatal("incorrect correction fixture")
+					}
+					initial, err := connectionFormDraft(connectionFixtureForm())
+					if err != nil || len(initial.Transfer) != 2 {
+						t.Fatalf("initial transfer fixture: %v", err)
+					}
+					initial.Transfer[1].Resource.Backhaul.Tunnel = "10.211.0.1:29941"
+					for i, endpoint := range initial.Transfer {
+						if commands[i].Node != endpoint.Node || !reflect.DeepEqual(commands[i].Resource, endpoint.Resource) {
+							t.Fatal("correction changed an unrelated effect")
+						}
+					}
+					for _, want := range []string{"Backhaul: TCP", "10.211.0.1:29941", connectionReviewDisposition(lang, "verified")} {
+						if !strings.Contains(body, want) {
+							t.Fatalf("correction review missing %q", want)
+						}
+					}
+					if strings.Contains(body, "STL: GRE") {
+						t.Fatal("correction review contains completed link stage")
+					}
 				}
 			})
 		}

@@ -26,18 +26,18 @@ are complementary checks, not claims that they have run.
 
 | Reference key | Native workflow / SSR case | Adaptation and remaining gap |
 | --- | --- | --- |
-| overview | `/overview` / `overview`, `overview_empty` | Real selected-traffic and reporting coverage rather than sample fleet totals; the adjacent management card includes links to retained findings and uncertain operations rather than the prototype's exception list. Its composition and empty-state action parity need separate review. Recent operations now links directly to its existing history. |
+| overview | `/overview` / `overview`, `overview_empty` | The traffic card and actual plot are separate facets; the empty fixture has no plot or capacity table. The reference capacity selector targets the Node health table, not chart data inside a closed disclosure. Real selected traffic and reporting coverage are not sample fleet totals; exception-list and empty-state action parity need separate review. |
 | nodes | `/nodes` / `nodes` | Text search plus server filters instead of sample search widget; input type differs. Search coverage, grants and all role/group combinations are not established. |
 | node | `/nodes/:node` / `node` | Navigation projects real selected node and route evidence. Other tabs, metadata editing and recovery actions are not compared. |
 | add | `/node-onboarding` / `node_add` | Four method choices and responsive relationship compared; no installation or outcome exercised. |
 | enroll | `/node-onboarding/command` / `onboarding_command_form` | Compares the actual command form's node field, not bundle-identity creation. Artifact/route/expiry behavior and command output remain unverified; SSH, existing-Agent and offline forms have separate fixtures. |
 | connections | `/connectivity/connections` / `connections_populated`, `connections` | Populated table and empty state are separate; the latter legitimately has no table. Search input semantics differ; native evidence is per member, not a fabricated aggregate. Lifecycle, filters and scoped reads are not exercised. |
 | newConnection | `/connectivity/connections/new` / `connection_new` | Correct reference name selector is `data-draft=name`. Native separates path selection and forwarding engine from the prototype's composition radio group; options, suggestions, values and effects need draft/keyboard interaction evidence. |
-| reviewConnection | connection review / `connection_initial_review`, `connection_review` | Initial preview retains draft and steps; correction/confirmation review intentionally has neither original draft nor new-journey steps. Review selectors do not prove resolved values, signed submission or retry behavior. |
+| reviewConnection | connection review / `connection_initial_review`, `connection_review` | Initial fixture's planned GRE and Backhaul effects come from its draft. The synthetic correction fixture has the remaining Backhaul stage, one verified retained member and one corrected tunnel; it has neither original draft nor new-journey steps. These fixtures do not prove signed submission or actual retry behavior. |
 | connection | connection detail / `connection_detail` | Native distinguishes configured members, runtime, peer and payload evidence; reference values are illustrative. Other tabs, actions, cleanup, permissions and recovery remain unverified here. |
 | engines | `/connectivity` / `connectivity` | Native instance inventory is not the reference's separate installation/capability summary; installed capabilities, updates and operations are not established. |
 | services | `/connectivity/services` / `services` | Native query field is text rather than search input. Binding state, filtering, edit and save effects are not compared. |
-| serviceEdit | service editor / `service_edit` | Native uses explicit endpoint and binding records; the preview is a dependency list, not the prototype topology. Destination, revision/save and absence of provider mutation need separate tests. |
+| serviceEdit | service editor / `service_edit` | Native groups declared binding-to-endpoint associations in a nondirectional dependency diagram, not the prototype's directional topology. Destination, revision/save and absence of provider mutation need separate tests. |
 | tests | path history / `path_runs_populated`, `path_runs` | Populated history and empty history are distinct; reference combines sample metrics, charts and schedules. Comparable directional measurements and schedule actions are not established. |
 | newTest | path editor / `path_new` | Native accepts node IDs via datalist inputs, reference uses selects; direction is a select on both. Workload, exact preparation and execution are not compared. |
 | testDetail | path result / `path_detail_retained`, `path_detail` | Retained fixture explicitly has an unmeasured direction; empty fixture has no record. No inference of the reference's two receiver-confirmed results or graph. |
@@ -91,6 +91,7 @@ from the checkout. In another terminal:
 ```sh
 node --test validation/stage-b/view-coverage-browser.test.mjs
 PANEL_URL=http://127.0.0.1:PORT
+PANEL_URL="$PANEL_URL" NODRIX_PLAYWRIGHT_MODULE=/absolute/path/to/installed/playwright node --test validation/stage-b/view-coverage-browser.test.mjs
 NODRIX_PLAYWRIGHT_MODULE=/absolute/path/to/installed/playwright node validation/stage-b/view-coverage-browser.mjs "$PANEL_URL" .reference.html
 ```
 

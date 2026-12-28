@@ -436,6 +436,24 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const bindingPreview = serviceDraft.locator("[data-preview-bindings]");
         const dependencies = serviceDraft.locator("[data-preview-dependencies]");
         const pathPreview = serviceDraft.locator("[data-preview-paths]");
+        for (const width of [1440,390]) {
+            await page.setViewportSize({width,height:900});
+            const diagram = await dependencies.evaluate(el => {
+                const group=el.querySelector(".service-dependency-group");
+                const link=group?.querySelector(".service-dependency-links > .service-dependency-node");
+                const style=link && getComputedStyle(link,"::before");
+                return {groups:el.querySelectorAll(".service-dependency-group[role=listitem]").length,
+                    lists:el.querySelectorAll(".service-dependency-links[role=list]").length,
+                    nodes:el.querySelectorAll(".service-dependency-links > [role=listitem]").length,
+                    line:style?.borderTopStyle, width:style?.width,
+                    overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
+                    text:el.textContent};
+            });
+            if (diagram.groups!==1 || diagram.lists!==1 || diagram.nodes!==1 || diagram.line!=="solid" ||
+                parseFloat(diagram.width)<=0 || diagram.overflow ||
+                !diagram.text.includes("fixture-node") || !diagram.text.includes("entry · example.test:443 · tcp"))
+                failures.push({lang,width,issue:"service dependency diagram",diagram});
+        }
         await serviceDraft.locator('[name=endpoint_address]').first().fill("<img src=x>");
         await serviceDraft.locator('[name=binding_endpoints]').first().fill("entry revised");
         await serviceDraft.locator('[name=path_run_id]').first().fill("draft-run");
@@ -446,8 +464,14 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             failures.push({lang,issue:"service draft preview not updated safely"});
         if (!(await dependencies.textContent()).includes("<img src=x>") ||
             await dependencies.locator("img").count() ||
-            !(await dependencies.textContent()).includes("revised"))
+            !(await dependencies.textContent()).includes("revised") ||
+            await dependencies.locator(".service-dependency-links > [role=listitem]").count() !== 2)
             failures.push({lang,issue:"service dependency associations not updated safely"});
+        await serviceDraft.locator('[name=binding_endpoints]').first().fill("");
+        if (await dependencies.locator(".service-dependency-links > [role=listitem]").count() !== 1 ||
+            !(await dependencies.textContent()).includes(await serviceDraft.locator("[data-service-preview]").getAttribute("data-service-wide")))
+            failures.push({lang,issue:"service-wide dependency diagram"});
+        await serviceDraft.locator('[name=binding_endpoints]').first().fill("entry revised");
         const endpointFields = serviceDraft.locator("fieldset").filter({has:page.locator("[name=endpoint_id]")});
         await endpointFields.locator("[data-repeat-add]").click();
         await endpointFields.locator("[name=endpoint_id]").last().fill("second");
@@ -524,6 +548,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await optionCentral.waitFor();
         if (!await optionCentral.isDisabled() || await addedA.count() !== 1 || await addedB.count() !== 1)
             failures.push({lang,issue:"binding duplicate protection after lookup"});
+        for (let i=await bindingRows.count(); i>0; i--) await bindingRows.first().locator("[data-repeat-remove]").click();
+        if (await dependencies.locator(".service-dependency-group").count() ||
+            !(await dependencies.textContent()).includes(await serviceDraft.locator("[data-service-preview]").getAttribute("data-empty")))
+            failures.push({lang,issue:"empty service dependency diagram"});
         page.off("request", countDraftPosts);
         await page.unroute(bindingOptions, fixtureOptions);
     }

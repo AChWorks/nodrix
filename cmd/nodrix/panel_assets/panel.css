@@ -399,6 +399,11 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 .capacity-trend-point { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
 .capacity-trend-times { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--s1); font-size: .8rem; color: var(--muted); direction: ltr; }
 .preview-card { border-inline-start: 3px solid var(--accent); }
+.service-dependency-group { margin-block: var(--s3); }
+.service-dependency-node { border: 1px solid var(--control-line); border-radius: var(--radius-small); padding: var(--s2); overflow-wrap: anywhere; }
+.service-dependency-links { margin-inline-start: var(--s4); border-inline-start: 1px solid var(--control-line); padding-block: var(--s2); display: grid; gap: var(--s2); }
+.service-dependency-links > .service-dependency-node { position: relative; margin-inline-start: var(--s4); }
+.service-dependency-links > .service-dependency-node::before { content: ""; position: absolute; inset-inline-end: 100%; top: 50%; width: var(--s4); border-block-start: 1px solid var(--control-line); }
 .working-msg { color: var(--muted); font-size: .9rem; }
 
 /* A single ordinary Connection draft, with a compact planned topology.

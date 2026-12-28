@@ -596,8 +596,12 @@ function bindPanelView() {
       dependencies.replaceChildren();
       const endpoints = rows.filter(row => row.querySelector('[name="endpoint_id"]'));
       const bindings = rows.filter(row => row.querySelector('[name="binding_selection"]'));
-      const appendText = (parent, text) => {
+      const appendText = (parent, text, node = false) => {
         const line = document.createElement("div"), value = document.createElement("bdi");
+        if (node) {
+          line.className = "service-dependency-node";
+          line.setAttribute("role", "listitem");
+        }
         value.textContent = text;
         line.appendChild(value); parent.appendChild(line);
       };
@@ -605,21 +609,30 @@ function bindPanelView() {
         let selection;
         try { selection = JSON.parse(field(row, "binding_selection")); } catch (_) { continue; }
         const item = document.createElement("div");
-        item.className = "record";
+        item.className = "service-dependency-group";
+        item.setAttribute("role", "listitem");
         appendText(item, [selection.node, selection.resource, selection.source, selection.operation_id].filter(Boolean).join(" · "));
+        item.firstElementChild.className = "service-dependency-node";
+        const links = document.createElement("div");
+        links.className = "service-dependency-links";
+        links.setAttribute("role", "list");
         const ids = field(row, "binding_endpoints").split(/\s+/).filter(Boolean);
-        if (!ids.length) appendText(item, preview.dataset.serviceWide);
+        if (!ids.length) appendText(links, preview.dataset.serviceWide, true);
         for (const id of ids) {
           const matching = endpoints.filter(endpoint => endpoint.querySelector('[name="endpoint_id"]').value === id);
-          if (!matching.length) appendText(item, id + " · " + preview.dataset.missing);
+          if (!matching.length) appendText(links, id + " · " + preview.dataset.missing, true);
           for (const endpoint of matching) {
             const address = field(endpoint, "endpoint_address"), port = field(endpoint, "endpoint_port");
-            appendText(item, [id, address + (port ? ":" + port : ""), field(endpoint, "endpoint_protocol")].join(" · "));
+            appendText(links, [id, address + (port ? ":" + port : ""), field(endpoint, "endpoint_protocol")].join(" · "), true);
           }
         }
+        item.appendChild(links);
         dependencies.appendChild(item);
       }
-      if (!dependencies.childElementCount) appendText(dependencies, preview.dataset.empty);
+      if (!dependencies.childElementCount) {
+        appendText(dependencies, preview.dataset.empty);
+        dependencies.firstElementChild.setAttribute("role", "listitem");
+      }
       show("[data-preview-paths]", rows.map(row => field(row, "path_run_id")).filter(Boolean));
     };
     listen(form, "input", update);

@@ -18,8 +18,9 @@ export const views = {
     overview: {case:"overview", variants:["overview_empty"], workflow:"/overview", facets:[
         facet("add node", 'main a[href="#add"]', 'main a[href="/node-onboarding"]'),
         facet("new connection", 'main a[href="#newConnection"]', 'main a[href="/connectivity/connections/new"]'),
-        facet("traffic", "main .chart-area", "main [data-overview-traffic]"),
-        facet("node capacity", "main table", "main [data-overview-node-capacity]"),
+        facet("traffic card", "main .chart-area", "main [data-overview-traffic]"),
+        facet("traffic plot", "main .chart-area svg", "main [data-overview-traffic] [data-link-rate-chart]"),
+        facet("node capacity", 'main .table-card:has(.card-head a[href="#nodes"]) table', "main [data-overview-node-capacity]"),
         facet("all recent operations", 'main .grid.split a[href="#operations"]', 'main [data-overview-recent-operations] a[href="/operations"]')],
         layout:{name:"traffic and adjacent summary", reference:["main .grid.split > :first-child","main .grid.split > :nth-child(2)"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}},
     nodes: {case:"nodes", workflow:"/nodes", facets:[search,table,facet("add node",'main a[href="#add"]','main a[href="/node-onboarding"]')]},
@@ -47,7 +48,7 @@ export const views = {
     serviceEdit: {case:"service_edit", workflow:"/connectivity/services/edit", facets:[
         facet("service name","main #svc-name","main input[name=service_name]"),
         facet("endpoint","main #svc-host","main input[name=endpoint_address]"),
-        facet("binding preview","main .topology","main [data-service-preview]")]},
+        facet("binding preview","main .topology","main [data-preview-dependencies] .service-dependency-group")]},
     tests: {case:"path_runs_populated", variants:["path_runs"], workflow:"/connectivity/path-qualification", facets:[tabs,table],
         gaps:"The reference combines illustrative test summaries and schedules; the fixture is path history, not an equivalent aggregate."},
     newTest: {case:"path_new", workflow:"/connectivity/path-qualification/new", facets:[
@@ -137,15 +138,21 @@ export function controlDifference(a, b) {
 }
 
 // Snapshot visible structure only. Never collect field values, CSRF or secrets.
-async function snapshot(page, selectors) {
+export async function snapshot(page, selectors) {
     return page.evaluate(selectors => {
         const visible = el => {
             if (!el) return false;
+            for (let p = el; p; p = p.parentElement) {
+                if (p !== el && p.tagName === "DETAILS" && !p.open) {
+                    const summary = [...p.children].find(child => child.tagName === "SUMMARY");
+                    if (!summary?.contains(el)) return false;
+                }
+            }
             const s = getComputedStyle(el), r = el.getBoundingClientRect();
             return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none";
         };
         const describe = el => {
-            if (!el) return {visible:false};
+            if (!el || !visible(el)) return {visible:false};
             const r = el.getBoundingClientRect();
             return {visible:visible(el), tag:el.tagName.toLowerCase(), type:el.getAttribute("type") || "",
                 effectiveType:el.tagName === "INPUT" || el.tagName === "BUTTON" ? el.type : "",

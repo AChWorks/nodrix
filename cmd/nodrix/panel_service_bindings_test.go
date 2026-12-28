@@ -159,6 +159,14 @@ func TestServiceDependencyReviewSSR(t *testing.T) {
 			t.Fatalf("%s: missing dependency review", lang)
 		}
 		review := raw[start:end]
+		for _, want := range []string{`role="list" aria-labelledby="service-dependency-heading"`, `class="service-dependency-group" role="listitem"`, `class="service-dependency-links" role="list"`, `class="service-dependency-node" role="listitem"`} {
+			if !strings.Contains(review, want) {
+				t.Fatalf("%s: diagram missing %q", lang, want)
+			}
+		}
+		if strings.Count(review, `class="service-dependency-group" role="listitem"`) != 2 || strings.Count(review, `class="service-dependency-node" role="listitem"`) != 4 {
+			t.Fatalf("%s: incorrect dependency group or association count", lang)
+		}
 		for _, want := range []string{"node-a", "frp:one", "public.example:443", "10.0.0.1:8443", "missing", panelText(lang, "service_dependency_missing"), "node-b", "frp:two", panelText(lang, "service_dependency_all")} {
 			if !strings.Contains(review, want) {
 				t.Fatalf("%s: dependency review missing %q: %s", lang, want, review)
@@ -166,6 +174,16 @@ func TestServiceDependencyReviewSSR(t *testing.T) {
 		}
 		if strings.Contains(review, "127.0.0.1") {
 			t.Fatalf("%s: unassociated destination presented as binding", lang)
+		}
+		v.Ops.ServiceDraft = &serviceDraft{Writer: "writer", Revision: "0"}
+		out.Reset()
+		if err := tpl.ExecuteTemplate(&out, "service_edit", v); err != nil {
+			t.Fatal(err)
+		}
+		raw = out.String()
+		start, end = strings.Index(raw, `data-preview-dependencies`), strings.Index(raw, `data-preview-paths`)
+		if start < 0 || end <= start || strings.Contains(raw[start:end], "service-dependency-group") || !strings.Contains(raw[start:end], panelText(lang, "unknown")) {
+			t.Fatalf("%s: empty dependency diagram is not empty", lang)
 		}
 	}
 }

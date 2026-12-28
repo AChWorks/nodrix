@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {allowedFixtureURL, compareFacets, controlDifference, referenceKeys, validateMapping, views} from "./view-coverage-browser.mjs";
+import {createRequire} from "node:module";
+import {resolve} from "node:path";
+import {pathToFileURL} from "node:url";
+import {allowedFixtureURL, compareFacets, controlDifference, referenceKeys, snapshot, validateMapping, views} from "./view-coverage-browser.mjs";
 
 test("reference keys include aliases and require an exact fixture mapping", () => {
     assert.deepEqual(referenceKeys("const views={overview,nodes:nodesPage,node:nodeDetail};"), ["overview","nodes","node"]);
@@ -35,11 +38,61 @@ test("missing reference, missing native and count differences are not passes", (
 });
 
 test("populated and empty states and initial and correction reviews stay distinct", () => {
+    assert.deepEqual([views.overview.case, ...views.overview.variants], ["overview","overview_empty"]);
+    assert.equal(views.overview.facets.find(f => f.name === "traffic plot").native, "main [data-overview-traffic] [data-link-rate-chart]");
+    assert.equal(views.overview.facets.find(f => f.name === "node capacity").reference, 'main .table-card:has(.card-head a[href="#nodes"]) table');
     assert.deepEqual([views.connections.case, ...views.connections.variants], ["connections_populated","connections"]);
     assert.deepEqual([views.tests.case, ...views.tests.variants], ["path_runs_populated","path_runs"]);
     assert.deepEqual([views.reviewConnection.case, ...views.reviewConnection.variants], ["connection_initial_review","connection_review"]);
     assert.equal(views.enroll.case, "onboarding_command_form");
     assert.equal(views.newConnection.facets.find(f => f.name === "connection name").reference, "main input[data-draft=name]");
+});
+
+test("actual overview snapshots distinguish plots, capacity and closed disclosures", {skip: !process.env.PANEL_URL}, async () => {
+    const base = allowedFixtureURL(process.env.PANEL_URL);
+    const require = createRequire(import.meta.url);
+    const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
+    const browser = await chromium.launch({headless:true});
+    const context = await browser.newContext({serviceWorkers:"block"});
+    const reference = pathToFileURL(resolve(".reference.html")).href;
+    await context.route("**/*", route => {
+        const url = route.request().url();
+        return route.request().method() === "GET" && (url.split(/[?#]/,1)[0] === reference || url.startsWith(base + "/"))
+            ? route.continue() : route.abort();
+    });
+    try {
+        const page = await context.newPage();
+        const facets = views.overview.facets;
+        const plot = facets.find(f => f.name === "traffic plot");
+        const capacity = facets.find(f => f.name === "node capacity");
+        for (const lang of ["en","fa"]) for (const width of [1440,390]) {
+            await page.setViewportSize({width,height:900});
+            await page.goto(`${reference}?audit=${lang}-${width}#overview`);
+            if (lang === "fa") await page.evaluate(() => document.getElementById("direction").click());
+            const closed = "main .chart-area details table";
+            const summary = "main .chart-area details summary";
+            const ref = await snapshot(page, [plot.reference, capacity.reference, closed, summary]);
+            assert.equal(ref.facets[plot.reference].visible, true);
+            assert.equal(ref.facets[closed].visible, false);
+            assert.equal(ref.facets[closed].text, undefined);
+            assert.equal(ref.facets[summary].visible, true);
+            assert.equal(ref.facets[capacity.reference].count, 1);
+            assert.match(ref.facets[capacity.reference].text, /Node.*Management.*CPU.*RAM/);
+            await page.locator(summary).click();
+            assert.equal((await snapshot(page, [closed])).facets[closed].visible, true);
+            for (const fixture of ["overview","overview_empty"]) {
+                await page.goto(`${base}/?case=${fixture}&lang=${lang}`);
+                const native = await snapshot(page, [plot.native, capacity.native]);
+                assert.equal(native.facets[plot.native].visible, fixture === "overview");
+                assert.equal(native.facets[capacity.native].visible, fixture === "overview");
+                assert.equal(compareFacets([plot], ref.facets, native.facets)[0].result,
+                    fixture === "overview" ? "present-on-both" : "native-unrepresented");
+            }
+        }
+    } finally {
+        await context.close();
+        await browser.close();
+    }
 });
 
 test("only a loopback HTTP fixture origin is accepted", () => {
