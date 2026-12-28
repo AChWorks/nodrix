@@ -871,7 +871,7 @@ main:has([data-network-overview]) { padding:24px; }
 }
 .card:has(.node-filters) > :is(.sub,.empty,nav,[data-node-summary],.inventory-guide) { margin:0; padding:10px 18px; }
 .card:has(.node-filters) > .table-wrap { margin:0; border-radius:0; border-inline:0; padding:0; }
-.card:has(.node-filters) > :is(.inline-form,.table-wrap) + :is(.sub,.table-wrap,.inventory-guide) { margin-block-start:8px; }
+.card:has(.node-filters) > :is(.inline-form,.sub,.table-wrap) + :is(.sub,.table-wrap,.inventory-guide) { margin-block-start:8px; }
 .inventory-guide > summary { font-size:12px; color:var(--muted); padding:4px 0; }
 [data-node-summary] { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; justify-content:space-between; }
 [data-node-summary] .metrics { gap:6px 16px; margin:0; order:-1; }
