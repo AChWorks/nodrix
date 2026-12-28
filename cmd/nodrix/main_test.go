@@ -314,64 +314,66 @@ func TestTelemetryRemoteSync(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	polled := make(chan struct{}, 1)
-	published := make(chan protocol.TelemetryPublication, 1)
 	var conflict, transient, advertised atomic.Bool
 	var latest atomic.Pointer[protocol.AgentRuntimeReport]
 	var sends atomic.Int32
 	// This is a trusted loopback TLS session/poll fixture, not a test of
 	// deployed PKI, enrollment, or Controller database behavior.
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/session":
-			json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", AgentRuntime: true, TelemetryRuntime: advertised.Load(), AgentUpdate: advertised.Load(), TelemetryChanges: advertised.Load()})
-		case "/v1/poll":
-			var req protocol.PollRequest
-			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Validate() != nil || req.Node != "node-a" || req.Epoch != "epoch-a" {
-				http.Error(w, "invalid poll", 400)
-				return
-			}
-			latest.Store(req.Runtime)
-			json.NewEncoder(w).Encode(protocol.PollResult{Version: protocol.Version, Epoch: "epoch-a"})
-			select {
-			case polled <- struct{}{}:
+	newServer := func(t *testing.T, polled chan struct{}, published chan protocol.TelemetryPublication) (*httptest.Server, string, string) {
+		t.Helper()
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/v1/session":
+				json.NewEncoder(w).Encode(protocol.JoinResult{Version: protocol.Version, Node: "node-a", Epoch: "epoch-a", AgentRuntime: true, TelemetryRuntime: advertised.Load(), AgentUpdate: advertised.Load(), TelemetryChanges: advertised.Load()})
+			case "/v1/poll":
+				var req protocol.PollRequest
+				if json.NewDecoder(r.Body).Decode(&req) != nil || req.Validate() != nil || req.Node != "node-a" || req.Epoch != "epoch-a" {
+					http.Error(w, "invalid poll", 400)
+					return
+				}
+				latest.Store(req.Runtime)
+				json.NewEncoder(w).Encode(protocol.PollResult{Version: protocol.Version, Epoch: "epoch-a"})
+				select {
+				case polled <- struct{}{}:
+				default:
+				}
+			case "/v1/telemetry":
+				var p protocol.TelemetryPublication
+				if json.NewDecoder(r.Body).Decode(&p) != nil || p.Validate() != nil || p.Node != "node-a" || p.Epoch != "epoch-a" {
+					http.Error(w, "invalid telemetry", 400)
+					return
+				}
+				sends.Add(1)
+				if conflict.Load() {
+					http.Error(w, "fixture restore conflict", 409)
+				} else if transient.Load() {
+					http.Error(w, "fixture transient failure", 503)
+				} else {
+					json.NewEncoder(w).Encode(p.TelemetryPosition)
+				}
+				select {
+				case published <- p:
+				default:
+				}
 			default:
+				http.NotFound(w, r)
 			}
-		case "/v1/telemetry":
-			var p protocol.TelemetryPublication
-			if json.NewDecoder(r.Body).Decode(&p) != nil || p.Validate() != nil || p.Node != "node-a" || p.Epoch != "epoch-a" {
-				http.Error(w, "invalid telemetry", 400)
-				return
-			}
-			sends.Add(1)
-			if conflict.Load() {
-				http.Error(w, "fixture restore conflict", 409)
-			} else if transient.Load() {
-				http.Error(w, "fixture transient failure", 503)
-			} else {
-				json.NewEncoder(w).Encode(p.TelemetryPosition)
-			}
-			select {
-			case published <- p:
-			default:
-			}
-		default:
-			http.NotFound(w, r)
+		}))
+		t.Cleanup(server.Close)
+		cert := filepath.Join(t.TempDir(), "cert.pem")
+		key := filepath.Join(t.TempDir(), "key.pem")
+		pair := server.TLS.Certificates[0]
+		encodedKey, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}))
-	defer server.Close()
-	cert := filepath.Join(dir, "cert.pem")
-	key := filepath.Join(dir, "key.pem")
-	pair := server.TLS.Certificates[0]
-	encodedKey, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encodedKey}), 0600); err != nil {
-		t.Fatal(err)
+		if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encodedKey}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return server, cert, key
 	}
 	for _, fixture := range []struct {
 		name, raw string
@@ -380,13 +382,16 @@ func TestTelemetryRemoteSync(t *testing.T) {
 		{"disabled", `null`, false},
 		{"invalid", `{"sample_timeout":"bad"}`, false},
 		{"legacy", `null`, false},
-		{"spool-retry", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
-		{"delivery-retry", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
+		{"spool-retry", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096,"stl_links":false}`, true},
+		{"delivery-retry", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096,"stl_links":false}`, true},
 		{"node", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":1048576,"stl_links":"PRIVATE_INVALID_STL","node_resources":{}}`, true},
-		{"valid", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
-		{"conflicted", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096}`, true},
+		{"valid", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096,"stl_links":false}`, true},
+		{"conflicted", `{"sample_delay":"20ms","sample_timeout":"1s","buffer_bytes":4096,"stl_links":false}`, true},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
+			polled := make(chan struct{}, 1)
+			published := make(chan protocol.TelemetryPublication, 1)
+			server, cert, key := newServer(t, polled, published)
 			sub := filepath.Join(dir, fixture.name)
 			if err := os.Mkdir(sub, 0700); err != nil {
 				t.Fatal(err)
@@ -403,14 +408,6 @@ func TestTelemetryRemoteSync(t *testing.T) {
 			transient.Store(fixture.name == "delivery-retry")
 			advertised.Store(fixture.name != "legacy")
 			latest.Store(nil)
-			select {
-			case <-polled:
-			default:
-			}
-			select {
-			case <-published:
-			default:
-			}
 			if fixture.name == "spool-retry" {
 				if err := os.Mkdir(journal+".telemetry", 0700); err != nil {
 					t.Fatal(err)
@@ -473,10 +470,11 @@ func TestTelemetryRemoteSync(t *testing.T) {
 				transient.Store(false)
 			}
 			if fixture.enabled {
+				var initial protocol.TelemetryPublication
 				select {
-				case p := <-published:
-					if fixture.name != "node" && (p.Sequence != 0 || p.LastSequence != 0 || p.Dropped != 0 || !protocol.ValidID(p.Stream)) {
-						t.Fatal("unexpected initial status", p)
+				case initial = <-published:
+					if fixture.name != "node" && (initial.Sequence != 0 || initial.LastSequence != 0 || initial.Dropped != 0 || !protocol.ValidID(initial.Stream)) {
+						t.Fatal("unexpected initial status", initial)
 					}
 				case <-time.After(5 * time.Second):
 					t.Fatal("valid telemetry runtime did not publish")
@@ -487,6 +485,19 @@ func TestTelemetryRemoteSync(t *testing.T) {
 						return r.Delivery == "reconciliation_required" && r.Collector == "running"
 					})
 				case "node":
+					// A data source may publish before its first status.
+					// Prove an actual observation separately from status-only cases.
+					deadline := time.After(5 * time.Second)
+					for initial.Sequence == 0 {
+						select {
+						case initial = <-published:
+						case <-deadline:
+							t.Fatal("node resource observation was not published")
+						}
+					}
+					if len(initial.Observation) == 0 {
+						t.Fatal("node resource publication missing observation", initial)
+					}
 					waitTelemetry("native collection after partial config", func(r *protocol.TelemetryRuntimeReport) bool {
 						return r.Configuration == "partial" && r.Collector == "running" && r.LastCollection == "buffered" && r.Delivery == "acknowledged" && r.Settings.Sources.NodeResources == "enabled" && r.Settings.Sources.STLLinks == "invalid"
 					})
@@ -566,6 +577,9 @@ func TestTelemetryRemoteSync(t *testing.T) {
 		})
 	}
 	t.Run("override-lifecycle", func(t *testing.T) {
+		polled := make(chan struct{}, 1)
+		published := make(chan protocol.TelemetryPublication, 1)
+		server, cert, key := newServer(t, polled, published)
 		sub := filepath.Join(dir, "override")
 		if err := os.Mkdir(sub, 0700); err != nil {
 			t.Fatal(err)

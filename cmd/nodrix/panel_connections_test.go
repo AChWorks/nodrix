@@ -551,6 +551,16 @@ func testConnectionOperatorParity(t *testing.T, ctx context.Context, p *panelTes
 	if len(tuiGroups.Items) != 1 || tuiGroups.Items[0].Members != 0 || len(tuiGroups.Items[0].Nodes) != 2 {
 		t.Fatal("TUI group missing", tuiGroups)
 	}
+	// The catalog remains the authority if the writer changes after the
+	// node page used by the console was read.
+	staleGroup := controller.ConnectionChange{ID: "tui-stale-writer-fixture", CatalogEdit: controller.CatalogEdit{WriterGeneration: protocol.Digest([]byte("stale-writer"))}, ConnectionDocument: controller.ConnectionDocument{Name: "stale", Pair: &controller.CreationPair{NodeA: nodes[0], NodeB: nodes[1]}, Members: []controller.InspectSelection{}}}
+	c := &operatorConsole{ctx: ctx, out: &out, lang: "en", role: "controller", socket: socket}
+	if err := c.connectionRequest("connection-save", nil, staleGroup, nil); err == nil {
+		t.Fatal("stale writer accepted")
+	}
+	if _, err := s.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: staleGroup.ID}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("stale writer persisted association", err)
+	}
 	for _, node := range nodes {
 		jobs, err := s.ListJobs(ctx, controller.BrowseQuery{Node: node})
 		must(err)

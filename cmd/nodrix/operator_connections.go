@@ -56,7 +56,7 @@ func (c *operatorConsole) connectionFields(v url.Values, keys ...string) error {
 
 // List page sizes are presentation only. A node or retained resource
 // beyond the first page remains selectable, and no freshness gate is added.
-func (c *operatorConsole) connectionNode(key string) (string, error) {
+func (c *operatorConsole) connectionNode(key string) (string, string, error) {
 	var page controller.BrowsePage[protocol.NodeInventory]
 	cursor := ""
 	for {
@@ -65,7 +65,7 @@ func (c *operatorConsole) connectionNode(key string) (string, error) {
 			args = append(args, "-cursor", cursor)
 		}
 		if err := c.connectionRequest("nodes", args, nil, &page); err != nil {
-			return "", err
+			return "", "", err
 		}
 		for _, n := range page.Items {
 			fmt.Fprintf(c.out, "  %s (%s", strconv.Quote(n.Node), panelText(c.lang, panelNodeState(n)))
@@ -84,7 +84,7 @@ func (c *operatorConsole) connectionNode(key string) (string, error) {
 		label := panelText(c.lang, key)
 		selected, err := c.required(label+" (node ID; /next for more)", label+" (شناسه نود؛ /next صفحه بعد)", "")
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if selected == "/next" {
 			if page.NextCursor == "" {
@@ -95,7 +95,7 @@ func (c *operatorConsole) connectionNode(key string) (string, error) {
 			continue
 		}
 		if protocol.ValidID(selected) {
-			return selected, nil
+			return selected, page.WriterGeneration, nil
 		}
 		c.line("Enter a valid node ID.", "شناسه معتبر نود وارد کنید.")
 	}
@@ -236,12 +236,14 @@ func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
 
 func (c *operatorConsole) guidedConnection() error {
 	v := url.Values{"workflow_id": {"connection-" + diagnostic.NewRequestID()}}
+	var writerGeneration string
 	for _, key := range []string{"node_a", "node_b"} {
-		n, err := c.connectionNode(key)
+		n, writer, err := c.connectionNode(key)
 		if err != nil {
 			return err
 		}
 		v.Set(key, n)
+		writerGeneration = writer
 	}
 	method, err := c.choice("Connectivity", "ارتباط", []string{"direct", "existing", "new"}, "direct")
 	if err != nil {
@@ -417,11 +419,9 @@ func (c *operatorConsole) guidedConnection() error {
 		}
 	}
 	if !connectionHasEffects(d) {
-		var page controller.BrowsePage[controller.ConnectionSummary]
-		if err = c.connectionRequest("connections", []string{"-limit", "1"}, nil, &page); err != nil {
-			return err
-		}
-		group := connectionGroupDraft(d, page.WriterGeneration)
+		// Reuse the selected node page's writer; catalog save still fences
+		// against any writer change since that read.
+		group := connectionGroupDraft(d, writerGeneration)
 		return c.confirmConnectionGroup(group)
 	}
 	return c.reviewConnection("creation-pair-preview", d, d.WorkflowID)
