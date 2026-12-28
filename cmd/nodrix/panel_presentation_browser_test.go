@@ -835,6 +835,26 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 			return
 		}
 		v := panelPresentationFixture(lang, page)
+		// Exercise bounded previews separately from the totals. Synthetic only.
+		if page == "overview" {
+			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
+			if size == 1 || size == 2 || size == 20 || size == 100 {
+				o := v.Ops.MonitoringOverview
+				o.Contacts = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
+				o.Connections = []controller.OperationalCount{{State: "group", Count: int64(size)}}
+				o.ConnectionLifecycle = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
+				o.Fleet.Nodes.Items = nil
+				o.ConnectionPreview = nil
+				for i := 1; i <= min(size, 64); i++ {
+					id := fmt.Sprintf("example-%03d", i)
+					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, protocol.NodeInventory{Node: id, Enrolled: true})
+					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown"})
+				}
+				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items}
+				v.Ops.MonitoringRates = nil
+				v.Ops.OverviewLink = ""
+			}
+		}
 		if (page == "connection_new" || page == "human_connection_new") && r.URL.Query().Get("draft") == "empty" {
 			v.Ops.ConnectionDraft = newPanelConnectionDraft(nil)
 		}

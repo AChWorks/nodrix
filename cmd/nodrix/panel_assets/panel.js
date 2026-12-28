@@ -1722,8 +1722,7 @@ function overviewPlot(plot, period) {
     return;
   }
   const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("viewBox","0 0 440 120");
-  svg.setAttribute("preserveAspectRatio","none");
+  svg.setAttribute("aria-hidden","true");
   plot.prepend(svg);
   function add(tag, attrs) {
     const el = document.createElementNS(svg.namespaceURI,tag);
@@ -1734,18 +1733,23 @@ function overviewPlot(plot, period) {
   const max = Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
   const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
   const unit = ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
-  const x = t => 38+396*(t-start)/(period-1);
+  const span = Math.max(1, plot.clientWidth - 54);
+  const x = t => 48+span*(t-start)/(period-1);
   const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
   function label(x,y,value,anchor="start") {
-    add("text",{x,y,"font-size":10,fill:"currentColor","text-anchor":anchor}).textContent=value;
+    add("text",{x,y,"font-size":11,fill:"currentColor","text-anchor":anchor}).textContent=value;
   }
   label(0,10,unit);
   for (const f of [0,.5,1]) {
     const y = 94-72*f;
-    add("line",{x1:36,x2:434,y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
+    add("line",{x1:46,x2:x(end),y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
     label(0,y+3,Number((max*f/scale).toPrecision(3)));
   }
-  for(let i=0;i<4;i++) label(x(start+(period-1)*i/3),114,time(Math.round(start+(period-1)*i/3)),i===3?"end":"middle");
+  const ticks = Math.min(6, Math.max(2, Math.floor(span / 78)));
+  for(let i=0;i<=ticks;i++) {
+    const t = start + Math.round((period-1)*i/ticks);
+    label(x(t),114,time(t),i===ticks?"end":"middle");
+  }
   for(const col of [1,2]) {
     const color = col===1 ? "#159c89" : "#577acd";
     let d="";
@@ -1771,8 +1775,8 @@ function overviewPlot(plot, period) {
   plot.onfocus=()=>{ if (!output.textContent) show(rows[index]); };
   const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
   svg.onpointerdown=svg.onpointermove=e=>{
-    const rect=svg.getBoundingClientRect(), pos=(e.clientX-rect.left)*440/rect.width;
-    const minute=start+Math.round((pos-38)*(period-1)/396);
+    const rect=svg.getBoundingClientRect(), pos=e.clientX-rect.left;
+    const minute=start+Math.round((pos-48)*(period-1)/span);
     if (minute<start || minute>end) return show(rows[index]);
     if (!byMinute.has(minute)) {
       output.textContent=time(minute)+" UTC · "+plot.dataset.noSamples;
@@ -1790,17 +1794,29 @@ function bindOverview(root, signal) {
   let period = 60;
   const exceptions = new Set();
   const filters = new Map();
+  let plotWidth = 0;
+  const resize = new ResizeObserver(([entry])=>{
+    const plot = entry.target;
+    if (!plot.isConnected || plotWidth === plot.clientWidth) return;
+    plotWidth = plot.clientWidth;
+    overviewPlot(plot, period);
+  });
+  signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
   const setup = () => {
     const tools = root.querySelector(".ov-tools");
     if (!tools) return;
     tools.hidden = false;
     const interval = root.querySelector("[data-period]");
     if (interval) {
+      resize.disconnect();
+      const plot = root.querySelector(".ov-plot");
+      plotWidth = plot.clientWidth;
+      resize.observe(plot);
       interval.value = String(period);
       interval.hidden = false;
       interval.onchange = () => {
         period = Number(interval.value);
-        overviewPlot(root.querySelector(".ov-plot"), period);
+        overviewPlot(plot, period);
       };
       interval.onchange();
     }
@@ -1842,6 +1858,7 @@ function bindOverview(root, signal) {
           board.classList.add("ov-labelled");
         }
       }
+      tools.querySelector(".ov-controls").hidden = !rows.length;
       const [text, state] = filters.get(view) || ["", ""];
       search.value = text;
       states.length = 1;
@@ -1862,7 +1879,8 @@ function bindOverview(root, signal) {
   refresh.hidden = toggle.hidden = false;
   toggle.onclick = () => {
     paused = !paused;
-    toggle.textContent = paused ? toggle.dataset.resume : toggle.dataset.pause;
+    toggle.firstElementChild.hidden = paused;
+    toggle.lastElementChild.hidden = !paused;
   };
   // Do not take focus from a reader or interfere with a pending selection.
   const busy = () => paused || document.hidden ||

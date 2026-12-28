@@ -122,6 +122,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
         await checkNodePickerRetry(page, base, lang);
+        if (lang==="en") await checkOverviewDensity(page, base);
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         // The overview prioritizes the observed chart and contact evidence, not
@@ -1068,5 +1069,28 @@ export async function validateConnectionIntent(page, base, lang) {
               !await form.locator("[data-link-engine-required]").isVisible(),"explicit engine choice failed");
         await form.evaluate(f=>f.requestSubmit());
         check(await form.getAttribute("data-unblocked")==="true","valid resolved draft blocked");
+    }
+}
+
+// Exercise both sparse and truncated inventory using the real server templates.
+export async function checkOverviewDensity(page, base) {
+    for (const size of [0,1,2,20,100]) {
+        const view = size ? "overview" : "overview_empty";
+        await page.goto(base+"?lang=en&case="+view+"&inventory="+size);
+        const shown = Math.min(size,64);
+        for (const width of [320,390,768,1024,1440,2300]) {
+            await page.setViewportSize({width,height:900});
+            for (const tab of ["connections","fleet"]) {
+                await page.locator("[data-view="+tab+"]").click();
+                const board = page.locator("[data-board="+tab+"]");
+                const rows = await board.locator("tbody tr").count();
+                const scope = await board.locator(".ov-scope").count();
+                const tiles = await page.locator(tab === "fleet" ? ".overview-grid [data-contact]" : ".overview-grid [data-lifecycle]").count();
+                const overflow = await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth+1 ||
+                    [...document.querySelectorAll(".overview-grid .summary-card")].some(c=>c.scrollWidth>c.clientWidth+1));
+                if (overflow || rows!==shown || tiles!==shown || scope!==Number(size>shown))
+                    throw Error(JSON.stringify({size,width,tab,overflow,rows,tiles,scope}));
+            }
+        }
     }
 }
