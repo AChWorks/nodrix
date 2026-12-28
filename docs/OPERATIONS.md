@@ -34,8 +34,7 @@ Native local authority takeover/release stays on the Agent's authorized local
 interface. Registration requires an independently provisioned certificate and
 join digest; revocation does not uninstall the Agent or tear down native links.
 
-Overview counts retained connection identities by group/workflow namespace
-(including retired groups), current logical service revisions, and distinct
+Overview counts non-retired connections by group/workflow namespace, current logical service revisions, and distinct
 STL/Backhaul/FRP authority keys by current-fence presence, absence or
 unqualified state. Shared membership does not multiply an instance count.
 Operation counts describe retained jobs, not data-plane health. Its bounded
@@ -44,7 +43,15 @@ projection as Monitoring, with links to the full paginated views. No
 fleet-wide utilization or live availability is inferred. Select a retained STL
 resource on Overview to display its exact qualified ingress/egress history
 chart, with an independent evaluation time and a link to full history. The
-default Overview does not scan link history.
+default Overview does not scan link history. With no STL choices, the
+summary shows unavailable memory as a fraction of total memory on nodes
+with recent usable samples. The node list also shows retained disk usage.
+Search and status filters apply to the displayed preview (up to 64
+connections or the first eight nodes). Follow the catalog links for the
+full inventory. With JavaScript enabled, Overview requests a fresh snapshot
+every minute while visible and idle. Use Pause or Refresh to control reads.
+A failed read keeps the previous snapshot and displays a warning. Without
+JavaScript both lists remain available together.
 
 Monitoring opens a searchable, group-filtered and paginated fleet view
 with retained memory/swap gauges, filesystem detail, and independent

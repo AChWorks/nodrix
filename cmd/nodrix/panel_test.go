@@ -179,7 +179,7 @@ func TestPanelSessionAndOfflineImport(t *testing.T) {
 	for _, part := range []string{`for="user"`, `for="pw"`, `autocomplete="username"`, `autocomplete="current-password"`, `type="submit"`, `/assets/login.js`, `/assets/login.css`} {
 		requirePanelText(t, raw, part)
 	}
-	for _, file := range []string{"login.js", "login.css", "login-400.woff", "login-700.woff"} {
+	for _, file := range []string{"login.js", "login.css", "Vazirmatn.woff2"} {
 		if len(p.get("/assets/"+file, 200)) == 0 {
 			t.Fatalf("empty login asset %s", file)
 		}

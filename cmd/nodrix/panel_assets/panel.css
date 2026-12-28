@@ -124,7 +124,7 @@ button .panel-icon,.button .panel-icon { width: 18px; height: 18px; }
  /* Application shell */
 .topbar {
   min-height: var(--header-height); background: var(--surface); border-block-end: 1px solid var(--line);
-  display: flex; align-items: center; gap: var(--s3); padding: 8px 3%; flex-wrap: wrap;
+  display: flex; align-items: center; gap: var(--s3); padding: 8px 20px; flex-wrap: wrap;
   position: sticky; inset-block-start: 0; z-index: 10;
 }
 .brand { display: inline-flex; gap: var(--s2); align-items: center; text-decoration: none; color: var(--ink); letter-spacing: .035em; }
@@ -684,3 +684,53 @@ tbody tr:is(:hover,:focus-within) td { background:var(--hover); }
 .overview-signal .section-head { margin:0; }
 .overview-signal .context-actions { margin-inline-start:auto; }
 .overview-signal details[open] { flex-basis:100%; }
+
+/* Network overview */
+html[lang=fa] :is(.mono,code,pre,kbd) { font-family: ui-monospace,Consolas,Vazirmatn,monospace; }
+[data-network-overview] { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
+[data-network-overview] .page-head { align-items:center; margin:0; }
+[data-network-overview] .page-head h1 { font-size:1.65rem; margin:0 0 4px; }
+[data-network-overview] .page-head .context-actions { gap:8px; }
+[data-network-overview] .summary-card { padding:18px; gap:10px; border-radius:18px; }
+[data-network-overview] .summary-card > strong { font-size:2rem; letter-spacing:-.02em; }
+[data-network-overview] .summary-card .section-head { justify-content:space-between; align-items:center; }
+[data-network-overview] .summary-card h2 { font-size:1.05rem; }
+[data-network-overview] .fleet-tiles { gap:6px; }
+[data-network-overview] .fleet-tiles a { min-width:46px; min-height:36px; border-radius:10px; }
+[data-network-overview] details summary { color:var(--muted); font-size:.92rem; }
+[data-network-overview] .overview-signal { gap:12px; padding:12px 16px; }
+.overview-signal > strong { background:var(--sub); padding:4px 12px; border-radius:10px; }
+.ov-legend,.ov-tools,.ov-switch,.ov-memory { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.ov-legend { order:2; font-size:.9rem; }
+.ov-legend .overview-count { gap:5px; }
+.ov-legend bdi { font-weight:700; }
+.ov-legend [data-lifecycle-bucket=running],.ov-board .s-running { color:var(--success); }
+.ov-legend .overview-count::before { content:""; width:7px; height:7px; background:currentColor; border-radius:50%; }
+.ov-memory { flex:1; gap:18px; justify-content:space-evenly; }
+.ov-ring { display:grid; place-items:center; width:min(122px,42%); color:var(--accent); }
+.ov-ring > * { grid-area:1/1; }
+.ov-ring svg { width:100%; }
+.ov-ring strong { font-size:clamp(15px,1.35vw,21px); }
+.ov-stats { flex:1; min-width:134px; display:grid; gap:10px; }
+.ov-stats div { display:flex; justify-content:space-between; color:var(--muted); gap:8px; }
+.ov-stats bdi { font-weight:700; color:var(--ink); }
+.ov-tools { margin-bottom:16px; }
+.ov-switch { gap:4px; margin-inline-end:auto; padding:4px; border-radius:13px; background:var(--sub); }
+.ov-switch :is(button,a) { color:var(--muted); border:0; background:none; padding:8px 12px; font-size:1rem; font-weight:600; }
+.ov-switch button[aria-pressed=true] { background:var(--surface); color:var(--accent); box-shadow:var(--shadow); }
+.ov-tools input[type=search] { width:min(100%,240px); }
+.ov-tools select { width:auto; max-width:100%; }
+.ov-board .section-head h2 { font-size:1rem; color:var(--muted); }
+.ov-board .s-running { padding:4px 10px; border-radius:20px; background:var(--success-surface); }
+.ov-board td small { display:block; }
+.ov-board [data-board] { min-width:0; }
+[data-refresh][aria-busy=true] { opacity:.55; cursor:progress; }
+[data-retry] { color:var(--danger); }
+@media (max-width:760px) {
+  .ov-tools input[type=search],.ov-tools select,.ov-switch { width:100%; }
+  .ov-switch { justify-content:space-evenly; }
+  .ov-switch :is(button,a) { font-size:.93rem; padding:8px; }
+  [data-network-overview] .page-head .context-actions { display:grid; grid-template-columns:1fr 1fr; width:100%; }
+  [data-network-overview] .context-actions > * { white-space:normal; }
+  [data-network-overview] .ov-board { padding:12px; }
+}

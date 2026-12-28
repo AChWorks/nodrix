@@ -131,6 +131,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if (await tiles.count()!==2 || await tiles.first().getAttribute("href")!=="/connectivity/connections/group/fixture" ||
             await tiles.last().getAttribute("data-lifecycle")!=="unknown" || !(await tiles.last().getAttribute("aria-label"))?.includes("Workflow"))
             failures.push({lang,issue:"recorded connection lifecycle preview"});
+        await page.locator("[data-view=fleet]").click();
         const overview = await page.evaluate(() => {
             const chart = document.querySelector("[data-overview-traffic]");
             const contact = document.querySelector("[data-overview-contact]");
@@ -140,9 +141,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 capacityBelow: rect(capacity).top >= Math.max(rect(chart).bottom,rect(contact).bottom),
                 chartValues: !!chart.querySelector(".chart-values summary"),
                 navGroups: document.querySelectorAll("#navigation .nav-group").length,
-                memoryMeters:capacity.querySelectorAll("meter").length};
+                memoryMeters:capacity.querySelectorAll("td:nth-child(3) meter").length,
+                diskMeters:capacity.querySelectorAll("td:nth-child(4) meter").length};
         });
-        if (!overview.weighted || !overview.capacityBelow || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1)
+        if (!overview.weighted || !overview.capacityBelow || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1 || overview.diskMeters!==1)
             failures.push({lang,issue:"overview evidence hierarchy",overview});
         await page.locator(".chart-values summary").click();
         if (!await page.locator(".chart-values tbody tr").first().isVisible())

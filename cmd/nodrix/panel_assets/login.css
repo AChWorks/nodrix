@@ -1,125 +1,13 @@
-/* Noto Sans Arabic subsets, Copyright 2010, 2012-2020 Google Inc., 2015-2020 Google LLC.
-License: OFL-1.1
- PREAMBLE
- .
- The goals of the Open Font License (OFL) are to stimulate
- worldwide development of collaborative font projects,
- to support the font creation efforts
- of academic and linguistic communities,
- and to provide a free and open framework
- in which fonts may be shared and improved
- in partnership with others.
- .
- The OFL allows the licensed fonts to be used, studied,
- modified and redistributed freely
- as long as they are not sold by themselves.
- The fonts, including any derivative works,
- can be bundled, embedded,
- redistributed and/or sold with any software
- provided that any reserved names are not used
- by derivative works.
- The fonts and derivatives, however,
- cannot be released under any other type of license.
- The requirement for fonts to remain under this license
- does not apply to any document
- created using the fonts or their derivatives.
- .
- DEFINITIONS
- .
- "Font Software" refers to the set of files
- released by the Copyright Holder(s) under this license
- and clearly marked as such.
- This may include source files, build scripts and documentation.
- .
- "Reserved Font Name" refers to any names specified as such
- after the copyright statement(s).
- .
- "Original Version" refers to the collection
- of Font Software components
- as distributed by the Copyright Holder(s).
- .
- "Modified Version" refers to any derivative
- made by adding to, deleting, or substituting - -
- in part or in whole - -
- any of the components of the Original Version,
- by changing formats
- or by porting the Font Software to a new environment.
- .
- "Author" refers to any designer, engineer, programmer,
- technical writer or other person
- who contributed to the Font Software.
- .
- PERMISSION & CONDITIONS
- .
- Permission is hereby granted, free of charge,
- to any person obtaining a copy of the Font Software,
- to use, study, copy, merge, embed, modify, redistribute,
- and sell modified and unmodified copies of the Font Software,
- subject to the following conditions:
- .
- 1) Neither the Font Software nor any of its individual components,
- in Original or Modified Versions,
- may be sold by itself.
- .
- 2) Original or Modified Versions of the Font Software
- may be bundled, redistributed and/or sold with any software,
- provided that each copy contains the above copyright notice
- and this license.
- These can be included either as stand-alone text files,
- human-readable headers or in the appropriate
- machine-readable metadata fields within text or binary files
- as long as those fields can be easily viewed by the user.
- .
- 3) No Modified Version of the Font Software may use
- the Reserved Font Name(s)
- unless explicit written permission is granted
- by the corresponding Copyright Holder.
- This restriction only applies to the primary font name
- as presented to the users.
- .
- 4) The name(s) of the Copyright Holder(s)
- or the Author(s) of the Font Software
- shall not be used to promote,
- endorse or advertise any Modified Version,
- except to acknowledge the contribution(s)
- of the Copyright Holder(s) and the Author(s)
- or with their explicit written permission.
- .
- 5) The Font Software,
- modified or unmodified, in part or in whole,
- must be distributed entirely under this license,
- and must not be distributed under any other license.
- The requirement for fonts to remain under this license
- does not apply to any document
- created using the Font Software.
- .
- TERMINATION
- .
- This license becomes null and void
- if any of the above conditions are not met.
- .
- DISCLAIMER
- .
- THE FONT SOFTWARE IS PROVIDED "AS IS",
- WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
- INCLUDING BUT NOT LIMITED TO
- ANY WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
- OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT.
- IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE
- FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
- INCLUDING ANY GENERAL, SPECIAL, INDIRECT,
- INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
- WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
- ARISING FROM, OUT OF THE USE OR INABILITY TO USE
- THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
-*/
-@font-face{font-family:NX;font-weight:400;src:url("/assets/login-400.woff");font-display:swap}
-@font-face{font-family:NX;font-weight:700;src:url("/assets/login-700.woff");font-display:swap}
+@font-face {
+  font-family: Vazirmatn;
+  src: url("/assets/Vazirmatn.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
 *{box-sizing:border-box}
 :root{--bg:#080c11;--fg:#f6f9fc;--muted:#99a7b8;--edge:#283039;--input:#10161e;--a:#74f8d0;--ink:#05231d;--glow:#0b363c}
 [data-theme=light]{--bg:#f9fbfc;--fg:#0c1d2b;--edge:#d5dfe4;--input:white;--muted:#526575;--a:#006854;--ink:white;--glow:#c8f2ed}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px Arial,NX,sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px Arial,Vazirmatn,sans-serif}
 main{min-height:100svh;display:grid;grid-template-columns:54fr 46fr;direction:ltr;position:relative;isolation:isolate;overflow:hidden}
 aside{position:relative;background:radial-gradient(ellipse closest-side,var(--glow),transparent 99%);display:grid;place-items:center}
 canvas{position:absolute;width:min(110%,87vh);aspect-ratio:1;pointer-events:none}
@@ -139,7 +27,7 @@ section > small:before{content:"";width:24px;height:2px;background:currentColor}
 label{display:block;font-size:14px}
 .field{display:flex;align-items:center;gap:12px;background:var(--input);border:1px solid var(--edge);border-radius:14px;height:56px;padding-inline:17px 6px;color:var(--muted)}
 .field:focus-within{border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 10%,transparent)}
-input{border:none;background:transparent;color:var(--fg);min-width:0;flex:1;font:17px Arial;outline:none;direction:ltr}
+input{border:none;background:transparent;color:var(--fg);min-width:0;flex:1;font:17px Arial,Vazirmatn;outline:none;direction:ltr}
 #enter{background:var(--a);color:var(--ink);font-weight:bold;width:100%;height:54px;margin-top:28px;border-radius:14px;gap:12px}
 #enter:hover{filter:brightness(.92)}
 [lang=en] #enter svg{transform:rotate(180deg)}
@@ -176,3 +64,5 @@ nav a{text-decoration:none}
 .reveal:focus-within{outline:2px solid var(--a);border-radius:10px}
 .reveal input:not(:checked)+svg .slash{display:none}
 main:has(aside[hidden]){grid-template-columns:1fr}
+
+html[lang=fa] :is(body,input,button,nav a,label){font-family:Vazirmatn,sans-serif}

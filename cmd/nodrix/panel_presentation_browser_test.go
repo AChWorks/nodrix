@@ -761,6 +761,8 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	p := panel{template: tpl}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/login.css", p.asset("login.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/login.js", p.asset("login.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := append(append([]string(nil), panelPresentationCases...), "operation_address",

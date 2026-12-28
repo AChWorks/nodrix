@@ -534,6 +534,7 @@ function bindPanelView() {
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
   bindFieldDescriptions(document);
+  bindOverview(document.querySelector("[data-network-overview]"), viewBindings.signal);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
   for(const filters of document.querySelectorAll(".node-filters")) {
@@ -1705,3 +1706,122 @@ function enableReadNavigation() {
   });
 }
 enableReadNavigation();
+
+function bindOverview(root, signal) {
+  if (!root) return;
+  let current = "connections", paused = false, loading = false;
+  const filters = new Map();
+  const setup = () => {
+    const tools = root.querySelector(".ov-tools");
+    if (!tools) return;
+    tools.hidden = false;
+    const search = tools.querySelector("input");
+    const states = tools.querySelector("select");
+    let rows = [];
+    const status = row => row.querySelector(".status")?.textContent.trim() || "";
+    function filter() {
+      const text = search.value.trim().toLowerCase();
+      filters.set(current, [search.value, states.value]);
+      for (const row of rows) {
+        row.hidden = !row.textContent.toLowerCase().includes(text) ||
+          Boolean(states.value && status(row) !== states.value);
+      }
+      root.querySelector("[data-empty]").hidden = !rows.length || rows.some(row => !row.hidden);
+    }
+    function show(view) {
+      current = view;
+      for (const button of tools.querySelectorAll("[data-view]"))
+        button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      for (const board of root.querySelectorAll("[data-board]")) {
+        board.hidden = board.dataset.board !== view;
+        if (!board.hidden) rows = [...board.querySelectorAll("tbody tr")];
+      }
+      const [text, state] = filters.get(view) || ["", ""];
+      search.value = text;
+      states.length = 1;
+      for (const name of new Set([...rows.map(status), state].filter(Boolean))) states.add(new Option(name, name));
+      states.value = state;
+      if (!states.value) states.selectedIndex = 0;
+      filter();
+    }
+    for (const button of tools.querySelectorAll("[data-view]"))
+      button.onclick = () => show(button.dataset.view);
+    search.oninput = states.onchange = filter;
+    show(current);
+  };
+  const refresh = root.querySelector("[data-refresh]");
+  const toggle = root.querySelector("[data-auto]");
+  setup();
+  if (!refresh || !toggle || document.querySelector("#panel-error")) return;
+  refresh.hidden = toggle.hidden = false;
+  toggle.onclick = () => {
+    paused = !paused;
+    toggle.textContent = paused ? toggle.dataset.resume : toggle.dataset.pause;
+  };
+  // Do not take focus from a reader or interfere with a pending selection.
+  const busy = () => paused || document.hidden ||
+    root.querySelector("input:focus,select:focus,summary:focus,a:focus,[data-overview-recent-operations] details[open]") ||
+    document.querySelector("#nav-drawer[open]");
+  async function update(manual) {
+    if (loading || signal.aborted || (!manual && busy())) return;
+    loading = true;
+    refresh.setAttribute("aria-busy","true");
+    const prev = root.querySelector("[data-retry]");
+    try {
+      const response = await fetch(location.href, {signal, cache:"no-store", redirect:"error"});
+      if (!response.ok) throw Error("read");
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const next = doc.querySelector("[data-network-overview]");
+      const session = 'form[action="/logout"] input[name="csrf"]';
+      if (!next || doc.querySelector("#panel-error") || !doc.querySelector(session) ||
+          doc.querySelector(session).value !== document.querySelector(session)?.value ||
+          doc.documentElement.lang !== document.documentElement.lang) throw Error("context");
+      if (signal.aborted || !root.isConnected || (!manual && busy())) return;
+      const stamp = next.querySelector(".page-head > div");
+      const incoming = document.createDocumentFragment();
+      const marker = next.querySelector("[data-retry]");
+      for (let el = marker.nextElementSibling; el; el = el.nextElementSibling)
+        incoming.append(document.importNode(el, true));
+      const oldForm = root.querySelector("[data-overview-traffic] form");
+      const newForm = incoming.querySelector("[data-overview-traffic] form");
+      if (oldForm) {
+        const edited = [...oldForm.elements].some(field => field.tagName === "SELECT"
+          ? [...field.options].some(option => option.selected !== option.defaultSelected && option.value)
+          : field.tagName === "INPUT" && field.value !== field.defaultValue);
+        if (edited) {
+          if (!newForm) throw Error("link selection unavailable");
+          for (const field of newForm.elements) {
+            const old = field.name && oldForm.elements.namedItem(field.name);
+            if (!old) continue;
+            field.value = old.value;
+            if (field.value !== old.value) throw Error("link no longer available");
+          }
+        }
+      }
+      for (const selector of ["[data-overview-traffic]", "[data-overview-management]",
+          "[data-overview-connections]", "[data-overview-findings]", "[data-overview-capacity]"]) {
+        const previous = root.querySelectorAll(selector + " details");
+        incoming.querySelectorAll(selector + " details").forEach((item, i) => {
+          const old = previous[i];
+          if (old && old.querySelector("summary")?.textContent === item.querySelector("summary")?.textContent)
+            item.open = old.open;
+        });
+      }
+      const focusedTab = root.querySelector("[data-view]:focus")?.dataset.view;
+      root.querySelector(".page-head > div").replaceWith(document.importNode(stamp,true));
+      while (prev.nextElementSibling) prev.nextElementSibling.remove();
+      root.append(incoming);
+      prev.hidden = true;
+      setup();
+      if (focusedTab) root.querySelector(`[data-view="${focusedTab}"]`)?.focus({preventScroll:true});
+    } catch (_) {
+      if (!signal.aborted) prev.hidden = false;
+    } finally {
+      refresh.removeAttribute("aria-busy");
+      loading = false;
+    }
+  }
+  refresh.onclick = () => update(true);
+  const timer = setInterval(() => update(false),60000);
+  signal.addEventListener("abort", () => clearInterval(timer), {once:true});
+}
