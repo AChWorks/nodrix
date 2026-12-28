@@ -83,7 +83,9 @@ The ordinary generated Agent profile prepares the selected supported engine on f
 
 ## Preview limitations
 
-Preview 3 includes current-schema native setup, independent enrollment, ordinary managed engine preparation and refined scoped monitoring and operator workflows. Representative native Controller/Agent installation, authenticated reconnect and scoped browser/process/database checks are qualified. Comprehensive populated installed operator workflows, current-generation two-Agent application traffic, remaining field/provider/domain HTTPS and recovery acceptance are open. Preview publication is not a Stable support declaration. Deferred engines and DNS/CDN functionality are outside R1.
+The download above installs **Preview 3**. The newer installer and panel changes on `main` have not been released. Preview 3 supports fresh installation, independent enrollment, managed engine preparation and scoped monitoring. Deferred engines and DNS/CDN functionality remain outside R1.
+
+On `main`, [isolated lab checks](https://github.com/AChWorks/nodrix/pull/95) covered SSH installation and retry, a panel-created Backhaul TCP connection between two Agents, scoped access, and Full and Compact recovery. The [operator guide](docs/OPERATIONS.md#connections-in-web-and-interactive-console-r1-development) explains how to verify forwarding. Field evaluation and final Owner acceptance remain open.
 
 Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
 

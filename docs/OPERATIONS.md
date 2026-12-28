@@ -398,7 +398,7 @@ the current Owner and password hash. Take care when recording a terminal
 session. A changed or removed credential is not reset or reconstructed.
 Retrying the same retained setup reuses omitted Owner/password-file
 choices; an explicitly different selection still requires reconciliation.
-In the post-Preview 3 development candidate, fresh/unpublished setup
+On the development branch after Preview 3, fresh/unpublished setup
 checks the selected machine and dashboard TCP binds together before
 creating installation state, and validates an explicit certificate/key
 before provisioning the database. These are observations, not port
@@ -1832,7 +1832,9 @@ Use the returned key-file location and keep the separately protected
 recovery copy; after migration use the existing key recovery procedure,
 not a newly generated replacement.
 
-**Installation profile selection:** the post-Preview 3 candidate
+**Installation profile selection**
+
+On the development branch after Preview 3, the panel
 automatically selects and shows the exact available profile when
 only one is compatible; multiple available profiles are offered in
 a selector. The profile describes verified Agent release bytes,
@@ -4202,6 +4204,22 @@ all implemented Backhaul role/transport options and mappings, and FRP
 port ranges, registration and independent TLS material/identity references
 are available without requiring advanced settings. Blank native settings
 remain omitted; explicit supported zero/false values are preserved.
+
+**Verify a forwarding connection**
+
+1. Select Node A and Node B. For an existing IP route, select direct
+   connectivity. To forward traffic, also select a transfer engine such as
+   Backhaul. A direct association alone creates no forwarding listener.
+2. Check the server side, control port, entry address and destination
+   against the intended route. A loopback destination refers to the Agent
+   on the destination side. Start a receiver there before testing.
+3. Review and confirm the draft. Open that workflow and check both Agent
+   results. Send a known payload to the configured entry port and compare
+   its size and digest at the destination. An established control session
+   alone does not demonstrate delivery.
+4. If the receiver sees nothing, check its listening address and port,
+   the mapping and the status of both endpoints before submitting changes.
+   A restricted account may only be able to inspect the connection.
 
 New Connection configuration can suggest unambiguous observed endpoint
 addresses, complementary private link prefixes and control/link ports.
