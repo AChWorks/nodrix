@@ -54,6 +54,13 @@ func TestPanelAdminNavigation(t *testing.T) {
 		check(render(panelPage{Page: "human_settings", HumanView: &panelHumanView{Observed: true}}), panelText(lang, "search_user_id"), panelText(lang, "review_user_account"))
 		check(render(panelPage{Page: "human_settings", HumanView: &panelHumanView{Observed: true, Selected: &controller.HumanAccount{ID: "account"}}}), panelText(lang, "review_user_account"), panelText(lang, "review_user_connection"))
 		check(render(panelReviewFixture(lang, "backup")), panelText(lang, "retry_warning"), panelText(lang, "check_status"), `name="resume"`)
+		backup := panelReviewFixture(lang, "backup")
+		backup.Backup.ArtifactState = controller.BackupArtifactVerified
+		backup.DeliveriesObserved = true
+		backup.Catalog = "active"
+		path := "/backups/" + backup.Backup.ID
+		check(render(backup), `href="`+path+`?catalog=active">`+panelText(lang, "check_status"), `href="`+path+`/download?catalog=active"`, `action="`+path+`/restore"`, `action="`+path+`/deliver"`)
+
 		plan := render(panelReviewFixture(lang, "plan"))
 		check(plan, panelText(lang, "restore_impact"), `href="#finding-`, `id="finding-`, `name="confirm"`)
 		u := &controller.BackupStorageUsage{Partial: true, Categories: []controller.BackupStorageCategory{{Kind: "archives"}}}

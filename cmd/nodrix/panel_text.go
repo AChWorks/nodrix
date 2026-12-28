@@ -203,7 +203,7 @@ var panelMessages = map[string][2]string{
 	"check_status":               {"Check status again", "بررسی دوبارهٔ وضعیت"},
 	"retry_warning":              {"Check file availability and the destination before sending. An uncertain result may mean the file arrived. Sending again can create duplicates.", "پیش از ارسال، موجودی فایل و مقصد را بررسی کنید. اگر نتیجه نامعلوم است، شاید فایل به مقصد رسیده باشد و ارسال دوباره نسخهٔ تکراری بسازد."},
 	"schedule_first":             {"Create a schedule first", "ابتدا زمان‌بندی بسازید"},
-	"interval_explained":         {"24h means 24 hours and 30m means 30 minutes. The next due time is the last scheduled run’s completion time plus this interval.", "24h یعنی ۲۴ ساعت و 30m یعنی ۳۰ دقیقه. موعد بعدی برابر با زمان پایان آخرین اجرای زمان‌بندی‌شده به‌علاوهٔ این فاصله است."},
+	"interval_explained":         {"24h means 24 hours and 30m means 30 minutes. The interval normally starts when the scheduled run finishes. If no final result was recorded, it starts at the scheduled attempt.", "24h یعنی ۲۴ ساعت و 30m یعنی ۳۰ دقیقه. فاصله معمولاً از پایان اجرای زمان‌بندی‌شده محاسبه می‌شود. اگر نتیجهٔ نهایی ثبت نشود، زمان شروع تلاش ملاک است."},
 	"cleanup_preview":            {"Preview cleanup", "پیش‌نمایش پاک‌سازی"},
 	"retention_policies":         {"Configured retention policies (including paused)", "سیاست‌های نگهداری تنظیم‌شده (شامل متوقف‌شده‌ها)"},
 	"restore_source":             {"Source database", "پایگاه دادهٔ مبدأ"},

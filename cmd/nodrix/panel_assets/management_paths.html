@@ -25,7 +25,7 @@
 <section class="card">
 <h2>{{t $.Lang "management_reported"}}</h2>
 {{if .Reported}}{{with .Runtime}}{{with .ManagementPaths}}
-<dl><dt>{{t $.Lang "management_authority"}}</dt><dd><bdi>{{.ControllerURL}}</bdi></dd>{{if .ServerName}}<dt>{{t $.Lang "management_tls_name"}}</dt><dd><bdi>{{.ServerName}}</bdi></dd>{{end}}<dt>{{t $.Lang "last_contact"}}</dt><dd><bdi>{{date $v.Runtime.ReceivedAt}}</bdi></dd></dl>
+<dl><dt>{{t $.Lang "management_authority"}}</dt><dd><bdi>{{.ControllerURL}}</bdi></dd>{{if .ServerName}}<dt>{{t $.Lang "management_tls_name"}}</dt><dd><bdi>{{.ServerName}}</bdi></dd>{{end}}<dt>{{t $.Lang "received_at"}}</dt><dd><bdi>{{date $v.Runtime.ReceivedAt}}</bdi></dd></dl>
 <div class="table-wrap"><table><thead><tr><th>{{t $.Lang "management_order"}}</th><th>{{t $.Lang "management_locator"}}</th><th>{{t $.Lang "state"}}</th></tr></thead><tbody>
 <tr><td data-label="{{t $.Lang "management_order"}}">{{t $.Lang "management_primary"}}</td><td data-label="{{t $.Lang "management_locator"}}">{{if .Primary}}<bdi>{{.Primary}}</bdi>{{else}}{{t $.Lang "management_direct"}}{{end}}</td><td data-label="{{t $.Lang "state"}}">{{if eq $v.Runtime.ManagementPath 0}}<span class="status s-verified">{{t $.Lang "management_active"}}</span>{{else}}—{{end}}</td></tr>
 {{range $i,$a := .Alternates}}<tr><td data-label="{{t $.Lang "management_order"}}">{{t $.Lang "management_alternates"}} <bdi>{{routeOrder $i}}</bdi></td><td data-label="{{t $.Lang "management_locator"}}"><bdi>{{$a}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{if eq $v.Runtime.ManagementPath (routeOrder $i)}}<span class="status s-verified">{{t $.Lang "management_active"}}</span>{{else}}—{{end}}</td></tr>{{end}}
