@@ -82,6 +82,7 @@ type panelOperations struct {
 	Resources                                   []controller.ResourceInventory
 	Jobs                                        []controller.OperationSummary
 	Job                                         *controller.Job
+	JobWorkflowURL                              string
 	Monitoring                                  *humanMonitoringReads
 	MonitoringFleet                             *controller.MonitoringFleetPage
 	MonitoringCatalog                           *panelMonitoringCatalog
@@ -448,6 +449,11 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		return
 	}
 	v.Ops.Job = &j
+	if !v.Human && s.Human == nil {
+		if id := p.backup.store.PanelJobConnection(ctx, j.Command, p.cfg.Owner); id != "" {
+			v.Ops.JobWorkflowURL = connectionURL("workflow", id) + "#connection-view-history"
+		}
+	}
 	fillConfigurationForm(v.Ops, j)
 	b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
 	v.Ops.ResourceJSON = string(b)

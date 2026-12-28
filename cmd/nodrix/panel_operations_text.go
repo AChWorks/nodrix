@@ -7,6 +7,7 @@ var panelOperationMessages = map[string][2]string{
 	"node_method_backup":                 {"Transfer files manually when online enrollment is unavailable.", "برای انتقال دستی فایل‌ها، وقتی عضویت آنلاین ممکن نیست."},
 	"node_command_steps":                 {"Create the command, run it on the host, then check last contact in Nodes.", "دستور را بسازید، روی سرور اجرا کنید و سپس آخرین تماس را در فهرست نودها بررسی کنید."},
 	"node_install_options":               {"Advanced · Mirror and certificate expiry", "پیشرفته · Mirror و انقضای گواهی"},
+	"ops_receipt_present":                {"Recorded", "ثبت شده"},
 	"ops_recorded_observation":           {"Receipt observation", "مشاهده رسید"},
 	"ops_recorded_progress":              {"Recorded operation evidence", "شواهد ثبت‌شده عملیات"},
 	"ops_more_filters":                   {"More filters", "فیلترهای بیشتر"},

@@ -63,6 +63,19 @@ func TestWorkflowConnectionNamesPostgres(t *testing.T) {
 	}
 	_, err = s.ConfirmPanelCreation(ctx, review, owner)
 	must(err)
+	status, err := s.ReadPanelCreation(ctx, draft.WorkflowID, owner)
+	must(err)
+	if len(status.History.Stages) == 0 || len(status.History.Stages[0].Children) == 0 || status.History.Stages[0].Children[0].Job == nil {
+		t.Fatal("expected admitted pair job")
+	}
+	command := status.History.Stages[0].Children[0].Job.Command
+	if s.PanelJobConnection(ctx, command, owner) != draft.WorkflowID || s.PanelJobConnection(ctx, command, "") != "" {
+		t.Fatal("missing owner link or unauthenticated link exposed")
+	}
+	command.Actor = "different-actor"
+	if s.PanelJobConnection(ctx, command, owner) != "" {
+		t.Fatal("operation ID alone matched a workflow")
+	}
 	var schema, jobs int
 	must(s.db.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&schema))
 	if schema != ControllerSchemaCurrent {
