@@ -753,6 +753,38 @@ function bindPanelView() {
   // Both selection and settings now live in the same native POST form:
   // reconfigure carries user values without browser storage or GET URLs.
   for (const form of document.querySelectorAll("[data-connection-selection]")) {
+    // Shortcuts only change the native selectors. Keep the latest transfer
+    // choice when toggling a private link or a metadata-only association.
+    const goals = form.querySelector("[data-link-goals]");
+    const path = form.elements.namedItem("connectivity");
+    const transfer = form.elements.namedItem("transfer");
+    if (goals && path && transfer) {
+      let lastTransfer = "";
+      const syncGoals = () => {
+        const forwards = transfer.value !== "none";
+        if (forwards) lastTransfer = transfer.value;
+        const selected = path.value === "existing" ? "existing" :
+          path.value === "new" ? (forwards ? "composed" : "private") :
+          (forwards ? "direct" : "logical");
+        for (const item of goals.querySelectorAll("[data-link-goal]"))
+          item.setAttribute("aria-pressed", String(item.dataset.linkGoal === selected));
+      };
+      listen(goals, "click", event => {
+        const goal = event.target.closest("[data-link-goal]")?.dataset.linkGoal;
+        if (!goal) return;
+        path.value = goal === "existing" ? "existing" :
+          goal === "private" || goal === "composed" ? "new" : "direct";
+        if (goal === "logical" || goal === "private") transfer.value = "none";
+        else if (goal !== "existing") transfer.value = lastTransfer || transfer.options[1].value;
+        path.dispatchEvent(new Event("change", {bubbles:true}));
+        transfer.dispatchEvent(new Event("change", {bubbles:true}));
+      });
+      listen(path, "change", syncGoals);
+      listen(transfer, "change", syncGoals);
+      listen(window, "pageshow", syncGoals);
+      syncGoals();
+      goals.hidden = false;
+    }
     const configuration = form.querySelector("[data-connection-configuration]");
     const notice = form.querySelector("[data-selection-changed]");
     if (!configuration || !notice) continue;
@@ -793,6 +825,10 @@ function bindPanelView() {
       for (const value of composition.querySelectorAll("[data-connection-value]"))
         value.textContent=get(value.dataset.connectionValue)||"—";
       const server = get("server_side")==="b" ? "b" : "a";
+      for (const label of configuration.querySelectorAll("[data-map-node]")) {
+        const side = label.dataset.mapNode === "server" ? server : (server === "a" ? "b" : "a");
+        label.textContent = get("node_"+side);
+      }
       for (const role of composition.querySelectorAll("[data-connection-role]"))
         role.textContent=role.dataset.connectionRole===server ? composition.dataset.roleServer : composition.dataset.roleClient;
       let host=get("server_host");
@@ -814,6 +850,9 @@ function bindPanelView() {
     };
     listen(form,"input", update);
     listen(form,"change", update);
+    listen(form, "click", event => {
+      if (event.target.closest("[data-repeat-add]")) update();
+    });
     listen(window,"pageshow", update);
     // Preserve the exact server-rendered initial effective values,
     // including native IP canonicalization. Live changes are advisory.
