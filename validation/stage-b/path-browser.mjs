@@ -31,7 +31,7 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
                     heading:document.querySelector("h1")?.textContent,
                     theme:document.documentElement.dataset.theme,
                     font:document.fonts.check("14px Vazirmatn"),
-                    result:[...document.querySelectorAll("main .capacity-reading strong")].map(e=>e.textContent.trim()).filter(s=>/^[0-9.]+ bit\/s$/.test(s))
+                    result:[...document.querySelectorAll("main .capacity-reading strong")].map(e=>e.textContent.trim()).filter(s=>/^\d+(?:\.\d+)?(?:e[+-]?\d+)? [kMGT]?bit\/s$/.test(s))
                 }));
                 if (response.status()!==200 || actual.scroll>width+1 || actual.dir!==(lang==="fa"?"rtl":"ltr") || actual.theme!==theme || (lang==="fa"&&!actual.font) || !actual.heading ||
                     ((name==="native"||name==="compare"||name==="service") && (actual.result.length!==(name==="service"?1:2)||actual.result.some(s=>parseFloat(s)<=0)))) {

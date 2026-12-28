@@ -154,8 +154,9 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if(await page.locator("[data-link-rate-chart], [data-overview-node-capacity], .overview-distribution").count())
             failures.push({lang,issue:"empty overview fabricated chart or measurements"});
         await page.goto(url("operations",lang));
-        const counts=await page.locator("[data-page-operation-summary] .metric strong").allTextContents();
-        if(JSON.stringify(counts)!==JSON.stringify(["2","1"]) || !await page.locator("[data-page-operation-summary]").isVisible())
+        const counts=await page.locator("[data-page-operation-summary] a").evaluateAll(links=>links.map(a=>
+            [a.pathname,new URL(a.href).searchParams.get("state"),a.querySelector("strong").textContent]));
+        if(JSON.stringify(counts)!==JSON.stringify([["/operations","uncertain","1"],["/operations","verified","2"]]) || !await page.locator("[data-page-operation-summary]").isVisible())
             failures.push({lang,issue:"current filtered page counts",counts});
         await page.goto(url("operations_empty",lang));
         if(await page.locator("[data-page-operation-summary]").count()) failures.push({lang,issue:"empty operations summary"});
