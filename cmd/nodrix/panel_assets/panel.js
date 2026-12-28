@@ -364,6 +364,17 @@ function bindPanelView() {
   bindFieldDescriptions(document);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
+  for(const filters of document.querySelectorAll(".node-filters")) {
+    const group=filters.querySelector("[name=group]");
+    const role=filters.querySelector("[name=role]");
+    const refresh=()=>{
+      const values=[group.value,role.value && role.selectedOptions[0].textContent].filter(Boolean);
+      filters.querySelector("[data-filter-values]").textContent=values.map(v=>" · "+v).join("");
+    };
+    listen(filters,"input",refresh);
+    listen(window,"pageshow",refresh);
+    refresh();
+  }
   const options=document.querySelector("[data-install-options]");
   if(options) {
     const mirror=options.querySelector("[name=mirror_url]");

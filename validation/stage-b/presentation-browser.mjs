@@ -156,7 +156,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.goto(url("operations",lang));
         const counts=await page.locator("[data-page-operation-summary] a").evaluateAll(links=>links.map(a=>
             [a.pathname,new URL(a.href).searchParams.get("state"),a.querySelector("strong").textContent]));
-        if(JSON.stringify(counts)!==JSON.stringify([["/operations","uncertain","1"],["/operations","verified","2"]]) || !await page.locator("[data-page-operation-summary]").isVisible())
+        if(JSON.stringify(counts)!==JSON.stringify([["/operations","uncertain","2"],["/operations","verified","1"]]) || !await page.locator("[data-page-operation-summary]").isVisible())
             failures.push({lang,issue:"current filtered page counts",counts});
         await page.goto(url("operations_empty",lang));
         if(await page.locator("[data-page-operation-summary]").count()) failures.push({lang,issue:"empty operations summary"});
@@ -373,7 +373,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const original=await mapped();
         await side.selectOption(originalSide==="a"?"b":"a");
         const changed=await mapped();
-        if(original.length!==2||original[0]===original[1]||original[0]!==changed[1]||original[1]!==changed[0])
+        if(original.length!==3||original[0]===original[1]||original[0]!==changed[1]||original[1]!==changed[0]||changed[1]!==changed[2])
             failures.push({lang,issue:"server and client attribution",original,changed});
         await side.selectOption(originalSide);
         for(const [goal,path,forward] of [["logical","direct",false],["direct","direct",true],["private","new",false],["existing","existing",false],["composed","new",true]]) {

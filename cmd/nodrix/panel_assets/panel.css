@@ -628,3 +628,7 @@ a.context-link:hover { border-color:var(--accent); background:var(--hover); text
   :is([data-node-inventory],[data-monitoring-fleet]) td::before { display:block; content:attr(data-label); color:var(--muted); font-size:.85rem; }
 }
 form[action="/node-onboarding/command"] { gap:var(--s2); }
+
+.inline-form > details[open]:has(.two-col) { flex-basis:100%; }
+.inline-form > details:not([open]) > :not(summary) { display:none; }
+.node-tags summary { padding-block:var(--s1); }

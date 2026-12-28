@@ -6,7 +6,7 @@
 {{define "node_search"}}
 <label>{{t .lang "ui_search_nodes"}}<input type="search" name="q" value="{{.query.Search}}" dir="auto"></label>
 {{template "monitoring_contact_filter" (dict "lang" .lang "value" .query.Contact)}}
-<details class="node-filters" {{if or .query.Group .query.Role}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .lang "group_id"}} · {{t .lang "node_role_filter"}}{{with .query.Group}} · <bdi>{{.}}</bdi>{{end}}{{if .query.Role}} · {{t .lang "node_role_agent"}}{{end}}</summary>
+<details class="node-filters" {{if or .query.Group .query.Role}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .lang "group_id"}} · {{t .lang "node_role_filter"}}<bdi data-filter-values>{{with .query.Group}} · {{.}}{{end}}{{if .query.Role}} · {{t .lang "node_role_agent"}}{{end}}</bdi></summary>
 <label>{{t .lang "group_id"}}<input name="group" value="{{.query.Group}}" dir="ltr"></label>{{template "node_role_filter" (dict "lang" .lang "value" .query.Role)}}
 </details>{{end}}
 {{define "node_inventory_table"}}
