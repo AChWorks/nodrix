@@ -175,6 +175,7 @@ func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url
 type configurationLanguageDraft struct {
 	InspectionID string
 	Values       url.Values
+	Reopened     bool `json:",omitempty"`
 }
 
 func configurationLanguageValues(o *panelOperations) url.Values {
@@ -245,8 +246,23 @@ func (p *panel) configurationDraftLanguage(w http.ResponseWriter, r *http.Reques
 	copy := r.Clone(r.Context())
 	copy.SetPathValue("id", draft.InspectionID)
 	copy.PostForm = draft.Values
-	p.configurationDraftFailure(w, copy, s, v, j, errors.New("invalid native configuration"), human)
+	var inputErr error
+	if !draft.Reopened {
+		inputErr = errors.New("invalid native configuration")
+	}
+	p.configurationDraftFailure(w, copy, s, v, j, inputErr, human)
 	return true
+}
+
+func signConfigurationLanguageDraft(s panelSession, v *panelPage, j controller.Job, human, reopened bool) {
+	if s.ViewKey == "" {
+		return
+	}
+	draft := configurationLanguageDraft{InspectionID: j.Command.ID, Values: configurationLanguageValues(v.Ops), Reopened: reopened}
+	if raw, err := json.Marshal(draft); err == nil {
+		v.ViewState = string(raw)
+		v.ViewSignature = viewSignature(s.ViewKey, configurationLanguageDomain(human)+v.ViewState)
+	}
 }
 
 // Redisplay only after rechecking the original inspection and, for a Human,
@@ -295,14 +311,22 @@ func (p *panel) configurationDraftFailure(w http.ResponseWriter, r *http.Request
 	}
 	fillSubmittedConfiguration(v.Ops, j, r.PostForm)
 	v.Ops.Job = &j
-	v.Page = "native_configuration_draft"
-	if s.ViewKey != "" {
-		draft := configurationLanguageDraft{InspectionID: j.Command.ID, Values: configurationLanguageValues(v.Ops)}
-		if raw, marshalErr := json.Marshal(draft); marshalErr == nil {
-			v.ViewState = string(raw)
-			v.ViewSignature = viewSignature(s.ViewKey, configurationLanguageDomain(human)+v.ViewState)
+	if err == nil {
+		if human {
+			v.Page = "human_job"
+			v.HumanView.Job = &j
+			v.HumanView.Observed = true
+		} else {
+			v.Page = "job"
+			b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
+			v.Ops.ResourceJSON = string(b)
 		}
+		signConfigurationLanguageDraft(s, &v, j, human, true)
+		p.render(w, r, v, http.StatusOK)
+		return
 	}
+	v.Page = "native_configuration_draft"
+	signConfigurationLanguageDraft(s, &v, j, human, false)
 	if human {
 		f := localCatalogFailure(err)
 		setHumanCatalogFailure(&v, f)
@@ -491,6 +515,7 @@ func (p *panel) configurationBackEdit(w http.ResponseWriter, r *http.Request, s 
 	draft := j
 	draft.Command.Resource = target
 	fillConfigurationForm(v.Ops, draft)
+	v.Ops.DraftID = c.ID
 	if human {
 		v.Page = "human_job"
 		v.HumanView.Job = &j
@@ -500,6 +525,7 @@ func (p *panel) configurationBackEdit(w http.ResponseWriter, r *http.Request, s 
 		b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
 		v.Ops.ResourceJSON = string(b)
 	}
+	signConfigurationLanguageDraft(s, &v, j, human, true)
 	p.render(w, r, v, http.StatusOK)
 }
 

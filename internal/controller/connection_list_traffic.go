@@ -2,11 +2,15 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // A list rate is a local attachment estimate, never a connection-wide sum.
@@ -17,6 +21,55 @@ type ConnectionListTraffic struct {
 	Ingress    *float64  `json:"ingress,omitempty"`
 	Egress     *float64  `json:"egress,omitempty"`
 	ReceivedAt time.Time `json:"received_at,omitempty"`
+}
+
+// Enrichment is optional, but its SQL runs inside the authorized catalog's
+// snapshot. A savepoint restores that snapshot after an ordinary read error;
+// partial rates are discarded, while denied history remains not_read.
+func (s *Store) fillOptionalConnectionListTraffic(ctx context.Context, tx pgx.Tx, rows []ConnectionSummary, members [][]CreationPairMember, canHistory func(InspectSelection) bool) error {
+	trafficRows := make([]ConnectionSummary, len(rows))
+	keys := s.collectConnectionListTraffic(trafficRows, members, canHistory)
+	if len(keys) == 0 {
+		for i := range rows {
+			rows[i].Traffic = trafficRows[i].Traffic
+		}
+		return nil
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return diagnostic.Wrap("connection.list.traffic.begin", err)
+	}
+	defer sp.Rollback(ctx)
+	err = s.readConnectionListTraffic(ctx, sp, trafficRows, members, keys)
+	if err != nil {
+		if rollback := sp.Rollback(ctx); rollback != nil {
+			return diagnostic.Wrap("connection.list.traffic.rollback", errors.Join(err, rollback))
+		}
+		if ctx.Err() != nil {
+			return diagnostic.Wrap("connection.list.traffic.canceled", ctx.Err())
+		}
+		var pgErr *pgconn.PgError
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrDenied) ||
+			errors.Is(err, pgx.ErrTxClosed) || errors.Is(err, pgx.ErrTxCommitRollback) ||
+			(errors.As(err, &pgErr) && (pgErr.Code == "57014" || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "25") || strings.HasPrefix(pgErr.Code, "28") || strings.HasPrefix(pgErr.Code, "40") || strings.HasPrefix(pgErr.Code, "57P"))) {
+			return diagnostic.Wrap("connection.list.traffic", err)
+		}
+		for i := range trafficRows {
+			for j := range trafficRows[i].Traffic {
+				entry := &trafficRows[i].Traffic[j]
+				if entry.State != "not_read" {
+					entry.State = "unavailable"
+				}
+				entry.Ingress, entry.Egress, entry.ReceivedAt = nil, nil, time.Time{}
+			}
+		}
+	} else if err = sp.Commit(ctx); err != nil {
+		return diagnostic.Wrap("connection.list.traffic.release", err)
+	}
+	for i := range rows {
+		rows[i].Traffic = trafficRows[i].Traffic
+	}
+	return nil
 }
 
 func connectionListTrafficIdentity(id *MonitoringLinkIdentity, expected evidence.RuntimeExpectation) bool {
@@ -107,8 +160,7 @@ func (s *connectionListTrafficStream) append(key accessPair, ref CounterObservat
 }
 
 // Only exact selected STL members with history authority enter either query.
-// Both record matching and telemetry use the list's repeatable-read snapshot.
-func (s *Store) fillConnectionListTraffic(ctx context.Context, tx pgx.Tx, rows []ConnectionSummary, members [][]CreationPairMember, canHistory func(InspectSelection) bool) error {
+func (s *Store) collectConnectionListTraffic(rows []ConnectionSummary, members [][]CreationPairMember, canHistory func(InspectSelection) bool) []accessPair {
 	var keys []accessPair
 	seen := map[accessPair]bool{}
 	for i, group := range members {
@@ -131,9 +183,19 @@ func (s *Store) fillConnectionListTraffic(ctx context.Context, tx pgx.Tx, rows [
 			rows[i].Traffic = append(rows[i].Traffic, entry)
 		}
 	}
+	return keys
+}
+
+// Both record matching and telemetry use the list's repeatable-read snapshot.
+func (s *Store) fillConnectionListTraffic(ctx context.Context, tx pgx.Tx, rows []ConnectionSummary, members [][]CreationPairMember, canHistory func(InspectSelection) bool) error {
+	keys := s.collectConnectionListTraffic(rows, members, canHistory)
 	if len(keys) == 0 {
 		return nil
 	}
+	return s.readConnectionListTraffic(ctx, tx, rows, members, keys)
+}
+
+func (s *Store) readConnectionListTraffic(ctx context.Context, tx pgx.Tx, rows []ConnectionSummary, members [][]CreationPairMember, keys []accessPair) error {
 	records := map[accessPair]connectionListRecord{}
 	query := "SELECT a.node,a.resource,a.fence,n.writer_generation," + currentResourceRecordFields + `,
  CASE WHEN d.verified_fence=a.fence THEN j.id IS NOT NULL WHEN r.fence=a.fence THEN le.id IS NOT NULL ELSE false END` + currentResourceRecordTables + `

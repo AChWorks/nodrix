@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -12,7 +13,153 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+type optionalTrafficTx struct {
+	pgx.Tx
+	child                               *optionalTrafficTx
+	beginErr, queryErr, rollbackErr     error
+	commitErr                           error
+	begins, queries, rollbacks, commits int
+}
+
+func (tx *optionalTrafficTx) Begin(context.Context) (pgx.Tx, error) {
+	tx.begins++
+	if tx.beginErr != nil {
+		return nil, tx.beginErr
+	}
+	return tx.child, nil
+}
+
+func (tx *optionalTrafficTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	tx.queries++
+	if tx.queryErr != nil {
+		return nil, tx.queryErr
+	}
+	return &emptyOptionalTrafficRows{}, nil
+}
+
+type emptyOptionalTrafficRows struct{ pgx.Rows }
+
+func (*emptyOptionalTrafficRows) Next() bool { return false }
+func (*emptyOptionalTrafficRows) Err() error { return nil }
+func (*emptyOptionalTrafficRows) Close()     {}
+
+func (tx *optionalTrafficTx) Rollback(context.Context) error {
+	tx.rollbacks++
+	return tx.rollbackErr
+}
+
+func (tx *optionalTrafficTx) Commit(context.Context) error {
+	tx.commits++
+	return tx.commitErr
+}
+
+func TestOptionalConnectionListTrafficFailureBoundaries(t *testing.T) {
+	readFailure := errors.New("traffic read failed")
+	transactionFailure := errors.New("transaction failed")
+	for _, tc := range []struct {
+		name                             string
+		begin, read, rollback, commit    error
+		denyHistory, canceled, wantError bool
+	}{
+		{name: "read failure", read: readFailure},
+		{name: "denied history", denyHistory: true},
+		{name: "begin failure", begin: transactionFailure, wantError: true},
+		{name: "rollback failure", read: readFailure, rollback: transactionFailure, wantError: true},
+		{name: "release failure", commit: transactionFailure, wantError: true},
+		{name: "canceled context", read: readFailure, canceled: true, wantError: true},
+		{name: "canceled query", read: &pgconn.PgError{Code: "57014"}, wantError: true},
+		{name: "authorization failure", read: ErrDenied, wantError: true},
+		{name: "transaction SQL failure", read: &pgconn.PgError{Code: "25P02"}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			if tc.canceled {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			sp := &optionalTrafficTx{queryErr: tc.read, rollbackErr: tc.rollback, commitErr: tc.commit}
+			tx := &optionalTrafficTx{child: sp, beginErr: tc.begin}
+			store := &Store{epoch: "epoch", writerGeneration: "writer"}
+			rows := make([]ConnectionSummary, 1)
+			members := [][]CreationPairMember{{{Selection: InspectSelection{Node: "node", Resource: "stl:lnk_11111111111111111111111111111111", Epoch: "epoch", WriterGeneration: "writer"}}}}
+			var allowed func(InspectSelection) bool
+			if tc.denyHistory {
+				allowed = func(InspectSelection) bool { return false }
+			}
+			err := store.fillOptionalConnectionListTraffic(ctx, tx, rows, members, allowed)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("error = %v, wantError = %t", err, tc.wantError)
+			}
+			if !tc.denyHistory && tx.begins != 1 {
+				t.Fatalf("eligible traffic savepoints = %d, want 1", tx.begins)
+			}
+			if tc.name == "read failure" && (sp.queries != 1 || sp.rollbacks == 0) {
+				t.Fatalf("failed traffic was not isolated: queries=%d rollbacks=%d", sp.queries, sp.rollbacks)
+			}
+			if !tc.wantError {
+				want := "unavailable"
+				if tc.denyHistory {
+					want = "not_read"
+					if tx.begins != 0 || sp.queries != 0 || sp.commits != 0 {
+						t.Fatal("unauthorized history opened a savepoint or queried")
+					}
+				}
+				if len(rows[0].Traffic) != 1 || rows[0].Traffic[0].State != want || rows[0].Traffic[0].Ingress != nil || rows[0].Traffic[0].Egress != nil {
+					t.Fatalf("unexpected traffic: %+v", rows[0].Traffic)
+				}
+			}
+		})
+	}
+}
+
+func TestOptionalConnectionListTrafficSkipsUnneededSavepoint(t *testing.T) {
+	store := &Store{epoch: "epoch", writerGeneration: "writer"}
+	valid := InspectSelection{Node: "node", Resource: "stl:lnk_11111111111111111111111111111111", Epoch: "epoch", WriterGeneration: "writer"}
+	stale := valid
+	stale.Epoch = "old"
+	staleWriter := valid
+	staleWriter.WriterGeneration = "old"
+	nonSTL := valid
+	nonSTL.Resource = "address:fixture"
+	for _, tc := range []struct {
+		name    string
+		members [][]CreationPairMember
+		deny    bool
+		state   string
+	}{
+		{name: "empty"},
+		{name: "empty group", members: [][]CreationPairMember{{}}},
+		{name: "non STL", members: [][]CreationPairMember{{{Selection: nonSTL}}}},
+		{name: "stale", members: [][]CreationPairMember{{{Selection: stale}}}, state: "unavailable"},
+		{name: "stale writer", members: [][]CreationPairMember{{{Selection: staleWriter}}}, state: "unavailable"},
+		{name: "denied", members: [][]CreationPairMember{{{Selection: valid}}}, deny: true, state: "not_read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := &optionalTrafficTx{beginErr: errors.New("unexpected savepoint")}
+			rows := make([]ConnectionSummary, len(tc.members))
+			var allow func(InspectSelection) bool
+			if tc.deny {
+				allow = func(InspectSelection) bool { return false }
+			}
+			if err := store.fillOptionalConnectionListTraffic(context.Background(), tx, rows, tc.members, allow); err != nil {
+				t.Fatal(err)
+			}
+			if tx.begins != 0 || tx.queries != 0 {
+				t.Fatalf("unneeded database work: begins=%d queries=%d", tx.begins, tx.queries)
+			}
+			if tc.state != "" && (len(rows[0].Traffic) != 1 || rows[0].Traffic[0].State != tc.state) {
+				t.Fatalf("traffic = %+v, want %s", rows[0].Traffic, tc.state)
+			}
+			if tc.state == "" && len(rows) > 0 && len(rows[0].Traffic) != 0 {
+				t.Fatalf("unexpected traffic = %+v", rows[0].Traffic)
+			}
+		})
+	}
+}
 
 type trafficCountingTx struct {
 	*instanceGroupCountingTx
@@ -23,6 +170,50 @@ type trafficCountingTx struct {
 type trafficHistoryCountingTx struct {
 	*instanceGroupCountingTx
 	historyRows int
+}
+
+// Fail after a complete first resource and the start of the next one, so
+// the stream has already projected a rate before the read fails.
+type partialTrafficTx struct{ pgx.Tx }
+type partialTrafficRows struct {
+	pgx.Rows
+	count  int
+	failed bool
+}
+
+func (tx *partialTrafficTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	sp, err := tx.Tx.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &partialTrafficTx{Tx: sp}, nil
+}
+
+func (tx *partialTrafficTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	rows, err := tx.Tx.Query(ctx, sql, args...)
+	if err == nil && strings.Contains(sql, "jsonb_array_elements($1::jsonb) WITH ORDINALITY") {
+		return &partialTrafficRows{Rows: rows}, nil
+	}
+	return rows, err
+}
+
+func (rows *partialTrafficRows) Next() bool {
+	if rows.count == 3 {
+		rows.failed = true
+		return false
+	}
+	if rows.Rows.Next() {
+		rows.count++
+		return true
+	}
+	return false
+}
+
+func (rows *partialTrafficRows) Err() error {
+	if rows.failed {
+		return errors.New("partial traffic stream failure")
+	}
+	return rows.Rows.Err()
 }
 
 func (tx *trafficHistoryCountingTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -298,6 +489,28 @@ func checkConnectionListTrafficBatch(t *testing.T, ctx context.Context, s *Store
 		}
 	}
 	checkDistinct("observed")
+	partialRows := make([]ConnectionSummary, 1)
+	if err = s.fillOptionalConnectionListTraffic(ctx, &partialTrafficTx{Tx: tx}, partialRows, distinct, func(v InspectSelection) bool {
+		return v.Resource != empty.Resource
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(partialRows[0].Traffic) != 4 {
+		t.Fatalf("incomplete traffic projection: %+v", partialRows[0].Traffic)
+	}
+	for i, entry := range partialRows[0].Traffic {
+		want := "unavailable"
+		if i == 2 {
+			want = "not_read"
+		}
+		if entry.State != want || entry.Ingress != nil || entry.Egress != nil || !entry.ReceivedAt.IsZero() {
+			t.Fatalf("partial traffic survived failure: %+v", partialRows[0].Traffic)
+		}
+	}
+	var snapshotUsable int
+	if err = tx.QueryRow(ctx, "SELECT 1").Scan(&snapshotUsable); err != nil || snapshotUsable != 1 {
+		t.Fatalf("snapshot unusable after isolated traffic failure: %d %v", snapshotUsable, err)
+	}
 	denied := sel
 	denied.Resource = second.Resource
 	mixed := [][]CreationPairMember{{{Selection: sel}, {Selection: denied}}}

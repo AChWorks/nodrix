@@ -426,7 +426,7 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow, allow
 	if err = s.fillConnectionListEvidence(ctx, tx, at, out.Items, visibleMembers, canEvidence); err != nil {
 		return out, err
 	}
-	if err = s.fillConnectionListTraffic(ctx, tx, out.Items, visibleMembers, canHistory); err != nil {
+	if err = s.fillOptionalConnectionListTraffic(ctx, tx, out.Items, visibleMembers, canHistory); err != nil {
 		return out, err
 	}
 	return out, diagnostic.Wrap("connection.list.commit", tx.Commit(ctx))

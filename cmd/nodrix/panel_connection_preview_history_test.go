@@ -7,11 +7,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -47,7 +49,19 @@ func TestOwnerExistingOnlyPreviewWithoutConnectionHistoryPostgres(t *testing.T) 
 		t.Fatal("fixture database is not empty")
 	}
 	const epoch = "preview-history-fixture"
-	store, err := controller.Open(ctx, dsn, epoch)
+	storeApp := "preview-store-" + diagnostic.NewRequestID()
+	storeDSN := dsn
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, e := url.Parse(dsn)
+		must(e)
+		q := u.Query()
+		q.Set("application_name", storeApp)
+		u.RawQuery = q.Encode()
+		storeDSN = u.String()
+	} else {
+		storeDSN += " application_name=" + storeApp
+	}
+	store, err := controller.Open(ctx, storeDSN, epoch)
 	must(err)
 	defer store.Close()
 
@@ -81,6 +95,10 @@ func TestOwnerExistingOnlyPreviewWithoutConnectionHistoryPostgres(t *testing.T) 
 	selected := retain("selected-node", "selected-address", protocol.Resource{Engine: "address", Instance: "selected", Address: &protocol.LogicalAddress{IP: "192.0.2.10"}})
 	_, err = store.SaveConnection(ctx, controller.ConnectionChange{ID: "a-unrelated", CatalogEdit: controller.CatalogEdit{WriterGeneration: unrelated.WriterGeneration}, ConnectionDocument: controller.ConnectionDocument{Name: "Unrelated STL", Members: []controller.InspectSelection{unrelated}}}, "fixture-owner")
 	must(err)
+	_, err = store.SaveConnection(ctx, controller.ConnectionChange{ID: "b-unrelated", CatalogEdit: controller.CatalogEdit{WriterGeneration: unrelated.WriterGeneration}, ConnectionDocument: controller.ConnectionDocument{Name: "Second STL", Members: []controller.InspectSelection{unrelated}}}, "fixture-owner")
+	must(err)
+	_, err = store.SaveConnection(ctx, controller.ConnectionChange{ID: "z-hidden", CatalogEdit: controller.CatalogEdit{WriterGeneration: selected.WriterGeneration}, ConnectionDocument: controller.ConnectionDocument{Name: "Hidden association", Members: []controller.InspectSelection{selected}}}, "fixture-owner")
+	must(err)
 
 	dep, err := store.ResolvePathDependency(ctx, unrelated.Node, unrelated.Resource)
 	must(err)
@@ -94,11 +112,20 @@ func TestOwnerExistingOnlyPreviewWithoutConnectionHistoryPostgres(t *testing.T) 
 	must(err)
 
 	// The view fails only the traffic enrichment query, not the native
-	// evidence query. A normal list below confirms the failure is reachable.
+	// evidence query. Session advisory locks survive savepoint rollback and
+	// are allowed in read-only transactions. Each attempt takes a distinct key
+	// in this private database's reserved fixture namespace.
 	_, err = conn.Exec(ctx, `ALTER TABLE telemetry_observations RENAME TO fixture_history_observations;
 CREATE FUNCTION fixture_history_guard() RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+DECLARE attempt integer;
 BEGIN
  IF position('CROSS JOIN LATERAL (SELECT stream,sequence,observed_at' in current_query()) > 0 THEN
+  LOOP
+   SELECT coalesce(max(objid::bigint),0)::integer + 1 INTO attempt FROM pg_locks
+   WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+    AND classid=1313813576 AND objsubid=2;
+   EXIT WHEN pg_try_advisory_lock(1313813576, attempt);
+  END LOOP;
   RAISE EXCEPTION 'fixture traffic history unavailable';
  END IF;
  RETURN true;
@@ -111,13 +138,83 @@ CREATE VIEW telemetry_observations AS SELECT * FROM fixture_history_observations
 			t.Error(e)
 		}
 	}()
-	_, err = store.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
-	if err == nil || !strings.Contains(err.Error(), "fixture traffic history unavailable") {
-		t.Fatalf("unrelated STL did not reach failing traffic history: %v", err)
+	attempts := func() int64 {
+		t.Helper()
+		var count int64
+		must(conn.QueryRow(ctx, `SELECT count(*) FROM pg_locks
+ WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+  AND classid=1313813576 AND objsubid=2 AND granted`).Scan(&count))
+		return count
+	}
+	if attempts() != 0 {
+		t.Fatal("fixture advisory-lock namespace is not empty")
+	}
+	first, err := store.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
+	must(err)
+	if len(first.Items) != 1 || first.Items[0].ID != "a-unrelated" || first.NextCursor == "" || !first.Items[0].ManageAllowed ||
+		len(first.Items[0].Traffic) != 1 || first.Items[0].Traffic[0].State != "unavailable" ||
+		first.Items[0].Traffic[0].Ingress != nil || first.Items[0].Traffic[0].Egress != nil || attempts() == 0 {
+		t.Fatalf("failed traffic affected first list page: %+v", first)
+	}
+	firstAttempts := attempts()
+	second, err := store.ListConnections(ctx, controller.BrowseQuery{Limit: 1, Cursor: first.NextCursor})
+	must(err)
+	if len(second.Items) != 1 || second.Items[0].ID != "b-unrelated" || second.NextCursor == "" ||
+		!second.Items[0].ManageAllowed || len(second.Items[0].Traffic) != 1 || second.Items[0].Traffic[0].State != "unavailable" ||
+		second.Items[0].Traffic[0].Ingress != nil || second.Items[0].Traffic[0].Egress != nil || attempts() <= firstAttempts {
+		t.Fatalf("failed traffic affected second list page: %+v", second)
 	}
 
-	client := openPanelTestClient(t, ctx, panelTestConfig(t, t.TempDir()), &backupManager{store: store, requestTimeout: 5 * time.Second}, "")
+	panelCfg := panelTestConfig(t, t.TempDir())
+	client := openPanelTestClient(t, ctx, panelCfg, &backupManager{store: store, requestTimeout: 5 * time.Second}, "")
 	client.login()
+	ownerList := client.get("/connectivity/connections?lang=en&limit=1", 200)
+	requirePanelText(t, ownerList, "Unrelated STL")
+	requirePanelText(t, ownerList, `href="/connectivity/connections/group/a-unrelated"`)
+	requirePanelText(t, ownerList, panelText("en", "connection_list_traffic_unavailable"))
+	excludeConnectionText(t, ownerList, "bit/s", "Second STL", "Hidden association", "fixture traffic history unavailable")
+	account := func(id string, history bool) *panelTestClient {
+		t.Helper()
+		grants := []controller.AccessGrant{
+			{Operation: "connections", Node: unrelated.Node, Resource: unrelated.Resource},
+			{Operation: "connection_detail", Node: unrelated.Node, Resource: unrelated.Resource},
+		}
+		if history {
+			grants = append(grants, controller.AccessGrant{Operation: "history", Node: unrelated.Node, Resource: unrelated.Resource})
+		}
+		_, e := store.SaveHumanAccount(ctx, controller.HumanAccountChange{HumanAccount: controller.HumanAccount{ID: id, Revision: diagnostic.NewRequestID(), Enabled: true, Grants: grants}, PasswordHash: panelCfg.PasswordHash}, "fixture-owner")
+		must(e)
+		c := panelClientAt(t, client.server)
+		c.post("/login", url.Values{"owner": {id}, "password": {panelTestPassword}}, 303)
+		c.csrf = opsValue(t, c.get("/human/settings?lang=en", 200), "csrf")
+		return c
+	}
+	scoped := account("history-reader", true)
+	withoutHistory := account("catalog-reader", false)
+	for _, lang := range []string{"en", "fa"} {
+		body := scoped.get("/human/connections?lang="+lang+"&limit=1", 200)
+		requirePanelText(t, body, "Unrelated STL")
+		requirePanelText(t, body, `href="/human/connections/group/a-unrelated"`)
+		requirePanelText(t, body, panelText(lang, "connection_list_traffic_unavailable"))
+		excludeConnectionText(t, body, "bit/s", "Second STL", "Hidden association", "selected-node", "fixture traffic history unavailable")
+		m := regexp.MustCompile(`href="(\?[^"]*cursor=[^"]*)"`).FindSubmatch(body)
+		if len(m) != 2 {
+			t.Fatal("missing scoped continuation")
+		}
+		next := scoped.get("/human/connections"+html.UnescapeString(string(m[1])), 200)
+		requirePanelText(t, next, "Second STL")
+		requirePanelText(t, next, `href="/human/connections/group/b-unrelated"`)
+		excludeConnectionText(t, next, "Unrelated STL", "Hidden association", "selected-node", "bit/s")
+		before := attempts()
+		noHistory := withoutHistory.get("/human/connections?lang="+lang+"&limit=1", 200)
+		requirePanelText(t, noHistory, panelText(lang, "connection_list_not_read"))
+		requirePanelText(t, noHistory, `href="/human/connections/group/a-unrelated"`)
+		excludeConnectionText(t, noHistory, "Hidden association", "selected-node", "bit/s")
+		if attempts() != before {
+			t.Fatal("history without a grant was queried")
+		}
+	}
+	beforePreview := attempts()
 	values := url.Values{"workflow_id": {"preview-association"}, "name": {"Selected association"}, "node_a": {"selected-node"}, "node_b": {"peer-node"}, "connectivity": {"existing"}, "transfer": {"none"}, "reuse": {selectionJSON(selected)}}
 	page, _ := client.post("/connectivity/connections/preview?lang=en", values, 200)
 	for _, text := range []string{"Selected association", "selected-node", "peer-node", html.EscapeString(selectionJSON(selected))} {
@@ -125,5 +222,39 @@ CREATE VIEW telemetry_observations AS SELECT * FROM fixture_history_observations
 	}
 	if got := opsValue(t, page, "writer_generation"); got != selected.WriterGeneration {
 		t.Fatalf("wrong writer generation: %q", got)
+	}
+	if attempts() != beforePreview {
+		t.Fatal("unrelated connection traffic was queried by metadata preview")
+	}
+	var locks, foreignLocks int64
+	must(conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (
+ WHERE a.pid IS NULL OR a.pid=pg_backend_pid() OR a.application_name IS DISTINCT FROM $1)
+ FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid=l.pid
+ WHERE l.locktype='advisory' AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+  AND l.classid=1313813576 AND l.objsubid=2 AND l.granted`, storeApp).Scan(&locks, &foreignLocks))
+	if locks != beforePreview || locks == 0 || foreignLocks != 0 {
+		t.Fatalf("fixture locks not exclusively held by Store sessions: total=%d foreign=%d expected=%d", locks, foreignLocks, beforePreview)
+	}
+	store.Close()
+	waitCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var remaining int64
+		err := conn.QueryRow(waitCtx, `SELECT count(*) FROM pg_locks
+ WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+  AND classid=1313813576 AND objsubid=2 AND granted`).Scan(&remaining)
+		if err != nil {
+			t.Fatalf("query fixture advisory locks after Store close: %v", err)
+		}
+		if remaining == 0 {
+			break
+		}
+		select {
+		case <-waitCtx.Done():
+			t.Fatalf("fixture advisory locks survived Store close: %d remaining: %v", remaining, waitCtx.Err())
+		case <-ticker.C:
+		}
 	}
 }

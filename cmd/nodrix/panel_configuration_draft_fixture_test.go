@@ -373,21 +373,32 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 			t.Fatal("language switch changed the signed back-to-edit review")
 		}
 		editor, _ := client.post(path+"?lang="+second, back, 200)
-		reopened := nativeConfigurationFormValues(t, editor, path)
-		for key, want := range map[string][]string{
-			"tunnel":   {"127.0.0.1:19002"},
-			"entry":    {"127.0.0.1:19003", "127.0.0.1:19006"},
-			"end_port": {"19005", ""}, "backend": {"20000", "127.0.0.1:29876"},
-			"bh_server_pprof": {"false"},
-		} {
-			if !reflect.DeepEqual(reopened[key], want) {
-				t.Fatalf("reopened editor %s = %q, want %q", key, reopened[key], want)
+		for _, lang := range []string{first, second} {
+			state := humanCatalogViewValues(t, editor)
+			for _, forbidden := range []string{"submitted-secret-must-not-render", "fixture-token", "Receipt", "Resource"} {
+				if strings.Contains(state.Get("view_state"), forbidden) {
+					t.Fatalf("unsafe reopened language state contains %q", forbidden)
+				}
 			}
-		}
-		reopenedTarget, err := readNativeConfigurationTarget(inspection.Resource, reopened)
-		must(err)
-		if !reflect.DeepEqual(reopenedTarget, target) {
-			t.Fatal("back to edit changed the reviewed target")
+			editor, _ = client.post(languagePath+"?lang="+lang, state, 200)
+			requirePanelText(t, editor, `<html lang="`+lang+`"`)
+			requirePanelText(t, editor, inspection.ID+"/configuration-preview")
+			reopened := nativeConfigurationFormValues(t, editor, path)
+			for key, want := range map[string][]string{
+				"id": {id}, "tunnel": {"127.0.0.1:19002"},
+				"entry":    {"127.0.0.1:19003", "127.0.0.1:19006"},
+				"end_port": {"19005", ""}, "backend": {"20000", "127.0.0.1:29876"},
+				"bh_server_pprof": {"false"},
+			} {
+				if !reflect.DeepEqual(reopened[key], want) {
+					t.Fatalf("reopened editor %s = %q, want %q", key, reopened[key], want)
+				}
+			}
+			reopenedTarget, err := readNativeConfigurationTarget(inspection.Resource, reopened)
+			must(err)
+			if !reflect.DeepEqual(reopenedTarget, target) {
+				t.Fatal("back to edit changed the reviewed target")
+			}
 		}
 		if _, err := store.Job(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatal("draft, review, language switch or back to edit admitted a job", err)
@@ -453,29 +464,47 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 	humanBeforeStale, _ := human.post(humanURL+"?lang=fa", form("human-language-stale"), 422)
 	ownerState := humanCatalogViewValues(t, ownerBeforeStale)
 	humanState := humanCatalogViewValues(t, humanBeforeStale)
+	reopenedState := func(client *panelTestClient, path, id string) url.Values {
+		input := form(id)
+		input.Set("tunnel", "127.0.0.1:19002")
+		review, _ := client.post(path+"?lang=en", input, 200)
+		editor, _ := client.post(path+"?lang=en", nativeConfigurationFormValues(t, review, path), 200)
+		return humanCatalogViewValues(t, editor)
+	}
+	ownerReopened := reopenedState(owner, ownerURL, "owner-reopened-stale")
+	humanReopened := reopenedState(human, humanURL, "human-reopened-stale")
 	for _, role := range []struct {
 		client *panelTestClient
 		path   string
 		state  url.Values
-	}{{owner, "/view-language", ownerState}, {human, "/human/catalog-language", humanState}} {
+	}{
+		{owner, "/view-language", ownerState}, {human, "/human/catalog-language", humanState},
+		{owner, "/view-language", ownerReopened}, {human, "/human/catalog-language", humanReopened},
+	} {
 		role.client.request("POST", role.path, "application/x-www-form-urlencoded", strings.NewReader(role.state.Encode()), 403)
 		role.client.post(role.path, url.Values{"view_state": {role.state.Get("view_state") + "x"}, "view_signature": {role.state.Get("view_signature")}}, 400)
 	}
 	otherOwner := panelClientAt(t, owner.server)
 	otherOwner.login()
 	otherOwner.post("/view-language?lang=fa", ownerState, 400)
+	otherOwner.post("/view-language?lang=fa", ownerReopened, 400)
 	otherHuman := panelClientAt(t, owner.server)
 	otherHuman.post("/login", url.Values{"owner": {account.ID}, "password": {panelTestPassword}}, 303)
 	otherHuman.csrf = opsValue(t, otherHuman.get("/human/settings?lang=en", 200), "csrf")
 	otherHuman.post("/human/catalog-language?lang=en", humanState, 400)
+	otherHuman.post("/human/catalog-language?lang=en", humanReopened, 400)
 	account = save(account.Revision, []controller.AccessGrant{jobGrant})
 	denied, _ := human.post("/human/catalog-language?lang=en", humanState, 403)
 	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="view_state"`, `name="prepared"`)
+	denied, _ = human.post("/human/catalog-language?lang=en", humanReopened, 403)
+	excludeConnectionText(t, denied, "127.0.0.1:29876", `name="view_state"`, `name="prepared"`)
 	denied, _ = human.post(humanURL, form("preview-revoked-draft"), 403)
 	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="prepared"`)
 	account = save(account.Revision, []controller.AccessGrant{previewGrant})
 	denied, _ = human.post("/human/catalog-language?lang=en", humanState, 403)
 	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="view_state"`, `name="prepared"`)
+	denied, _ = human.post("/human/catalog-language?lang=en", humanReopened, 403)
+	excludeConnectionText(t, denied, "127.0.0.1:29876", `name="view_state"`, `name="prepared"`)
 	denied, _ = human.post(humanURL, form("job-revoked-draft"), 403)
 	excludeConnectionText(t, denied, "not-an-address", "127.0.0.1:29876", `name="prepared"`)
 	save(account.Revision, []controller.AccessGrant{jobGrant, previewGrant})
@@ -485,11 +514,15 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", "native-configuration-edit", `name="prepared"`)
 		stale, _ = human.post("/human/catalog-language?lang=en", humanState, 409)
 		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", "native-configuration-edit", `name="view_state"`, `name="prepared"`)
+		stale, _ = owner.post("/view-language?lang=fa", ownerReopened, 422)
+		excludeConnectionText(t, stale, "127.0.0.1:29876", "native-configuration-edit", `name="prepared"`)
+		stale, _ = human.post("/human/catalog-language?lang=en", humanReopened, 409)
+		excludeConnectionText(t, stale, "127.0.0.1:29876", "native-configuration-edit", `name="view_state"`, `name="prepared"`)
 		stale, _ = owner.post(ownerURL, form("owner-stale-draft"), 422)
 		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", `name="prepared"`)
 		stale, _ = human.post(humanURL, form("human-stale-draft"), 409)
 		excludeConnectionText(t, stale, "not-an-address", "127.0.0.1:29876", `name="prepared"`)
-		for _, id := range []string{"preview-revoked-draft", "job-revoked-draft", "owner-stale-draft", "human-stale-draft"} {
+		for _, id := range []string{"owner-reopened-stale", "human-reopened-stale", "preview-revoked-draft", "job-revoked-draft", "owner-stale-draft", "human-stale-draft"} {
 			if _, err := store.Job(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
 				t.Fatal("denied or stale draft admitted a job", id, err)
 			}
