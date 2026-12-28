@@ -28,7 +28,7 @@ are complementary checks, not claims that they have run.
 | Reference key | Native workflow / SSR case | Adaptation and remaining gap |
 | --- | --- | --- |
 | overview | `/overview` / `overview`, `overview_empty` | The traffic card and actual plot are separate facets; the empty fixture has no plot or capacity table. The reference tiles show node status. Compare the management contact and recorded connection tiles separately from capacity and traffic. A receipt is not a live health verdict. Real selected traffic and reporting coverage are not sample fleet totals; exception-list and empty-state action parity need separate review. |
-| nodes | `/nodes` / `nodes` | Native search input with server-side filters. Search coverage, grants and all role/group combinations are not established. |
+| nodes | `/nodes` / `nodes` | Owner and scoped inventory share server filters, capacity, authorized interval estimates and expandable evidence. Verify live role/group combinations separately. |
 | node | `/nodes/:node` / `node` | Navigation projects real selected node and route evidence. Other tabs, metadata editing and recovery actions are not compared. |
 | add | `/node-onboarding` / `node_add` | Four method choices and responsive relationship compared; no installation or outcome exercised. |
 | enroll | `/node-onboarding/command` / `onboarding_command_form` | Compares the actual command form's node field, not bundle-identity creation. Artifact/route/expiry behavior and command output remain unverified; SSH, existing-Agent and offline forms have separate fixtures. |

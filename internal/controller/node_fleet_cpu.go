@@ -16,10 +16,10 @@ type NodeFleetCPU struct {
 	NodeFleetObservation
 	ObservedAt time.Time
 	Fraction   *float64
-	traffic    *OverviewNodeRates
+	rates      *NodeIntervalRates
 }
 
-func fleetCPUProjection(ctx context.Context, src evidence.RetainedSnapshot[evidence.NodeResourceEvidence], head CounterObservationRef, traffic ...*OverviewNodeRates) (*float64, error) {
+func fleetCPUProjection(ctx context.Context, src evidence.RetainedSnapshot[evidence.NodeResourceEvidence], head CounterObservationRef, traffic ...*NodeIntervalRates) (*float64, error) {
 	pos := -1
 	for i := 0; i < src.Len(); i++ {
 		ref, _ := src.Reference(i)
@@ -71,7 +71,7 @@ func (s *fleetCPUStream) finish() error {
 	src := s.builder.Seal()
 	s.builder = evidence.RetainedBuilder[evidence.NodeResourceEvidence]{}
 	s.active = false
-	fraction, err := fleetCPUProjection(s.ctx, src, s.heads[s.node], s.entries[s.node].CPU.traffic)
+	fraction, err := fleetCPUProjection(s.ctx, src, s.heads[s.node], s.entries[s.node].CPU.rates)
 	if err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func (s *fleetCPUStream) append(node string, ref CounterObservationRef, raw []by
 func (s *Store) readFleetCPU(ctx context.Context, tx pgx.Tx, at time.Time, nodes []string, p *accessPrincipal, entries map[string]*NodeFleetEntry) error {
 	return s.readFleetIntervals(ctx, tx, at, nodes, p, entries, nil)
 }
-func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time, nodes []string, p *accessPrincipal, entries map[string]*NodeFleetEntry, traffic map[string]*OverviewNodeRates) error {
+func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time, nodes []string, p *accessPrincipal, entries map[string]*NodeFleetEntry, traffic map[string]*NodeIntervalRates) error {
 	var scopes []retainedScope
 	for _, node := range nodes {
 		if p == nil || p.allows("history", node, protocol.TelemetryNodeResource, "") {
@@ -119,13 +119,15 @@ func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time,
 			continue
 		}
 		entries[node].CPU.ObservedAt = r.candidate.Observation.(evidence.NodeResourceEvidence).ObservedAt
-		if traffic != nil {
-			if entries[node].CPU.Source == nil || entries[node].CPU.Receipt == nil || entries[node].CPU.Source.State != "recent" || entries[node].CPU.Receipt.State != "recent" {
-				continue
+		cpu := entries[node].CPU
+		if cpu.Fresh() {
+			cpu.rates = &NodeIntervalRates{At: at}
+			if traffic != nil {
+				cpu.rates.History = make(map[int64]OverviewMinute)
+				traffic[node] = cpu.rates
 			}
-			v := &OverviewNodeRates{At: at}
-			entries[node].CPU.traffic = v
-			traffic[node] = v
+		} else if traffic != nil {
+			continue
 		}
 		heads[node] = r.candidate.Reference
 		selected = append(selected, node)

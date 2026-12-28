@@ -637,6 +637,12 @@ affected layer, direction and last valid timestamp. A reachable target and
 failed transfer narrow the investigation but do not establish a root cause.
 A chart gap remains a gap. Use retained counter identity and compatible
 intervals for local rates. Label goodput only from receiver evidence.
+Overview and Nodes share interval qualification and non-loopback interface
+sums. Only Overview retains minute buckets for its chart. Inventory projects
+the current interval from the existing authorized history batch. Capacity
+access alone grants no rate visibility. Each node keeps its own source and
+receipt freshness, independent of Agent contact and catalog membership.
+
 Refresh reads observations without scheduling traffic. Never derive evidence
 from localized HTML, CSS classes or an injected panel endpoint sample.
 Reuse typed probe locations and exact dependencies for later external/private

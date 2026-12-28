@@ -351,3 +351,33 @@ func TestNodeFleetSupplementPresentation(t *testing.T) {
 		t.Fatal("supplement failure replaced inventory or retained stale data")
 	}
 }
+
+func TestNodeInventoryEvidenceAndFilterScope(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"nodes", "human_nodes"} {
+		v := panelPresentationFixture("en", kind)
+		base := "/nodes"
+		if v.Human {
+			v.HumanView.Query.Group = "fixture-group"
+			base = "/human/nodes"
+		} else {
+			v.Ops.Query.Group = "fixture-group"
+		}
+		var b bytes.Buffer
+		if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		raw := b.String()
+		for _, key := range []string{`class="clear-filters" href="` + base + `"`, `class="node-evidence-grid"`, `data-label="Rx · Mbps"`, `data-label="Tx · Mbps"`, `data-label="Disk usage"`} {
+			if !strings.Contains(raw, key) {
+				t.Fatalf("%s missing %s", kind, key)
+			}
+		}
+		if strings.Contains(raw, "eth-fixture-counters") {
+			t.Fatal("raw observations exposed in inventory")
+		}
+	}
+}

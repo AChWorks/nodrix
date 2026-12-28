@@ -18,7 +18,7 @@ type MonitoringOverview struct {
 	Connections         []OperationalCount
 	ConnectionLifecycle []OperationalCount
 	ConnectionPreview   []OverviewConnectionTile
-	NodeRates           map[string]*OverviewNodeRates
+	NodeRates           map[string]*NodeIntervalRates
 	WorkflowProgress    []OperationalCount
 	Services            []OperationalCount
 	Instances           []MonitoringInstanceCount
@@ -160,7 +160,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.NodeRates = make(map[string]*OverviewNodeRates)
+	out.NodeRates = make(map[string]*NodeIntervalRates)
 	entries := make(map[string]*NodeFleetEntry)
 	var nodes []string
 	for _, n := range out.Fleet.Summary.Preview {

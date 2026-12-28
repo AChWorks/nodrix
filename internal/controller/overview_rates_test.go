@@ -29,7 +29,7 @@ func TestOverviewInterfaceRates(t *testing.T) {
 	if o.Traffic().Down != nil {
 		t.Fatal("invented rate")
 	}
-	o.NodeRates = map[string]*OverviewNodeRates{"a": {Down: &a, Up: &b, History: map[int64]OverviewMinute{98: {Down: 2}, 100: {Down: 3}}}, "b": {History: map[int64]OverviewMinute{98: {Down: 1}}}}
+	o.NodeRates = map[string]*NodeIntervalRates{"a": {Down: &a, Up: &b, History: map[int64]OverviewMinute{98: {Down: 2}, 100: {Down: 3}}}, "b": {History: map[int64]OverviewMinute{98: {Down: 1}}}}
 	v := o.Traffic()
 	if v.Count != 1 || *v.Down != 0 || len(v.Points) != 2 || v.Points[0].Count != 2 || v.Points[0].Down != 3 || v.Points[1].Count != 1 {
 		t.Fatal(v)
