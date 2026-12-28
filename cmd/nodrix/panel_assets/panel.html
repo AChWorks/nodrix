@@ -3,11 +3,14 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NODRIX · {{pageTitle .Lang .Page}}</title>
+{{if eq .Page "login"}}
+<link rel="stylesheet" href="/assets/login.css"><script src="/assets/login.js" defer></script>
+</head><body>{{template "login_screen" .}}
+{{else}}
 <link rel="stylesheet" href="/assets/panel.css"><script src="/assets/panel.js" defer></script>
 </head>
 <body{{if .ReadNavigation}} data-panel-view="{{if .Human}}human{{else if .Offline}}offline{{else}}owner{{end}}" data-nav-loading="{{t .Lang "nav_loading"}}" data-nav-error="{{t .Lang "nav_error"}}" data-nav-retry="{{t .Lang "nav_retry"}}" data-nav-discard="{{t .Lang "nav_discard"}}" data-nav-restore-error="{{t .Lang "nav_restore_error"}}" data-nav-restore-missing="{{t .Lang "nav_restore_missing"}}"{{end}}>
 <a class="skip" href="#main">{{t .Lang "workspace"}}</a>
-{{define "wordmark"}}<span class="wordmark" dir="ltr"><svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#103847"/><path d="M8 23V9l16 14V9" fill="none" stroke="#5df0c6" stroke-width="4" stroke-linejoin="round"/></svg>NODRIX</span>{{end}}
 <header class="topbar">
 {{if .CSRF}}<button type="button" id="nav-toggle" class="nav-toggle" aria-expanded="false" aria-controls="navigation" hidden aria-label="{{t .Lang "menu"}}">{{template "panel_icon" "menu"}}</button>{{end}}
 <a class="brand" href="/">{{template "wordmark"}}</a>
@@ -32,21 +35,12 @@
 <a href="/settings" {{if or (eq .Page "settings") (eq .Page "settings_management") (eq .Page "settings_access") (eq .Page "human_settings")}}aria-current="page"{{end}}>{{template "panel_icon" "settings"}}{{t .Lang "settings"}}</a>
 {{end}}</nav><div class="owner-label"><span class="avatar" aria-hidden="true">{{template "panel_icon" "account"}}</span><span><small>{{if .Human}}{{t .Lang "human_account"}}{{else}}{{t .Lang "owner"}}{{end}}</small><bdi>{{.Owner}}</bdi></span></div>
 </aside>{{end}}
-<main id="main" data-panel-navigation class="{{if not .CSRF}}login-main{{else if or (eq .Page "node_add") (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline") (eq .Page "register") (eq .Page "connection_new") (eq .Page "operation_new") (eq .Page "service_edit") (eq .Page "probe_definition_form") (eq .Page "path_new")}}focused-page{{end}}">
-{{if .Error}}<div class="alert error" id="panel-error" tabindex="-1" role="alert"><strong>{{t .Lang "failed"}}</strong>{{if .ErrorGuidance}}<p>{{.ErrorGuidance}}</p>{{end}}<p dir="auto">{{.Error}}</p><small>{{t .Lang "reference"}}: <bdi>{{.RequestID}}</bdi></small></div>{{end}}
+<main id="main" data-panel-navigation class="{{if or (eq .Page "node_add") (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline") (eq .Page "register") (eq .Page "connection_new") (eq .Page "operation_new") (eq .Page "service_edit") (eq .Page "probe_definition_form") (eq .Page "path_new")}}focused-page{{end}}">
+{{template "panel_error" .}}
 {{with .PolicyAttempt}}<section class="card"><h2>{{t $.Lang "policy_attempt"}}</h2><p>{{if .SameRevision}}{{t $.Lang "policy_attempt_retained"}}{{else}}{{t $.Lang "policy_attempt_stale"}}{{end}}</p>{{if .ID}}<p><bdi>{{.ID}}</bdi></p>{{end}}{{if not .SameRevision}}<dl>{{range $k,$v := .Fields}}<dt><bdi>{{$k}}</bdi></dt><dd><bdi>{{$v}}</bdi></dd>{{end}}</dl>{{end}}{{if eq .Section "backup_deliveries"}}<p class="sub">{{t $.Lang "policy_attempt_sensitive"}}</p>{{end}}</section>{{end}}
 {{if .Notice}}<div class="alert success" id="operation-notice" tabindex="-1" role="status"><strong>✓ {{.Notice}}</strong>{{if .NoticeID}}<small class="sub"><bdi class="mono">{{.NoticeID}}</bdi></small>{{end}}</div>{{end}}
 {{if .Applying}}<div class="alert" role="status">{{if .Uncertain}}{{t .Lang "guidance_config_uncertain"}}{{else}}{{t .Lang "applying"}}{{end}}</div>{{end}}
-{{if eq .Page "login"}}
-<section class="login-card card">
-{{template "wordmark"}}<h1>{{t .Lang "login"}}</h1>
-<form method="post" action="/login" class="fields">
-<label>{{t .Lang "human_username"}}<input name="owner" value="{{.Owner}}" autocomplete="username" required dir="ltr"></label>
-<label>{{t .Lang "password"}}<input name="password" type="password" autocomplete="current-password" required></label>
-<button class="primary">{{t .Lang "login"}}</button>
-</form>
-</section>
-{{else if .HumanView}}{{if or (eq .Page "monitoring") (eq .Page "diagnosis") (eq .Page "probe_detail") (eq .Page "operation_new") (eq .Page "native_configuration_draft")}}{{template "operational" .}}{{else if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail")}}{{template "connections" .}}{{else if eq .Page "services"}}{{template "service_list" .}}{{else if eq .Page "service_edit"}}{{template "service_edit" .}}{{else}}{{template "human_access" .}}{{end}}
+{{if .HumanView}}{{if or (eq .Page "monitoring") (eq .Page "diagnosis") (eq .Page "probe_detail") (eq .Page "operation_new") (eq .Page "native_configuration_draft")}}{{template "operational" .}}{{else if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail")}}{{template "connections" .}}{{else if eq .Page "services"}}{{template "service_list" .}}{{else if eq .Page "service_edit"}}{{template "service_edit" .}}{{else}}{{template "human_access" .}}{{end}}
 {{else if .Onboarding}}{{template "node_onboarding" .}}
 {{else if eq .Page "settings_management"}}{{template "management_inventory" .}}
 {{else if .Ops}}{{template "operational" .}}
@@ -171,7 +165,10 @@
 {{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/settings">{{t .Lang "settings"}}</a></section>{{end}}
 {{end}}
 </main></div>
+{{end}}
 </body></html>
+{{define "wordmark"}}<span class="wordmark" dir="ltr"><svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#103847"/><path d="M8 23V9l16 14V9" fill="none" stroke="#5df0c6" stroke-width="4" stroke-linejoin="round"/></svg>NODRIX</span>{{end}}
+{{define "panel_error"}}{{if .Error}}<div class="alert error" id="panel-error" tabindex="-1" role="alert"><strong>{{t .Lang "failed"}}</strong>{{if .ErrorGuidance}}<p>{{.ErrorGuidance}}</p>{{end}}<p dir="auto">{{.Error}}</p><small>{{t .Lang "reference"}}: <bdi>{{.RequestID}}</bdi></small></div>{{end}}{{end}}
 
 {{define "tabs"}}<nav class="tabs" aria-label="{{t .Lang "backup_recovery"}}"><a href="/backups" {{if or (eq .Page "backups") (eq .Page "backup")}}aria-current="page"{{end}}>{{t .Lang "backups"}}</a>{{if not .Offline}}<a href="/schedules" {{if eq .Page "schedules"}}aria-current="page"{{end}}>{{t .Lang "schedules"}}</a>{{end}}<a href="/restore" {{if or (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}}aria-current="page"{{end}}>{{t .Lang "restore"}}</a></nav>{{end}}
 {{define "config_state"}}{{if .ConfigError}}<p class="alert" dir="auto">{{.ConfigError}}</p>{{end}}{{range .SettingsErrors}}<p class="alert error" dir="auto">{{.}}</p>{{end}}{{end}}

@@ -1,0 +1,58 @@
+{{define "login_screen"}}
+<main id="main">
+<header>
+<b>
+<svg aria-hidden="true" viewBox="0 0 36 36"><path d="M4 30V7l22 23M11 6l21 23V6"/>
+</svg>NODRIX</b>
+<nav>
+<a id="lang" {{if eq .Lang "fa"}}href="{{.LanguageEN}}" lang="en" aria-label="English"{{else}}href="{{.LanguageFA}}" lang="fa" aria-label="فارسی"{{end}}>
+<svg aria-hidden="true" viewBox="0 0 24 24">
+<circle cx="12" cy="12" r="9"/>
+<ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>
+</svg>
+<span>{{if eq .Lang "fa"}}EN{{else}}فا{{end}}</span>
+</a>
+<button id="theme" hidden type="button" aria-label="{{t .Lang "theme"}}">
+<svg aria-hidden="true" viewBox="0 0 24 24">
+<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>
+</svg>
+</button>
+</nav>
+</header>
+<aside hidden aria-hidden="true">
+<canvas width="1400" height="1400">
+</canvas>
+</aside>
+<section>
+<small>CONTROL PANEL</small>
+<h1>{{t .Lang "login_title"}}</h1>
+{{template "panel_error" .}}
+<form method="post" action="/login">
+<div class="field">
+<svg aria-hidden="true" viewBox="0 0 24 24">
+<circle cx="12" cy="8" r="4"/><path d="M4 21c0-8 16-8 16 0"/>
+</svg>
+<input id="user" placeholder=" " name="owner" value="{{.Owner}}" autocomplete="username" required spellcheck="false">
+<label for="user">{{t .Lang "human_username"}}</label>
+</div>
+<div class="field">
+<svg aria-hidden="true" viewBox="0 0 24 24">
+<rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/>
+</svg>
+<input type="password" id="pw" placeholder=" " name="password" autocomplete="current-password" required spellcheck="false">
+<label for="pw">{{t .Lang "login_secret"}}</label>
+<span class="reveal" hidden>
+<input id="eye" type="checkbox" autocomplete="off" aria-label="{{t .Lang "login_show"}}">
+<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/>
+<circle cx="12" cy="12" r="3"/><path class="slash" d="M3 3l18 18"/>
+</svg>
+</span>
+</div>
+<button id="enter" type="submit" class="primary">
+<span>{{t .Lang "login"}}</span>
+<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/>
+</svg>
+</button>
+</form>
+</section>
+</main>{{end}}

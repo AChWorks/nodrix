@@ -175,7 +175,15 @@ func TestPanelSessionAndOfflineImport(t *testing.T) {
 	_, _ = p.post("/restore/import", url.Values{"paths": {"/not-a-real-path"}}, 401)
 	raw := p.get("/login?lang=fa", 200)
 	requirePanelText(t, raw, `lang="fa" dir="rtl"`)
-	requirePanelText(t, raw, "ورود")
+	requirePanelText(t, raw, "ورود به پنل")
+	for _, part := range []string{`for="user"`, `for="pw"`, `autocomplete="username"`, `autocomplete="current-password"`, `type="submit"`, `/assets/login.js`, `/assets/login.css`} {
+		requirePanelText(t, raw, part)
+	}
+	for _, file := range []string{"login.js", "login.css", "login-400.woff", "login-700.woff"} {
+		if len(p.get("/assets/"+file, 200)) == 0 {
+			t.Fatalf("empty login asset %s", file)
+		}
+	}
 	if bytes.Contains(raw, []byte(`id="navigation"`)) || bytes.Contains(raw, []byte(`class="mode"`)) {
 		t.Fatal("login displayed the authenticated shell")
 	}

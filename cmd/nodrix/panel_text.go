@@ -3,6 +3,9 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"login_title":               {"Sign in", "ورود به پنل"},
+	"login_secret":              {"Password", "گذرواژه"},
+	"login_show":                {"Show password", "نمایش گذرواژه"},
 	"ui_visible_members":        {"Visible member records", "سوابق اعضای قابل مشاهده"},
 	"ui_node_sections":          {"Node details", "جزئیات نود"},
 	"ui_resources":              {"Resources", "منابع"},
