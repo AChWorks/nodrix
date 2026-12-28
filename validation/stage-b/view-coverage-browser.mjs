@@ -102,6 +102,9 @@ export const views = {
         gaps:"No terminal presentation is served by the SSR fixture; CLI/TUI requires separate executable evidence."},
 };
 
+// "All pages" opens the private design index, not a product destination.
+export const referenceDestinations = '#rail .side-list > button[onclick^="nav("]';
+
 export const referenceDigest = "9e553c99ff1a19e0def411cbd4dfe02129e067ce058d9931d317a494e24b4a5d";
 
 export function verifyReference(bytes) {
@@ -262,7 +265,7 @@ export async function compareViews(browser, base, referencePath) {
                         const links = [...document.querySelectorAll(sel)];
                         return {count:links.length, selected:links.flatMap((a,i)=>a.hasAttribute("aria-current")?[i]:[])};
                     },selector);
-                    sidebar = {reference:await readNav(ref,"#rail .side-list button"),
+                    sidebar = {reference:await readNav(ref,referenceDestinations),
                         native:await readNav(native,"#navigation nav a")};
                     if (sidebar.reference.count!==8 || sidebar.native.selected.length!==1 ||
                         JSON.stringify(sidebar.reference)!==JSON.stringify(sidebar.native))

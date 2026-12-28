@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
-import {allowedFixtureURL, compareFacets, controlDifference, verifyReference, prepareReference, referenceKeys, snapshot, validateMapping, views} from "./view-coverage-browser.mjs";
+import {allowedFixtureURL, compareFacets, controlDifference, verifyReference, referenceDestinations, prepareReference, referenceKeys, snapshot, validateMapping, views} from "./view-coverage-browser.mjs";
 
 test("approved reference and fixture mapping reject drift", () => {
     assert.throws(() => verifyReference(Buffer.from("old reference")), /approved/);
@@ -101,6 +101,8 @@ test("live snapshots distinguish overview evidence, closed disclosures and opera
             assert.equal(await page.locator(engine).count(), 0);
             await page.goto(`${reference}?audit=${lang}-${width}#overview`);
             await prepareReference(page, "overview", lang);
+            assert.equal(await page.locator(referenceDestinations).count(),8);
+            assert.equal(await page.locator(referenceDestinations).first().getAttribute("aria-current"),"page");
             assert.deepEqual((await referenceKeys(page)).sort(), Object.keys(views).sort());
             const ref = await snapshot(page, [plot.reference, capacity.reference]);
             assert.equal(ref.facets[plot.reference].visible, true);
