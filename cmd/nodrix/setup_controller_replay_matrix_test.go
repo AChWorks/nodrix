@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"io"
 	"net"
 	"os"
@@ -264,6 +265,57 @@ func TestControllerReplayModeAndProvenance(t *testing.T) {
 	}
 }
 
+func TestControllerRetryDirectIPAndMethodSwitches(t *testing.T) {
+	direct := controllerHostSelection{IP: "192.0.2.7", DashboardInitialIP: "127.0.0.1", PanelURL: "https://127.0.0.1:7788", PanelListen: ":7788", ControllerURL: "https://machine.example.test:7790"}
+	for _, tc := range []struct {
+		name    string
+		prior   controllerHostSelection
+		answers []string
+		check   func(controllerHostSelection) bool
+	}{
+		{"direct split IP", direct, []string{"1", "8443"}, func(p controllerHostSelection) bool {
+			return p.IP == "192.0.2.7" && p.DashboardInitialIP == "127.0.0.1" && p.PanelURL == "https://127.0.0.1:8443" && hostPanelInitialIP(p) == "127.0.0.1"
+		}},
+		{"direct empty machine IP", func() controllerHostSelection { p := direct; p.IP = ""; return p }(), []string{"1", "8443"}, func(p controllerHostSelection) bool {
+			return p.IP == "" && p.DashboardInitialIP == "127.0.0.1" && p.PanelURL == "https://127.0.0.1:8443" && hostPanelInitialIP(p) == "127.0.0.1"
+		}},
+		{"switch to ACME", direct, []string{"2", "panel.example.test", ":8443", "y"}, func(p controllerHostSelection) bool {
+			return p.DashboardInitialIP == "" && !p.DashboardIngress && p.ACMEDomain == "panel.example.test" && hostPanelInitialIP(p) == ""
+		}},
+		{"switch to ingress", direct, []string{"3", "panel.example.test", "443", "8080"}, func(p controllerHostSelection) bool {
+			return p.DashboardInitialIP == "" && p.DashboardIngress && hostPanelInitialIP(p) == ""
+		}},
+		{"switch to certificate", direct, []string{"4", "panel.example.test", "8443", "/cert", "/key"}, func(p controllerHostSelection) bool {
+			return p.DashboardInitialIP == "" && !p.DashboardIngress && p.Certificate == "/cert" && p.Key == "/key" && hostPanelInitialIP(p) == ""
+		}},
+		{"ingress to direct fallback", func() controllerHostSelection {
+			p := direct
+			p.DashboardInitialIP = ""
+			p.DashboardIngress = true
+			return p
+		}(), []string{"1", "8443"}, func(p controllerHostSelection) bool {
+			return !p.DashboardIngress && p.DashboardInitialIP == "" && p.PanelURL == "https://192.0.2.7:8443" && hostPanelInitialIP(p) == "192.0.2.7"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answers := append([]string{}, tc.answers...)
+			var output bytes.Buffer
+			credentials := setupCredentials{terminal: &output, read: func(_ context.Context, prompt string, _ bool) ([]byte, error) {
+				if len(answers) == 0 {
+					t.Fatalf("unexpected prompt: %s", prompt)
+				}
+				answer := answers[0]
+				answers = answers[1:]
+				return []byte(answer), nil
+			}}
+			next, retry, err := retryControllerDashboard(context.Background(), tc.prior, credentials)
+			if err != nil || !retry || len(answers) != 0 || !sameControllerNonPanelSelection(tc.prior, next) || !tc.check(next) {
+				t.Fatalf("selection=%+v retry=%v answers=%v err=%v output=%s", next, retry, answers, err, output.String())
+			}
+		})
+	}
+}
+
 func TestControllerReplayNonLoopbackHTTPRejectedByNativePanel(t *testing.T) {
 	root := t.TempDir()
 	password := filepath.Join(root, "password")
@@ -288,21 +340,26 @@ func TestControllerReplayNonLoopbackHTTPRejectedByNativePanel(t *testing.T) {
 
 func TestControllerReplayKeepsInferredDashboardTLSIP(t *testing.T) {
 	ctx := context.Background()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bind := l.Addr().String()
-	l.Close()
-	machine := bind
-	for machine == bind {
-		l, err = net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		machine = l.Addr().String()
-		l.Close()
+	defer occupied.Close()
+	machineListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
+	replacement, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		machineListener.Close()
+		t.Fatal(err)
+	}
+	machine := machineListener.Addr().String()
+	_, newPort, _ := net.SplitHostPort(replacement.Addr().String())
+	machineListener.Close()
+	replacement.Close()
+	bind := occupied.Addr().String()
+	newBind := ":" + newPort
 	dir := t.TempDir()
 	state, intentDir := filepath.Join(dir, "state"), filepath.Join(dir, "setup")
 	if err = os.Mkdir(state, 0700); err != nil {
@@ -312,60 +369,108 @@ func TestControllerReplayKeepsInferredDashboardTLSIP(t *testing.T) {
 	if err = os.WriteFile(dsn, []byte("fixture-dsn"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	base := []string{"-version", "preview", "-sha256", protocol.Digest([]byte("fixture binary")), "-controller-url", "https://machine.example.test:7790", "-listen", machine, "-dsn-file", dsn, "-panel-listen", bind}
-	parse := func(origin string) parsedControllerHostSelection {
+	base := []string{"-version", "preview", "-sha256", protocol.Digest([]byte("fixture binary")), "-controller-url", "https://machine.example.test:7790", "-listen", machine, "-dsn-file", dsn}
+	parse := func(origin, listen string) parsedControllerHostSelection {
 		t.Helper()
-		p, e := parseControllerHostSelection(append(append([]string{}, base...), "-panel-url", origin), io.Discard, 0)
+		p, e := parseControllerHostSelection(append(append([]string{}, base...), "-panel-url", origin, "-panel-listen", listen), io.Discard, 0)
 		if e != nil {
 			t.Fatal(e)
 		}
 		return p
 	}
-	initial := parse("https://192.0.2.7")
+	initial := parse("https://192.0.2.7", bind)
+	initial.selection.Owner = "retained-owner"
 	intent := controllerHostIntent{Epoch: "controller-retained-epoch", Selection: initial.selection}
 	if err = publishControllerHostIntent(ctx, intentDir, intent, []byte(panelTestPassword)); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(intentDir, "intent.json")
-	run := func(p *parsedControllerHostSelection, unpublished bool) error {
-		t.Helper()
-		lock, e := os.Open(intentDir)
-		if e != nil {
-			t.Fatal(e)
-		}
-		defer lock.Close()
-		if e = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
-			t.Fatal(e)
-		}
-		defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
-		var retained controllerHostIntent
-		if e = readSelectedConfig(path, &retained); e != nil {
-			t.Fatal(e)
-		}
-		_, e = prepareRetainedControllerSelection(ctx, &p.selection, &retained, path, state, setupCredentials{}, p.selectionSource, io.Discard, func() (bool, error) { return unpublished, nil })
-		return e
-	}
-	next := parse("https://127.0.0.1")
-	if err = run(&next, true); err != nil || next.selection.IP != "192.0.2.7" || hostPanelInitialIP(next.selection) != "127.0.0.1" {
-		t.Fatalf("changed dashboard: %+v err=%v", next.selection, err)
-	}
-	replay := parse("https://127.0.0.1")
-	if err = run(&replay, false); err != nil || replay.selection != next.selection {
-		t.Fatalf("direct TLS replay: %+v err=%v", replay.selection, err)
-	}
-	panel := hostControllerSetupPanel(replay.selection)
-	panel.PasswordFile = filepath.Join(intentDir, "owner-password")
-	cfg := panelConfig{Listen: panel.Listen, PublicURL: panel.PublicURL, State: filepath.Join(dir, "panel-state"), Catalog: filepath.Join(dir, "backups"), Owner: panel.Owner}
-	path = filepath.Join(state, "panel.json")
-	if err = panelCommand(ctx, controllerPanelInitArgs(path, cfg, panel), strings.NewReader(""), io.Discard); err != nil {
+	intentPath := filepath.Join(intentDir, "intent.json")
+	passwordPath := filepath.Join(intentDir, "owner-password")
+	passwordInfo, err := os.Stat(passwordPath)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err = loadPanelConfig(path)
+	var output bytes.Buffer
+	answers := []string{"1", newPort}
+	credentials := setupCredentials{terminal: &output, read: func(_ context.Context, prompt string, _ bool) ([]byte, error) {
+		if len(answers) == 0 {
+			t.Fatalf("unexpected prompt: %s", prompt)
+		}
+		answer := answers[0]
+		answers = answers[1:]
+		return []byte(answer), nil
+	}}
+	var stages []string
+	var calls []controllerSelectionSource
+	attempt := func(unpublished bool) func(*controllerHostSelection, controllerSelectionSource) (controllerHostResult, error) {
+		return func(p *controllerHostSelection, source controllerSelectionSource) (controllerHostResult, error) {
+			t.Helper()
+			calls = append(calls, source)
+			lock, e := os.Open(intentDir)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer lock.Close()
+			if e = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
+				t.Fatal(e)
+			}
+			defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+			var retained controllerHostIntent
+			if e = readSelectedConfig(intentPath, &retained); e != nil {
+				t.Fatal(e)
+			}
+			_, e = prepareRetainedControllerSelection(ctx, p, &retained, intentPath, state, credentials, source, &output, func() (bool, error) { return unpublished, nil })
+			if e != nil {
+				stages = append(stages, diagnostic.Describe(e).Stage)
+			}
+			return controllerHostResult{State: retained.Epoch}, e
+		}
+	}
+	next := parse("https://127.0.0.1", bind)
+	result, err := runControllerDashboardSetup(ctx, &next.selection, credentials, next.selectionSource, attempt(true))
+	if err != nil || result.State != intent.Epoch || len(answers) != 0 || len(calls) != 2 || !calls[0].omittedIP || calls[1].command || len(stages) != 1 || stages[0] != "deployment.controller_setup.host_bind.dashboard" {
+		t.Fatalf("occupied retry: result=%+v calls=%v stages=%v answers=%v err=%v output=%s", result, calls, stages, answers, err, output.String())
+	}
+	origin := "https://" + net.JoinHostPort("127.0.0.1", newPort)
+	if next.selection.IP != "192.0.2.7" || next.selection.DashboardInitialIP != "127.0.0.1" || hostPanelInitialIP(next.selection) != "127.0.0.1" || next.selection.PanelURL != origin || next.selection.PanelListen != newBind || next.selection.ControllerURL != intent.Selection.ControllerURL || next.selection.Owner != intent.Selection.Owner {
+		t.Fatalf("changed dashboard: %+v", next.selection)
+	}
+	var retained controllerHostIntent
+	if err = readSelectedConfig(intentPath, &retained); err != nil || retained.Epoch != intent.Epoch || retained.Selection != next.selection {
+		t.Fatalf("corrected intent: %+v err=%v", retained, err)
+	}
+	password, err := os.ReadFile(passwordPath)
+	after, statErr := os.Stat(passwordPath)
+	if err != nil || statErr != nil || string(password) != panelTestPassword || !os.SameFile(passwordInfo, after) || after.Mode().Perm() != 0600 {
+		t.Fatalf("retained credentials changed: read=%v stat=%v", err, statErr)
+	}
+	panel := hostControllerSetupPanel(retained.Selection)
+	panel.PasswordFile = passwordPath
+	cfg := panelConfig{Listen: panel.Listen, PublicURL: panel.PublicURL, State: filepath.Join(dir, "panel-state"), Catalog: filepath.Join(dir, "backups"), Owner: panel.Owner}
+	panelPath := filepath.Join(state, "panel.json")
+	if err = panelCommand(ctx, controllerPanelInitArgs(panelPath, cfg, panel), strings.NewReader(""), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = loadPanelConfig(panelPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tlsConfig, err := panelTLS(cfg)
-	if err != nil || tlsConfig == nil || cfg.PublicURL != panel.PublicURL {
+	if err != nil || tlsConfig == nil || cfg.Listen != newBind || cfg.PublicURL != origin || panel.InitialIP != "127.0.0.1" {
 		t.Fatalf("native direct TLS: %+v TLS=%v err=%v", cfg, tlsConfig != nil, err)
+	}
+	pair, err := tlsConfig.GetCertificate(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil || cert.VerifyHostname("127.0.0.1") != nil || cert.VerifyHostname("192.0.2.7") == nil {
+		t.Fatalf("native certificate identity: cert=%v err=%v", cert, err)
+	}
+	replay := parse(origin, newBind)
+	calls, stages = nil, nil
+	result, err = runControllerDashboardSetup(ctx, &replay.selection, setupCredentials{}, replay.selectionSource, attempt(false))
+	if err != nil || result.State != intent.Epoch || len(calls) != 1 || replay.selection != retained.Selection {
+		t.Fatalf("published command replay: %+v result=%+v err=%v", replay.selection, result, err)
 	}
 }
