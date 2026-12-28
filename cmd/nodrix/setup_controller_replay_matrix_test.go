@@ -209,7 +209,7 @@ func TestControllerReplayModeAndProvenance(t *testing.T) {
 	if next.IP != base.IP || hostPanelInitialIP(next) != "192.0.2.8" {
 		t.Fatalf("machine/dashboard identity conflated: %+v", next)
 	}
-	answers := []string{"1", "443"}
+	answers := []string{"1", "443", ""}
 	var out bytes.Buffer
 	credentials := setupCredentials{terminal: &out, read: func(context.Context, string, bool) ([]byte, error) {
 		if len(answers) == 0 {
@@ -224,7 +224,7 @@ func TestControllerReplayModeAndProvenance(t *testing.T) {
 		t.Fatalf("guided TLS: %+v retry=%v err=%v", guided, retry, err)
 	}
 	resumeControllerDashboardSelection(&guided, base, controllerSelectionSource{})
-	if guided.DashboardIngress || hostPanelInitialIP(guided) != base.IP {
+	if guided.DashboardIngress || hostPanelInitialIP(guided) != base.IP || guided.PanelListen != "127.0.0.1:443" {
 		t.Fatalf("guided TLS choice was undone: %+v", guided)
 	}
 	for _, tc := range []struct {
