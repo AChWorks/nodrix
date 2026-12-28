@@ -39,7 +39,7 @@
 <p>{{t $.Lang "access_reconcile"}}</p>
 {{else if .ListObserved}}
 <section class="card"><h2>{{t $.Lang "access_clients"}}</h2>
-<form method="get" action="/settings/access" class="inline-form"><label>{{t $.Lang "search_client_id"}}<input type="search" name="q" value="{{.Search}}" dir="auto"></label><button>{{t $.Lang "show"}}</button></form>
+<form method="get" action="/settings/access" class="inline-form"><label>{{t $.Lang "search_client_id"}}{{template "catalog_search" .Search}}</label><button>{{t $.Lang "show"}}</button></form>
 <div class="table-wrap"><table><thead><tr><th>{{t $.Lang "id"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "access_expires"}}</th><th>{{t $.Lang "access_grants"}}</th><th>{{t $.Lang "details"}}</th></tr></thead><tbody>
 {{range .Clients}}<tr><td data-label="{{t $.Lang "id"}}"><bdi>{{.ID}}</bdi></td><td data-label="{{t $.Lang "state"}}"><span class="status s-{{.State}}">{{t $.Lang .State}}</span></td><td data-label="{{t $.Lang "access_expires"}}">{{if .ExpiresAt}}<bdi>{{accessExpiry .ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</td><td data-label="{{t $.Lang "access_grants"}}">{{template "access_grants_summary" (dict "lang" $.Lang "grants" .Grants)}}</td><td><a class="button" href="/settings/access/{{.ID}}">{{t $.Lang "details"}}</a></td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "access_no_clients"}}</td></tr>{{end}}
 </tbody></table></div>{{if .NextCursor}}<div class="pagination"><a class="button" href="/settings/access?cursor={{.NextCursor | urlquery}}&amp;q={{.Search | urlquery}}{{if .Limit}}&amp;limit={{.Limit}}{{end}}">{{t $.Lang "access_next"}}</a></div>{{end}}

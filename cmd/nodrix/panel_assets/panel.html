@@ -53,7 +53,7 @@
 {{else if eq .Page "backups"}}
 <div class="page-head"><div><h1>{{t .Lang "backup_recovery"}}</h1><p>{{t .Lang "backups_desc"}}</p></div>{{if and (not .Offline) (not .Uncertain)}}<a class="button primary" href="#create-backup">{{template "panel_icon" "add"}}{{t .Lang "create_backup"}}</a>{{end}}</div>
 {{template "tabs" .}}
-<div class="toolbar"><form method="get" action="/backups" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "search"}}<input name="q" type="search" dir="auto" value="{{.BackupQuery}}"></label><button>{{t .Lang "show"}}</button></form></div>
+<div class="toolbar"><form method="get" action="/backups" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "search"}}{{template "catalog_search" .BackupQuery}}</label><button>{{t .Lang "show"}}</button></form></div>
 {{if .CatalogObserved}}<div class="metrics">
 <div class="card metric"><span>{{t .Lang "last_backup"}}</span>{{if .Overview.Catalog.LastCompletedID}}<strong>{{t .Lang "completed"}}</strong>{{with .LastBackup}}<small>{{template "backup_time" .}}</small>{{end}}<a href="/backups/{{.Overview.Catalog.LastCompletedID}}?catalog={{.Catalog}}" class="small">{{t .Lang "details"}}</a><small class="sub"><bdi class="mono">{{.Overview.Catalog.LastCompletedID}}</bdi></small>{{else}}<strong>{{t .Lang "unknown"}}</strong>{{end}}</div>
 <div class="card metric"><span>{{t .Lang "last_archive_state"}}</span><strong>{{with .LastBackup}}{{status $.Lang .ArtifactState}}{{else}}{{t .Lang "unknown"}}{{end}}</strong></div>
@@ -192,3 +192,5 @@
 
 
 {{define "settings_tabs"}}{{if and (not .Human) (not .Offline)}}<nav class="tabs" data-settings-navigation aria-label="{{t .Lang "settings"}}"><a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{t .Lang "ui_settings_general"}}</a><a href="/settings/management"{{if eq .Page "settings_management"}} aria-current="page"{{end}}>{{t .Lang "management"}}</a><a href="/settings/users"{{if eq .Page "human_settings"}} aria-current="page"{{end}}>{{t .Lang "human_users"}}</a><a href="/settings/access"{{if eq .Page "settings_access"}} aria-current="page"{{end}}>{{t .Lang "settings_access"}}</a></nav>{{end}}{{end}}
+
+{{define "catalog_search"}}<span class="catalog-search"><input type="search" name="q" value="{{.}}" dir="auto">{{template "panel_icon" "search"}}</span>{{end}}

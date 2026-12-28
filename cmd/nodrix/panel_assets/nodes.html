@@ -4,7 +4,7 @@
 {{define "node_labels"}}{{with .node.Metadata}}{{range .Groups}}{{if not $.page.Human}}<a class="chip" href="/nodes?group={{.}}"><bdi>{{.}}</bdi></a>{{else}}<span class="chip"><bdi>{{.}}</bdi></span>{{end}} {{end}}{{range $k,$v:=.Labels}}<span class="chip"><bdi>{{$k}}: {{$v}}</bdi></span> {{end}}{{end}}{{end}}
 {{define "node_role_filter"}}<label>{{t .lang "node_role_filter"}}<span class="select-control"><select name="role"><option value="">{{t .lang "all_resources"}}</option><option value="agent" {{if eq .value "agent"}}selected{{end}}>{{t .lang "node_role_agent"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}
 {{define "node_search"}}
-<label>{{t .lang "ui_search_nodes"}}<input type="search" name="q" value="{{.query.Search}}" dir="auto"></label>
+<label>{{t .lang "ui_search_nodes"}}{{template "catalog_search" .query.Search}}</label>
 {{template "monitoring_contact_filter" (dict "lang" .lang "value" .query.Contact)}}
 <details class="node-filters" {{if or .query.Group .query.Role}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .lang "group_id"}} · {{t .lang "node_role_filter"}}<bdi data-filter-values>{{with .query.Group}} · {{.}}{{end}}{{if .query.Role}} · {{t .lang "node_role_agent"}}{{end}}</bdi></summary>
 <label>{{t .lang "group_id"}}<input name="group" value="{{.query.Group}}" dir="ltr"></label>{{template "node_role_filter" (dict "lang" .lang "value" .query.Role)}}

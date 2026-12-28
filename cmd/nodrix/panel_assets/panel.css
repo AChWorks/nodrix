@@ -647,3 +647,15 @@ form[action="/node-onboarding/command"] { gap:var(--s2); }
 [data-link-conflict],[data-link-engine-required] {
   border-inline-start:3px solid var(--warning); background:var(--warning-surface); padding:var(--s3);
 }
+
+/* Align the glyph with the query itself, even for IPs in a Persian form. */
+.catalog-search { display:block; position:relative; min-width:0; }
+.catalog-search input[type=search] { padding-inline-start:38px; }
+.catalog-search .panel-icon {
+  position:absolute; top:50%; transform:translateY(-50%); left:12px;
+  width:18px; height:18px; color:var(--muted); pointer-events:none;
+}
+.catalog-search input:dir(rtl) + .panel-icon { right:12px; left:auto; }
+tbody tr:is(:hover,:focus-within) td { background:var(--hover); }
+.login-card .fields > button { align-self:stretch; }
+.fleet-tiles [data-contact=revoked] { color:var(--danger); background:var(--danger-surface); }

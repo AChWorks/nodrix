@@ -89,7 +89,7 @@
 {{template "monitoring_dependency_context" .}}
 <form method="get" action="{{$base}}" class="inline-form"><input type="hidden" name="view" value="{{$c.View}}">{{if $c.Dependency}}<input type="hidden" name="dependency" value="{{.Ops.Query.Dependency}}">{{end}}
 <label>{{t .Lang "node"}}<input name="node" value="{{.Ops.Query.Node}}" dir="ltr"></label>
-<label>{{if eq $c.View "connections"}}{{t .Lang "ui_search_connections"}}{{else if eq $c.View "services"}}{{t .Lang "ui_search_services"}}{{else}}{{t .Lang "ui_search_measurements"}}{{end}}<input name="q" value="{{.Ops.Query.Search}}" dir="auto"></label>
+<label>{{if eq $c.View "connections"}}{{t .Lang "ui_search_connections"}}{{else if eq $c.View "services"}}{{t .Lang "ui_search_services"}}{{else}}{{t .Lang "ui_search_measurements"}}{{end}}{{template "catalog_search" .Ops.Query.Search}}</label>
 {{if eq $c.View "connections"}}<label>{{t .Lang "state"}}<span class="select-control"><select name="state">{{range $state := connectionOptions "active" "retired" "all"}}<option value="{{$state}}" {{if eq $p.Ops.Query.State $state}}selected{{end}}>{{t $p.Lang (printf "connection_filter_%s" $state)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}
 {{if eq $c.View "paths"}}{{template "path_filters" .}}{{end}}
 <button>{{t .Lang "ui_filter"}}</button></form>
