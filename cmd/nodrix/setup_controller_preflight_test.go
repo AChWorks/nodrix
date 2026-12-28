@@ -137,6 +137,91 @@ func TestControllerDashboardRetrySelection(t *testing.T) {
 	if _, retry, err := retryControllerDashboard(context.Background(), prior, c); retry || err != nil {
 		t.Fatal("cancel did not stop retry")
 	}
+
+	for _, tc := range []struct {
+		name, method, dashboard string
+		tls                     bool
+	}{
+		{"forwarded ACME", "2", "panel.example.test", true},
+		{"ingress on machine IP", "3", "127.0.0.1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			addr := listener.Addr().String()
+			listener.Close()
+			_, port, _ := net.SplitHostPort(addr)
+			prior := controllerHostSelection{IP: "127.0.0.1", ControllerURL: "https://127.0.0.1:7790", Listen: ":7790", PanelListen: addr, Owner: "owner"}
+			answers := []string{tc.method, tc.dashboard}
+			if tc.tls {
+				answers = append(answers, "y")
+			} else {
+				answers = append(answers, "443", port)
+			}
+			var output bytes.Buffer
+			credentials := setupCredentials{terminal: &output, read: func(context.Context, string, bool) ([]byte, error) {
+				if len(answers) == 0 {
+					t.Fatal("unexpected prompt")
+				}
+				answer := answers[0]
+				answers = answers[1:]
+				return []byte(answer), nil
+			}}
+			next, retry, err := retryControllerDashboard(context.Background(), prior, credentials)
+			if err != nil || !retry || len(answers) != 0 || !sameControllerNonPanelSelection(prior, next) {
+				t.Fatalf("retry=%v selection=%+v err=%v", retry, next, err)
+			}
+			raw, err := json.Marshal(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var retained controllerHostSelection
+			if err = json.Unmarshal(raw, &retained); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.tls {
+				resumed := retained
+				resumed.DashboardIngress = false
+				resumeControllerDashboardSelection(&resumed, retained)
+				if resumed != retained {
+					t.Fatal("matching retained ingress choice was not resumed")
+				}
+				resumed.PanelListen = "127.0.0.1:9999"
+				resumed.DashboardIngress = false
+				resumeControllerDashboardSelection(&resumed, retained)
+				if resumed.DashboardIngress {
+					t.Fatal("changed selection inherited retained ingress choice")
+				}
+			}
+			panel := hostControllerSetupPanel(retained)
+			if panel.Listen != addr || panel.InitialIP != "" {
+				t.Fatalf("native selection: %+v", panel)
+			}
+			root := t.TempDir()
+			panel.PasswordFile = filepath.Join(root, "password")
+			if err = os.WriteFile(panel.PasswordFile, []byte(panelTestPassword), 0600); err != nil {
+				t.Fatal(err)
+			}
+			selected := panelConfig{Listen: panel.Listen, PublicURL: panel.PublicURL, State: filepath.Join(root, "state"), Catalog: filepath.Join(root, "backups"), Owner: panel.Owner, Cert: panel.Certificate, Key: panel.Key, ACMEDomain: panel.ACMEDomain, ACMEEmail: panel.ACMEEmail, AcceptACMETerms: panel.AcceptACMETerms}
+			path := filepath.Join(root, "panel.json")
+			if err = panelCommand(context.Background(), controllerPanelInitArgs(path, selected, panel), strings.NewReader(""), &output); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := loadPanelConfig(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tlsConfig, err := panelTLS(cfg)
+			if err != nil || cfg.Listen != addr || cfg.PublicURL != panel.PublicURL || (tlsConfig != nil) != tc.tls || cfg.Cert != "" || cfg.Key != "" {
+				t.Fatalf("initialized listener=%q origin=%q acme=%q cert=%q TLS=%v err=%v", cfg.Listen, cfg.PublicURL, cfg.ACMEDomain, cfg.Cert, tlsConfig != nil, err)
+			}
+			if tc.tls && cfg.ACMEDomain != tc.dashboard || !tc.tls && cfg.ACMEDomain != "" {
+				t.Fatalf("wrong native TLS mode: %+v", cfg)
+			}
+		})
+	}
 }
 
 func TestHumanSetupErrorPlainAndStructuredSelection(t *testing.T) {

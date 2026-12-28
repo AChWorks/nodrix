@@ -68,6 +68,7 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 		next := p
 		next.Certificate, next.Key, next.ACMEDomain, next.ACMEEmail = "", "", "", ""
 		next.AcceptACMETerms, next.PanelURL = false, ""
+		next.DashboardIngress = false
 		name := p.IP
 		if method != "1" {
 			name, err = ask("Dashboard hostname or IP (no scheme, port or path; /back to choose another method)", domain)
@@ -95,7 +96,6 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 				continue
 			}
 			next.ACMEDomain, next.ACMEEmail, next.AcceptACMETerms = name, p.ACMEEmail, true
-			next.PanelListen = ":443"
 			if e = selectHostACME(&next); e != nil {
 				writeHumanCommandError(c.terminal, "Automatic TLS", e)
 				continue
@@ -135,6 +135,7 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 				continue
 			}
 			next.PanelListen = "127.0.0.1:" + strconv.FormatUint(b, 10)
+			next.DashboardIngress = true
 			fmt.Fprintln(c.terminal, "Configure your existing reverse proxy to forward to http://"+next.PanelListen+". NODRIX does not change it.")
 		} else if method == "4" {
 			cert, e := ask("Certificate (absolute path; /back to choose another method)", p.Certificate)

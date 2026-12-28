@@ -41,6 +41,7 @@ type controllerHostSelection struct {
 	Certificate, Key, Owner, PasswordFile, DSNFile, PGSocket, PGPort    string
 	ACMEDomain, ACMEEmail                                               string
 	AcceptACMETerms                                                     bool
+	DashboardIngress                                                    bool `json:",omitempty"`
 	SaveSSHCredentials, NoPackageInstall                                bool
 	Binary                                                              artifact.Identity
 }
@@ -293,7 +294,7 @@ func selectHostACME(p *controllerHostSelection) error {
 }
 
 func hostPanelInitialIP(p controllerHostSelection) string {
-	if p.Certificate != "" || p.ACMEDomain != "" {
+	if p.Certificate != "" || p.ACMEDomain != "" || p.DashboardIngress {
 		return ""
 	}
 	if p.PanelURL == "" {
@@ -304,6 +305,22 @@ func hostPanelInitialIP(p controllerHostSelection) string {
 		return p.IP
 	}
 	return ""
+}
+
+func hostControllerSetupPanel(p controllerHostSelection) controllerSetupPanel {
+	return controllerSetupPanel{Owner: p.Owner, InitialIP: hostPanelInitialIP(p), Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, ACMEDomain: p.ACMEDomain, ACMEEmail: p.ACMEEmail, AcceptACMETerms: p.AcceptACMETerms, SaveSSHCredentials: p.SaveSSHCredentials}
+}
+
+// The guided ingress choice has no new CLI flag. On a later invocation,
+// restore it only when every other retained selection matches exactly.
+func resumeControllerDashboardSelection(p *controllerHostSelection, retained controllerHostSelection) {
+	if retained.DashboardIngress && !p.DashboardIngress {
+		candidate := *p
+		candidate.DashboardIngress = true
+		if candidate == retained {
+			p.DashboardIngress = true
+		}
+	}
 }
 
 func hostNative(ctx context.Context, stage, program string, args ...string) error {
@@ -477,6 +494,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 		return out, err
 	}
 	credentials.resume(&p, intent.Selection)
+	resumeControllerDashboardSelection(&p, intent.Selection)
 	if !protocol.ValidID(intent.Epoch) {
 		return out, setupError("host_conflict", "retained setup identity is invalid; use native recovery")
 	}
@@ -656,7 +674,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	}
 	// Retrying a configured installation need not retain an initial password.
 	defer clear(password)
-	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: controllerSetupPanel{Owner: p.Owner, InitialIP: hostPanelInitialIP(p), Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, ACMEDomain: p.ACMEDomain, ACMEEmail: p.ACMEEmail, AcceptACMETerms: p.AcceptACMETerms, SaveSSHCredentials: p.SaveSSHCredentials}}
+	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: hostControllerSetupPanel(p)}
 	fmt.Fprintln(prompts, "Preparing Controller identity, configuration and dashboard...")
 	var prepared controllerSetupResult
 	err = hostSetupChild(ctx, executable, "-controller-setup-input", account, controllerSetupInput{Plan: plan, DSN: dsn, Password: password}, &prepared, prompts)

@@ -117,6 +117,7 @@ func sameControllerNonPanelSelection(prior, next controllerHostSelection) bool {
 	prior.Certificate, prior.Key = next.Certificate, next.Key
 	prior.ACMEDomain, prior.ACMEEmail = next.ACMEDomain, next.ACMEEmail
 	prior.AcceptACMETerms = next.AcceptACMETerms
+	prior.DashboardIngress = next.DashboardIngress
 	return prior == next
 }
 

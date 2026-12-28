@@ -460,12 +460,8 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	selection, err := connectionFormDraft(d.Values)
 	if err == nil && !connectionHasEffects(selection) {
 		// An existing-only association is metadata, not an invented native job.
-		page, e := p.backup.store.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
-		err = e
-		if err == nil {
-			group := connectionGroupDraft(selection, page.WriterGeneration)
-			d.Group = &group
-		}
+		group := connectionGroupDraft(selection, p.backup.store.WriterGeneration())
+		d.Group = &group
 	} else if err == nil {
 		var review controller.CreationOwnerReview
 		review, err = p.backup.store.PreviewPanelCreationPair(ctx, selection, p.cfg.Owner)

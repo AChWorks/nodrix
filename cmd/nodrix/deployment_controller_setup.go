@@ -73,6 +73,17 @@ func setupError(stage, detail string) error {
 	return diagnostic.Known("deployment.controller_setup."+stage, "configuration", errors.New(detail))
 }
 
+func controllerPanelInitArgs(path string, selected panelConfig, panel controllerSetupPanel) []string {
+	args := []string{"init", "-config", path, "-state", selected.State, "-catalog", selected.Catalog, "-owner", selected.Owner, "-password-file", panel.PasswordFile, "-listen", selected.Listen, "-public-url", selected.PublicURL, "-cert", selected.Cert, "-key", selected.Key, "-acme-domain", selected.ACMEDomain, "-acme-email", selected.ACMEEmail, "-trusted-ingress", strings.Join(selected.TrustedIngress, ","), "-ssh-onboarding-profiles", selected.SSHOnboardingProfiles, "-ssh-onboarding-catalog", selected.SSHOnboardingCatalog, "-ssh-credential-key", selected.SSHCredentialKey}
+	if selected.AcceptACMETerms {
+		args = append(args, "-accept-acme-terms")
+	}
+	if panel.InitialIP != "" {
+		args = append(args, "-initial-ip", panel.InitialIP)
+	}
+	return args
+}
+
 func prepareControllerSetup(ctx context.Context, p localControllerSetupPlan) (out controllerSetupResult, err error) {
 	out.State = "not_prepared"
 	if !identityDirectory(p.Directory) || !protocol.ValidID(p.Epoch) || !filepath.IsAbs(p.DSNFile) || p.Version == "" || !exactArtifact(p.AgentIdentity) || !filepath.IsAbs(p.AgentBinary) {
@@ -306,13 +317,7 @@ func prepareControllerSetup(ctx context.Context, p localControllerSetupPlan) (ou
 			return out, e
 		}
 		clear(pw)
-		args := []string{"init", "-config", out.PanelConfiguration, "-state", selected.State, "-catalog", selected.Catalog, "-owner", selected.Owner, "-password-file", panel.PasswordFile, "-listen", selected.Listen, "-public-url", selected.PublicURL, "-cert", selected.Cert, "-key", selected.Key, "-acme-domain", selected.ACMEDomain, "-acme-email", selected.ACMEEmail, "-trusted-ingress", strings.Join(selected.TrustedIngress, ","), "-ssh-onboarding-profiles", onboard.Profiles, "-ssh-onboarding-catalog", onboard.Catalog, "-ssh-credential-key", key}
-		if selected.AcceptACMETerms {
-			args = append(args, "-accept-acme-terms")
-		}
-		if panel.InitialIP != "" {
-			args = append(args, "-initial-ip", panel.InitialIP)
-		}
+		args := controllerPanelInitArgs(out.PanelConfiguration, selected, panel)
 		if err = panelCommand(ctx, args, bytes.NewReader(nil), io.Discard); err != nil {
 			return out, err
 		}
