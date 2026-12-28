@@ -21,6 +21,23 @@ func retryableDashboardSelection(err error) bool {
 	return false
 }
 
+// A direct retry can use an existing numeric endpoint even when the failed
+// dashboard method suppresses hostPanelInitialIP. Never resolve hostnames.
+func retryControllerDirectIP(p controllerHostSelection) string {
+	candidates := []string{hostPanelInitialIP(p), p.IP}
+	for _, origin := range []string{p.PanelURL, p.ControllerURL} {
+		if u, err := url.Parse(origin); err == nil {
+			candidates = append(candidates, u.Hostname())
+		}
+	}
+	for _, candidate := range candidates {
+		if ip := net.ParseIP(candidate); ip != nil && !ip.IsUnspecified() {
+			return candidate
+		}
+	}
+	return ""
+}
+
 // Keep machine endpoint, retained identity, and all other setup options.
 // Only reselect the affected browser endpoint/method. A full setup
 // invocation is still responsible for checking effects and actual ownership.
@@ -70,10 +87,12 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 		next.AcceptACMETerms, next.PanelURL = false, ""
 		next.DashboardIngress = false
 		next.DashboardInitialIP = ""
-		name := hostPanelInitialIP(p)
+		var name string
 		if method == "1" {
+			name = retryControllerDirectIP(p)
 			if name == "" {
-				name = p.IP
+				fmt.Fprintln(c.terminal, "No selected dashboard IP is available; use an explicit native IP selection.")
+				continue
 			}
 			if name != p.IP {
 				next.DashboardInitialIP = name
@@ -89,10 +108,6 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 		}
 		if name == "" || (net.ParseIP(name) == nil && strings.ContainsAny(name, " /:@?#*[]")) {
 			fmt.Fprintln(c.terminal, "Select a valid dashboard hostname or IP.")
-			continue
-		}
-		if method == "1" && net.ParseIP(name) == nil {
-			fmt.Fprintln(c.terminal, "No selected dashboard IP is available; use an explicit native IP selection.")
 			continue
 		}
 		if method == "2" {
