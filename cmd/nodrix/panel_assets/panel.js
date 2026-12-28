@@ -476,6 +476,28 @@ function bindPanelView() {
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
 
+  // Keep the precise RFC3339 value as the sole submitted field. The picker
+  // edits UTC directly, independent of the browser's timezone or DST rules.
+  for (const label of document.querySelectorAll("[data-expiry-picker]")) {
+    const picker = label.querySelector("input");
+    const exact = picker.form.elements.namedItem("expires_at");
+    if (!exact || picker.type !== "datetime-local") continue;
+    picker.disabled = false;
+    label.hidden = false;
+    const display = () => {
+      const ms = Date.parse(exact.value);
+      picker.value = Number.isFinite(ms) ? new Date(ms).toISOString().slice(0,19) : "";
+    };
+    display();
+    picker.defaultValue = picker.value;
+    listen(exact,"input",display);
+    listen(picker,"change",() => {
+      if (!picker.validity.valid) return;
+      exact.value = picker.value ? new Date(picker.valueAsNumber).toISOString().replace(".000Z","Z") : "";
+      exact.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+  }
+
   // Inventory browsing is independently authorized; the service save still
   // validates every exact retained reference and its full dependency scope.
   for (const picker of document.querySelectorAll("[data-service-binding-picker]")) {
