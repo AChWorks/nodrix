@@ -96,7 +96,7 @@ a:hover { text-decoration: underline; }
    navigation and data links are distinguished by context and weight. */
 :is(p,.field-help,small.sub) a:not(.button,.back-link,.context-link) { text-decoration: underline; }
 :is(td,dd,.record,.section-head) a:not(.button,.back-link) { font-weight: 600; }
-.back-link { display: inline-flex; align-items: center; gap: var(--s1); align-self: start;
+.back-link { display: inline-flex; align-items: center; gap: var(--s1);
   width: fit-content; max-width: 100%; color: var(--muted); font-size: .875rem; font-weight: 550; }
 .back-link .panel-icon { width: 17px; height: 17px; transform: rotate(180deg); }
 [dir=rtl] .back-link .panel-icon { transform: none; }
@@ -363,7 +363,7 @@ dt { color: var(--muted); }
 .node-counts { grid-template-columns: minmax(0,1fr) auto; gap: var(--s1) var(--s2); }
 .node-counts dt { overflow-wrap: normal; }
 .node-counts dd { text-align: end; font-variant-numeric: tabular-nums; }
-@media (min-width: 801px) {
+@media (min-width: 1430px) {
   [data-node-inventory]:has(.node-counts) { min-width: 70rem; }
   [data-node-inventory] .node-counts { min-width: 11rem; }
   :is([data-node-inventory],[data-monitoring-fleet]) th,
@@ -599,7 +599,7 @@ a.context-link:hover { border-color:var(--accent); background:var(--hover); text
 :is(td,dd,.record,.section-head) a:not(.button,.back-link,.context-link):hover { text-decoration:underline; }
 
 /* Compact fleet and enrollment surfaces */
-.overview-grid .summary-card { gap: var(--s1); align-self: start; }
+.overview-grid .summary-card { gap: var(--s1); }
 .overview-grid .summary-row { padding-block: var(--s1); }
 .overview-grid .summary-card > details { margin-block-start: auto; }
 .node-methods h2 { display: flex; align-items: center; gap: var(--s2); }
@@ -617,3 +617,14 @@ a.context-link:hover { border-color:var(--accent); background:var(--hover); text
   [data-node-inventory] td:first-child { align-items: center; }
   [data-node-inventory] td:first-child .sub { width: auto; }
 }
+
+/* Keep the two wide fleet tables readable between phone and full desktop. */
+@media (min-width: 801px) and (max-width: 1429px) {
+  :is([data-node-inventory],[data-monitoring-fleet]),
+  :is([data-node-inventory],[data-monitoring-fleet]) tbody { display:block; min-width:0; }
+  :is([data-node-inventory],[data-monitoring-fleet]) thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  :is([data-node-inventory],[data-monitoring-fleet]) tbody tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-block-end:1px solid var(--line); }
+  :is([data-node-inventory],[data-monitoring-fleet]) td { min-width:0; border:0; padding:var(--s3); }
+  :is([data-node-inventory],[data-monitoring-fleet]) td::before { display:block; content:attr(data-label); color:var(--muted); font-size:.85rem; }
+}
+form[action="/node-onboarding/command"] { gap:var(--s2); }
