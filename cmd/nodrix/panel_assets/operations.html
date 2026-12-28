@@ -151,8 +151,8 @@
 </details>{{end}}
 <section class="card" data-overview-recent-operations><div class="section-head"><h2>{{t .Lang "recent_operations"}}</h2><div class="context-actions"><a class="button" href="/operations">{{t .Lang "operations"}}</a><a class="button" href="/operations/new">{{t .Lang "operation_new"}}</a></div></div>{{template "ops_jobs_table" .}}</section></div>
 {{else if eq .Page "nodes"}}
-<div class="page-head section-head"><div><h1>{{t .Lang "fleet_nodes"}}</h1></div><a class="button primary" href="/node-onboarding">{{t .Lang "node_add"}}</a></div>
-<section class="card"><form method="get" action="/nodes" class="inline-form">{{template "node_search" (dict "lang" .Lang "query" .Ops.Query)}}<button>{{t .Lang "ui_filter"}}</button></form>{{if not .NodeSummary}}{{template "ops_asof" .}}{{end}}
+<div class="page-head section-head"><div><h1>{{t .Lang "fleet_nodes"}}</h1>{{with .NodeSummary}}<small class="sub">{{.Nodes}} {{t $.Lang "node_summary_nodes"}} · {{t $.Lang "node_resources_contact"}}</small>{{end}}</div><a class="button primary" href="/node-onboarding">{{template "panel_icon" "add"}}{{t .Lang "node_add"}}</a></div>
+<section class="card"><form method="get" action="/nodes" class="inline-form">{{template "node_search" (dict "lang" .Lang "query" .Ops.Query "count" (len .Ops.Nodes))}}<button>{{t .Lang "ui_filter"}}</button></form>{{if not .NodeSummary}}{{template "ops_asof" .}}{{end}}
 {{template "node_inventory_table" (dict "page" . "nodes" .Ops.Nodes "epoch" .Ops.Epoch "at" .Ops.AsOf "complete" .Ops.ReadComplete)}}{{template "ops_pagination" .}}</section>
 {{else if eq .Page "node"}}
 {{with .Ops.Node}}<div class="page-head section-head"><div><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t $.Lang "fleet_nodes"}}</a><h1>{{template "node_name" .}}</h1></div><a class="button primary" href="/operations/new?node={{.Node}}">{{t $.Lang "operation_new"}}</a></div>

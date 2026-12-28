@@ -228,6 +228,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"engineName":                   func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
 		"nodeState":                    panelNodeState,
 		"nodeURL":                      panelNodeURL,
+		"sampleAge":                    panelSampleAge,
 		"nodeName":                     panelNodeName,
 		"pathBitrate":                  panelBitrate,
 		"pathNodeName":                 panelPathNodeName,

@@ -686,6 +686,28 @@ func TestNodeFleetPostgres(t *testing.T) {
 			t.Fatal("contact filter/count disagreement", state, contactCounts, p.Nodes)
 		}
 	}
+	{
+		// Negative contact selection belongs before scope-aware pagination.
+		exceptions := BrowseQuery{Contact: "exceptions", Limit: 1}
+		first, e := s.ListNodes(ctx, exceptions)
+		must(e)
+		if len(first.Items) != 1 || first.NextCursor == "" || first.Items[0].Node == a {
+			t.Fatal("invalid first contact exception page")
+		}
+		exceptions.Cursor = first.NextCursor
+		second, e := s.ListNodes(ctx, exceptions)
+		must(e)
+		if len(second.Items) != 1 || second.Items[0].Node == a || second.Items[0].Node == first.Items[0].Node {
+			t.Fatal("invalid continuation for contact exceptions")
+		}
+		scoped, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Contact: "exceptions"})
+		must(e)
+		for _, item := range scoped.Nodes.Items {
+			if item.Node == b || item.Node == a {
+				t.Fatal("foreign or recent contact in exceptions")
+			}
+		}
+	}
 	noForeign, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Contact: "stale"})
 	must(e)
 	if len(noForeign.Nodes.Items) != 0 {

@@ -489,6 +489,8 @@ func panelText(lang, key string) string {
 // title in the same task vocabulary as its visible page heading.
 func panelPageTitle(lang, page string) string {
 	switch page {
+	case "nodes":
+		page = "fleet_nodes"
 	case "backup":
 		page = "backup_detail"
 	case "import":

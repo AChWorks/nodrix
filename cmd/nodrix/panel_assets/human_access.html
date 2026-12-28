@@ -61,7 +61,7 @@
 {{if and (eq $.Page "human_resources") (or .CanConnections .CanConnectionNew .CanServices .CanServiceSave)}}{{template "human_catalog_tabs" $}}{{end}}
 {{if or (eq $.Page "human_nodes") (eq $.Page "human_resources") (eq $.Page "human_jobs")}}
 <section class="card"><form method="get" class="inline-form">
-{{if eq $.Page "human_nodes"}}{{template "node_search" (dict "lang" $.Lang "query" .Query "human" true)}}{{else}}<label>{{t $.Lang "search"}}{{template "catalog_search" .Query.Search}}</label>
+{{if eq $.Page "human_nodes"}}{{template "node_search" (dict "lang" $.Lang "query" .Query "human" true "count" (len .Nodes))}}{{else}}<label>{{t $.Lang "search"}}{{template "catalog_search" .Query.Search}}</label>
 <label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>{{end}}
 {{if eq $.Page "human_resources"}}<label>{{t $.Lang "engine"}}<input name="engine" value="{{.Query.Engine}}" dir="ltr"></label>{{end}}
 {{if eq $.Page "human_jobs"}}<label>{{t $.Lang "state"}}<input name="state" value="{{.Query.State}}" dir="ltr"></label>{{end}}<button>{{t $.Lang "show"}}</button>

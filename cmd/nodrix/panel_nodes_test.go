@@ -381,3 +381,19 @@ func TestNodeInventoryEvidenceAndFilterScope(t *testing.T) {
 		}
 	}
 }
+
+func TestInventorySampleAge(t *testing.T) {
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		sample time.Time
+		want   string
+	}{
+		{time.Time{}, "—"}, {at, "0 s"}, {at.Add(-59 * time.Second), "59 s"},
+		{at.Add(-time.Minute), "1 min"}, {at.Add(-time.Hour), "1 h"},
+		{at.Add(time.Second), "2026-12-29 12:00:01 UTC"},
+	} {
+		if got := panelSampleAge(at, tt.sample); got != tt.want {
+			t.Fatalf("got %q, want %q", got, tt.want)
+		}
+	}
+}

@@ -1,5 +1,5 @@
 {{define "monitoring_contact_filter"}}
-<label>{{t .lang "overview_management_coverage"}}<span class="select-control"><select name="contact"><option value="">{{t .lang "all_resources"}}</option>{{range $s := connectionOptions "recent" "stale" "unknown" "not_enrolled" "revoked"}}<option value="{{$s}}" {{if eq $.value $s}}selected{{end}}>{{t $.lang (printf "monitoring_contact_%s" $s)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<label>{{if .inventory}}<span class="inventory-label">{{t .lang "overview_management_coverage"}}</span>{{else}}{{t .lang "overview_management_coverage"}}{{end}}<span class="select-control"><select name="contact"><option value="">{{if .inventory}}{{t .lang "ov_filter"}}{{else}}{{t .lang "all_resources"}}{{end}}</option>{{if or .inventory (eq .value "exceptions")}}<option value="exceptions" {{if eq .value "exceptions"}}selected{{end}}>{{t .lang "node_exceptions"}}</option>{{end}}{{range $s := connectionOptions "recent" "stale" "unknown" "not_enrolled" "revoked"}}<option value="{{$s}}" {{if eq $.value $s}}selected{{end}}>{{t $.lang (printf "monitoring_contact_%s" $s)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 {{end}}
 
 {{define "monitoring_instances"}}

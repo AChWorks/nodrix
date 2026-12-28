@@ -537,6 +537,7 @@ function bindPanelView() {
   bindOverview(document.querySelector("[data-network-overview]"), viewBindings.signal);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
+  bindNodeInventory(listen);
   for(const filters of document.querySelectorAll(".node-filters")) {
     const group=filters.querySelector("[name=group]");
     const role=filters.querySelector("[name=role]");
@@ -1954,4 +1955,36 @@ function bindOverview(root, signal) {
   refresh.onclick = () => update(true);
   const timer = setInterval(() => update(false),60000);
   signal.addEventListener("abort", () => clearInterval(timer), {once:true});
+}
+
+function bindNodeInventory(listen) {
+  for (const button of document.querySelectorAll("[data-node-toggle]")) {
+    const row = document.getElementById(button.getAttribute("aria-controls"));
+    const details = row?.querySelector("details");
+    if (!details) continue;
+    const sync = () => {
+      row.hidden = !details.open;
+      button.setAttribute("aria-expanded",String(details.open));
+    };
+    button.hidden = false;
+    listen(button,"click",()=>{ details.open = !details.open; sync(); });
+    listen(details,"toggle",()=>{
+      if (!details.open && row.contains(document.activeElement)) button.focus();
+      sync();
+    });
+    sync();
+  }
+  for (const button of document.querySelectorAll("[data-contact-exceptions]")) {
+    const select = button.form.elements.namedItem("contact");
+    button.hidden = false;
+    const sync = () => button.setAttribute("aria-pressed", String(select.value==="exceptions"));
+    listen(select,"change",sync);
+    listen(window,"pageshow",sync);
+    listen(button,"click",()=>{
+      select.value = select.value==="exceptions" ? "" : "exceptions";
+      sync();
+      button.form.requestSubmit();
+    });
+    sync();
+  }
 }
