@@ -25,7 +25,7 @@
 <td data-label="{{t $p.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</td>
 <td data-label="{{t $p.Lang "reported_adapters"}}">{{template "node_adapters" (dict "page" $p "node" .)}}</td>
 <td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{with .LastRuntime}}<small class="sub"><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></small>{{end}}</td>
-{{if $p.NodeFleet}}{{$entry := nodeFleetEntry $p.NodeFleet .Node}}<td data-label="{{t $p.Lang "node_observed_addresses"}}">{{with $entry}}{{template "node_fleet_addresses" (dict "page" $p "discovery" .Discovery "compact" true)}}{{else}}—{{end}}</td><td data-label="{{t $p.Lang "monitoring_rate_cpu"}}" data-node-cpu>{{with $entry}}{{with .CPU}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if ne .Fraction nil}}<div class="capacity-reading"><strong><bdi>{{percent .Fraction}}</bdi></strong><meter min="0" max="1" value="{{.Fraction}}" aria-label="{{t $p.Lang "monitoring_rate_cpu"}}"></meter><small>{{t $p.Lang "node_cpu_interval_estimate"}} · <bdi>{{date .ObservedAt}}</bdi></small></div>{{else}}—{{end}}{{else}}—{{end}}{{else}}—{{end}}</td><td data-label="{{t $p.Lang "memory_unavailable"}}" data-node-capacity>{{with $entry}}{{with .Resources}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{with .Capacity}}{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}{{else}}—{{end}}{{else}}—{{end}}{{else}}—{{end}}</td><td data-label="{{t $p.Lang "node_catalog_counts"}}">{{template "node_fleet_counts" (dict "page" $p "entry" $entry)}}</td>{{end}}
+{{if $p.NodeFleet}}{{$entry := nodeFleetEntry $p.NodeFleet .Node}}<td data-label="{{t $p.Lang "node_observed_addresses"}}">{{with $entry}}{{template "node_fleet_addresses" (dict "page" $p "discovery" .Discovery "compact" true)}}{{else}}—{{end}}</td><td data-label="{{t $p.Lang "monitoring_rate_cpu"}}" data-node-cpu>{{with $entry}}{{with .CPU}}{{template "node_sample_summary" (dict "page" $p "ob" .)}}{{if ne .Fraction nil}}<div class="capacity-reading"><strong><bdi>{{percent .Fraction}}</bdi></strong><meter min="0" max="1" value="{{.Fraction}}" aria-label="{{t $p.Lang "monitoring_rate_cpu"}}"></meter><small>{{t $p.Lang "node_cpu_interval_estimate"}} · <bdi>{{date .ObservedAt}}</bdi></small></div>{{else}}—{{end}}{{else}}—{{end}}{{else}}—{{end}}</td><td data-label="{{t $p.Lang "memory_unavailable"}}" data-node-capacity>{{with $entry}}{{with .Resources}}{{template "node_sample_summary" (dict "page" $p "ob" .)}}{{with .Capacity}}{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}{{else}}—{{end}}{{else}}—{{end}}{{else}}—{{end}}</td><td data-label="{{t $p.Lang "node_catalog_counts"}}">{{template "node_fleet_counts" (dict "page" $p "entry" $entry)}}</td>{{end}}
 </tr>{{end}}</tbody></table></div>{{else}}
 {{$filtered := false}}{{if $p.Human}}{{with $p.HumanView}}{{if or .Query.Search .Query.Group .Query.Contact .Query.Role .Query.Cursor}}{{$filtered = true}}{{end}}{{end}}{{else}}{{with $p.Ops}}{{if or .Query.Search .Query.Group .Query.Contact .Query.Role .Query.Cursor}}{{$filtered = true}}{{end}}{{end}}{{end}}
 {{if and .complete (not $p.Human) (not $filtered)}}<div class="empty"><p>{{t $p.Lang "ui_nodes_empty"}}</p><a class="button" href="/node-onboarding">{{t $p.Lang "node_add"}}</a></div>{{else}}<p class="empty">{{if .complete}}{{t $p.Lang "no_operational_records"}}{{else}}{{t $p.Lang "read_unavailable"}}{{end}}</p>{{end}}{{end}}
@@ -50,12 +50,22 @@
 <dt>{{t .page.Lang "node_retained_instances"}}</dt><dd data-node-count="instances">{{with .entry}}{{with .Instances}}<bdi>{{.Present}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</dd>{{with .entry}}{{with .Instances}}{{if .Unqualified}}<dt>{{t $.page.Lang "node_unqualified_instances"}}</dt><dd data-node-count="unqualified"><bdi>{{.Unqualified}}</bdi></dd>{{end}}{{end}}{{end}}
 </dl>
 {{end}}
+{{/* Keep freshness visible in dense inventory rows. The disclosure
+     retains selection, source, receipt and exact timestamps without script. */}}
+{{define "node_sample_summary"}}
+<details class="sample-summary"><summary>{{template "panel_icon" "chevron-right"}}
+{{if and .ob.Source .ob.Receipt (eq .ob.Selection.State "unique_retained")}}
+{{if eq .ob.Source.State .ob.Receipt.State}}{{t .page.Lang (printf "cap_state_%s" .ob.Source.State)}}
+{{else}}{{t .page.Lang "capability_source"}} · {{t .page.Lang (printf "cap_state_%s" .ob.Source.State)}} / {{t .page.Lang "capability_receipt"}} · {{t .page.Lang (printf "cap_state_%s" .ob.Receipt.State)}}{{end}}
+{{else}}{{t .page.Lang (printf "cap_state_%s" .ob.Selection.State)}}{{end}}
+</summary>{{template "node_fleet_observation" .}}</details>
+{{end}}
 {{define "node_fleet_observation"}}
 <p class="sub"><span>{{t .page.Lang (printf "cap_state_%s" .ob.Selection.State)}}</span>{{with .ob.Source}} · {{t $.page.Lang "capability_source"}}: <strong>{{t $.page.Lang (printf "cap_state_%s" .State)}}</strong>{{end}}{{with .ob.Receipt}} · {{t $.page.Lang "capability_receipt"}}: <strong>{{t $.page.Lang (printf "cap_state_%s" .State)}}</strong> · <bdi>{{date .ReceivedAt}}</bdi>{{end}}</p>
 {{end}}
 {{define "node_fleet_addresses"}}
 {{with .discovery}}
-{{template "node_fleet_observation" (dict "page" $.page "ob" .)}}
+{{if $.compact}}{{template "node_sample_summary" (dict "page" $.page "ob" .)}}{{else}}{{template "node_fleet_observation" (dict "page" $.page "ob" .)}}{{end}}
 {{with .Network}}
 {{if eq .AddressState "unknown"}}<p class="sub">{{t $.page.Lang "unknown"}}</p>{{else}}
 {{if $.compact}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.page.Lang "node_observed_addresses"}} · <bdi>{{len .Addresses}}</bdi> · {{t $.page.Lang (printf "cap_state_%s" .AddressState)}}</summary>{{else}}<p>{{t $.page.Lang (printf "cap_state_%s" .AddressState)}} · {{t $.page.Lang "observed_at"}}: {{with $.discovery.Report}}<bdi>{{date .ObservedAt}}</bdi>{{end}}</p>{{end}}

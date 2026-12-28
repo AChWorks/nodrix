@@ -469,15 +469,17 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
 
 @media (max-width: 800px) {
   .layout { display: flex; flex-direction: column; align-items: stretch; }
-  .topbar { padding: var(--s3); flex-wrap: wrap; gap: var(--s2); }
+
   .mode { display: none; }
   .wordmark { font-size:15px; gap:4px; }
   .wordmark svg { width:25px; }
   .mode + .top-actions { margin-inline-start:auto; }
   .top-actions { gap: var(--s1); flex-wrap: wrap; justify-content: flex-end; }
   .language-switch a[lang],.language-switch button[lang] { min-width: 30px; padding-inline: var(--s1); }
-  .top-actions button { padding-inline: var(--s2); }
-  .nav-toggle { display: flex; align-self: flex-start; margin: var(--s3) var(--s4) 0; }
+
+  .nav-toggle { display:flex; padding:6px; min-height:38px; min-width:38px; }
+  .topbar { gap:4px; padding:8px; }
+  .top-actions button { padding-inline:6px; }
   aside { border-inline-end: 0; border-block-end: 1px solid var(--line); padding: var(--s2) var(--s4); }
   aside[data-nav-enhanced=true] { display: none; }
   aside[data-open=true] { display: flex; }
@@ -658,3 +660,15 @@ form[action="/node-onboarding/command"] { gap:var(--s2); }
 tbody tr:is(:hover,:focus-within) td { background:var(--hover); }
 .login-card .fields > button { align-self:stretch; }
 .fleet-tiles [data-contact=revoked] { color:var(--danger); background:var(--danger-surface); }
+
+@media (max-width:410px) {
+  .topbar .wordmark { font-size:13px; }
+  .topbar .language-switch :is([aria-current=true],[aria-pressed=true]) { display:none; }
+}
+[data-node-inventory] .capacity-reading { min-width:0; background:transparent; padding:0; }
+[data-node-inventory] .capacity-reading > span { display:none; }
+.sample-summary > summary { font-size:var(--support-text); min-height:32px; }
+.overview-grid .summary-card > strong { font-size:1.8rem; line-height:1.3; }
+.overview-grid .summary-card > .section-head { display:flex; align-items:center; }
+[data-link-goals] .two-col { grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:var(--s2); }
+[data-link-goal][aria-pressed=true] { background:var(--hover); }

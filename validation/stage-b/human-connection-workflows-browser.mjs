@@ -27,7 +27,7 @@ export async function validateHumanConnectionWorkflowsBrowser(page, base) {
         matrixCount++;
     }
     await page.goto(base+path+"/new"+query+"&lang=en");
-    await page.locator('form[action="/human/connections/preview"] button.primary').first().click();
+    await page.locator('form[action="/human/connections/preview"] button.primary[type=submit]').first().click();
     const group=page.locator('form[action="/human/connections/group/save"]');
     check(await group.count()===1,"logical review missing");
     await page.locator('form.language-form button[lang=fa]').click();
@@ -82,7 +82,7 @@ export async function validateHumanConnectionReuseBrowser(page, base) {
     check(!(await page.locator("main").innerText()).includes("fixture-node-b · address:visible-one"),"foreign choice exposed");
     await choices.first().check();
     await preview.locator('input[name=name]').fill("Browser selected association");
-    await preview.locator("button.primary").click();
+    await preview.locator("button.primary[type=submit]").click();
     const group=page.locator('form[action="/human/connections/group/save"]');
     check(await group.locator('input[name=member]').count()===1,"review member missing");
     check(await group.locator('input[name=member]').getAttribute("value")===selected,"review changed exact selection");
