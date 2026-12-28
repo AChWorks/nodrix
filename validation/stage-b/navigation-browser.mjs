@@ -36,6 +36,14 @@ export async function validateReadNavigationBrowser(page, base) {
         await page.goto(base+"/connectivity/connections/new?lang="+lang);
         const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
         const search=picker.locator("[data-node-search]");
+        await search.fill("pending-node");
+        await toggle.focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Escape");
+        await nav.waitFor({state:"hidden"});
+        assert(await search.inputValue()==="pending-node" && await search.getAttribute("aria-expanded")==="false" &&
+            await toggle.evaluate(el=>el===document.activeElement),"drawer Escape lost draft or was intercepted by picker");
+        await search.fill("");
         const drawer = page.locator("#nav-drawer");
         const close = drawer.locator("[data-close-nav]");
         const mainTop = await page.locator("main").evaluate(el=>el.getBoundingClientRect().top);

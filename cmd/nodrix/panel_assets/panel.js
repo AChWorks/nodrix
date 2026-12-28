@@ -159,6 +159,9 @@ function bindSSHPeerSelection(form, listen, signal) {
 // The read endpoint uses current session scope and the existing browse cursor.
 function bindNodePickers(listen, signal) {
   let closeCurrent;
+  // Keyboard activation has no outside pointerdown. Retain any draft text
+  // while giving the modal sole ownership of Escape.
+  listen(document.getElementById("nav-drawer"),"focusin",()=>closeCurrent?.(false));
   for (const field of document.querySelectorAll("[data-node-picker]")) {
     const value = field.querySelector("input[name]");
     const disclosure = field.querySelector("[data-node-disclosure]");

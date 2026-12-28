@@ -173,7 +173,8 @@ aside nav a {
 }
 aside nav .panel-icon { color: var(--muted); }
 aside nav a[aria-current=page] { background: var(--hover); color: var(--accent); text-decoration: none; }
-aside nav a:hover { color:var(--accent); text-decoration:underline; }
+aside nav a:hover { color:var(--accent); text-decoration:none; }
+aside nav a:not([aria-current]):hover { background:var(--sub); }
 aside nav a[aria-current=page] { font-weight: 700; }
 aside nav a[aria-current=page] .panel-icon,aside nav a:hover .panel-icon { color: inherit; }
 .owner-label { display: flex; gap: var(--s3); align-items: center; margin-block-start: auto; padding: var(--s3); border-block-start: 1px solid var(--line); }
