@@ -19,7 +19,8 @@ export const views = {
     overview: {case:"overview", variants:["overview_empty"], workflow:"/overview", facets:[
         facet("traffic card", "main .chart", "main [data-overview-traffic]"),
         facet("traffic plot", "main #chart svg", "main [data-overview-traffic] [data-link-rate-chart] svg"),
-        facet("node status preview", 'main .grid article:first-child .tiles', "main [data-overview-node-capacity]"),
+        facet("node status preview", 'main .grid article:first-child .tiles', "main [data-overview-management] .fleet-tiles"),
+        facet("connection receipt preview", "main .grid article:nth-child(2) .tiles", "main [data-overview-connections] .fleet-tiles"),
         facet("operations entry", 'main .pulse button:last-child', 'main [data-overview-recent-operations] a[href="/operations"]')],
         gaps:"Fleet tiles show node status. Selected native link rates and capacity rows cannot prove fleet-level totals.",
         layout:{name:"traffic and adjacent summary", reference:["main .grid .chart","main .grid article:first-child"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}},
@@ -248,12 +249,25 @@ export async function compareViews(browser, base, referencePath) {
             await ref.goto(`${referenceURL}?audit=${encodeURIComponent(key)}-${encodeURIComponent(fixture || "none")}-${lang}-${width}#${key}`, {waitUntil:"load"});
             await prepareReference(ref, key, lang);
             const a = await snapshot(ref, v.facets.map(f=>f.reference));
-            let b = null, facets = [], deviations = [], layoutComparison = null;
+            let sidebar = null, b = null, facets = [], deviations = [], layoutComparison = null;
             if (a.scroll > a.viewport) deviations.push({facet:"reference overflow", actual:{scroll:a.scroll,viewport:a.viewport}});
             if (fixture) {
                 const r = await native.goto(`${base}/?case=${encodeURIComponent(fixture)}&lang=${lang}`, {waitUntil:"load"});
                 if (!r?.ok()) throw Error(`fixture ${fixture}: HTTP ${r?.status()}`);
                 await native.evaluate(() => document.fonts.ready);
+                // The authenticated shell retains its link order on mobile.
+                // Opening the modal, focus and Escape are tested separately.
+                if (key !== "login") {
+                    const readNav = (page,selector) => page.evaluate(sel => {
+                        const links = [...document.querySelectorAll(sel)];
+                        return {count:links.length, selected:links.flatMap((a,i)=>a.hasAttribute("aria-current")?[i]:[])};
+                    },selector);
+                    sidebar = {reference:await readNav(ref,"#rail .side-list button"),
+                        native:await readNav(native,"#navigation nav a")};
+                    if (sidebar.reference.count!==8 || sidebar.native.selected.length!==1 ||
+                        JSON.stringify(sidebar.reference)!==JSON.stringify(sidebar.native))
+                        deviations.push({facet:"sidebar",issue:"navigation count or current section differs",...sidebar});
+                }
                 b = await snapshot(native, v.facets.map(f=>f.native));
                 facets = compareFacets(v.facets, a.facets, b.facets);
                 for (const f of facets) if (f.result !== "present-on-both")
@@ -287,7 +301,7 @@ export async function compareViews(browser, base, referencePath) {
                 for (const f of facets) if (f.result === "present-on-both" && h && f.native.top < h.y)
                     deviations.push({facet:f.name, issue:"native facet precedes page heading", top:f.native.top, headingTop:h.y});
             } else deviations.push({facet:"native workflow", result:"unrepresented", reason:v.gaps});
-            matrix.push({key,workflow:v.workflow,fixture,lang,width,reference:a,native:b,facets,layout:layoutComparison,deviations,gaps:v.gaps || null});
+            matrix.push({key,workflow:v.workflow,fixture,lang,width,reference:a,native:b,sidebar,facets,layout:layoutComparison,deviations,gaps:v.gaps || null});
         }
         return {reference:referenceURL, fixture:base,
             note:"Approved bilingual sample. Presence and layout do not prove operational parity.",

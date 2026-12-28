@@ -70,7 +70,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 		at, nodes := inventoryPresentationFixture()
 		v.Ops.MonitoringOverview = &controller.MonitoringOverview{
 			OperationalOverview: *v.Ops.Overview,
-			Connections:         []controller.OperationalCount{{State: "group", Count: 5}, {State: "workflow", Count: 2}},
+			Connections:         []controller.OperationalCount{{State: "group", Count: 1}, {State: "workflow", Count: 1}},
+			ConnectionLifecycle: []controller.OperationalCount{{State: "running", Count: 1}, {State: "unknown", Count: 1}},
+			ConnectionPreview:   []controller.OverviewConnectionTile{{Kind: "group", ID: "fixture", Name: "Group", State: "running"}, {Kind: "workflow", ID: "draft", Name: "Workflow", State: "unknown"}},
 			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
 			Contacts:            []controller.OperationalCount{{State: "recent", Count: 3}, {State: "unknown", Count: 1}, {State: "stale", Count: 2}},
 			IncidentDomains:     2,

@@ -617,7 +617,10 @@ within the same read snapshot. It excludes revoked nodes and counts missing
 gauge permissions separately. Weight memory by total observed bytes only for
 unique retained samples with recent source and receipt, valid counters and
 an observation time. Expose the sample window and contributing population.
-The first contact tiles are bounded independently of totals. A new filtered
+The first contact tiles are bounded independently of totals. The Owner-only
+connection preview links up to 64 active catalog entries using the same member
+selection and generation-qualified receipts as the full lifecycle counts.
+A recorded running state does not establish peer health or payload delivery. A new filtered
 read incurs work proportional to the matching population. Obtain any missing aggregate from the owning read model, carrying
 the eligible count, observed count, units and as-of time. Show incomplete
 coverage if no qualified aggregate exists. Keep node, connection, tunnel

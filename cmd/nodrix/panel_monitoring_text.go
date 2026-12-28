@@ -15,6 +15,8 @@ var panelMonitoringMessages = map[string][2]string{
 	"overview_traffic_samples":                 {"Displayed samples (not intervals)", "نمونه‌های نمایش‌داده‌شده (نه بازه‌ها)"},
 	"overview_connection_health":               {"Workflow progress is not connection health; health requires detail evidence.", "پیشرفت گردش‌کار سلامت اتصال نیست؛ سلامت به شواهد جزئی نیاز دارد."},
 	"overview_connection_lifecycle_notice":     {"Recorded member lifecycle receipts, not live runtime, peer health or payload evidence. Unknown includes incomplete or outdated selections.", "رسیدهای ثبت‌شده چرخه‌حیات اعضا، نه وضعیت زنده، سلامت همتا یا شواهد عبور داده. انتخاب‌های ناقص یا قدیمی نامشخص‌اند."},
+	"overview_lifecycle_recorded":              {"Recorded lifecycle · up to 64 connections", "چرخهٔ ثبت‌شده · تا ۶۴ اتصال"},
+	"overview_no_link":                         {"No STL link is available for this chart.", "برای این نمودار تونل STL در دسترس نیست."},
 	"overview_lifecycle_running":               {"Verified running", "اجرای تأییدشده"},
 	"overview_lifecycle_inactive":              {"Inactive", "غیرفعال"},
 	"overview_lifecycle_mixed":                 {"Mixed", "ترکیبی"},

@@ -16,6 +16,7 @@ type MonitoringOverview struct {
 	OperationalOverview
 	Connections         []OperationalCount
 	ConnectionLifecycle []OperationalCount
+	ConnectionPreview   []OverviewConnectionTile
 	WorkflowProgress    []OperationalCount
 	Services            []OperationalCount
 	Instances           []MonitoringInstanceCount
@@ -26,6 +27,10 @@ type MonitoringOverview struct {
 	Fleet               MonitoringFleetPage
 	Links               BrowsePage[ResourceInventory]
 }
+
+// OverviewConnectionTile is a bounded, Owner-only projection of the same
+// recorded lifecycle evidence used for totals. It makes no delivery claim.
+type OverviewConnectionTile struct{ Kind, ID, Name, State string }
 
 type MonitoringInstanceCount struct {
 	Engine                       string
@@ -95,7 +100,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
 	}
 
-	out.Connections, out.WorkflowProgress, out.ConnectionLifecycle, err = s.overviewConnectionCounts(ctx, tx)
+	err = s.overviewConnectionCounts(ctx, tx, &out)
 	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.connections", err)
 	}
@@ -157,13 +162,17 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 }
 
 // Use the catalog's retirement decision, including verified removals.
-func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx) ([]OperationalCount, []OperationalCount, []OperationalCount, error) {
+func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *MonitoringOverview) error {
 	kinds, progress := map[string]int64{}, map[string]int64{}
 	var members [][]CreationPairMember
+	var tiles []OverviewConnectionTile
 	count := func(c ConnectionSummary, _ []accessPair, selected []CreationPairMember) (bool, error) {
 		if !c.Retired {
 			kinds[c.Kind]++
 			members = append(members, selected)
+			if len(tiles) < 64 {
+				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name})
+			}
 			if c.Progress != nil {
 				progress[c.Progress.State]++
 			}
@@ -175,11 +184,11 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx) ([]Oper
 		err = s.visitProjectedWorkflows(ctx, tx, nil, nil, nil, count)
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return err
 	}
-	lifecycle, err := s.overviewRecordedLifecycle(ctx, tx, members)
+	lifecycle, err := s.overviewRecordedLifecycle(ctx, tx, members, tiles)
 	if err != nil {
-		return nil, nil, nil, err
+		return err
 	}
 	var connections, workflowProgress []OperationalCount
 	for _, kind := range []string{"group", "workflow"} {
@@ -191,7 +200,8 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx) ([]Oper
 		workflowProgress = append(workflowProgress, OperationalCount{State: state, Count: count})
 	}
 	sort.Slice(workflowProgress, func(i, j int) bool { return workflowProgress[i].State < workflowProgress[j].State })
-	return connections, workflowProgress, lifecycle, nil
+	out.Connections, out.WorkflowProgress, out.ConnectionLifecycle, out.ConnectionPreview = connections, workflowProgress, lifecycle, tiles
+	return nil
 }
 
 // An active ID is the checkpoint's retained unresolved incident. Its

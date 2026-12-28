@@ -127,6 +127,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         // The overview prioritizes the observed chart and contact evidence, not
         // a made-up fleet aggregate. The compact capacity table follows.
         await page.setViewportSize({width:1440,height:900});
+        const tiles=page.locator("[data-overview-connections] [data-lifecycle]");
+        if (await tiles.count()!==2 || await tiles.first().getAttribute("href")!=="/connectivity/connections/group/fixture" ||
+            await tiles.last().getAttribute("data-lifecycle")!=="unknown" || !(await tiles.last().getAttribute("aria-label"))?.includes("Workflow"))
+            failures.push({lang,issue:"recorded connection lifecycle preview"});
         const overview = await page.evaluate(() => {
             const chart = document.querySelector("[data-overview-traffic]");
             const contact = document.querySelector("[data-overview-contact]");
@@ -147,7 +151,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const stacked = await page.evaluate(() => {
             const c=document.querySelector("[data-overview-traffic]").getBoundingClientRect();
             const d=document.querySelector("[data-overview-contact]").getBoundingClientRect();
-            return d.top>=c.bottom && Math.abs(c.width-d.width)<2;
+            return c.top>=d.bottom && Math.abs(c.width-d.width)<2;
         });
         if(!stacked) failures.push({lang,issue:"narrow overview layout"});
         await page.goto(url("overview_empty",lang));
@@ -168,7 +172,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 return {top:Math.round(r.top),bottom:Math.round(r.bottom),width:r.width,
                     overflow:x.scrollWidth>x.clientWidth+1};
             }));
-            if (summaryCards.length !== 4 || new Set(summaryCards.map(x=>x.top)).size !== 1 ||
+            if (summaryCards.length !== 3 || new Set(summaryCards.map(x=>x.top)).size !== 1 ||
                 summaryCards.some(x=>x.overflow) ||
                 await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))
                 failures.push({lang,width,issue:"overview desktop KPI row or overflow",summaryCards});
@@ -178,7 +182,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             const r=x.getBoundingClientRect();
             return {top:r.top,bottom:r.bottom,overflow:x.scrollWidth>x.clientWidth+1};
         }));
-        if (narrowCards.length!==4 || narrowCards.some((x,i)=>x.overflow || (i>0 && x.top<narrowCards[i-1].bottom-1)) ||
+        if (narrowCards.length!==3 || narrowCards.some((x,i)=>x.overflow || (i>0 && x.top<narrowCards[i-1].bottom-1)) ||
             await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))
             failures.push({lang,issue:"overview narrow KPI reflow or overflow",narrowCards});
         if (await page.locator("#navigation nav a svg.panel-icon").count() !== 8)

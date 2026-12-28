@@ -166,15 +166,33 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 			}
 		}
 		var active int64
+		targets := map[[2]string]bool{}
 		q := BrowseQuery{State: "active", Limit: 7}
 		for {
 			page, err := s.ListConnections(ctx, q)
 			must(err)
 			active += int64(len(page.Items))
+			for _, item := range page.Items {
+				targets[[2]string{item.Kind, item.ID}] = true
+			}
 			if page.NextCursor == "" {
 				break
 			}
 			q.Cursor = page.NextCursor
+		}
+		var matching int64
+		for _, tile := range overview.ConnectionPreview {
+			key := [2]string{tile.Kind, tile.ID}
+			if !targets[key] {
+				t.Fatal("missing detail target")
+			}
+			delete(targets, key)
+			if tile.State == bucket {
+				matching++
+			}
+		}
+		if matching > want || (active <= 64 && matching != want) || int64(len(overview.ConnectionPreview)) != min(active, 64) {
+			t.Fatalf("preview differs from lifecycle counts: %+v", overview.ConnectionPreview)
 		}
 		if total != active || got != want {
 			t.Fatalf("bucket %s=%d want %d, status total %d active %d", bucket, got, want, total, active)
@@ -217,10 +235,14 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 	fence.Fence++
 	writer := selections[0]
 	writer.WriterGeneration = protocol.Digest([]byte("old-writer"))
+	tiles := make([]OverviewConnectionTile, 3)
 	buckets, err := s.overviewRecordedLifecycle(ctx, tx, [][]CreationPairMember{
 		{{Selection: selections[0]}}, {{Selection: stale}}, {{Selection: fence}}, {{Selection: writer}},
-	})
+	}, tiles)
 	must(err)
+	if tiles[0].State != "running" || tiles[1].State != "unknown" || tiles[2].State != "unknown" {
+		t.Fatalf("preview selection: %+v", tiles)
+	}
 	must(tx.Rollback(ctx))
 	if len(buckets) != 4 || buckets[0].Count != 1 || buckets[3].Count != 3 {
 		t.Fatalf("exact selection qualification: %+v", buckets)

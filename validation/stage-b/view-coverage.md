@@ -9,7 +9,7 @@ Unrepresented facets, differing choice counts and layout differences are
 reported, not silently passed.
 
 The JSON includes visible headings, control labels, named facet selectors and
-geometry, locale, overflow, plus direct desktop/mobile relationship comparisons
+geometry, locale, overflow, authenticated navigation count and current section, plus direct desktop/mobile relationship comparisons
 for overview, onboarding choices and restore options. It does not compare fake
 measurements or field values. The approved 35-view reference starts in Persian.
 The comparison selects English through the language button and verifies the
@@ -27,7 +27,7 @@ are complementary checks, not claims that they have run.
 
 | Reference key | Native workflow / SSR case | Adaptation and remaining gap |
 | --- | --- | --- |
-| overview | `/overview` / `overview`, `overview_empty` | The traffic card and actual plot are separate facets; the empty fixture has no plot or capacity table. The reference tiles show node status. Compare contact tiles separately from the capacity table and the filtered fleet summary. Real selected traffic and reporting coverage are not sample fleet totals; exception-list and empty-state action parity need separate review. |
+| overview | `/overview` / `overview`, `overview_empty` | The traffic card and actual plot are separate facets; the empty fixture has no plot or capacity table. The reference tiles show node status. Compare the management contact and recorded connection tiles separately from capacity and traffic. A receipt is not a live health verdict. Real selected traffic and reporting coverage are not sample fleet totals; exception-list and empty-state action parity need separate review. |
 | nodes | `/nodes` / `nodes` | Native search input with server-side filters. Search coverage, grants and all role/group combinations are not established. |
 | node | `/nodes/:node` / `node` | Navigation projects real selected node and route evidence. Other tabs, metadata editing and recovery actions are not compared. |
 | add | `/node-onboarding` / `node_add` | Four method choices and responsive relationship compared; no installation or outcome exercised. |
