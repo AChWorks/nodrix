@@ -93,7 +93,7 @@ func TestNetworkTestNodeSuggestionsAndNamedDirections(t *testing.T) {
 	if err := tpl.ExecuteTemplate(&out, "path_new", page); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`list="path-node-options"`, `<option value="a">Edge</option>`, `name="csrf" value="fixture-csrf"`, panelText("en", "path_nodes_suggest")} {
+	for _, want := range []string{`list="connection-node-list"`, `data-node-options="/connectivity/connections/node-options"`, `id="pick-node_a"`, `id="pick-node_b"`, `<option value="a">Edge</option>`, `name="csrf" value="fixture-csrf"`, panelText("en", "connection_node_suggestions")} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q", want)
 		}

@@ -599,6 +599,14 @@ func TestNativeHumanPanel(t *testing.T) {
 		t.Log("CONNECTION_NODE_PICKER_SCOPED_PAGINATION_PASS")
 
 	}
+	if browserMode == "1" {
+		// Place both enrolled path endpoints beyond the initial suggestions.
+		for i := 0; i < 25; i++ {
+			id := fmt.Sprintf("before-path-%03d", i)
+			must(store.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest([]byte(id)), JoinSHA256: protocol.Digest([]byte("path-" + id)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		}
+
+	}
 	if browserMode == "connection-reuse" {
 		createMonitorAccount("operator-connection-reuse", [][3]string{
 			{"connection_save", "fixture-node-a", "address:visible-one"},

@@ -479,7 +479,9 @@ func TestReachabilitySchedulerAndSpool(t *testing.T) {
 		p.ID = id
 		config.Probes = append(config.Probes, ProbeSchedule{Spec: p, Interval: "1h"})
 	}
-	c, err := NewTelemetryCollector(j, sp, time.Millisecond, 25*time.Millisecond, TelemetrySources{BackhaulRuntime: true, Reachability: config})
+	// This deadline also bounds unrelated SQLite reads in step. Wait for
+	// actual expiry below without requiring a 25ms journal round trip.
+	c, err := NewTelemetryCollector(j, sp, time.Millisecond, time.Second, TelemetrySources{BackhaulRuntime: true, Reachability: config})
 	if err != nil {
 		t.Fatal(err)
 	}

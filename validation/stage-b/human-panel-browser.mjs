@@ -144,6 +144,30 @@ export async function validateHumanPanelBrowser(page, base) {
         }
     };
     await login("fixture-owner","synthetic-panel-test-password-only");
+    for (const lang of ["en","fa"]) {
+        const path = "/connectivity/path-qualification";
+        await page.goto(base+path+"/new?lang="+lang);
+        const form = page.locator('form[action="'+path+'/preview"]');
+        for (const side of ["a","b"]) {
+            const picker = form.locator("[data-single-node-picker]").filter({has:page.locator("input[name=node_"+side+"]")});
+            await picker.locator("summary").press("Enter");
+            const more = picker.locator("[data-node-more]");
+            await more.waitFor();
+            const target = picker.locator('[data-node-choice="fixture-node-'+side+'"]');
+            assert(!await target.count(),"path endpoint unexpectedly on first page");
+            if (side==="b") await more.press("Enter");
+            else await picker.locator("[data-node-search]").fill("save-only-current-label");
+            await target.press("Enter");
+            assert(await picker.locator("input[name]").inputValue()==="fixture-node-"+side,"wrong path node");
+        }
+        await form.locator("[name=mode]").selectOption("forward");
+        await form.locator("[name=f_sender_address]").fill("192.0.2.1");
+        await form.locator("[name=f_receiver_address]").fill("192.0.2.2");
+        await form.locator("button.primary").click();
+        const intent = JSON.parse(await page.locator('form[action="'+path+'/submit"] input[name=prepared]').inputValue());
+        const dir = intent.intent.directions[0];
+        assert(dir.sender.node==="fixture-node-a" && dir.receiver.node==="fixture-node-b","signed path preview changed endpoints");
+    }
     await serviceEnter(false);
     await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one","/connectivity/connections","/connectivity/connections/group/fixture-conn-b-one"]);
     await page.goto(base+"/connectivity?lang=en");

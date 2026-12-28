@@ -52,8 +52,8 @@ export const views = {
     tests: {case:"path_runs_populated", variants:["path_runs"], workflow:"/connectivity/path-qualification", facets:[tabs,table],
         gaps:"The reference combines illustrative test summaries and schedules; the fixture is path history, not an equivalent aggregate."},
     newTest: {case:"path_new", workflow:"/connectivity/path-qualification/new", facets:[
-        facet("source","main #test-a","main input[name=node_a]"),
-        facet("destination","main #test-b","main input[name=node_b]"),
+        facet("source","main #test-a","main [data-single-node-picker]:has(input[name=node_a]) summary"),
+        facet("destination","main #test-b","main [data-single-node-picker]:has(input[name=node_b]) summary"),
         facet("direction","main #test-dir","main select[name=mode]")]},
     testDetail: {case:"path_detail_retained", variants:["path_detail"], workflow:"/connectivity/path-qualification/:id", facets:[records],
         gaps:"Retained synthetic run is unmeasured; the empty fixture and reference bidirectional observations are not equivalent."},
