@@ -1,6 +1,9 @@
 package main
 
 var panelOnboardingMessages = map[string][2]string{
+	"onboarding_before_start":                  {"Before you start", "پیش از شروع"},
+	"onboarding_agent_route":                   {"For online enrollment, check that the Agent can reach the Controller. A relay is optional. For a disconnected host, use offline enrollment.", "برای ثبت آنلاین، دسترسی Agent به Controller را بررسی کنید. استفاده از Relay اختیاری است. برای میزبان بدون دسترسی شبکه، ثبت آفلاین را انتخاب کنید."},
+	"onboarding_ssh_trust_tip":                 {"For SSH, verify the host fingerprint through a trusted channel before entering credentials.", "برای اتصال SSH، پیش از وارد کردن اطلاعات ورود، اثر انگشت میزبان را از یک مسیر مطمئن بررسی کنید."},
 	"onboarding_ssh_certificate_not_yet_valid": {"The SSH target reports a client trust certificate is not yet valid. Check the Controller and Node system clocks, then retry the original installation.", "مقصد SSH گزارش می‌دهد که زمان اعتبار یکی از گواهی‌های اعتماد Client هنوز شروع نشده است. ساعت سیستم Controller و نود را بررسی کنید و سپس همان نصب را دوباره انجام دهید."},
 	"onboarding_ssh_certificate_expired":       {"The SSH target reports a client trust certificate has expired. Check the system clocks and selected certificate validity, then reconcile the original installation.", "مقصد SSH گزارش می‌دهد که اعتبار یکی از گواهی‌های اعتماد Client به پایان رسیده است. ساعت سیستم و اعتبار گواهی انتخاب‌شده را بررسی و همان نصب را بازیابی کنید."},
 

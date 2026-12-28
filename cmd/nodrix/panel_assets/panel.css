@@ -227,9 +227,6 @@ main.login-main { grid-column: 1/-1; align-items: center; justify-content: cente
 .option-card { display: flex; flex-direction: column; }
 .option-card > p { max-inline-size: 72ch; }
 .option-card > .button { align-self: start; }
-/* Equal-height option cards let the action align without stretching it. */
-.option-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); }
-.option-card > p { flex: 1; }
 .summary-card > .context-actions { margin-block-start: auto; }
 .summary-card > .section-head { margin: 0; }
 .overview-grid .summary-card > .section-head { display: grid; justify-items: start; align-items: start; gap: var(--s1); }
@@ -612,8 +609,9 @@ a.context-link:hover { border-color:var(--accent); background:var(--hover); text
 [data-install-options] summary span { display: block; float: none; }
 [data-node-summary] .metrics { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); }
 [data-node-summary] .metrics > div { display: flex; gap: var(--s1); align-items: baseline; }
-@media (min-width: 801px) {
-  .node-methods { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.task-split,.task-split > .workspace-grid { grid-template-columns:minmax(0,1fr); align-items:start; min-width:0; }
+@media (min-width:1100px) {
+  .task-split { grid-template-columns:minmax(0,1.65fr) minmax(0,1fr); }
 }
 @media (max-width: 800px) {
   .inline-form:has(.node-filters) { gap: var(--s2); }

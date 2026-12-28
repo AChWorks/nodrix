@@ -95,12 +95,17 @@
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
 <div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
-{{if not .Offline}}<div class="workspace-grid option-grid node-methods">
+{{if not .Offline}}<div class="workspace-grid task-split"><div class="workspace-grid node-methods">
 <section class="card option-card"><h2>{{template "panel_icon" "operations"}} {{t .Lang "onboarding_command"}}</h2><p>{{t .Lang "node_method_operations"}}</p><a class="button primary" href="/node-onboarding/command">{{t .Lang "onboarding_command_create"}}</a></section>
 <section class="card option-card"><h2>{{template "panel_icon" "connectivity"}} {{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "node_method_connectivity"}}</p><a class="button" href="/node-onboarding/ssh">{{t .Lang "onboarding_ssh_install"}}</a></section>
 <section class="card option-card"><h2>{{template "panel_icon" "nodes"}} {{t .Lang "onboarding_existing"}}</h2><p>{{t .Lang "node_method_nodes"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
 <section class="card option-card"><h2>{{template "panel_icon" "backup"}} {{t .Lang "onboarding_offline"}}</h2><p>{{t .Lang "node_method_backup"}}</p><a class="button" href="/node-onboarding/offline">{{t .Lang "onboarding_choose_bundle"}}</a></section>
-</div>{{end}}
+</div>
+<section class="card"><h2>{{t .Lang "onboarding_before_start"}}</h2>
+<p>{{t .Lang "onboarding_agent_route"}}</p>
+<p>{{t .Lang "onboarding_ssh_trust_tip"}}</p>
+<p>{{t .Lang "onboarding_independent_help"}}</p>
+</section></div>{{end}}
 {{else if or (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline")}}
 {{template "onboarding_independent" .}}
 {{else if eq .Page "onboarding_catalog"}}
