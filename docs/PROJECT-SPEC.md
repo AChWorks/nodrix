@@ -77,6 +77,30 @@ Provide an independent provider layer for [Cloudflare](https://www.cloudflare.co
 - Telegram is an optional private backup delivery/storage destination, not a recovery prerequisite or restore interface. Send the ordinary native ZIP when it fits; automatically divide larger archives into independently valid, reconstructable ZIP parts. Default complete file size is 45,000,000 bytes, adjustable to the selected compatible upload route; no product-wide backup-size or part-count limit. Independently downloaded parts can be selected locally/offline or in the approved management interface, reassembled and verified to the original native ZIP, and restored through the same native workflow without a Telegram account, bot credentials or original Controller. Preserve the local original and truthful per-part delivery evidence on partial failure.
 - Follow relevant [Koinon project intake](https://github.com/AChWorks/koinon/blob/main/docs/workflows/new-project-intake.md), [external effect safety](https://github.com/AChWorks/koinon/blob/main/docs/contracts/external-effect-safety.md), [Linux distribution](https://github.com/AChWorks/koinon/blob/main/docs/contracts/linux-tool-distribution.md), [release trust](https://github.com/AChWorks/koinon/blob/main/docs/contracts/release-trust-profiles.md) and [validation evidence](https://github.com/AChWorks/koinon/blob/main/docs/contracts/validation-evidence.md) contracts proportionately. Independent review is required for code/behavior changes; no self-approval, unauthorized integration, release or deployment.
 
+### Approved panel reference
+
+On 2026-12-28 the Owner approved **NODRIX-Panel.html** as the single visual
+and interaction reference for implementing the 35 views. Retrieve the private
+Library item `libfile_914833a70dbc8191baebb6738a41406c` (147572 bytes,
+SHA-256 `44c589cf892329a0d388469b89a0330585f1a54370990df2e3d152f84f3fec26`).
+Keep it outside the repository, runtime assets and release archives. Earlier
+33-view and Overview studies retain historical evidence only. Preserve accepted
+workflow corrections and all supported operations, including nested, restricted
+and no-script paths absent from the mockup.
+
+Follow the [view map](../validation/stage-b/view-coverage.md) and
+[implementation boundaries](ARCHITECTURE.md#operator-views-and-evidence).
+Use the accepted layout, navigation, interaction and responsive direction.
+Sample data, labels suggesting capabilities, demo actions and default values
+do not override the [release allocation](ROADMAP.md), authorization or native
+contracts. For example, invitation expiry remains optional and defaults to
+Never where applicable. The example TTL, engine list, port conflict, probe
+locations and fleet size are illustrative. Preserve real SSH verification and
+secure sign-in. Keep bot, billing and shop workflows outside the panel.
+New product behavior, material departures from this reference and new usage
+restrictions still need Owner approval. [#69](https://github.com/AChWorks/nodrix/issues/69)
+owns the single execution checklist and installed acceptance.
+
 ## 3. Architecture and reuse boundary
 
 The accepted architecture is defined in [ARCHITECTURE](ARCHITECTURE.md): Go modular Controller and independent node-local runtime, separately supervised data-plane engines, shared typed operations and adapters, independent management/data/distribution planes. Keep NODRIX-owned network orchestration product-local; reuse suitable AChWorks and native capabilities without making unrelated products mandatory dependencies. Foundation adoption, storage and management/authority baseline follow the Stage A evidence in ARCHITECTURE, including PostgreSQL for Controller and independent SQLite for Agent. Select architecture and dependencies for real capability, integrity, concurrency, performance, long-term operational fit and evolution, not ease of AI-authored implementation alone. Exact installed support, production wire and trust details remain subject to validation, not unconditionally approved dependency pins. Related repositories remain read-only.

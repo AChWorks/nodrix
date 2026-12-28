@@ -322,6 +322,27 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Page, v.Ops.Engine = "operation_new", strings.TrimPrefix(page, "operation_")
 		v.Ops.Prepared = nil
 		v.Ops.Form = map[string]string{"node": "fixture-node", "action": "ensure", "backend": "gre", "role": "server", "transport": "tcp", "attachment_kind": "stl-link"}
+	case "native_edit":
+		q := connectionFixtureForm()
+		q.Set("connectivity", "direct")
+		q.Set("server_host", "192.0.2.11")
+		q.Set("transfer", "backhaul:tcp")
+		draft, err := connectionFormDraft(q)
+		if err != nil {
+			panic(err)
+		}
+		v.Page = "job"
+		for _, member := range draft.Transfer {
+			r := member.Resource
+			if r.Backhaul == nil || r.Backhaul.Role != "server" {
+				continue
+			}
+			v.Ops.Job.Command = protocol.Command{ID: "inspect", Node: "fixture-node", Resource: r, Action: "inspect", InstanceLifecycle: &protocol.InstanceLifecycleSelection{}}
+			v.Ops.Job.State = "verified"
+			v.Ops.Job.Receipt = &protocol.Receipt{State: "verified", DesiredLifecycle: protocol.InstanceStopped, LifecycleRevision: "owned", NativeInstanceIdentity: "instance", NativeInstanceRevision: "native"}
+			fillConfigurationForm(v.Ops, *v.Ops.Job)
+			break
+		}
 	case "operation_tuning":
 		v.Page = "job"
 		v.Ops.Job.Command.Action = "inspect"
@@ -736,7 +757,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := append(append([]string(nil), panelPresentationCases...), "operation_address",
 		"connections_populated", "path_runs_populated", "path_detail_retained", "diagnosis_selected",
-		"settings_management", "connection_initial_review", "onboarding_command_form")
+		"settings_management", "connection_initial_review", "onboarding_command_form", "native_edit")
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
 	// Synthetic browse data for DOM interaction only. The real authorized
 	// endpoint, scope changes and cursors have independent PostgreSQL tests.

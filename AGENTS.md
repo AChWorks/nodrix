@@ -3,6 +3,8 @@
 - [README](README.md): user-facing setup, supported Preview and navigation.
 - [Project specification](docs/PROJECT-SPEC.md): approved durable requirements.
 - [Architecture](docs/ARCHITECTURE.md): domain, ownership and implementation contracts.
+- [Approved panel reference](docs/PROJECT-SPEC.md#approved-panel-reference) and
+  [view mapping](validation/stage-b/view-coverage.md) for interface work.
 - [Roadmap](docs/ROADMAP.md): release scope and order.
 - [Program #1](https://github.com/AChWorks/nodrix/issues/1) and
   [R1 #69](https://github.com/AChWorks/nodrix/issues/69): live execution,

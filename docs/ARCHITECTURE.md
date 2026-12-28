@@ -597,7 +597,63 @@ Explicit recurring path qualification extends the same loaded Controller configu
 
 The operational workspace uses the same Store and typed command queue as the native owner API. Read-only fleet, resource and job views use PostgreSQL query-time snapshots; recorded central desired state, returned local state, authority fence and current-generation contact remain distinct. Query cursors bind the list/filter/epoch/writer, not a persistent database snapshot or an authorization grant. Preview validates the typed command and selected writer/fence; it is not a reservation, connectivity proof or adapter capability check. Submission reuses native enqueue, authorization and immutable command/receipt semantics. The embedded owner UI and structured CLI share these contracts; the Agent's local grant and execution path remains independent. No additional management runtime, database or provider credential workflow is implied. The optional explicitly selected HTTPS machine listener shares these native operations with independent PostgreSQL-owned client grants or a linked human account's current grants, never the local Owner or Agent identity. The Controller owns account, channel and connection authority lifetimes and reuses the same typed operation registry and atomic native admission. The in-process human session adapter provides the shared application boundary for scoped node/resource/job/logical-service/connection and retained workflow-history reads, revisioned node metadata/logical-service/connection catalog changes, and ordinary connection pair preview, exact confirmation and correction preview in the live panel. Catalog changes preserve independent list/detail/save scope and do not submit native effects. Reviewed native creation and selective correction reuse the existing typed operations, exact participant/dependency checks and durable creation worker. Confirmed eligible stages continue under current configured authority without an open browser; already verified siblings remain retained and are not re-admitted by selective correction. Inventory and capability reads have independent grants. The connection resource chooser uses a task-specific projection of the same existing dependency-preview or logical-save grants, returning only exact retained selection references for authorized resources. It does not require or imply general inventory, detail or history access, and does not reserve native admission. The typed preview/confirmation or save still rechecks current authority and exact dependencies. Human locale rendering retains only session-bound submitted input or the exact prepared review and rechecks current authority; stale signed observations are not replayed. Navigation visibility is only a presentation hint. Owner-only routes remain separate. Shared snapshot presentation separates Controller verified intent, returned local state and unknown evidence without exposing Owner-only controls. Populated scoped resource/job/connection browsing, exact detail, historical connection selection, independently authorized retained workflow history, ordinary reviewed creation/continuation and selective correction are qualified at the retained synthetic management-record and receipt scope, not installed engine effects. For current implementation and essential operator acceptance, see the operational coverage boundary and #69. Advanced correction, expanded interface/permission parity and recovery are not independent R1 gates. See [human accounts and linked API/MCP authority](OPERATIONS.md#human-accounts-and-linked-apimcp-authority). See [operational management](OPERATIONS.md) for actual implemented surfaces and boundaries.
 
-User-facing direction: service-centered Quick Setup with helpful defaults, capability-aware Advanced/Expert choices, clear preview/progress/failure/recovery, accessible responsive UI, EN/FA and RTL/LTR; local CLI/TUI and structured API/MCP have equivalent authorized operations. Detailed visual design, wording and interactions still require Owner approval before implementation. No generic VPN user/billing/shop or workload/panel installation in initial scope.
+User-facing direction: service-centered Quick Setup with helpful defaults, capability-aware Advanced/Expert choices, clear preview/progress/failure/recovery, accessible responsive UI, EN/FA and RTL/LTR; local CLI/TUI and structured API/MCP have equivalent authorized operations. The [approved panel reference](PROJECT-SPEC.md#approved-panel-reference) governs the current scope. No generic VPN user/billing/shop or workload/panel installation in initial scope.
+
+### Operator views and evidence
+
+Extend the current Store projections and embedded SSR components for the
+[approved views](../validation/stage-b/view-coverage.md). A view key identifies
+a workflow, not a new endpoint. Keep Controller and Agent responsibilities,
+native adapters and existing job, claim, receipt and recovery paths intact.
+
+**Read scope.** Resolve the principal before computing rows, totals, filters,
+graphs or links. The Owner overview and scoped human reads have different
+entry points. Keep their grants separate. Derive counts and drill-downs from
+the same authorized population, observation window and retirement rules.
+`ReadMonitoringOverview` includes bounded previews. `MonitoringFleetPage`
+coverage describes its page. Neither preview represents fleet-wide resource
+usage. Obtain any missing aggregate from the owning read model, carrying
+the eligible count, observed count, units and as-of time. Show incomplete
+coverage if no qualified aggregate exists. Keep node, connection, tunnel
+instance, path and service binding counts distinct. Deduplicate shared members
+by actual identity within the measurement scope. Never sum both ends as
+delivered payload or infer a tunnel count from endpoint count.
+
+**Observation and health.** Keep absence, disabled collection, unsupported
+capability, stale samples, observer failure and partial coverage distinguishable
+from an observed zero. Preserve an evidenced failure even if other observations
+are unavailable. Management contact, engine runtime, peer reachability, listener,
+target and receiver-confirmed delivery answer different questions. Show the
+affected layer, direction and last valid timestamp. A reachable target and
+failed transfer narrow the investigation but do not establish a root cause.
+A chart gap remains a gap. Use retained counter identity and compatible
+intervals for local rates. Label goodput only from receiver evidence.
+Refresh reads observations without scheduling traffic. Never derive evidence
+from localized HTML, CSS classes or an injected panel endpoint sample.
+Reuse typed probe locations and exact dependencies for later external/private
+observers. Keep observer outages distinct from target failures. No external
+requests or automated remediation follow from viewing a page.
+
+**Selection and effects.** Preserve the explicit connection goal across
+dependent edits. A conflicting change offers a goal change or field revert
+inline before review. Do not silently choose the first engine. Use the scoped
+option sources and exact IDs. Uncommitted search text cannot submit a previous
+hidden choice. Retain manual overrides for review, invalidate only generated
+values affected by the changed endpoint or mode and recheck reused members.
+Keep Back and correction state without replaying an action. Server validation,
+preview, confirmation and effect-time checks remain authoritative. Expose
+per-side outcomes, shared dependencies and safe next steps through existing
+receipts. Cancellation does not imply undo. Lost replies do not justify
+deletion, retry or repair. Keep native reconnect and later Controller
+handover under distinct decision owners.
+
+**Verification.** Include a second authorized page, denied history, stale
+telemetry while delivery continues, true zero, shared members, missing
+receiver evidence and a changed B with manual A settings. Verify same-name
+replacement after a lost acknowledgement against the exact resource generation.
+Exercise EN/FA, keyboard, touch, narrow and wide layouts, and compare query
+cost and freshness with representative populated data before introducing
+caching or changing storage. Prototype counts are examples, never limits.
 
 ## 9. Execution and validation sequence
 
