@@ -352,19 +352,27 @@ func panelPresentationFixture(lang, page string) panelPage {
 		if err != nil {
 			panic(err)
 		}
-		review := controller.CreationOwnerReview{Plan: controller.CreationPlanRecord{WorkflowID: draft.WorkflowID, Name: draft.Name, Revision: 1, Pair: &draft.Pair}}
+		review := controller.CreationOwnerReview{Plan: controller.CreationPlanRecord{
+			WorkflowID: draft.WorkflowID, Name: draft.Name, Revision: 1, Pair: &draft.Pair,
+			Epoch: "fixture-epoch", WriterGeneration: protocol.Digest([]byte("fixture-writer")),
+			Actor: "panel-owner:fixture-owner", Origin: "panel-owner",
+		}}
 		for i, endpoints := range [][]controller.PairEndpoint{draft.Connectivity, draft.Transfer} {
-			stage := controller.CreationPlannedStage{ID: []string{"connectivity", "transfer"}[i]}
+			stage := controller.CreationPlannedStage{ID: []string{"connectivity", "transfer"}[i], Dependencies: []controller.InspectSelection{}}
 			if i == 1 {
 				for _, command := range review.Plan.Stages[0].Commands {
 					stage.Dependencies = append(stage.Dependencies, controller.InspectSelection{
 						Node: command.Node, Resource: command.Resource.Key(), Source: "central", OperationID: command.ID,
+						Epoch: command.Epoch, WriterGeneration: command.WriterGeneration, Fence: command.Fence,
 					})
 				}
 			}
-			for _, endpoint := range endpoints {
+			for j, endpoint := range endpoints {
 				id := "pair-" + protocol.Digest([]byte(draft.WorkflowID+"\x00"+stage.ID+"\x00"+endpoint.Node+"\x00"+endpoint.Resource.Key()))
-				stage.Commands = append(stage.Commands, protocol.Command{ID: id, Node: endpoint.Node, Resource: endpoint.Resource, Action: "ensure"})
+				command := protocol.Command{ID: id, Node: endpoint.Node, Resource: endpoint.Resource, Action: "ensure",
+					Epoch: review.Plan.Epoch, WriterGeneration: review.Plan.WriterGeneration, Actor: review.Plan.Actor, Fence: int64(j + 1)}
+				command.Version = command.WireVersion()
+				stage.Commands = append(stage.Commands, command)
 			}
 			review.Plan.Stages = append(review.Plan.Stages, stage)
 		}
@@ -379,6 +387,11 @@ func panelPresentationFixture(lang, page string) panelPage {
 			review.Plan.Name, review.Plan.Revision = "", 2
 			review.Plan.BaseStageRevision = 2
 		}
+		planRaw, err := json.Marshal(review.Plan)
+		if err != nil {
+			panic(err)
+		}
+		review.Digest = protocol.Digest(planRaw)
 		raw, err := json.Marshal(review)
 		if err != nil {
 			panic(err)
@@ -591,20 +604,53 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 				if len(initial.Plan.Stages) != 2 || len(initial.Plan.Stages[0].Commands) != 2 {
 					t.Fatal("initial link stage missing")
 				}
+				form := connectionFixtureForm()
+				form.Set("control_dial", "10.211.0.1:29941")
+				draft, err := connectionFormDraft(form)
+				if err != nil || len(draft.Connectivity) != 2 {
+					t.Fatalf("fixture draft: %v", err)
+				}
+				writer := protocol.Digest([]byte("fixture-writer"))
+				for _, r := range []*controller.CreationOwnerReview{initial, review} {
+					planRaw, err := json.Marshal(r.Plan)
+					if err != nil || r.Digest != protocol.Digest(planRaw) ||
+						r.Plan.Epoch != "fixture-epoch" || r.Plan.WriterGeneration != writer ||
+						r.Plan.Actor != "panel-owner:fixture-owner" || r.Plan.Origin != "panel-owner" {
+						t.Fatalf("prepared plan identity or digest differs: %v", err)
+					}
+					for _, stage := range r.Plan.Stages {
+						for _, command := range stage.Commands {
+							if command.Epoch != r.Plan.Epoch || command.WriterGeneration != r.Plan.WriterGeneration ||
+								command.Actor != r.Plan.Actor || command.Version != command.WireVersion() ||
+								command.Action != "ensure" || command.Fence <= 0 {
+								t.Fatalf("unprepared command identity: %+v", command)
+							}
+						}
+					}
+				}
 				forward := review.Plan.Stages[len(review.Plan.Stages)-1]
 				var deps []controller.InspectSelection
-				for _, c := range initial.Plan.Stages[0].Commands {
-					deps = append(deps, controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID})
-					if !strings.Contains(body, "<bdi>"+c.Node+" · "+c.Resource.Key()+"</bdi>") {
-						t.Fatalf("forwarding dependency not displayed: %s / %s", c.Node, c.Resource.Key())
+				for i, endpoint := range draft.Connectivity {
+					id := "pair-" + protocol.Digest([]byte(draft.WorkflowID+"\x00connectivity\x00"+endpoint.Node+"\x00"+endpoint.Resource.Key()))
+					dep := controller.InspectSelection{Node: endpoint.Node, Resource: endpoint.Resource.Key(), Source: "central", OperationID: id,
+						Epoch: "fixture-epoch", WriterGeneration: writer, Fence: int64(i + 1)}
+					deps = append(deps, dep)
+					c := initial.Plan.Stages[0].Commands[i]
+					if c.Node != dep.Node || c.Resource.Key() != dep.Resource || c.ID != dep.OperationID ||
+						c.Epoch != dep.Epoch || c.WriterGeneration != dep.WriterGeneration || c.Fence != dep.Fence {
+						t.Fatalf("prepared link command differs from selection: %+v", c)
+					}
+					if !strings.Contains(body, "<bdi>"+dep.Node+" · "+dep.Resource+"</bdi>") {
+						t.Fatalf("forwarding dependency not displayed: %s / %s", dep.Node, dep.Resource)
 					}
 				}
 				if forward.ID != "transfer" || !reflect.DeepEqual(forward.Dependencies, deps) {
-					t.Fatal("forwarding dependencies differ from compiled link selections")
+					t.Fatalf("forwarding dependencies differ from prepared link selections: got %+v, want %+v", forward.Dependencies, deps)
 				}
 				if name == "connection_initial_review" {
 					draft, err := connectionFormDraft(page.Ops.ConnectionDraft.Values)
-					if err != nil || len(review.Plan.Stages) != 2 || len(review.RetainedJobs) != 0 {
+					if err != nil || len(review.Plan.Stages) != 2 || len(review.RetainedJobs) != 0 ||
+						review.Plan.Revision != 1 || review.Plan.BaseStageRevision != 0 || review.Plan.Name != draft.Name {
 						t.Fatalf("initial review shape: %v", err)
 					}
 					for i, endpoints := range [][]controller.PairEndpoint{draft.Connectivity, draft.Transfer} {
@@ -613,7 +659,8 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 						}
 						for j, endpoint := range endpoints {
 							command := review.Plan.Stages[i].Commands[j]
-							if command.Node != endpoint.Node || !reflect.DeepEqual(command.Resource, endpoint.Resource) {
+							id := "pair-" + protocol.Digest([]byte(draft.WorkflowID+"\x00"+review.Plan.Stages[i].ID+"\x00"+endpoint.Node+"\x00"+endpoint.Resource.Key()))
+							if command.ID != id || command.Fence != int64(j+1) || command.Node != endpoint.Node || !reflect.DeepEqual(command.Resource, endpoint.Resource) {
 								t.Fatal("initial effect differs from draft")
 							}
 						}
@@ -627,7 +674,11 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 						t.Fatal("initial review contains correction evidence")
 					}
 				} else {
-					if len(review.Plan.Stages) != 1 || len(forward.Commands) != 2 || len(review.RetainedJobs) != 1 {
+					if len(review.Plan.Stages) != 1 || len(initial.Plan.Stages[1].Commands) != 2 ||
+						len(forward.Commands) != 2 || len(review.RetainedJobs) != 1 ||
+						review.Plan.Revision != 2 || review.Plan.BaseStageRevision != 2 || review.Plan.Name != "" ||
+						!reflect.DeepEqual(review.Plan.Pair, initial.Plan.Pair) ||
+						!reflect.DeepEqual(forward.Dependencies, initial.Plan.Stages[1].Dependencies) {
 						t.Fatal("correction lacks retained and corrected effects")
 					}
 					commands := forward.Commands
