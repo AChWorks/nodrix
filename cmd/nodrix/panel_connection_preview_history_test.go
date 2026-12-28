@@ -116,7 +116,7 @@ CREATE VIEW telemetry_observations AS SELECT * FROM fixture_history_observations
 		t.Fatalf("unrelated STL did not reach failing traffic history: %v", err)
 	}
 
-	client := openPanelTestClient(t, ctx, panelTestConfig(t, t.TempDir()), &backupManager{store: store, requestTimeout: 5 * time.Second}, "", nil)
+	client := openPanelTestClient(t, ctx, panelTestConfig(t, t.TempDir()), &backupManager{store: store, requestTimeout: 5 * time.Second}, "")
 	client.login()
 	values := url.Values{"workflow_id": {"preview-association"}, "name": {"Selected association"}, "node_a": {"selected-node"}, "node_b": {"peer-node"}, "connectivity": {"existing"}, "transfer": {"none"}, "reuse": {selectionJSON(selected)}}
 	page, _ := client.post("/connectivity/connections/preview?lang=en", values, 200)

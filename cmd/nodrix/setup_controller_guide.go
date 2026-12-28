@@ -88,6 +88,23 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 			continue
 		}
 		if method == "2" {
+			bindDefault := p.PanelListen
+			if bindDefault == "" {
+				bindDefault = ":443"
+			}
+			bind, e := ask("Local TLS bind address (public TCP 443 must reach it; /back to choose another method)", bindDefault)
+			if e != nil {
+				return p, false, e
+			}
+			if bind == "/back" {
+				continue
+			}
+			_, port, e := net.SplitHostPort(bind)
+			n, pe := strconv.ParseUint(port, 10, 16)
+			if e != nil || pe != nil || n == 0 {
+				fmt.Fprintln(c.terminal, "Select a local bind address with a TCP port from 1 to 65535.")
+				continue
+			}
 			terms, e := ask("Accept CA terms (https://letsencrypt.org/repository/) for public 443? (y/N)", "n")
 			if e != nil {
 				return p, false, e
@@ -95,6 +112,7 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 			if !strings.EqualFold(terms, "y") && !strings.EqualFold(terms, "yes") {
 				continue
 			}
+			next.PanelListen = bind
 			next.ACMEDomain, next.ACMEEmail, next.AcceptACMETerms = name, p.ACMEEmail, true
 			if e = selectHostACME(&next); e != nil {
 				writeHumanCommandError(c.terminal, "Automatic TLS", e)

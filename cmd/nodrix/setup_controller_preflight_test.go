@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 func TestControllerPreflightConflictingListeners(t *testing.T) {
@@ -48,6 +50,178 @@ func TestControllerPreflightConflictingListeners(t *testing.T) {
 	}
 	if err = preflightControllerListeners(context.Background(), controllerHostSelection{Listen: address, PanelListen: "127.0.0.1:0"}); err != nil {
 		t.Fatal("preflight did not release sockets:", err)
+	}
+}
+
+func TestControllerACMERetryReplacesFailedBind(t *testing.T) {
+	ctx := context.Background()
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	replacement, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacement.Close()
+	replacementAddr := replacement.Addr().String()
+	machine, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	machineAddr := machine.Addr().String()
+	machine.Close()
+	replacement.Close()
+	prior := controllerHostSelection{Instance: "test-controller", Listen: machineAddr, PanelListen: occupied.Addr().String(), PanelURL: "https://panel.example.test", ACMEDomain: "panel.example.test", AcceptACMETerms: true, Owner: "owner"}
+	bindErr := preflightControllerListeners(ctx, prior)
+	if bindErr == nil || !retryableDashboardSelection(bindErr) {
+		t.Fatalf("expected retryable dashboard bind failure: %v", bindErr)
+	}
+	answers := []string{"2", "", "/back", "2", "", "bad-bind", "2", "", replacementAddr, "y"}
+	var output bytes.Buffer
+	c := setupCredentials{terminal: &output, read: func(_ context.Context, prompt string, _ bool) ([]byte, error) {
+		if len(answers) == 0 {
+			t.Fatalf("unexpected prompt: %s", prompt)
+		}
+		if strings.HasPrefix(prompt, "Local TLS bind") && !strings.Contains(prompt, "["+prior.PanelListen+"]") {
+			t.Fatalf("missing prior bind default: %s", prompt)
+		}
+		answer := answers[0]
+		answers = answers[1:]
+		return []byte(answer), nil
+	}}
+	next, retry, err := retryControllerDashboard(ctx, prior, c)
+	if err != nil || !retry || len(answers) != 0 || next.PanelListen != replacementAddr || next.PanelURL != prior.PanelURL || next.ACMEDomain != prior.ACMEDomain || !next.AcceptACMETerms || !sameControllerNonPanelSelection(prior, next) {
+		t.Fatalf("unexpected retry: %+v retry=%v err=%v", next, retry, err)
+	}
+	if !strings.Contains(output.String(), "Select a local bind address") {
+		t.Fatal("invalid bind was not explained")
+	}
+	if err = preflightControllerListeners(ctx, next); err != nil {
+		t.Fatal("replacement bind cannot be preflighted:", err)
+	}
+	dir := t.TempDir()
+	state, intentDir := filepath.Join(dir, "state"), filepath.Join(dir, "setup")
+	if err = os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	intent := controllerHostIntent{Epoch: "controller-retained-epoch", Selection: prior}
+	if err = publishControllerHostIntent(ctx, intentDir, intent, []byte(panelTestPassword)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(intentDir, "intent.json")
+	if err = correctUnpublishedControllerIntent(path, state, intent, next); err != nil {
+		t.Fatal(err)
+	}
+	var retained controllerHostIntent
+	if err = readSelectedConfig(path, &retained); err != nil || retained.Epoch != intent.Epoch || retained.Selection != next {
+		t.Fatalf("replacement not retained: %+v err=%v", retained, err)
+	}
+	panel := hostControllerSetupPanel(retained.Selection)
+	panel.PasswordFile = filepath.Join(intentDir, "owner-password")
+	selected := panelConfig{Listen: panel.Listen, PublicURL: panel.PublicURL, State: filepath.Join(dir, "panel-state"), Catalog: filepath.Join(dir, "backups"), Owner: panel.Owner, ACMEDomain: panel.ACMEDomain, ACMEEmail: panel.ACMEEmail, AcceptACMETerms: panel.AcceptACMETerms}
+	panelPath := filepath.Join(dir, "panel.json")
+	if err = panelCommand(ctx, controllerPanelInitArgs(panelPath, selected, panel), strings.NewReader(""), &output); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadPanelConfig(panelPath)
+	if err != nil || cfg.Listen != replacementAddr || cfg.PublicURL != prior.PanelURL || cfg.ACMEDomain != prior.ACMEDomain || !cfg.AcceptACMETerms {
+		t.Fatalf("incorrect initialized ACME listener: %+v err=%v", cfg, err)
+	}
+	tlsConfig, err := panelTLS(cfg)
+	if err != nil || tlsConfig == nil {
+		t.Fatalf("automatic TLS not configured: TLS=%v err=%v", tlsConfig != nil, err)
+	}
+	listener, err := panelListener(cfg)
+	if err != nil {
+		t.Fatal("initialized replacement listener failed:", err)
+	}
+	if listener.Addr().String() != replacementAddr {
+		t.Fatalf("listener bound %s, want %s", listener.Addr(), replacementAddr)
+	}
+	listener.Close()
+}
+
+func TestControllerIngressReplayParsesOmittedIP(t *testing.T) {
+	ctx := context.Background()
+	baseArgs := []string{"-version", "preview", "-sha256", protocol.Digest([]byte("fixture binary")), "-controller-url", "https://machine.example.test:7790", "-panel-listen", "127.0.0.1:7788", "-panel-url", "https://panel.example.test", "-non-interactive"}
+	initial, err := parseControllerHostSelection(baseArgs, io.Discard, 0)
+	if err != nil || initial.selection.IP != "" || initial.inferredPanelIP || !initial.nonInteractive {
+		t.Fatalf("initial arguments: %+v err=%v", initial.selection, err)
+	}
+	answers := []string{"3", "192.0.2.7", "443", "7788"}
+	var output bytes.Buffer
+	c := setupCredentials{terminal: &output, read: func(_ context.Context, prompt string, _ bool) ([]byte, error) {
+		if len(answers) == 0 {
+			t.Fatalf("unexpected prompt: %s", prompt)
+		}
+		answer := answers[0]
+		answers = answers[1:]
+		return []byte(answer), nil
+	}}
+	selected, retry, err := retryControllerDashboard(ctx, initial.selection, c)
+	if err != nil || !retry || len(answers) != 0 || selected.IP != "" || !selected.DashboardIngress {
+		t.Fatalf("guided ingress: %+v retry=%v err=%v", selected, retry, err)
+	}
+	dir := t.TempDir()
+	state, intentDir := filepath.Join(dir, "state"), filepath.Join(dir, "setup")
+	if err = os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	intent := controllerHostIntent{Epoch: "controller-retained-epoch", Selection: initial.selection}
+	if err = publishControllerHostIntent(ctx, intentDir, intent, []byte(panelTestPassword)); err != nil {
+		t.Fatal(err)
+	}
+	intentPath := filepath.Join(intentDir, "intent.json")
+	if err = correctUnpublishedControllerIntent(intentPath, state, intent, selected); err != nil {
+		t.Fatal(err)
+	}
+	var retained controllerHostIntent
+	if err = readSelectedConfig(intentPath, &retained); err != nil {
+		t.Fatal(err)
+	}
+	replayArgs := []string{"-version", "preview", "-sha256", protocol.Digest([]byte("fixture binary")), "-controller-url", "https://machine.example.test:7790", "-panel-listen", selected.PanelListen, "-panel-url", selected.PanelURL, "-non-interactive"}
+	replay, err := parseControllerHostSelection(replayArgs, io.Discard, 0)
+	if err != nil || !replay.inferredPanelIP || replay.selection.IP != "192.0.2.7" || !replay.nonInteractive {
+		t.Fatalf("replay parsing: %+v err=%v", replay.selection, err)
+	}
+	resumeControllerDashboardSelection(&replay.selection, retained.Selection, replay.inferredPanelIP)
+	if replay.selection != retained.Selection || retained.Epoch != intent.Epoch || replay.selection.ControllerURL != initial.selection.ControllerURL {
+		t.Fatalf("replay changed retained machine selection or epoch: %+v", retained)
+	}
+	for _, extra := range [][]string{{"-ip", "192.0.2.8"}, {"-ip", "192.0.2.7"}, {"-controller-url", "https://other.example.test:7790"}} {
+		changed, e := parseControllerHostSelection(append(append([]string{}, replayArgs...), extra...), io.Discard, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		resumeControllerDashboardSelection(&changed.selection, retained.Selection, changed.inferredPanelIP)
+		if changed.selection == retained.Selection || correctUnpublishedControllerIntent(intentPath, state, retained, changed.selection) == nil {
+			t.Fatalf("changed explicit machine selection accepted: %v", extra)
+		}
+	}
+	panel := hostControllerSetupPanel(replay.selection)
+	panel.PasswordFile = filepath.Join(intentDir, "owner-password")
+	config := panelConfig{Listen: panel.Listen, PublicURL: panel.PublicURL, State: filepath.Join(dir, "panel-state"), Catalog: filepath.Join(dir, "backups"), Owner: panel.Owner}
+	panelPath := filepath.Join(state, "panel.json")
+	if err = panelCommand(ctx, controllerPanelInitArgs(panelPath, config, panel), strings.NewReader(""), &output); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadPanelConfig(panelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsConfig, err := panelTLS(cfg)
+	if err != nil || tlsConfig != nil || cfg.Listen != selected.PanelListen || cfg.PublicURL != selected.PanelURL {
+		t.Fatalf("replay did not preserve HTTP ingress backend: %+v TLS=%v err=%v", cfg, tlsConfig != nil, err)
+	}
+	if err = readSelectedConfig(intentPath, &retained); err != nil || retained.Epoch != intent.Epoch || retained.Selection != selected {
+		t.Fatalf("retained intent changed: %+v err=%v", retained, err)
+	}
+	changed := retained.Selection
+	changed.PanelListen = "127.0.0.1:9999"
+	if correctUnpublishedControllerIntent(intentPath, state, retained, changed) == nil {
+		t.Fatal("published panel allowed correction")
 	}
 }
 
@@ -156,7 +330,7 @@ func TestControllerDashboardRetrySelection(t *testing.T) {
 			prior := controllerHostSelection{IP: "127.0.0.1", ControllerURL: "https://127.0.0.1:7790", Listen: ":7790", PanelListen: addr, Owner: "owner"}
 			answers := []string{tc.method, tc.dashboard}
 			if tc.tls {
-				answers = append(answers, "y")
+				answers = append(answers, "", "y")
 			} else {
 				answers = append(answers, "443", port)
 			}
@@ -184,13 +358,13 @@ func TestControllerDashboardRetrySelection(t *testing.T) {
 			if !tc.tls {
 				resumed := retained
 				resumed.DashboardIngress = false
-				resumeControllerDashboardSelection(&resumed, retained)
+				resumeControllerDashboardSelection(&resumed, retained, false)
 				if resumed != retained {
 					t.Fatal("matching retained ingress choice was not resumed")
 				}
 				resumed.PanelListen = "127.0.0.1:9999"
 				resumed.DashboardIngress = false
-				resumeControllerDashboardSelection(&resumed, retained)
+				resumeControllerDashboardSelection(&resumed, retained, false)
 				if resumed.DashboardIngress {
 					t.Fatal("changed selection inherited retained ingress choice")
 				}

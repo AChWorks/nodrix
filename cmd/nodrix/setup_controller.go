@@ -82,109 +82,18 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 	if len(args) == 0 || args[0] != "controller" {
 		return setupError("host_arguments", "use nodrix setup controller -help, nodrix setup agent -help or nodrix setup command")
 	}
-	f := flag.NewFlagSet("setup controller", flag.ContinueOnError)
-	f.SetOutput(prompts)
-	p := controllerHostSelection{}
-	digest := f.String("sha256", "", "independently accepted SHA-256 of this executable")
-	asJSON := f.Bool("json", false, "emit the complete structured installation receipt")
-	nonInteractive := f.Bool("non-interactive", false, "use explicit or generated credentials without terminal prompts or password display")
-	f.StringVar(&p.Version, "version", "", "selected release version")
-	f.StringVar(&p.Instance, "instance", "nodrix-controller", "dedicated local Controller instance")
-	f.StringVar(&p.IP, "ip", "", "server IP used for initial dashboard HTTPS")
-	f.StringVar(&p.ControllerURL, "controller-url", "", "canonical machine HTTPS endpoint (defaults to selected IP:7790)")
-	f.StringVar(&p.Listen, "listen", ":7790", "machine HTTPS bind address")
-	f.StringVar(&p.PanelListen, "panel-listen", "", "dashboard bind address (default :7788 for direct TLS)")
-	f.StringVar(&p.PanelURL, "panel-url", "", "explicit dashboard HTTPS public URL")
-	f.StringVar(&p.Certificate, "panel-cert", "", "existing dashboard certificate readable by service account")
-	f.StringVar(&p.Key, "panel-key", "", "existing dashboard key readable by service account")
-	f.StringVar(&p.ACMEDomain, "acme-domain", "", "automatic dashboard TLS domain (public HTTPS port 443)")
-	f.StringVar(&p.ACMEEmail, "acme-email", "", "optional certificate authority contact")
-	f.BoolVar(&p.AcceptACMETerms, "accept-acme-terms", false, "accept the certificate authority terms for automatic TLS")
-	f.StringVar(&p.Owner, "owner", "owner", "initial dashboard owner name")
-	f.StringVar(&p.PasswordFile, "password-file", "", "private initial password file; otherwise generate one in root-only setup directory")
-	f.StringVar(&p.DSNFile, "dsn-file", "", "private existing dedicated PostgreSQL DSN; otherwise provision local PostgreSQL")
-	f.StringVar(&p.PGSocket, "pg-socket", "/var/run/postgresql", "selected local PostgreSQL Unix socket directory")
-	f.StringVar(&p.PGPort, "pg-port", "5432", "selected local PostgreSQL port")
-	f.BoolVar(&p.SaveSSHCredentials, "save-ssh-credentials", false, "enable optional saved SSH credentials")
-	f.BoolVar(&p.NoPackageInstall, "no-package-install", false, "use existing prerequisites only")
-	if err := f.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+	parsed, err := parseControllerHostSelection(args[1:], prompts, os.Geteuid())
+	if errors.Is(err, flag.ErrHelp) {
 		return nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return err
 	}
-	if f.NArg() != 0 || os.Geteuid() != 0 || !protocol.ValidDigest(*digest) || p.Version == "" || !setupInstanceName.MatchString(p.Instance) || p.Instance == "root" || p.Instance == "postgres" {
-		return setupError("host_arguments", "select a verified release and dedicated instance; fresh host setup requires a local administrator")
-	}
-	for _, path := range []string{p.PasswordFile, p.DSNFile, p.Certificate, p.Key, p.PGSocket} {
-		if path != "" && !filepath.IsAbs(path) {
-			return setupError("host_arguments", "select absolute local file and socket paths")
-		}
-	}
-	if (p.Certificate == "") != (p.Key == "") {
-		return setupError("host_arguments", "select both dashboard certificate and key")
-	}
-	if p.IP != "" {
-		ip := net.ParseIP(p.IP)
-		if ip == nil || ip.IsUnspecified() {
-			return setupError("host_arguments", "select the actual server IP")
-		}
-		p.IP = ip.String()
-	}
-	if p.ControllerURL == "" {
-		if p.IP == "" {
-			return setupError("host_arguments", "select the server IP or canonical machine HTTPS URL")
-		}
-		_, port, e := net.SplitHostPort(p.Listen)
-		if e != nil {
-			return setupError("host_arguments", "select machine bind host and port")
-		}
-		p.ControllerURL = "https://" + net.JoinHostPort(p.IP, port)
-	}
-	u, e := url.Parse(p.ControllerURL)
-	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return setupError("host_arguments", "select the canonical machine HTTPS endpoint")
-	}
-	if err := selectHostACME(&p); err != nil {
-		return err
-	}
-	if p.IP == "" && p.PanelURL == "" {
-		p.IP = net.ParseIP(u.Hostname()).String()
-		if p.IP == "<nil>" {
-			return setupError("host_arguments", "select initial dashboard IP or explicit HTTPS dashboard URL")
-		}
-	}
-	if p.PanelURL != "" {
-		panelURL, e := url.Parse(p.PanelURL)
-		if e != nil || panelURL.Scheme != "https" || panelURL.Hostname() == "" || panelURL.User != nil || panelURL.RawQuery != "" || panelURL.Fragment != "" || (panelURL.Path != "" && panelURL.Path != "/") {
-			return setupError("host_arguments", "select an HTTPS dashboard URL")
-		}
-		// A selected domain origin without a certificate uses an existing
-		// trusted HTTPS ingress, even if the machine identity is an IP.
-		if p.IP == "" && p.Certificate == "" && net.ParseIP(panelURL.Hostname()) != nil {
-			p.IP = net.ParseIP(panelURL.Hostname()).String()
-		}
-	}
-	if p.PanelListen == "" {
-		p.PanelListen = ":7788"
-		if p.PanelURL != "" && p.Certificate == "" && hostPanelInitialIP(p) == "" {
-			p.PanelListen = "127.0.0.1:7788"
-		}
-	}
-	for _, addr := range []string{p.Listen, p.PanelListen} {
-		_, port, e := net.SplitHostPort(addr)
-		n, pe := strconv.ParseUint(port, 10, 16)
-		if e != nil || pe != nil || n == 0 {
-			return setupError("host_arguments", "select nonzero native bind ports")
-		}
-	}
-	if p.Certificate != "" && p.PanelURL == "" {
-		_, port, _ := net.SplitHostPort(p.PanelListen)
-		p.PanelURL = "https://" + net.JoinHostPort(p.IP, port)
-	}
+	p, credentials := parsed.selection, parsed.credentials
 	// Check the actual kernel-selected executable and copy only the
 	// independently accepted bytes, never an unverified network source.
 	running := deployment.ObserveRunningProcess(ctx, os.Getpid())
-	if running.State != "observed" || running.File == nil || running.File.SHA256 != *digest {
+	if running.State != "observed" || running.File == nil || running.File.SHA256 != parsed.digest {
 		return setupError("host_artifact", "running executable differs from independently accepted release digest")
 	}
 	p.Binary = running.File.Identity
@@ -192,12 +101,7 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 	if err != nil {
 		return err
 	}
-	var credentials setupCredentials
-	f.Visit(func(v *flag.Flag) {
-		credentials.ownerSet = credentials.ownerSet || v.Name == "owner"
-		credentials.fileSet = credentials.fileSet || v.Name == "password-file"
-	})
-	if !*asJSON && !*nonInteractive && operatorTerminal() {
+	if !parsed.asJSON && !parsed.nonInteractive && operatorTerminal() {
 		tty, e := os.OpenFile("/dev/tty", os.O_RDWR|unix.O_NONBLOCK, 0)
 		if e == nil {
 			defer tty.Close()
@@ -212,7 +116,7 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 			fmt.Fprintln(prompts, "No controlling terminal; using explicit or generated credentials and a protected password file.")
 		}
 	}
-	result, err := setupControllerHost(ctx, p, exe, prompts, credentials)
+	result, err := setupControllerHost(ctx, p, exe, prompts, credentials, parsed.inferredPanelIP)
 	for credentials.read != nil && retryableDashboardSelection(err) {
 		writeHumanCommandError(credentials.terminal, "Dashboard setup", err)
 		next, retry, choiceErr := retryControllerDashboard(ctx, p, credentials)
@@ -225,9 +129,9 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 			break
 		}
 		p = next
-		result, err = setupControllerHost(ctx, p, exe, prompts, credentials)
+		result, err = setupControllerHost(ctx, p, exe, prompts, credentials, parsed.inferredPanelIP)
 	}
-	if *asJSON {
+	if parsed.asJSON {
 		return errors.Join(err, emitRecovery(out, result))
 	}
 	fmt.Fprintln(out, "Controller setup:", result.State)
@@ -261,6 +165,129 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 		}
 	}
 	return err
+}
+
+type parsedControllerHostSelection struct {
+	selection       controllerHostSelection
+	credentials     setupCredentials
+	digest          string
+	asJSON          bool
+	nonInteractive  bool
+	inferredPanelIP bool
+}
+
+// Parse and normalize the same arguments used by the host command before
+// inspecting the executable or making installation changes.
+func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (parsedControllerHostSelection, error) {
+	var parsed parsedControllerHostSelection
+	f := flag.NewFlagSet("setup controller", flag.ContinueOnError)
+	f.SetOutput(prompts)
+	p := controllerHostSelection{}
+	digest := f.String("sha256", "", "independently accepted SHA-256 of this executable")
+	asJSON := f.Bool("json", false, "emit the complete structured installation receipt")
+	nonInteractive := f.Bool("non-interactive", false, "use explicit or generated credentials without terminal prompts or password display")
+	f.StringVar(&p.Version, "version", "", "selected release version")
+	f.StringVar(&p.Instance, "instance", "nodrix-controller", "dedicated local Controller instance")
+	f.StringVar(&p.IP, "ip", "", "server IP used for initial dashboard HTTPS")
+	f.StringVar(&p.ControllerURL, "controller-url", "", "canonical machine HTTPS endpoint (defaults to selected IP:7790)")
+	f.StringVar(&p.Listen, "listen", ":7790", "machine HTTPS bind address")
+	f.StringVar(&p.PanelListen, "panel-listen", "", "dashboard bind address (default :7788 for direct TLS)")
+	f.StringVar(&p.PanelURL, "panel-url", "", "explicit dashboard HTTPS public URL")
+	f.StringVar(&p.Certificate, "panel-cert", "", "existing dashboard certificate readable by service account")
+	f.StringVar(&p.Key, "panel-key", "", "existing dashboard key readable by service account")
+	f.StringVar(&p.ACMEDomain, "acme-domain", "", "automatic dashboard TLS domain (public HTTPS port 443)")
+	f.StringVar(&p.ACMEEmail, "acme-email", "", "optional certificate authority contact")
+	f.BoolVar(&p.AcceptACMETerms, "accept-acme-terms", false, "accept the certificate authority terms for automatic TLS")
+	f.StringVar(&p.Owner, "owner", "owner", "initial dashboard owner name")
+	f.StringVar(&p.PasswordFile, "password-file", "", "private initial password file; otherwise generate one in root-only setup directory")
+	f.StringVar(&p.DSNFile, "dsn-file", "", "private existing dedicated PostgreSQL DSN; otherwise provision local PostgreSQL")
+	f.StringVar(&p.PGSocket, "pg-socket", "/var/run/postgresql", "selected local PostgreSQL Unix socket directory")
+	f.StringVar(&p.PGPort, "pg-port", "5432", "selected local PostgreSQL port")
+	f.BoolVar(&p.SaveSSHCredentials, "save-ssh-credentials", false, "enable optional saved SSH credentials")
+	f.BoolVar(&p.NoPackageInstall, "no-package-install", false, "use existing prerequisites only")
+	if err := f.Parse(args); err != nil {
+		return parsed, err
+	}
+	if f.NArg() != 0 || euid != 0 || !protocol.ValidDigest(*digest) || p.Version == "" || !setupInstanceName.MatchString(p.Instance) || p.Instance == "root" || p.Instance == "postgres" {
+		return parsed, setupError("host_arguments", "select a verified release and dedicated instance; fresh host setup requires a local administrator")
+	}
+	for _, path := range []string{p.PasswordFile, p.DSNFile, p.Certificate, p.Key, p.PGSocket} {
+		if path != "" && !filepath.IsAbs(path) {
+			return parsed, setupError("host_arguments", "select absolute local file and socket paths")
+		}
+	}
+	if (p.Certificate == "") != (p.Key == "") {
+		return parsed, setupError("host_arguments", "select both dashboard certificate and key")
+	}
+	if p.IP != "" {
+		ip := net.ParseIP(p.IP)
+		if ip == nil || ip.IsUnspecified() {
+			return parsed, setupError("host_arguments", "select the actual server IP")
+		}
+		p.IP = ip.String()
+	}
+	if p.ControllerURL == "" {
+		if p.IP == "" {
+			return parsed, setupError("host_arguments", "select the server IP or canonical machine HTTPS URL")
+		}
+		_, port, e := net.SplitHostPort(p.Listen)
+		if e != nil {
+			return parsed, setupError("host_arguments", "select machine bind host and port")
+		}
+		p.ControllerURL = "https://" + net.JoinHostPort(p.IP, port)
+	}
+	u, e := url.Parse(p.ControllerURL)
+	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return parsed, setupError("host_arguments", "select the canonical machine HTTPS endpoint")
+	}
+	if err := selectHostACME(&p); err != nil {
+		return parsed, err
+	}
+	if p.IP == "" && p.PanelURL == "" {
+		p.IP = net.ParseIP(u.Hostname()).String()
+		if p.IP == "<nil>" {
+			return parsed, setupError("host_arguments", "select initial dashboard IP or explicit HTTPS dashboard URL")
+		}
+	}
+	if p.PanelURL != "" {
+		panelURL, e := url.Parse(p.PanelURL)
+		if e != nil || panelURL.Scheme != "https" || panelURL.Hostname() == "" || panelURL.User != nil || panelURL.RawQuery != "" || panelURL.Fragment != "" || (panelURL.Path != "" && panelURL.Path != "/") {
+			return parsed, setupError("host_arguments", "select an HTTPS dashboard URL")
+		}
+		// A selected domain origin without a certificate uses an existing
+		// trusted HTTPS ingress, even if the machine identity is an IP.
+		if p.IP == "" && p.Certificate == "" && net.ParseIP(panelURL.Hostname()) != nil {
+			p.IP = net.ParseIP(panelURL.Hostname()).String()
+			parsed.inferredPanelIP = true
+		}
+	}
+	if p.PanelListen == "" {
+		p.PanelListen = ":7788"
+		if p.PanelURL != "" && p.Certificate == "" && hostPanelInitialIP(p) == "" {
+			p.PanelListen = "127.0.0.1:7788"
+		}
+	}
+	for _, addr := range []string{p.Listen, p.PanelListen} {
+		_, port, e := net.SplitHostPort(addr)
+		n, pe := strconv.ParseUint(port, 10, 16)
+		if e != nil || pe != nil || n == 0 {
+			return parsed, setupError("host_arguments", "select nonzero native bind ports")
+		}
+	}
+	if p.Certificate != "" && p.PanelURL == "" {
+		_, port, _ := net.SplitHostPort(p.PanelListen)
+		p.PanelURL = "https://" + net.JoinHostPort(p.IP, port)
+	}
+	f.Visit(func(v *flag.Flag) {
+		parsed.credentials.ownerSet = parsed.credentials.ownerSet || v.Name == "owner"
+		parsed.credentials.fileSet = parsed.credentials.fileSet || v.Name == "password-file"
+		if v.Name == "ip" {
+			parsed.inferredPanelIP = false
+		}
+	})
+	parsed.selection, parsed.digest = p, *digest
+	parsed.asJSON, parsed.nonInteractive = *asJSON, *nonInteractive
+	return parsed, nil
 }
 
 // Select the existing native ACME mode before creating any installation
@@ -313,12 +340,15 @@ func hostControllerSetupPanel(p controllerHostSelection) controllerSetupPanel {
 
 // The guided ingress choice has no new CLI flag. On a later invocation,
 // restore it only when every other retained selection matches exactly.
-func resumeControllerDashboardSelection(p *controllerHostSelection, retained controllerHostSelection) {
+func resumeControllerDashboardSelection(p *controllerHostSelection, retained controllerHostSelection, inferredPanelIP bool) {
 	if retained.DashboardIngress && !p.DashboardIngress {
 		candidate := *p
 		candidate.DashboardIngress = true
+		if inferredPanelIP && retained.IP == "" {
+			candidate.IP = ""
+		}
 		if candidate == retained {
-			p.DashboardIngress = true
+			*p = candidate
 		}
 	}
 }
@@ -414,7 +444,7 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 	return nil
 }
 
-func setupControllerHost(ctx context.Context, p controllerHostSelection, source string, prompts io.Writer, credentials setupCredentials) (out controllerHostResult, err error) {
+func setupControllerHost(ctx context.Context, p controllerHostSelection, source string, prompts io.Writer, credentials setupCredentials, inferredPanelIP bool) (out controllerHostResult, err error) {
 	out.State = "not_prepared"
 	state := filepath.Join("/var/lib", p.Instance)
 	intentDir := state + "-setup"
@@ -494,7 +524,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 		return out, err
 	}
 	credentials.resume(&p, intent.Selection)
-	resumeControllerDashboardSelection(&p, intent.Selection)
+	resumeControllerDashboardSelection(&p, intent.Selection, inferredPanelIP)
 	if !protocol.ValidID(intent.Epoch) {
 		return out, setupError("host_conflict", "retained setup identity is invalid; use native recovery")
 	}
