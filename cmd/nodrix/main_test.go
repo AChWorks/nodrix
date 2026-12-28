@@ -579,13 +579,17 @@ func TestTelemetryRemoteSync(t *testing.T) {
 	t.Run("override-lifecycle", func(t *testing.T) {
 		polled := make(chan struct{}, 1)
 		published := make(chan protocol.TelemetryPublication, 1)
-		server, cert, key := newServer(t, polled, published)
 		sub := filepath.Join(dir, "override")
 		if err := os.Mkdir(sub, 0700); err != nil {
 			t.Fatal(err)
 		}
 		journal, socket, path := filepath.Join(sub, "j"), filepath.Join(sub, "s"), filepath.Join(sub, "c")
-		writeConfig(t, path, map[string]any{"node": "node-a", "epoch": "epoch-a", "journal": journal, "socket": socket, "request_bytes": 65536, "effect_timeout": "1s", "request_timeout": "1s", "poll_interval": "20ms", "parallelism": 1, "controller_url": server.URL, "tls": tlsFiles{Cert: cert, Key: key, CA: cert}})
+		startReceiver := func() *httptest.Server {
+			server, cert, key := newServer(t, polled, published)
+			writeConfig(t, path, map[string]any{"node": "node-a", "epoch": "epoch-a", "journal": journal, "socket": socket, "request_bytes": 65536, "effect_timeout": "1s", "request_timeout": "1s", "poll_interval": "20ms", "parallelism": 1, "controller_url": server.URL, "tls": tlsFiles{Cert: cert, Key: key, CA: cert}})
+			return server
+		}
+		server := startReceiver()
 		var c agentConfig
 		if err := config(path, &c); err != nil {
 			t.Fatal(err)
@@ -631,12 +635,17 @@ func TestTelemetryRemoteSync(t *testing.T) {
 			return r.MatchesSelection(desired) && r.LastCollection == "buffered" && r.Delivery == "acknowledged"
 		})
 		stop()
+		// A canceled client can exit while the receiver still decodes its
+		// final publication. Drain that receiver before counting sends from
+		// the disabled restart. Only the test transport changes.
+		server.Close()
 		before, e := os.Stat(journal + ".telemetry")
 		if e != nil {
 			t.Fatal(e)
 		}
 		desired.Override.Enabled = false
 		save(desired)
+		server = startReceiver()
 		latest.Store(nil)
 		count := sends.Load()
 		stop = startConfigAgent(t, path, socket)
@@ -645,9 +654,16 @@ func TestTelemetryRemoteSync(t *testing.T) {
 		})
 		time.Sleep(100 * time.Millisecond)
 		stop()
+		server.Close()
 		after, e := os.Stat(journal + ".telemetry")
-		if e != nil || !os.SameFile(before, after) || sends.Load() != count {
-			t.Fatal("disable changed spool identity or sent telemetry", e)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !os.SameFile(before, after) {
+			t.Error("disable changed spool identity")
+		}
+		if delta := sends.Load() - count; delta != 0 {
+			t.Errorf("disabled Agent sent %d telemetry publications", delta)
 		}
 	})
 }
