@@ -69,6 +69,22 @@ test("live snapshots distinguish overview evidence, closed disclosures and opera
         const capacity = facets.find(f => f.name === "node capacity");
         for (const lang of ["en","fa"]) for (const width of [1440,390]) {
             await page.setViewportSize({width,height:900});
+            for (const kind of ["monitoring_fleet","human_monitoring_fleet"]) {
+                await page.goto(`${base}/?case=${kind}&lang=${lang}`);
+                const scope = page.locator("[data-fleet-scope]");
+                const summary = scope.locator("summary");
+                await summary.focus();
+                await summary.press("Enter");
+                const links = scope.locator("a");
+                await links.first().waitFor({state:"visible",timeout:3000});
+                const targets = loc => loc.evaluateAll(items => items.map(item => item.href));
+                assert.deepEqual(await targets(links), await targets(page.locator("[data-monitoring-row] td:first-child a")));
+                if (kind === "human_monitoring_fleet") {
+                    assert.equal(await scope.getByText("fixture-unknown").count(), 0);
+                    assert.ok((await targets(links)).every(href => new URL(href).pathname === "/human/monitoring"));
+                }
+                assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+            }
             const engine = views.newOperation.facets[0].native;
             await page.goto(`${base}/?case=${views.newOperation.case}&lang=${lang}`);
             assert.equal((await snapshot(page, [engine])).facets[engine].visible, true);

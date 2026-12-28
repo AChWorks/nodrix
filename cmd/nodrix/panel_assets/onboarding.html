@@ -188,7 +188,7 @@
 {{if and (not .Offline) .Onboarding.Independent}}
 {{$i := .Onboarding.Independent}}
 {{if not $i.State}}
-<section class="card"><p>{{t .Lang "onboarding_independent_help"}}</p>
+<section class="card">{{if eq $i.Mode "command"}}<h2>{{t .Lang "onboarding_node_config"}}</h2>{{end}}<p>{{t .Lang "onboarding_independent_help"}}</p>
 {{if .Onboarding.ProfilesUnavailable}}<p class="alert">{{t .Lang "onboarding_profiles_unavailable"}}</p>{{end}}
 {{if .Onboarding.Profiles}}
 <form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}" {{if eq $i.Mode "ssh"}}data-ssh-selection data-ssh-install-progress{{end}}>
@@ -224,6 +224,12 @@
 </form>
 {{else}}<p class="empty">{{t .Lang "onboarding_profiles_empty"}}</p>{{end}}
 {{if eq $i.Mode "ssh"}}<p><a class="context-link" href="/node-onboarding/bundles">{{t .Lang "onboarding_ssh_advanced"}}</a></p>{{end}}<p><a href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#prepare-a-new-node-identity-localindependent-issuer">{{t .Lang "onboarding_manual_guide"}}</a></p></section>
+{{if and (eq $i.Mode "command") .Onboarding.Profiles}}<section class="card">
+<h2>{{t .Lang "onboarding_next"}}</h2><ol>
+<li>{{t .Lang "onboarding_prepare_release"}}</li>
+<li>{{t .Lang "onboarding_verify_agent"}}</li>
+<li>{{t .Lang "onboarding_confirm_contact"}}</li>
+</ol></section>{{end}}
 {{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
 <section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>

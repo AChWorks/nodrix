@@ -58,7 +58,7 @@ export const views = {
     testDetail: {case:"path_detail_retained", variants:["path_detail"], workflow:"/connectivity/path-qualification/:id", facets:[records],
         gaps:"Retained synthetic run is unmeasured; the empty fixture and reference bidirectional observations are not equivalent."},
     monitoring: {case:"monitoring_fleet", variants:["monitoring"], workflow:"/monitoring", facets:[
-        facet("node scope","main #monitor-node",'main form[action="/monitoring"] input[name=q]'),
+        facet("node scope","main #monitor-node",'main [data-fleet-scope] summary'),
         facet("observed data","main .chart-area","main [data-monitoring-fleet]")],
         gaps:"Reference telemetry is illustrative; native charts and missing/stale states depend on selected evidence."},
     doctor: {case:"diagnosis_selected", variants:["diagnosis"], workflow:"/connectivity/diagnosis", facets:[records],
