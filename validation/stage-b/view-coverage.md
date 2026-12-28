@@ -1,0 +1,102 @@
+# R1 design-view comparison
+
+`view-coverage-browser.mjs` renders the local Owner design aid and the actual
+embedded SSR templates served by `TestPanelPresentationBrowserFixture`. The
+data on both sides is synthetic. The native cases below are the closest
+available fixture, **not** proof that the complete native workflow matches the
+prototype. `present-on-both` means only that the named visible facet exists.
+Unrepresented facets, differing choice counts and layout differences are
+reported, not silently passed.
+
+The JSON includes visible headings, control labels, named facet selectors and
+geometry, locale, overflow, plus direct desktop/mobile relationship comparisons
+for overview, onboarding choices and restore options. It does not compare fake
+measurements or field values. FA in the reference is RTL-only, not a translated
+page; the native side uses the real FA catalog. The reference is a local file;
+browser requests are blocked except GETs to the selected loopback fixture.
+Forms are never submitted.
+
+## Mapping and evidence
+
+The script attempts each listed case at 1440 and 390 px in EN and FA/RTL,
+unless marked unrepresented. Evidence is the named SSR case and its reported facets; it is
+not evidence of authorization or operation success. `P` = existing
+`presentation-browser.mjs`; `N` = existing `navigation-browser.mjs`. These
+are complementary checks, not claims that they have run.
+
+| Reference key | Native workflow / SSR case | Adaptation and remaining gap |
+| --- | --- | --- |
+| overview | `/overview` / `overview`, `overview_empty` | Real selected-traffic and reporting coverage rather than sample fleet totals; the adjacent management card includes links to retained findings and uncertain operations rather than the prototype's exception list. Its composition and empty-state action parity need separate review. Recent operations now links directly to its existing history. |
+| nodes | `/nodes` / `nodes` | Text search plus server filters instead of sample search widget; input type differs. Search coverage, grants and all role/group combinations are not established. |
+| node | `/nodes/:node` / `node` | Navigation projects real selected node and route evidence. Other tabs, metadata editing and recovery actions are not compared. |
+| add | `/node-onboarding` / `node_add` | Four method choices and responsive relationship compared; no installation or outcome exercised. |
+| enroll | `/node-onboarding/command` / `onboarding_command_form` | Compares the actual command form's node field, not bundle-identity creation. Artifact/route/expiry behavior and command output remain unverified; SSH, existing-Agent and offline forms have separate fixtures. |
+| connections | `/connectivity/connections` / `connections_populated`, `connections` | Populated table and empty state are separate; the latter legitimately has no table. Search input semantics differ; native evidence is per member, not a fabricated aggregate. Lifecycle, filters and scoped reads are not exercised. |
+| newConnection | `/connectivity/connections/new` / `connection_new` | Correct reference name selector is `data-draft=name`. Native separates path selection and forwarding engine from the prototype's composition radio group; options, suggestions, values and effects need draft/keyboard interaction evidence. |
+| reviewConnection | connection review / `connection_initial_review`, `connection_review` | Initial preview retains draft and steps; correction/confirmation review intentionally has neither original draft nor new-journey steps. Review selectors do not prove resolved values, signed submission or retry behavior. |
+| connection | connection detail / `connection_detail` | Native distinguishes configured members, runtime, peer and payload evidence; reference values are illustrative. Other tabs, actions, cleanup, permissions and recovery remain unverified here. |
+| engines | `/connectivity` / `connectivity` | Native instance inventory is not the reference's separate installation/capability summary; installed capabilities, updates and operations are not established. |
+| services | `/connectivity/services` / `services` | Native query field is text rather than search input. Binding state, filtering, edit and save effects are not compared. |
+| serviceEdit | service editor / `service_edit` | Native uses explicit endpoint and binding records; the preview is a dependency list, not the prototype topology. Destination, revision/save and absence of provider mutation need separate tests. |
+| tests | path history / `path_runs_populated`, `path_runs` | Populated history and empty history are distinct; reference combines sample metrics, charts and schedules. Comparable directional measurements and schedule actions are not established. |
+| newTest | path editor / `path_new` | Native accepts node IDs via datalist inputs, reference uses selects; direction is a select on both. Workload, exact preparation and execution are not compared. |
+| testDetail | path result / `path_detail_retained`, `path_detail` | Retained fixture explicitly has an unmeasured direction; empty fixture has no record. No inference of the reference's two receiver-confirmed results or graph. |
+| monitoring | `/monitoring` / `monitoring_fleet`, `monitoring` | Fleet table is selected instead of an unrelated single-node fixture; fleet search and reference node selector are different controls. Reference graph and actual table are only differently shaped observed-data facets, not graph parity. Time series, coverage and drilldowns need separate evidence. |
+| doctor | diagnosis / `diagnosis_selected`, `diagnosis` | Selected resource diagnosis and absent selection are distinct from a fleet problem list; selected fixture has no invented finding. Fleet aggregation, causes and authorized repair remain unverified. |
+| probes | definitions / `probe_definitions` | Definitions are separate from reachability history and editing. A table alone does not establish schedules, observations or editor functionality. |
+| operations | `/operations` / `operations`, `operations_empty` | Populated and empty states compared separately; search input type differs. Stage status, filtering, retry and grants require separate tests. |
+| job | `/operations/:id` / `job` | Retained receipt/progress, not a prototype stage timeline or execution. Exact stage outcomes and permitted retry/cancel not established. |
+| newOperation | `/operations/new` / `operation_new` | Compares actual engine selectors rather than unrelated first inputs; native typed editor retains advanced contracts. Other fields, preview and submission not exercised. |
+| backups | `/backups` / `backups` | Catalog and native recovery tabs replace illustrative history; actual verified backup, chart and create effects unverified. |
+| backupDetail | `/backups/:id` / `backup` | Native retained record, not proof of archive integrity or successful download/delivery. |
+| schedules | `/schedules` / `schedules` | Interval selectors are specific; native editor is in a disclosure and may be hidden by default. Configured delivery and named-profile lifecycle are not established; no profile functionality is added. |
+| restore | `/restore` / `restore` | Upload and local choices with desktop/mobile relationship compared. Import, verification, offline recovery and handover are not exercised. |
+| restorePlan | restore plan / `plan` | Reference has an action, not editable fields; compare it with native apply control without suggesting equivalent effects. Integrity, conflicts, writer gate and actual restore remain unverified. |
+| storage | `/storage` / `storage`, `storage_empty`, `storage_zero` | Compare real category tables, not nonexistent reference definition lists. Empty/zero/partial data are separate; retention is elsewhere and history or cleanup preview is not established. |
+| settings | `/settings` / `settings` | Native settings navigation and retained records, not evidence that proposed defaults exist or that settings can be changed. |
+| management | `/settings/management`, `/nodes/:node/management` / `settings_management`, `node_management` | Global reported-route inventory and per-node route detail are separate; their tables have different scopes. Relay dependencies, renewal and proposed default settings are not established. |
+| users | `/settings/users` / `owner_users` | Account inventory and navigation only; search, scoped editing, revisions and server authorization require separate tests. |
+| access | `/settings/access` / `settings_access` | Delegated credential inventory only; grant enforcement and issue/rotate/revoke effects are outside this comparison. |
+| login | `/login` / `login` | Reference is shell-embedded; native is standalone. Implicit and explicit text input types are the same browser control; authentication, errors, session and CSRF are not exercised. |
+| terminal | `nodrix` CLI/TUI / **none** | Unrepresented: no terminal SSR fixture; guided setup and role-aware menus need executable evidence. |
+
+The earlier `.issues` summary describes the pre-revision comparison and is not
+evidence for this revised candidate. `present-on-both` remains presence only:
+matching control types or heading sequences do not establish equivalence.
+Raw input `type` attributes and browser-effective types are both retained;
+implicit text inputs no longer generate a spurious semantic difference. If
+both selectors are absent the report says `both-unrepresented`. Visible
+heading-sequence differences are preserved.
+
+All rows additionally leave unlisted prototype and native states, partial/stale
+and error variants, theme changes, localization completeness, actual
+accessibility, real sessions, CSRF, server grants and native effects to other
+tests. Reference actions are illustrative, not product requirements. A missing
+facet can mean fixture/state mismatch or a closed disclosure rather than a product defect; inspect
+the named selectors and both snapshots before deciding.
+
+## Master invocation
+
+From the repository root, start the existing fixture in a separate terminal
+(it expires after eight minutes):
+
+```sh
+NODRIX_UI_AUDIT=1 go test ./cmd/nodrix -run '^TestPanelPresentationBrowserFixture$' -count=1 -v
+```
+
+Use the printed `PANEL_PRESENTATION_READY url=...`; set the module variable to
+the already installed Playwright package directory if it is not resolvable
+from the checkout. In another terminal:
+
+```sh
+node --test validation/stage-b/view-coverage-browser.test.mjs
+PANEL_URL=http://127.0.0.1:PORT
+NODRIX_PLAYWRIGHT_MODULE=/absolute/path/to/installed/playwright node validation/stage-b/view-coverage-browser.mjs "$PANEL_URL" .reference.html
+```
+
+Replace `PORT` and the installed module path with the actual values. Exit 1
+means deviations, explicit gaps, blocked requests or browser errors; exit 2
+means the comparison could not complete. The intentionally unrepresented
+terminal and other stated gaps mean this report is not an all-green gate.
+The existing fixture marker belongs to the separate P and N checks documented
+in `validation/stage-b/README.md`; this comparison must not create it.

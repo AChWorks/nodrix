@@ -43,6 +43,25 @@ func panelPresentationFixture(lang, page string) panelPage {
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "onboarding_command_form":
+		v = onboardingIdentityTemplateFixture(lang, "create")
+		v.Page = "onboarding_command"
+		v.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", Profile: v.Onboarding.Profiles[0].Selection}
+	case "connections_populated":
+		v.Page = "connections"
+		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl"}, Members: 2}}
+	case "path_runs_populated":
+		v.Page = "path_runs"
+		v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
+	case "path_detail_retained":
+		v.Page = "path_detail"
+		v.Ops.PathRun = &controller.PathRunView{Intent: protocol.PathRun{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1}, State: "unknown",
+			Directions: []controller.PathDirectionResult{{Direction: "a_to_b", State: "unknown", Reason: "unmeasured"}}}
+	case "diagnosis_selected":
+		v.Page = "diagnosis"
+		v.Ops.Doctor = &controller.DoctorReport{Selection: controller.InspectSelection{Node: "fixture-node", Resource: "address:one", OperationID: "fixture-op", Source: "central"}, Management: evidence.ManagementHealth{State: "unknown"}}
+	case "settings_management":
+		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 	case "overview":
 		v.Ops.MonitoringRates = monitoringRatesPresentationFixture(true)
 		v.Ops.OverviewLink = "fixture-node/" + v.Ops.MonitoringRates.Resource
@@ -323,7 +342,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.Human = true
 			v.HumanView = &panelHumanView{CanConnectionNew: true}
 		}
-	case "connection_review":
+	case "connection_review", "connection_initial_review":
 		review, err := connectionReviewFixture()
 		if err != nil {
 			panic(err)
@@ -334,6 +353,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 		}
 		v.Page = "connection_new"
 		v.Ops.ConnectionDraft = &panelConnectionDraft{Review: &review, Raw: string(raw), Signature: "fixture-exact-review"}
+		if page == "connection_initial_review" {
+			v.Ops.ConnectionDraft.Values = connectionFixtureForm()
+		}
 	case "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done":
 		v.Page = "connection_detail"
 		selection := controller.ConnectionRetirementSelection{WorkflowID: "fixture", PlanRevision: 1, StageRevision: 1, WriterGeneration: "fixture-writer"}
@@ -470,6 +492,42 @@ func panelPresentationFixture(lang, page string) panelPage {
 	return v
 }
 
+// Keep empty, populated, initial-review and correction-review comparisons
+// distinct. These synthetic pages exercise presentation, not live effects.
+func TestViewCoverageFixtureStates(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, tc := range []struct {
+			name, present, absent string
+		}{
+			{"connections_populated", "Fixture connection", panelText(lang, "ui_connections_empty")},
+			{"connections", panelText(lang, "ui_connections_empty"), "Fixture connection"},
+			{"path_runs_populated", "fixture-path", ""},
+			{"path_runs", panelText(lang, "no_operational_records"), "fixture-path"},
+			{"path_detail_retained", "fixture-path", ""},
+			{"diagnosis_selected", "fixture-op", ""},
+			{"settings_management", `action="/settings/management"`, ""},
+			{"onboarding_command_form", `name="node"`, ""},
+			{"connection_initial_review", `<li aria-current="step"><span>2</span>`, ""},
+			{"connection_review", `class="card preview-card"`, `class="connection-steps"`},
+		} {
+			t.Run(lang+"/"+tc.name, func(t *testing.T) {
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", panelPresentationFixture(lang, tc.name)); err != nil {
+					t.Fatal(err)
+				}
+				body := out.String()
+				if !strings.Contains(body, tc.present) || (tc.absent != "" && strings.Contains(body, tc.absent)) {
+					t.Fatalf("fixture %s: missing %q or unexpectedly contains %q", tc.name, tc.present, tc.absent)
+				}
+			})
+		}
+	}
+}
+
 func TestPanelPresentationBrowserFixture(t *testing.T) {
 	if os.Getenv("NODRIX_UI_AUDIT") != "1" {
 		t.Skip("presentation only")
@@ -483,7 +541,9 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
-	cases := append(append([]string(nil), panelPresentationCases...), "operation_address")
+	cases := append(append([]string(nil), panelPresentationCases...), "operation_address",
+		"connections_populated", "path_runs_populated", "path_detail_retained", "diagnosis_selected",
+		"settings_management", "connection_initial_review", "onboarding_command_form")
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
 	// Synthetic browse data for DOM interaction only. The real authorized
 	// endpoint, scope changes and cursors have independent PostgreSQL tests.
