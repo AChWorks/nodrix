@@ -612,7 +612,13 @@ entry points. Keep their grants separate. Derive counts and drill-downs from
 the same authorized population, observation window and retirement rules.
 `ReadMonitoringOverview` includes bounded previews. `MonitoringFleetPage`
 coverage describes its page. Neither preview represents fleet-wide resource
-usage. Obtain any missing aggregate from the owning read model, carrying
+usage. The separate Summary scans matching authorized inventory in batches
+within the same read snapshot. It excludes revoked nodes and counts missing
+gauge permissions separately. Weight memory by total observed bytes only for
+unique retained samples with recent source and receipt, valid counters and
+an observation time. Expose the sample window and contributing population.
+The first contact tiles are bounded independently of totals. A new filtered
+read incurs work proportional to the matching population. Obtain any missing aggregate from the owning read model, carrying
 the eligible count, observed count, units and as-of time. Show incomplete
 coverage if no qualified aggregate exists. Keep node, connection, tunnel
 instance, path and service binding counts distinct. Deduplicate shared members

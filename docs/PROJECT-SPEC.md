@@ -90,7 +90,10 @@ and no-script paths absent from the mockup.
 
 Follow the [view map](../validation/stage-b/view-coverage.md) and
 [implementation boundaries](ARCHITECTURE.md#operator-views-and-evidence).
-Use the accepted layout, navigation, interaction and responsive direction.
+Use the accepted layout, interaction and responsive direction. The
+[Owner's navigation exception](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7801430148)
+retains side navigation on the inline-start edge and a menu toggle in the
+mobile header. Keep no-script navigation reachable.
 Sample data, labels suggesting capabilities, demo actions and default values
 do not override the [release allocation](ROADMAP.md), authorization or native
 contracts. For example, invitation expiry remains optional and defaults to
