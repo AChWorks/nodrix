@@ -357,6 +357,84 @@ function bindDetailViews(listen) {
   });
 }
 
+// Only resolved selector values cross the native Configure/Review boundary.
+// The server can reconstruct the exact type from that pair on Back or retry.
+function bindConnectionIntent(form, listen) {
+  const goals = form.querySelector("[data-link-goals]");
+  const path = form.elements.namedItem("connectivity");
+  const transfer = form.elements.namedItem("transfer");
+  if (!goals || !path || !transfer) return;
+  const buttons = [...goals.querySelectorAll("[data-link-goal]")];
+  const conflict = form.querySelector("[data-link-conflict]");
+  const change = conflict.querySelector("[data-link-change]");
+  const revert = conflict.querySelector("[data-link-revert]");
+  const required = form.querySelector("[data-link-engine-required]");
+  const candidate = () => {
+    if (path.value === "existing") return "existing";
+    const forward = transfer.value !== "none";
+    return path.value === "new" ? (forward ? "composed" : "private") :
+      (forward ? "direct" : "logical");
+  };
+  let goal = candidate(), acceptedPath = path.value, acceptedTransfer = transfer.value;
+  let lastEngine = "";
+  const refresh = () => {
+    const next = candidate();
+    conflict.hidden = next === goal;
+    required.hidden = transfer.value !== "" || next === "existing";
+    if (required.hidden) transfer.removeAttribute("aria-describedby");
+    else transfer.setAttribute("aria-describedby", required.id);
+    for (const button of buttons) {
+      button.setAttribute("aria-pressed", String(button.dataset.linkGoal === goal));
+      if (button.dataset.linkGoal === next)
+        change.querySelector("span").textContent = button.textContent;
+    }
+    if (conflict.hidden) {
+      acceptedPath = path.value;
+      acceptedTransfer = transfer.value;
+      if (acceptedTransfer && acceptedTransfer !== "none") lastEngine = acceptedTransfer;
+    }
+    return conflict.hidden && required.hidden;
+  };
+  const apply = (intent, route, engine) => {
+    goal = intent;
+    path.value = route;
+    transfer.value = engine;
+    // Notify the existing draft, mode and navigation bindings as one resolved pair.
+    path.dispatchEvent(new Event("change", {bubbles:true}));
+    transfer.dispatchEvent(new Event("change", {bubbles:true}));
+  };
+  listen(goals, "click", event => {
+    const next = event.target.closest("[data-link-goal]")?.dataset.linkGoal;
+    if (!next) return;
+    if (next === "logical" || next === "private")
+      apply(next, next === "logical" ? "direct" : "new", "none");
+    else if (next === "existing")
+      apply(next, "existing", transfer.value || "none");
+    else
+      apply(next, next === "direct" ? "direct" : "new", transfer.value === "none" ? lastEngine : transfer.value);
+  });
+  listen(change, "click", () => {
+    apply(candidate(), path.value, path.value === "existing" ? transfer.value || "none" : transfer.value);
+    (required.hidden ? goals.querySelector('[aria-pressed="true"]') : transfer).focus();
+  });
+  listen(revert, "click", () => {
+    const field = acceptedPath !== path.value ? path : transfer;
+    apply(goal, acceptedPath, acceptedTransfer);
+    field.focus();
+  });
+  listen(path, "change", refresh);
+  listen(transfer, "change", refresh);
+  listen(window, "pageshow", refresh);
+  // Runs before the busy state, including implicit submission and formnovalidate.
+  listen(form, "submit", event => {
+    if (refresh()) return;
+    event.preventDefault();
+    (conflict.hidden ? transfer : change).focus();
+  });
+  refresh();
+  goals.hidden = false;
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
@@ -422,6 +500,7 @@ function bindPanelView() {
     toggle.hidden = false;
     nav.dataset.navEnhanced = "true";
   }
+  for (const form of document.querySelectorAll("[data-connection-selection]")) bindConnectionIntent(form, listen);
   for (const form of document.querySelectorAll(".busy-form")) {
     listen(form,"submit", event => {
       if (event.defaultPrevented) return;
@@ -786,38 +865,6 @@ function bindPanelView() {
   // Both selection and settings now live in the same native POST form:
   // reconfigure carries user values without browser storage or GET URLs.
   for (const form of document.querySelectorAll("[data-connection-selection]")) {
-    // Shortcuts only change the native selectors. Keep the latest transfer
-    // choice when toggling a private link or a metadata-only association.
-    const goals = form.querySelector("[data-link-goals]");
-    const path = form.elements.namedItem("connectivity");
-    const transfer = form.elements.namedItem("transfer");
-    if (goals && path && transfer) {
-      let lastTransfer = "";
-      const syncGoals = () => {
-        const forwards = transfer.value !== "none";
-        if (forwards) lastTransfer = transfer.value;
-        const selected = path.value === "existing" ? "existing" :
-          path.value === "new" ? (forwards ? "composed" : "private") :
-          (forwards ? "direct" : "logical");
-        for (const item of goals.querySelectorAll("[data-link-goal]"))
-          item.setAttribute("aria-pressed", String(item.dataset.linkGoal === selected));
-      };
-      listen(goals, "click", event => {
-        const goal = event.target.closest("[data-link-goal]")?.dataset.linkGoal;
-        if (!goal) return;
-        path.value = goal === "existing" ? "existing" :
-          goal === "private" || goal === "composed" ? "new" : "direct";
-        if (goal === "logical" || goal === "private") transfer.value = "none";
-        else if (goal !== "existing") transfer.value = lastTransfer || transfer.options[1].value;
-        path.dispatchEvent(new Event("change", {bubbles:true}));
-        transfer.dispatchEvent(new Event("change", {bubbles:true}));
-      });
-      listen(path, "change", syncGoals);
-      listen(transfer, "change", syncGoals);
-      listen(window, "pageshow", syncGoals);
-      syncGoals();
-      goals.hidden = false;
-    }
     const configuration = form.querySelector("[data-connection-configuration]");
     const notice = form.querySelector("[data-selection-changed]");
     if (!configuration || !notice) continue;

@@ -357,6 +357,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if (await page.locator("[data-repeat-row]").count() !== rowCount)
             failures.push({lang,issue:"removing grant row does not restore count"});
         await page.setViewportSize({width:390,height:844});
+        await validateConnectionIntent(page,base,lang);
         await page.goto(url("connection_new",lang));
         // Actual form controls, not snapshots: preserve draft data across
         // changes and never expose stale connection configuration.
@@ -984,4 +985,62 @@ export async function validateNativeEngineFormsBrowser(page, base) {
     }
     if (failures.length) throw Error(JSON.stringify({checks,failures}));
     return {checks,failures:0};
+}
+
+// Exercise native form submissions without sending a preview or activation request.
+export async function validateConnectionIntent(page, base, lang) {
+    const check = (ok, message) => { if (!ok) throw Error(lang+" "+message); };
+    for (const name of ["connection_new", "human_connection_new"]) {
+        await page.goto(base+"?case="+name+"&lang="+lang);
+        const form=page.locator("[data-connection-selection]");
+        const path=form.locator("[name=connectivity]"), engine=form.locator("[name=transfer]");
+        const conflict=form.locator("[data-link-conflict]");
+        const selected=()=>form.locator('[data-link-goal][aria-pressed="true"]').getAttribute("data-link-goal");
+        const original=await engine.inputValue();
+        const draft=form.locator("[name=name]");
+        await draft.fill("Keep this draft");
+        await form.evaluate(f=>{
+            f.addEventListener("submit",event=>{
+                if(!event.defaultPrevented) f.dataset.unblocked="true";
+                event.preventDefault();
+            });
+        });
+        await path.selectOption("direct");
+        check(await selected()==="composed" && await conflict.isVisible(),"goal changed silently");
+        await form.evaluate(f=>f.requestSubmit(f.querySelector("[formaction$='/suggest']")));
+        check(!await form.getAttribute("data-unblocked") && !await form.getAttribute("data-submitted"),"conflict submitted");
+        await conflict.locator("[data-link-revert]").press("Enter");
+        check(await path.inputValue()==="new" && await draft.inputValue()==="Keep this draft" &&
+              !await conflict.isVisible(),"revert discarded draft");
+        await engine.selectOption("none");
+        check(await selected()==="composed" && await conflict.isVisible(),"type changed on engine removal");
+        await conflict.locator("[data-link-change]").click();
+        check(await selected()==="private" && !await conflict.isVisible(),"explicit type change failed");
+        await form.locator('[data-link-goal="direct"]').click();
+        check(await engine.inputValue()===original,"lost prior engine");
+        await path.selectOption("new");
+        await engine.selectOption("none");
+        await conflict.locator("[data-link-revert]").click();
+        check(await path.inputValue()==="direct" && await engine.inputValue()===original,"paired revert failed");
+        // Fresh drafts start from the native logical association. No engine is implied.
+        await page.goto(base+"?case="+name+"&lang="+lang+"&draft=empty");
+        check(await selected()==="logical","fresh draft default changed");
+        // Isolate the intent guard from independent endpoint requirements.
+        await form.evaluate(f=>{ f.noValidate=true; });
+        await form.locator('[data-link-goal="composed"]').click();
+        check(await engine.inputValue()==="" && await form.locator("[data-link-engine-required]").isVisible(),"implicit engine choice");
+        await form.evaluate(f=>{
+            f.addEventListener("submit",event=>{
+                if(!event.defaultPrevented) f.dataset.unblocked="true";
+                event.preventDefault();
+            });
+            f.requestSubmit();
+        });
+        check(!await form.getAttribute("data-unblocked") && !await form.getAttribute("data-submitted"),"missing engine submitted");
+        await engine.selectOption("frp");
+        check(await selected()==="composed" && !await conflict.isVisible() &&
+              !await form.locator("[data-link-engine-required]").isVisible(),"explicit engine choice failed");
+        await form.evaluate(f=>f.requestSubmit());
+        check(await form.getAttribute("data-unblocked")==="true","valid resolved draft blocked");
+    }
 }

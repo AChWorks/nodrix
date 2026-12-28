@@ -47,7 +47,12 @@ export async function validateConnectionKeyboardBrowser(page, base, path, nodes)
                 check(await field(first).count()===1,"remove did not retain one row");
                 check((await field(first).first().inputValue())===(kind==="proxy"?"proxy-2":"192.0.2.11:26942"),"remove changed remaining row");
                 await field("connectivity").selectOption("direct");
-                if(scripts) await Promise.all([p.waitForNavigation(),form.evaluate(f=>f.requestSubmit())]);
+                if(scripts) {
+                    await form.evaluate(f=>f.requestSubmit());
+                    check(await form.locator("[data-link-conflict]").isVisible(),"path change bypassed type conflict");
+                    await form.locator("[data-link-change]").click();
+                    await Promise.all([p.waitForNavigation(),form.evaluate(f=>f.requestSubmit())]);
+                }
                 else await Promise.all([p.waitForNavigation(),field("name").press("Enter")]);
                 check(await p.locator('input[name=prepared]').count()===0,"changed selection opened review");
                 check(await field("name").inputValue()===`Keyboard ${lang}`,"changed selection lost draft");

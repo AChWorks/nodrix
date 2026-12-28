@@ -3,6 +3,11 @@ package main
 var panelConnectionMessages = map[string][2]string{
 	"link_destination_address":                  {"Destination address and port", "نشانی و پورت مقصد"},
 	"link_input_address":                        {"Entry address and port", "نشانی و پورت ورودی"},
+	"link_engine_choose":                        {"Choose an engine", "انتخاب موتور"},
+	"link_engine_required":                      {"Choose a forwarding engine to continue.", "برای ادامه، موتور انتقال را انتخاب کنید."},
+	"link_conflict":                             {"These settings conflict with the selected connection type.", "این تنظیمات با نوع اتصال انتخاب‌شده سازگار نیست."},
+	"link_change":                               {"Change type to", "تغییر نوع به"},
+	"link_revert":                               {"Revert changes to path and forwarding", "بازگرداندن تنظیمات مسیر و انتقال"},
 	"link_goal":                                 {"Connection type", "نوع اتصال"},
 	"link_direct":                               {"Forward over an existing network", "انتقال روی شبکهٔ فعلی"},
 	"link_private":                              {"Private link only", "فقط لینک خصوصی"},

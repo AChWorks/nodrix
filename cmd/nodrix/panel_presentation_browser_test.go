@@ -825,6 +825,9 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 			return
 		}
 		v := panelPresentationFixture(lang, page)
+		if (page == "connection_new" || page == "human_connection_new") && r.URL.Query().Get("draft") == "empty" {
+			v.Ops.ConnectionDraft = newPanelConnectionDraft(nil)
+		}
 		// Selected evidence is present only after an explicit scoped selection,
 		// just as it is on the actual Node route.
 		if page == "node" {
