@@ -32,6 +32,36 @@ func pathIntentNodes(run protocol.PathRun) []string {
 	return ids
 }
 
+type panelPathReading struct {
+	controller.PathRunDirectionSummary
+	ID      string
+	Reading *evidence.ReceiverMeasurement
+}
+
+// Retain only explicitly matched directions. Different workloads or
+// endpoints must never be summarized as a single bidirectional result.
+func latestPathReadings(runs []controller.PathRunSummary, results map[string][]controller.PathDirectionResult) []panelPathReading {
+	var latest []panelPathReading
+	positions := map[controller.PathRunDirectionSummary]int{}
+	for _, run := range runs {
+		for _, match := range run.Matches {
+			for _, d := range results[run.ID] {
+				if d.Direction != match.Direction || d.Receiver == nil || d.State != "observed" {
+					continue
+				}
+				row := panelPathReading{match, run.ID, d.Receiver}
+				if i, ok := positions[match]; !ok {
+					positions[match] = len(latest)
+					latest = append(latest, row)
+				} else if d.Receiver.CapturedAt.After(latest[i].Reading.CapturedAt) {
+					latest[i] = row
+				}
+			}
+		}
+	}
+	return latest
+}
+
 func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "path_runs")
 	if !ok {
@@ -45,12 +75,13 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	x, err := p.backup.store.ListPathRuns(ctx, q)
+	x, results, err := p.backup.store.PathRunResults(ctx, q)
 	if err != nil {
 		p.fail(w, r, v, "path.list", err)
 		return
 	}
 	v.Ops.PathRuns = x.Items
+	v.Ops.PathLatest = latestPathReadings(x.Items, results)
 	var nodeIDs []string
 	for _, run := range x.Items {
 		nodeIDs = append(nodeIDs, run.Sender, run.Receiver)
@@ -286,6 +317,27 @@ func (p *panel) operationalPath(w http.ResponseWriter, r *http.Request, s panelS
 		nodeIDs = append(nodeIDs, pathIntentNodes(y.Intent)...)
 	}
 	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, nodeIDs)
+	// Suggestions are optional. Preserve manual comparison outside this page.
+	for _, result := range x.Directions {
+		if result.Receiver == nil {
+			continue
+		}
+		page, results, err := p.backup.store.PathRunResults(ctx, controller.BrowseQuery{Node: x.Intent.Directions[0].Sender.Node, Limit: 10})
+		if err == nil {
+			for _, row := range page.Items {
+				if row.ID == x.Intent.ID {
+					continue
+				}
+				for _, comparison := range pathComparisons(&x, &controller.PathRunView{Directions: results[row.ID]}) {
+					if comparison.State == "matching_parameters" {
+						v.Ops.PathSuggestions = append(v.Ops.PathSuggestions, row)
+						break
+					}
+				}
+			}
+		}
+		break
+	}
 	p.render(w, r, v, 200)
 }
 

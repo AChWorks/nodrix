@@ -1,6 +1,14 @@
 package main
 
 var panelPathMessages = map[string][2]string{
+	"path_no_estimate":               {"No traffic estimate available", "برآورد حجم ترافیک در دسترس نیست"},
+	"path_latest_readings":           {"Latest receiver results on this page", "آخرین نتایج گیرنده در این صفحه"},
+	"path_suggestions":               {"Recent runs with matching parameters in at least one direction", "اجراهای اخیر با پارامترهای یکسان در دست‌کم یک جهت"},
+	"path_test_list":                 {"Test runs", "فهرست اجرای آزمون‌ها"},
+	"path_monitor_results":           {"Monitor path results", "پایش نتایج مسیر"},
+	"path_direction_settings":        {"Interfaces, dependencies and traffic settings", "رابط‌ها، وابستگی‌ها و تنظیمات ترافیک"},
+	"path_plan_settings":             {"Plan ID, revision and coordination window", "شناسه برنامه، نسخه و پنجره هماهنگی"},
+	"path_missing_receiver":          {"No qualified receiver result. Check both jobs below.", "نتیجهٔ معتبر گیرنده در دسترس نیست. هر دو عملیات را در پایین بررسی کنید."},
 	"path_qualification":             {"Network Tests", "آزمون‌های شبکه"},
 	"path_history":                   {"Path measurements", "تاریخچه اندازه‌گیری مسیر"},
 	"path_new":                       {"New network test", "آزمون جدید شبکه"},

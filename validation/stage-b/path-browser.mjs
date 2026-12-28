@@ -52,11 +52,13 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
         const picker = page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_b]')});
         await picker.locator("summary").click();
         await picker.locator('[data-node-choice="fixture-node-b"]').click();
+        await field("plan_id").locator("xpath=ancestor::details[1]/summary").click();
         await fill("plan_id",plan);
         await field("mode").selectOption("forward");
         await field("f_protocol").selectOption(translated?"tcp":"udp");
         await fill("f_sender_address","127.0.0.1");
         await fill("f_receiver_address","127.0.0.2");
+        await field("f_sender_interface").locator("xpath=ancestor::details[1]/summary").click();
         await fill("f_sender_interface","lo");
         await fill("f_receiver_interface","lo");
         await fill("f_port","5201");

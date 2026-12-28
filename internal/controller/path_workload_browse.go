@@ -70,6 +70,41 @@ func (s *Store) ListPathRuns(ctx context.Context, q BrowseQuery) (BrowsePage[Pat
 	return s.listPathRunsFrom(ctx, tx, at, q)
 }
 
+// PathRunResults enriches the owner’s bounded history page in one batch
+// inside the same snapshot. Reuse the detail reader so terminal job counts
+// cannot be mistaken for a correlated receiver measurement.
+func (s *Store) PathRunResults(ctx context.Context, q BrowseQuery) (BrowsePage[PathRunSummary], map[string][]PathDirectionResult, error) {
+	var page BrowsePage[PathRunSummary]
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return page, nil, err
+	}
+	defer tx.Rollback(ctx)
+	page, err = s.listPathRunsFrom(ctx, tx, at, q)
+	if err != nil || len(page.Items) == 0 {
+		return page, nil, err
+	}
+	var batch pgx.Batch
+	for _, row := range page.Items {
+		batch.Queue(pathRunSQL, row.ID)
+	}
+	results := tx.SendBatch(ctx, &batch)
+	defer results.Close()
+	directions := make(map[string][]PathDirectionResult, len(page.Items))
+	for _, row := range page.Items {
+		rows, err := results.Query()
+		if err != nil {
+			return page, nil, err
+		}
+		view, err := s.scanPathRun(rows, row.ID)
+		if err != nil {
+			return page, nil, err
+		}
+		directions[row.ID] = view.Directions
+	}
+	return page, directions, results.Close()
+}
+
 func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery) (BrowsePage[PathRunSummary], error) {
 	out := BrowsePage[PathRunSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []PathRunSummary{}}
 	p, limit, err := s.browsePosition("path_runs", q)

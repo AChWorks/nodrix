@@ -96,7 +96,10 @@ func panelMonitoringBitrate(v *float64) string {
 	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
 		return "—"
 	}
-	value := *v * 8
+	return panelBitrate(*v * 8)
+}
+
+func panelBitrate(value float64) string {
 	units := []string{"bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"}
 	unit := 0
 	for value >= 1000 && unit < len(units)-1 {

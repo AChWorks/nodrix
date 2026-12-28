@@ -103,7 +103,7 @@ func TestOperationsListAndTaskChoices(t *testing.T) {
 func TestDisplayedJobCountsAndPagination(t *testing.T) {
 	jobs := []controller.OperationSummary{{State: "queued"}, {State: "rejected"}, {State: "queued"}}
 	got := panelDisplayedJobCounts(jobs)
-	if len(got) != 2 || got[0].State != "queued" || got[0].Count != 2 || got[1].State != "rejected" || got[1].Count != 1 {
+	if len(got) != 2 || got[1].State != "queued" || got[1].Count != 2 || got[0].State != "rejected" || got[0].Count != 1 {
 		t.Fatal(got)
 	}
 	q := controller.BrowseQuery{Node: "selected-node", State: "rejected", Search: "address", Limit: 25}

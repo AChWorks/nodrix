@@ -51,6 +51,8 @@ type panelOperations struct {
 	ServiceAttach                               string
 	ServiceAttachment                           *controller.InspectSelection
 	PathRuns                                    []controller.PathRunSummary
+	PathLatest                                  []panelPathReading
+	PathSuggestions                             []controller.PathRunSummary
 	PathSchedules                               []panelPathScheduleView
 	PathScheduleUnavailable                     bool
 	PathNodeNames                               map[string]string
@@ -1216,7 +1218,13 @@ func panelDisplayedJobCounts(jobs []controller.OperationSummary) []controller.Op
 	for state := range counts {
 		states = append(states, state)
 	}
-	sort.Strings(states)
+	sort.Slice(states, func(i, j int) bool {
+		needsReview := func(state string) bool { return state == "rejected" || state == "uncertain" }
+		if needsReview(states[i]) != needsReview(states[j]) {
+			return needsReview(states[i])
+		}
+		return states[i] < states[j]
+	})
 	result := make([]controller.OperationalCount, 0, len(states))
 	for _, state := range states {
 		result = append(result, controller.OperationalCount{State: state, Count: counts[state]})
