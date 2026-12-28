@@ -308,6 +308,8 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 	}
 	check := func(client *panelTestClient, path, languagePath, id, first, second string) {
 		t.Helper()
+		before, err := store.ListJobs(ctx, controller.BrowseQuery{Node: inspection.Node, Limit: 100})
+		must(err)
 		body, _ := client.post(path+"?lang="+first, form(id), 422)
 		for _, lang := range []string{second, first} {
 			state := humanCatalogViewValues(t, body)
@@ -360,8 +362,40 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 			command.ConfigurationApplication.Target.Backhaul.Native.Mappings[1].Backend != "127.0.0.1:29876" {
 			t.Fatal("corrected review lost draft or selected inspection")
 		}
+		// Switch a successful, signed review, then submit its actual Back to
+		// edit form. Both languages and roles must retain the exact target.
+		prepared, signature := opsValue(t, review, "prepared"), opsValue(t, review, "signature")
+		review, _ = client.post(languagePath+"?lang="+second, humanCatalogViewValues(t, review), 200)
+		requirePanelText(t, review, `<html lang="`+second+`"`)
+		requirePanelText(t, review, panelText(second, "configuration_after"))
+		back := nativeConfigurationFormValues(t, review, path)
+		if back.Get("edit_draft") != "yes" || back.Get("prepared") != prepared || back.Get("signature") != signature {
+			t.Fatal("language switch changed the signed back-to-edit review")
+		}
+		editor, _ := client.post(path+"?lang="+second, back, 200)
+		reopened := nativeConfigurationFormValues(t, editor, path)
+		for key, want := range map[string][]string{
+			"tunnel":   {"127.0.0.1:19002"},
+			"entry":    {"127.0.0.1:19003", "127.0.0.1:19006"},
+			"end_port": {"19005", ""}, "backend": {"20000", "127.0.0.1:29876"},
+			"bh_server_pprof": {"false"},
+		} {
+			if !reflect.DeepEqual(reopened[key], want) {
+				t.Fatalf("reopened editor %s = %q, want %q", key, reopened[key], want)
+			}
+		}
+		reopenedTarget, err := readNativeConfigurationTarget(inspection.Resource, reopened)
+		must(err)
+		if !reflect.DeepEqual(reopenedTarget, target) {
+			t.Fatal("back to edit changed the reviewed target")
+		}
 		if _, err := store.Job(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatal("draft or review admitted a job", err)
+			t.Fatal("draft, review, language switch or back to edit admitted a job", err)
+		}
+		after, err := store.ListJobs(ctx, controller.BrowseQuery{Node: inspection.Node, Limit: 100})
+		must(err)
+		if !reflect.DeepEqual(before.Items, after.Items) || before.NextCursor != after.NextCursor {
+			t.Fatal("draft, review, language switch or back to edit changed the queue")
 		}
 	}
 	for _, role := range []struct {

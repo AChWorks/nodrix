@@ -61,7 +61,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
 			ManagementPaths: o.ManagementPaths, TelemetryConfiguration: o.TelemetryConfiguration, ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
-			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
+			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON, TargetResourceJSON: o.TargetResourceJSON, ConfigurationInspectionID: o.ConfigurationInspectionID,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
 			Query: o.Query, QueryAttempt: o.QueryAttempt,
