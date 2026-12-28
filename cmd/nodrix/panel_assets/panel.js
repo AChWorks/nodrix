@@ -1707,25 +1707,114 @@ function enableReadNavigation() {
 }
 enableReadNavigation();
 
+function overviewPlot(plot, period) {
+  plot.onfocus = plot.onkeydown = null;
+  plot.removeAttribute("tabindex");
+  const end = Math.floor(Number(plot.dataset.end)/60);
+  const start = end - period + 1;
+  const rows = plot.dataset.points.split(";").filter(Boolean)
+    .map(row => row.split(",").map(Number)).filter(row => row[0]>=start);
+  if (!plot.dataset.points) return;
+  const output = document.createElement("output");
+  plot.replaceChildren(output);
+  if (!rows.length) {
+    output.textContent = plot.dataset.noSamples;
+    return;
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("viewBox","0 0 440 120");
+  svg.setAttribute("preserveAspectRatio","none");
+  plot.prepend(svg);
+  function add(tag, attrs) {
+    const el = document.createElementNS(svg.namespaceURI,tag);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+    svg.append(el);
+    return el;
+  }
+  const max = Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
+  const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
+  const unit = ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
+  const x = t => 38+396*(t-start)/(period-1);
+  const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+  function label(x,y,value,anchor="start") {
+    add("text",{x,y,"font-size":10,fill:"currentColor","text-anchor":anchor}).textContent=value;
+  }
+  label(0,10,unit);
+  for (const f of [0,.5,1]) {
+    const y = 94-72*f;
+    add("line",{x1:36,x2:434,y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
+    label(0,y+3,Number((max*f/scale).toPrecision(3)));
+  }
+  for(let i=0;i<4;i++) label(32+130*i,114,time(start+(period-1)*i/3),"middle");
+  for(const col of [1,2]) {
+    const color = col===1 ? "#159c89" : "#577acd";
+    let d="";
+    rows.forEach((r,i)=>{
+      const cx=x(r[0]), cy=94-72*r[col]*8/max;
+      d+=(i && r[0]-rows[i-1][0]===1?"L":"M")+cx+" "+cy;
+      if(rows[i-1]?.[0]!==r[0]-1 && rows[i+1]?.[0]!==r[0]+1)
+        add("circle",{cx,cy,r:2,fill:color});
+    });
+    add("path",{d,fill:"none",stroke:color,"stroke-width":1.8});
+  }
+  const show = r => {
+    output.textContent=time(r[0])+" · ↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit+" · n="+r[3];
+  };
+  let index=rows.length-1;
+  plot.tabIndex=0;
+  plot.onkeydown=e=>{
+    if(!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    index=Math.max(0,Math.min(rows.length-1,index+(e.key==="ArrowLeft"?-1:1)));
+    show(rows[index]);
+  };
+  plot.onfocus=()=>show(rows[index]);
+  svg.onpointermove=e=>{
+    const rect=svg.getBoundingClientRect(), pos=(e.clientX-rect.left)*440/rect.width;
+    show(rows.reduce((a,b)=>Math.abs(x(a[0])-pos)<Math.abs(x(b[0])-pos)?a:b));
+  };
+}
+
 function bindOverview(root, signal) {
   if (!root) return;
   let current = "connections", paused = false, loading = false;
+  let period = 60, exceptions = false;
   const filters = new Map();
   const setup = () => {
     const tools = root.querySelector(".ov-tools");
     if (!tools) return;
     tools.hidden = false;
+    const interval = root.querySelector("[data-period]");
+    if (interval) {
+      interval.value = String(period);
+      interval.hidden = false;
+      interval.onchange = () => {
+        period = Number(interval.value);
+        overviewPlot(root.querySelector(".ov-plot"), period);
+      };
+      interval.onchange();
+    }
+    const except = tools.querySelector("[data-exceptions]");
+    except.onclick = () => { exceptions = !exceptions; filter(); };
+    tools.querySelector("[data-clear]").onclick = () => {
+      exceptions = false;
+      search.value = states.value = "";
+      filter();
+    };
     const search = tools.querySelector("input");
     const states = tools.querySelector("select");
     let rows = [];
-    const status = row => row.querySelector(".status")?.textContent.trim() || "";
+    const status = row => row.querySelector(current==="connections"?"td:last-child a":".status")?.textContent.trim() || "";
     function filter() {
       const text = search.value.trim().toLowerCase();
       filters.set(current, [search.value, states.value]);
       for (const row of rows) {
         row.hidden = !row.textContent.toLowerCase().includes(text) ||
-          Boolean(states.value && status(row) !== states.value);
+          Boolean(states.value && status(row) !== states.value) ||
+          (exceptions && ["running","recent"].includes(row.dataset.state));
       }
+      except.setAttribute("aria-pressed",String(exceptions));
+      tools.querySelector("output").textContent = rows.filter(row=>!row.hidden).length+" / "+rows.length;
       root.querySelector("[data-empty]").hidden = !rows.length || rows.some(row => !row.hidden);
     }
     function show(view) {
@@ -1782,8 +1871,8 @@ function bindOverview(root, signal) {
       const marker = next.querySelector("[data-retry]");
       for (let el = marker.nextElementSibling; el; el = el.nextElementSibling)
         incoming.append(document.importNode(el, true));
-      const oldForm = root.querySelector("[data-overview-traffic] form");
-      const newForm = incoming.querySelector("[data-overview-traffic] form");
+      const oldForm = root.querySelector("#overview-link-traffic form");
+      const newForm = incoming.querySelector("#overview-link-traffic form");
       if (oldForm) {
         const edited = [...oldForm.elements].some(field => field.tagName === "SELECT"
           ? [...field.options].some(option => option.selected !== option.defaultSelected && option.value)
@@ -1798,7 +1887,7 @@ function bindOverview(root, signal) {
           }
         }
       }
-      for (const selector of ["[data-overview-traffic]", "[data-overview-management]",
+      for (const selector of ["#overview-link-traffic", ".ov-extra", "[data-overview-management]",
           "[data-overview-connections]", "[data-overview-findings]", "[data-overview-capacity]"]) {
         const previous = root.querySelectorAll(selector + " details");
         incoming.querySelectorAll(selector + " details").forEach((item, i) => {
@@ -1807,6 +1896,7 @@ function bindOverview(root, signal) {
             item.open = old.open;
         });
       }
+      if (incoming.querySelector(".ov-extra")) incoming.querySelector(".ov-extra").open = root.querySelector(".ov-extra").open;
       const focusedTab = root.querySelector("[data-view]:focus")?.dataset.view;
       root.querySelector(".page-head > div").replaceWith(document.importNode(stamp,true));
       while (prev.nextElementSibling) prev.nextElementSibling.remove();

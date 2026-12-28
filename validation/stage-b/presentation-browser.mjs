@@ -139,10 +139,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             const rect = el => el.getBoundingClientRect();
             return {weighted: rect(chart).width > rect(contact).width && Math.abs(rect(chart).top-rect(contact).top) < 2,
                 capacityBelow: rect(capacity).top >= Math.max(rect(chart).bottom,rect(contact).bottom),
-                chartValues: !!chart.querySelector(".chart-values summary"),
+                chartValues: !!document.querySelector("#overview-link-traffic .chart-values summary"),
                 navGroups: document.querySelectorAll("#navigation .nav-group").length,
-                memoryMeters:capacity.querySelectorAll("td:nth-child(3) meter").length,
-                diskMeters:capacity.querySelectorAll("td:nth-child(4) meter").length};
+                memoryMeters:capacity.querySelectorAll("td:nth-child(5) meter").length,
+                diskMeters:capacity.querySelectorAll("td:nth-child(6) meter").length};
         });
         if (!overview.weighted || !overview.capacityBelow || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1 || overview.diskMeters!==1)
             failures.push({lang,issue:"overview evidence hierarchy",overview});
@@ -174,7 +174,11 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 return {top:Math.round(r.top),bottom:Math.round(r.bottom),width:r.width,
                     overflow:x.scrollWidth>x.clientWidth+1};
             }));
-            if (summaryCards.length !== 3 || new Set(summaryCards.map(x=>x.top)).size !== 1 ||
+            if (summaryCards.length !== 3 || summaryCards[0].top !== summaryCards[1].top ||
+                (width <= 1270
+                  ? summaryCards[2].top < Math.max(summaryCards[0].bottom,summaryCards[1].bottom) ||
+                    summaryCards[2].width < summaryCards[0].width + summaryCards[1].width
+                  : summaryCards[2].top !== summaryCards[0].top) ||
                 summaryCards.some(x=>x.overflow) ||
                 await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))
                 failures.push({lang,width,issue:"overview desktop KPI row or overflow",summaryCards});

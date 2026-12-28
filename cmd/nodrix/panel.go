@@ -268,17 +268,23 @@ func newPanelTemplate() (*template.Template, error) {
 		"nodePathURL":                  panelNodePathURL,
 		"optionalBytes":                panelOptionalBytes,
 		"percent":                      panelPercent,
-		"fleetOrdinal":                 func(i int) int { return i + 1 },
-		"capacity":                     capacityValue,
-		"engine":                       panelEngine,
-		"opID":                         diagnostic.NewRequestID,
-		"elapsed":                      func(ns int64) string { return time.Duration(ns).String() },
-		"doctorFields":                 func() []string { return doctorIdentityFields },
-		"humanCanReadProbe":            humanCanReadProbe,
-		"probeDetailURL":               probeDetailURL,
-		"doctorIncidentsURL":           doctorIncidentsURL,
-		"probeKinds":                   func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
-		"probeLayers":                  func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
+		"overviewMbps": func(v *float64) string {
+			if v == nil {
+				return "—"
+			}
+			return fmt.Sprintf("%.3g", *v*8/1e6)
+		},
+		"fleetOrdinal":       func(i int) int { return i + 1 },
+		"capacity":           capacityValue,
+		"engine":             panelEngine,
+		"opID":               diagnostic.NewRequestID,
+		"elapsed":            func(ns int64) string { return time.Duration(ns).String() },
+		"doctorFields":       func() []string { return doctorIdentityFields },
+		"humanCanReadProbe":  humanCanReadProbe,
+		"probeDetailURL":     probeDetailURL,
+		"doctorIncidentsURL": doctorIncidentsURL,
+		"probeKinds":         func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
+		"probeLayers":        func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
 		"probeProtocolFields": func() []string {
 			return []string{"probe_target_id", "probe_bind_address", "probe_interface"}
 		},

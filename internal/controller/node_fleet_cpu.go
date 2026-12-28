@@ -16,9 +16,10 @@ type NodeFleetCPU struct {
 	NodeFleetObservation
 	ObservedAt time.Time
 	Fraction   *float64
+	traffic    *OverviewNodeRates
 }
 
-func fleetCPUProjection(ctx context.Context, src evidence.RetainedSnapshot[evidence.NodeResourceEvidence], head CounterObservationRef) (*float64, error) {
+func fleetCPUProjection(ctx context.Context, src evidence.RetainedSnapshot[evidence.NodeResourceEvidence], head CounterObservationRef, traffic ...*OverviewNodeRates) (*float64, error) {
 	pos := -1
 	for i := 0; i < src.Len(); i++ {
 		ref, _ := src.Reference(i)
@@ -40,6 +41,9 @@ func fleetCPUProjection(ctx context.Context, src evidence.RetainedSnapshot[evide
 		return nil, err
 	}
 	analysis := qualified.Analysis()
+	if len(traffic) > 0 && traffic[0] != nil && analysis.Network != nil {
+		traffic[0].collect(src, pos, analysis.Network.Intervals)
+	}
 	for _, interval := range analysis.CPU.Intervals {
 		if interval.To == pos && interval.Exclusion == "" && interval.Reading != nil && interval.Reading.State == "estimated" {
 			return interval.Reading.ExecutionFraction, nil
@@ -67,7 +71,7 @@ func (s *fleetCPUStream) finish() error {
 	src := s.builder.Seal()
 	s.builder = evidence.RetainedBuilder[evidence.NodeResourceEvidence]{}
 	s.active = false
-	fraction, err := fleetCPUProjection(s.ctx, src, s.heads[s.node])
+	fraction, err := fleetCPUProjection(s.ctx, src, s.heads[s.node], s.entries[s.node].CPU.traffic)
 	if err != nil {
 		return err
 	}
@@ -89,6 +93,9 @@ func (s *fleetCPUStream) append(node string, ref CounterObservationRef, raw []by
 // One history query covers the authorized page; qualification still considers
 // every retained acquisition in each exact node/resource scope.
 func (s *Store) readFleetCPU(ctx context.Context, tx pgx.Tx, at time.Time, nodes []string, p *accessPrincipal, entries map[string]*NodeFleetEntry) error {
+	return s.readFleetIntervals(ctx, tx, at, nodes, p, entries, nil)
+}
+func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time, nodes []string, p *accessPrincipal, entries map[string]*NodeFleetEntry, traffic map[string]*OverviewNodeRates) error {
 	var scopes []retainedScope
 	for _, node := range nodes {
 		if p == nil || p.allows("history", node, protocol.TelemetryNodeResource, "") {
@@ -112,6 +119,14 @@ func (s *Store) readFleetCPU(ctx context.Context, tx pgx.Tx, at time.Time, nodes
 			continue
 		}
 		entries[node].CPU.ObservedAt = r.candidate.Observation.(evidence.NodeResourceEvidence).ObservedAt
+		if traffic != nil {
+			if entries[node].CPU.Source == nil || entries[node].CPU.Receipt == nil || entries[node].CPU.Source.State != "recent" || entries[node].CPU.Receipt.State != "recent" {
+				continue
+			}
+			v := &OverviewNodeRates{At: at}
+			entries[node].CPU.traffic = v
+			traffic[node] = v
+		}
 		heads[node] = r.candidate.Reference
 		selected = append(selected, node)
 	}

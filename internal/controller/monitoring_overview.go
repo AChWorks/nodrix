@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,7 @@ type MonitoringOverview struct {
 	Connections         []OperationalCount
 	ConnectionLifecycle []OperationalCount
 	ConnectionPreview   []OverviewConnectionTile
+	NodeRates           map[string]*OverviewNodeRates
 	WorkflowProgress    []OperationalCount
 	Services            []OperationalCount
 	Instances           []MonitoringInstanceCount
@@ -30,7 +32,10 @@ type MonitoringOverview struct {
 
 // OverviewConnectionTile is a bounded, Owner-only projection of the same
 // recorded lifecycle evidence used for totals. It makes no delivery claim.
-type OverviewConnectionTile struct{ Kind, ID, Name, State string }
+type OverviewConnectionTile struct {
+	Kind, ID, Name, State, Path, Engine string
+	Traffic                             []ConnectionListTraffic
+}
 
 type MonitoringInstanceCount struct {
 	Engine                       string
@@ -151,9 +156,25 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.Fleet, err = s.readMonitoringFleetFrom(ctx, tx, at, BrowseQuery{Limit: 8}, nil)
+	out.Fleet, err = s.readMonitoringFleetFrom(ctx, tx, at, BrowseQuery{Limit: 64}, nil)
 	if err != nil {
 		return MonitoringOverview{}, err
+	}
+	out.NodeRates = make(map[string]*OverviewNodeRates)
+	entries := make(map[string]*NodeFleetEntry)
+	var nodes []string
+	for _, n := range out.Fleet.Summary.Preview {
+		if !n.Enrolled || n.Revoked {
+			continue
+		}
+		entries[n.Node] = &NodeFleetEntry{}
+		nodes = append(nodes, n.Node)
+	}
+	if err = s.readFleetIntervals(ctx, tx, at, nodes, nil, entries, out.NodeRates); err != nil {
+		return MonitoringOverview{}, err
+	}
+	for id, r := range out.NodeRates {
+		r.CPU = entries[id].CPU.Fraction
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.commit", err)
@@ -171,7 +192,7 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 			kinds[c.Kind]++
 			members = append(members, selected)
 			if len(tiles) < 64 {
-				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name})
+				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name, Path: strings.Join(c.Nodes, " ↔ "), Engine: strings.Join(c.Engines, " + ")})
 			}
 			if c.Progress != nil {
 				progress[c.Progress.State]++
@@ -189,6 +210,15 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 	lifecycle, err := s.overviewRecordedLifecycle(ctx, tx, members, tiles)
 	if err != nil {
 		return err
+	}
+	// Owner-only snapshot. Keep endpoint directions separate; summing
+	// members would double-count bytes traversing both peers.
+	rates := make([]ConnectionSummary, len(tiles))
+	if err := s.fillOptionalConnectionListTraffic(ctx, tx, rates, members[:len(tiles)], nil); err != nil {
+		return err
+	}
+	for i := range rates {
+		tiles[i].Traffic = rates[i].Traffic
 	}
 	var connections, workflowProgress []OperationalCount
 	for _, kind := range []string{"group", "workflow"} {
