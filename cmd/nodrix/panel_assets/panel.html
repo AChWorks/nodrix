@@ -7,8 +7,9 @@
 </head>
 <body{{if .ReadNavigation}} data-panel-view="{{if .Human}}human{{else if .Offline}}offline{{else}}owner{{end}}" data-nav-loading="{{t .Lang "nav_loading"}}" data-nav-error="{{t .Lang "nav_error"}}" data-nav-retry="{{t .Lang "nav_retry"}}" data-nav-discard="{{t .Lang "nav_discard"}}" data-nav-restore-error="{{t .Lang "nav_restore_error"}}" data-nav-restore-missing="{{t .Lang "nav_restore_missing"}}"{{end}}>
 <a class="skip" href="#main">{{t .Lang "workspace"}}</a>
+{{define "wordmark"}}<span class="wordmark" dir="ltr"><svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#103847"/><path d="M8 23V9l16 14V9" fill="none" stroke="#5df0c6" stroke-width="4" stroke-linejoin="round"/></svg>NODRIX</span>{{end}}
 <header class="topbar">
-<a class="brand" href="/"><span class="brand-mark" aria-hidden="true">N</span><strong>NODRIX</strong></a>
+<a class="brand" href="/">{{template "wordmark"}}</a>
 {{if .CSRF}}<span class="mode">{{if .Offline}}{{t .Lang "offline"}}{{else}}{{t .Lang "online"}}{{end}}</span>{{end}}
 <div class="top-actions"><div class="language-switch" role="group" aria-label="{{t .Lang "language"}}">{{if .ViewState}}<form class="language-form" method="post" action="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="view_state" value="{{.ViewState}}"><input type="hidden" name="view_signature" value="{{.ViewSignature}}"><button type="submit" formaction="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}?lang=en" lang="en" aria-label="EN — English" aria-pressed="{{eq .Lang "en"}}">EN</button><button type="submit" formaction="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}?lang=fa" lang="fa" aria-label="FA — فارسی" aria-pressed="{{eq .Lang "fa"}}">FA</button></form>{{else}}<a href="{{.LanguageEN}}" lang="en" aria-label="EN — English" {{if eq .Lang "en"}}aria-current="true"{{end}}>EN</a><a href="{{.LanguageFA}}" lang="fa" aria-label="FA — فارسی" {{if eq .Lang "fa"}}aria-current="true"{{end}}>FA</a>{{end}}</div><button id="theme" type="button" aria-label="{{t .Lang "theme"}}">{{template "panel_icon" "theme"}}</button>{{if .CSRF}}<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="quiet">{{t .Lang "logout"}}</button></form>{{end}}</div>
 </header>
@@ -36,7 +37,7 @@
 {{if .Applying}}<div class="alert" role="status">{{if .Uncertain}}{{t .Lang "guidance_config_uncertain"}}{{else}}{{t .Lang "applying"}}{{end}}</div>{{end}}
 {{if eq .Page "login"}}
 <section class="login-card card">
-<div class="brand-mark large">N</div><h1>{{t .Lang "login"}}</h1>
+{{template "wordmark"}}<h1>{{t .Lang "login"}}</h1>
 <form method="post" action="/login" class="fields">
 <label>{{t .Lang "human_username"}}<input name="owner" value="{{.Owner}}" autocomplete="username" required dir="ltr"></label>
 <label>{{t .Lang "password"}}<input name="password" type="password" autocomplete="current-password" required></label>
