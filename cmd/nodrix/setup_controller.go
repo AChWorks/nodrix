@@ -159,7 +159,7 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 // Parser provenance applies to the original input only, not guided retries.
 // Each attempt and the retry menu share the same effective selection.
 type controllerSelectionSource struct {
-	command, omittedIP, panelListenSet bool
+	command, omittedIP, panelListenSet, derivedControllerURL bool
 }
 
 func runControllerDashboardSetup(ctx context.Context, p *controllerHostSelection, credentials setupCredentials, source controllerSelectionSource, attempt func(*controllerHostSelection, controllerSelectionSource) (controllerHostResult, error)) (controllerHostResult, error) {
@@ -174,7 +174,7 @@ func runControllerDashboardSetup(ctx context.Context, p *controllerHostSelection
 			return result, context.Canceled
 		}
 		*p = next
-		result, err = attempt(p, controllerSelectionSource{})
+		result, err = attempt(p, controllerSelectionSource{derivedControllerURL: source.derivedControllerURL})
 	}
 	return result, err
 }
@@ -245,6 +245,7 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 		p.IP = ip.String()
 	}
 	if p.ControllerURL == "" {
+		parsed.selectionSource.derivedControllerURL = true
 		if p.IP == "" {
 			return parsed, setupError("host_arguments", "select the server IP or canonical machine HTTPS URL")
 		}
@@ -556,7 +557,7 @@ func setupControllerHost(ctx context.Context, p *controllerHostSelection, source
 		if err = deployment.TrustedInstallDirectory(filepath.Dir(intentDir)); err != nil {
 			return out, err
 		}
-		if err = preflightControllerListeners(ctx, *p); err != nil {
+		if err = preflightFreshControllerListeners(ctx, p, credentials, selectionSource.derivedControllerURL); err != nil {
 			return out, err
 		}
 		if err = preflightControllerPrerequisites(*p); err != nil {

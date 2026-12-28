@@ -202,7 +202,9 @@ func TestSSHBootstrapCandidate(t *testing.T) {
 					if err != nil {
 						continue
 					}
-					func() {
+					// SFTP stays open while the client requests a digest on a
+					// second channel. Reject unsupported execs without blocking it.
+					go func() {
 						defer channel.Close()
 						for req := range reqs {
 							if req.Type == "subsystem" {

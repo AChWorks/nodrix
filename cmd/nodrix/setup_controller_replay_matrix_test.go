@@ -359,7 +359,7 @@ func TestControllerReplayKeepsInferredDashboardTLSIP(t *testing.T) {
 	machineListener.Close()
 	replacement.Close()
 	bind := occupied.Addr().String()
-	newBind := ":" + newPort
+	newBind := net.JoinHostPort("127.0.0.1", newPort)
 	dir := t.TempDir()
 	state, intentDir := filepath.Join(dir, "state"), filepath.Join(dir, "setup")
 	if err = os.Mkdir(state, 0700); err != nil {
@@ -391,7 +391,7 @@ func TestControllerReplayKeepsInferredDashboardTLSIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
-	answers := []string{"1", newPort}
+	answers := []string{"1", "", newBind}
 	credentials := setupCredentials{terminal: &output, read: func(_ context.Context, prompt string, _ bool) ([]byte, error) {
 		if len(answers) == 0 {
 			t.Fatalf("unexpected prompt: %s", prompt)
@@ -431,7 +431,7 @@ func TestControllerReplayKeepsInferredDashboardTLSIP(t *testing.T) {
 	if err != nil || result.State != intent.Epoch || len(answers) != 0 || len(calls) != 2 || !calls[0].omittedIP || calls[1].command || len(stages) != 1 || stages[0] != "deployment.controller_setup.host_bind.dashboard" {
 		t.Fatalf("occupied retry: result=%+v calls=%v stages=%v answers=%v err=%v output=%s", result, calls, stages, answers, err, output.String())
 	}
-	origin := "https://" + net.JoinHostPort("127.0.0.1", newPort)
+	origin := "https://127.0.0.1:443"
 	if next.selection.IP != "192.0.2.7" || next.selection.DashboardInitialIP != "127.0.0.1" || hostPanelInitialIP(next.selection) != "127.0.0.1" || next.selection.PanelURL != origin || next.selection.PanelListen != newBind || next.selection.ControllerURL != intent.Selection.ControllerURL || next.selection.Owner != intent.Selection.Owner {
 		t.Fatalf("changed dashboard: %+v", next.selection)
 	}

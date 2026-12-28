@@ -12,6 +12,47 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
+// Only a fresh installation may change the machine endpoint. Retained
+// identity and explicitly supplied public URLs are never rewritten.
+func preflightFreshControllerListeners(ctx context.Context, p *controllerHostSelection, c setupCredentials, derivedURL bool) error {
+	for {
+		err := preflightControllerListeners(ctx, *p)
+		if c.read == nil || err == nil || diagnostic.Describe(err).Stage != "deployment.controller_setup.host_bind.machine" {
+			return err
+		}
+		writeHumanCommandError(c.terminal, "Machine setup", err)
+		for {
+			raw, e := c.read(ctx, "Local machine HTTPS bind address ["+p.Listen+"] (/back to cancel): ", false)
+			if e != nil {
+				return e
+			}
+			bind := strings.TrimSpace(string(raw))
+			if bind == "/back" || bind == "0" {
+				return context.Canceled
+			}
+			if bind == "" {
+				bind = p.Listen
+			}
+			port, ok := validSetupBind(bind)
+			if !ok {
+				fmt.Fprintln(c.terminal, "Select a local bind address with a TCP port from 1 to 65535.")
+				continue
+			}
+			p.Listen = bind
+			if derivedURL {
+				p.ControllerURL = "https://" + net.JoinHostPort(p.IP, port)
+			}
+			break
+		}
+	}
+}
+
+func validSetupBind(bind string) (string, bool) {
+	_, port, e := net.SplitHostPort(bind)
+	n, pe := strconv.ParseUint(port, 10, 16)
+	return port, e == nil && pe == nil && n != 0
+}
+
 func retryableDashboardSelection(err error) bool {
 	stage, _, _ := strings.Cut(diagnostic.Describe(err).Stage, "/")
 	switch stage {
@@ -57,12 +98,31 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 		return v, nil
 	}
 	domain := p.ACMEDomain
-	if u, _ := url.Parse(p.PanelURL); u != nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
-		domain = u.Hostname()
+	askBind := func(prompt, fallback string) (string, error) {
+		bind, e := ask(prompt, fallback)
+		if e != nil || bind == "/back" {
+			return "", e
+		}
+		if _, ok := validSetupBind(bind); !ok {
+			fmt.Fprintln(c.terminal, "Select a local bind address with a TCP port from 1 to 65535.")
+			return "", nil
+		}
+		return bind, nil
 	}
-	_, previousPort, _ := net.SplitHostPort(p.PanelListen)
+	previousHost, previousPort, _ := net.SplitHostPort(p.PanelListen)
 	if previousPort == "" {
 		previousPort = "7788"
+	}
+	ingress := p.DashboardIngress || p.PanelURL != "" && p.Certificate == "" && p.ACMEDomain == "" && hostPanelInitialIP(p) == ""
+	publicPort := previousPort
+	if u, e := url.Parse(p.PanelURL); e == nil && u.Hostname() != "" {
+		publicPort = u.Port()
+		if publicPort == "" {
+			publicPort = "443"
+		}
+		if net.ParseIP(u.Hostname()) == nil || p.Certificate != "" || ingress {
+			domain = u.Hostname()
+		}
 	}
 	for {
 		fmt.Fprintln(c.terminal, "\nChange dashboard selection (machine endpoint and valid setup state are retained):")
@@ -115,17 +175,11 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 			if bindDefault == "" {
 				bindDefault = ":443"
 			}
-			bind, e := ask("Local TLS bind address (public TCP 443 must reach it; /back to choose another method)", bindDefault)
+			bind, e := askBind("Local TLS bind address (public TCP 443 must reach it; /back to choose another method)", bindDefault)
 			if e != nil {
 				return p, false, e
 			}
-			if bind == "/back" {
-				continue
-			}
-			_, port, e := net.SplitHostPort(bind)
-			n, pe := strconv.ParseUint(port, 10, 16)
-			if e != nil || pe != nil || n == 0 {
-				fmt.Fprintln(c.terminal, "Select a local bind address with a TCP port from 1 to 65535.")
+			if bind == "" {
 				continue
 			}
 			terms, e := ask("Accept CA terms (https://letsencrypt.org/repository/) for public 443? (y/N)", "n")
@@ -144,8 +198,10 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 			return next, true, nil
 		}
 		portDefault := previousPort
-		if method == "3" {
+		if method == "3" && !ingress {
 			portDefault = "443"
+		} else if (method == "3") == ingress {
+			portDefault = publicPort
 		}
 		port, e := ask("Public HTTPS port (/back to choose another method)", portDefault)
 		if e != nil {
@@ -161,9 +217,27 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 		}
 		port = strconv.FormatUint(n, 10)
 		next.PanelURL = "https://" + net.JoinHostPort(name, port)
-		next.PanelListen = ":" + port
+		next.PanelListen = net.JoinHostPort(previousHost, port)
+		split := p.PanelListen != "" && !ingress && previousPort != publicPort
+		if method != "3" && (previousHost != "" || split) {
+			if split {
+				next.PanelListen = p.PanelListen
+			}
+			bind, e := askBind("Local TLS bind address (/back to choose another method)", next.PanelListen)
+			if e != nil {
+				return p, false, e
+			}
+			if bind == "" {
+				continue
+			}
+			next.PanelListen = bind
+		}
 		if method == "3" {
-			backend, e := ask("Local HTTP ingress backend port (/back to choose another method)", "7788")
+			host, local := "127.0.0.1", "7788"
+			if ingress && panelLoopback(previousHost) {
+				host, local = previousHost, previousPort
+			}
+			backend, e := ask("Local HTTP ingress backend port (/back to choose another method)", local)
 			if e != nil {
 				return p, false, e
 			}
@@ -172,10 +246,10 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 			}
 			b, e := strconv.ParseUint(backend, 10, 16)
 			if e != nil || b == 0 {
-				fmt.Fprintln(c.terminal, "Select a valid backend TCP port.")
+				fmt.Fprintln(c.terminal, "Select a valid local TCP port.")
 				continue
 			}
-			next.PanelListen = "127.0.0.1:" + strconv.FormatUint(b, 10)
+			next.PanelListen = net.JoinHostPort(host, strconv.FormatUint(b, 10))
 			next.DashboardIngress = true
 			fmt.Fprintln(c.terminal, "Configure your existing reverse proxy to forward to http://"+next.PanelListen+". NODRIX does not change it.")
 		} else if method == "4" {
