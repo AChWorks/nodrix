@@ -142,6 +142,8 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 		return result.Commands[0]
 	}
 	var selections []InspectSelection
+	s.creationCleanupAuthority.Store(&creationCleanupAuthority{panelOwner: owner})
+	defer s.creationCleanupAuthority.Store(nil)
 	for _, node := range []string{pair.NodeA, pair.NodeB} {
 		c := poll(node, "ensure")
 		r := protocol.NewReceipt(c, "verified", "fixture")
@@ -199,11 +201,29 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 		}
 	}
 	check("running", 0) // Verified ensure is not proof of activation.
+	var queued int
+	must(s.db.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE command->>'action'='inspect' AND id LIKE 'check-%'`).Scan(&queued))
+	if queued != 2 {
+		t.Fatalf("expected two automatic inspections, got %d", queued)
+	}
+	advance := func(who string) error {
+		return s.inspectAfterCreation(ctx, selections[0].OperationID, creationCleanupAuthority{panelOwner: who})
+	}
+	if advance("wrong-owner") == nil {
+		t.Fatal("owner recheck failed")
+	}
+	must(advance(owner))
+	must(advance(owner))
+	auto := 2
 	inspect := func(index int, id, state string) {
 		t.Helper()
 		sel := selections[index]
 		sel.ID, sel.Lifecycle = id, true
-		must(s.QueueResourceInspection(ctx, sel, actor))
+		if auto > 0 {
+			auto--
+		} else {
+			must(s.QueueResourceInspection(ctx, sel, actor))
+		}
 		c := poll(sel.Node, "inspect")
 		if s.writerGeneration == "" {
 			var hasWriter bool

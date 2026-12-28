@@ -108,11 +108,29 @@ func DecodeRetainedIdentity(node, epoch, resource string, ref ObservationRef, ra
 	if err := verifyRetainedDigest(ref, raw); err != nil {
 		return id, err
 	}
-	if err := json.Unmarshal(raw, &id); err != nil {
+	// Node acquisition is serialized independently of managed engine reads.
+	// The node collector assigns this pair before sampling, not at delivery.
+	var header struct {
+		*TelemetryIdentity
+		Series   string `json:"counter_series"`
+		Sequence uint64 `json:"counter_sequence"`
+	}
+	header.TelemetryIdentity = &id
+	var dst any = &id
+	if resource == protocol.TelemetryNodeResource {
+		dst = &header
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
 		return TelemetryIdentity{}, diagnostic.Wrap("counter_history.decode_observation", err)
 	}
 	if err := verifyRetainedScope(node, epoch, resource, id, protocol.TelemetryKind(id.Resource)); err != nil {
 		return TelemetryIdentity{}, err
+	}
+	if resource == protocol.TelemetryNodeResource {
+		order := protocol.RuntimeOrder{Series: header.Series, Sequence: header.Sequence}
+		if order.Valid() {
+			id.RuntimeOrder = order
+		}
 	}
 	if err := id.validateTime(); err != nil {
 		return TelemetryIdentity{}, diagnostic.Known("runtime_selection.decode_identity", "integrity", err)

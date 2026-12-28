@@ -27,7 +27,7 @@ func TestOrdinaryConnectionPlanningDefaults(t *testing.T) {
 		t.Fatal("fresh discovery unavailable", err)
 	}
 	interval, err := tc.CapabilityInterval()
-	if err != nil || interval <= 0 || interval >= controller.DefaultDiscoveryPolicy().SourceMaxAge || tc.STLLinks == nil || *tc.STLLinks || tc.NodeResources != nil || tc.Reachability != nil {
+	if err != nil || interval <= 0 || interval >= controller.DefaultDiscoveryPolicy().SourceMaxAge || tc.STLLinks == nil || *tc.STLLinks || tc.NodeResources == nil || len(tc.NodeResources.FilesystemPaths) != 1 || tc.NodeResources.FilesystemPaths[0] != "/" || tc.Reachability != nil {
 		t.Fatal("unrelated telemetry enabled or stale discovery cadence")
 	}
 	if _, ok := ordinaryAgentRuntimeDefaults(ordinaryRequestBytes, ordinaryRequestTimeout, false)["telemetry"]; ok {

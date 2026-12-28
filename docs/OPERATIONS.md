@@ -1343,10 +1343,21 @@ non-default IPv4 routes and listening/bound endpoint claims, with separate
 observed, partial or unknown states. It is collected in the same capability
 report and does not imply peer reachability. Newly generated ordinary
 installation profiles enable capability discovery at a configurable 10-minute
-interval, with a 30-second acquisition timeout, 2-second collector cadence
-and 4 MiB spool budget. Existing installations and custom/retained profiles
+interval and node resource sampling (CPU, memory, interface counters and
+filesystem capacity for `/`). The collector uses a 30-second sample delay,
+30-second acquisition timeout and 4 MiB spool budget. Size retained history
+for the additional samples. Node selection uses the serial acquisition
+sequence within one collector series and requires causal evidence across
+restarts. Existing installations and custom/retained profiles
 are not rewritten or automatically enabled.
 
+
+On the final verified ensure of a new connection, the Controller attempts
+one read-only lifecycle inspection per created native member under the
+current creator authority. Reused dependencies are excluded. These jobs
+appear in operation history. A missing grant, interruption after commit or
+changed selection can leave lifecycle unknown. Inspect the current members
+manually in that case. Verified running does not establish payload delivery.
 
 Enable the optional Agent telemetry source by adding
 `"engine_capabilities": {"interval": "15m"}` inside the existing

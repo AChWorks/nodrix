@@ -835,7 +835,15 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 			return diagnostic.Wrap("receipt.update_desired", e)
 		}
 	}
-	return diagnostic.Wrap("receipt.commit", tx.Commit(ctx))
+	if e = tx.Commit(ctx); e != nil {
+		return diagnostic.Wrap("receipt.commit", e)
+	}
+	if auth := s.creationCleanupAuthority.Load(); auth != nil && r.State == "verified" && c.Action == "ensure" && c.WriterGeneration == s.writerGeneration {
+		if err := s.inspectAfterCreation(ctx, c.ID, *auth); err != nil {
+			slog.WarnContext(ctx, "post-creation inspection unavailable", append([]any{"operation", c.ID}, diagnostic.Describe(err).Attrs()...)...)
+		}
+	}
+	return nil
 }
 func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEvidence) error {
 	c, r := v.Command, v.Receipt
