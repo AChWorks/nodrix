@@ -69,6 +69,7 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 		next.Certificate, next.Key, next.ACMEDomain, next.ACMEEmail = "", "", "", ""
 		next.AcceptACMETerms, next.PanelURL = false, ""
 		next.DashboardIngress = false
+		next.DashboardInitialIP = ""
 		name := p.IP
 		if method != "1" {
 			name, err = ask("Dashboard hostname or IP (no scheme, port or path; /back to choose another method)", domain)

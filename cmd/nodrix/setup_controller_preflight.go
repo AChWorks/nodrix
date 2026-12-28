@@ -64,9 +64,9 @@ func preflightControllerListeners(ctx context.Context, p controllerHostSelection
 // Called with the intent lock held, after reading the retained intent.
 // Reconciliation must update the caller's effective selection even if a
 // later preflight fails and the operator chooses a dashboard retry.
-func prepareRetainedControllerSelection(ctx context.Context, p *controllerHostSelection, intent *controllerHostIntent, intentPath, state string, credentials setupCredentials, inferredPanelIP bool, prompts io.Writer, checkUnpublished func() (bool, error)) (bool, error) {
+func prepareRetainedControllerSelection(ctx context.Context, p *controllerHostSelection, intent *controllerHostIntent, intentPath, state string, credentials setupCredentials, selectionSource controllerSelectionSource, prompts io.Writer, checkUnpublished func() (bool, error)) (bool, error) {
 	credentials.resume(p, intent.Selection)
-	resumeControllerDashboardSelection(p, intent.Selection, inferredPanelIP)
+	resumeControllerDashboardSelection(p, intent.Selection, selectionSource)
 	if !protocol.ValidID(intent.Epoch) {
 		return false, setupError("host_conflict", "retained setup identity is invalid; use native recovery")
 	}
@@ -153,6 +153,7 @@ func sameControllerNonPanelSelection(prior, next controllerHostSelection) bool {
 	prior.ACMEDomain, prior.ACMEEmail = next.ACMEDomain, next.ACMEEmail
 	prior.AcceptACMETerms = next.AcceptACMETerms
 	prior.DashboardIngress = next.DashboardIngress
+	prior.DashboardInitialIP = next.DashboardInitialIP
 	return prior == next
 }
 

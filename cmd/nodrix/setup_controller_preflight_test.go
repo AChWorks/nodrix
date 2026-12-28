@@ -96,8 +96,8 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 			if initialOrigin == "https://192.0.2.7" {
 				wantIP = "192.0.2.7"
 			}
-			if initial.selection.IP != wantIP || initial.inferredPanelIP != (wantIP != "") {
-				t.Fatalf("initial parser provenance: %+v inferred=%v", initial.selection, initial.inferredPanelIP)
+			if initial.selection.IP != wantIP || initial.selectionSource != (controllerSelectionSource{command: true, omittedIP: true}) {
+				t.Fatalf("initial parser provenance: %+v source=%v", initial.selection, initial.selectionSource)
 			}
 			var output bytes.Buffer
 			answers := []string{"3", "192.0.2.8", "443", oldPort}
@@ -133,9 +133,9 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 			// This is the same locked read/reconciliation/preflight path and
 			// retry loop as host setup, without native host installation.
 			var stages []string
-			attempt := func(unpublished bool, calls *[]bool) func(*controllerHostSelection, bool) (controllerHostResult, error) {
-				return func(p *controllerHostSelection, inferred bool) (controllerHostResult, error) {
-					*calls = append(*calls, inferred)
+			attempt := func(unpublished bool, calls *[]controllerSelectionSource) func(*controllerHostSelection, controllerSelectionSource) (controllerHostResult, error) {
+				return func(p *controllerHostSelection, source controllerSelectionSource) (controllerHostResult, error) {
+					*calls = append(*calls, source)
 					lock, e := os.Open(intentDir)
 					if e != nil {
 						t.Fatal(e)
@@ -149,7 +149,7 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 					if e = readSelectedConfig(intentPath, &retained); e != nil {
 						t.Fatal(e)
 					}
-					_, e = prepareRetainedControllerSelection(ctx, p, &retained, intentPath, state, credentials, inferred, &output, func() (bool, error) { return unpublished, nil })
+					_, e = prepareRetainedControllerSelection(ctx, p, &retained, intentPath, state, credentials, source, &output, func() (bool, error) { return unpublished, nil })
 					if e != nil {
 						stages = append(stages, diagnostic.Describe(e).Stage)
 					}
@@ -157,13 +157,13 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 				}
 			}
 			replay := parseReplay()
-			if !replay.inferredPanelIP || replay.selection.IP != "192.0.2.8" {
+			if !replay.selectionSource.omittedIP || replay.selection.IP != "192.0.2.8" {
 				t.Fatalf("replay parser provenance: %+v", replay)
 			}
-			var calls []bool
+			var calls []controllerSelectionSource
 			// Exact published replay reconciles the inferred IP but does not
 			// preflight or change the retained intent.
-			result, err := runControllerDashboardSetup(ctx, &replay.selection, setupCredentials{}, replay.inferredPanelIP, attempt(false, &calls))
+			result, err := runControllerDashboardSetup(ctx, &replay.selection, setupCredentials{}, replay.selectionSource, attempt(false, &calls))
 			if err != nil || result.State != intent.Epoch || replay.selection != selected {
 				t.Fatalf("exact replay: result=%+v selection=%+v err=%v", result, replay.selection, err)
 			}
@@ -172,21 +172,21 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 				if extra[0] == "-ip" && extra[1] == wantIP {
 					continue // An explicit selection equal to the retained one is not a mismatch.
 				}
-				_, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(false, &calls))
+				_, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.selectionSource, attempt(false, &calls))
 				if e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
 					t.Fatalf("published machine mismatch: %v err=%v", extra, e)
 				}
 			}
 			changed := parseReplay("-panel-listen", replacementAddr)
-			if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(false, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
+			if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.selectionSource, attempt(false, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
 				t.Fatalf("published dashboard correction: %v", e)
 			}
 			replay = parseReplay()
 			answers = []string{"3", "192.0.2.8", "443", newPort}
 			calls = nil
 			stages = nil
-			result, err = runControllerDashboardSetup(ctx, &replay.selection, credentials, replay.inferredPanelIP, attempt(true, &calls))
-			if err != nil || result.State != intent.Epoch || len(answers) != 0 || len(calls) != 2 || !calls[0] || calls[1] || len(stages) != 1 || stages[0] != "deployment.controller_setup.host_bind.dashboard" {
+			result, err = runControllerDashboardSetup(ctx, &replay.selection, credentials, replay.selectionSource, attempt(true, &calls))
+			if err != nil || result.State != intent.Epoch || len(answers) != 0 || len(calls) != 2 || !calls[0].omittedIP || calls[1].command || len(stages) != 1 || stages[0] != "deployment.controller_setup.host_bind.dashboard" {
 				t.Fatalf("occupied retry: result=%+v calls=%v stages=%v answers=%v err=%v output=%s", result, calls, stages, answers, err, output.String())
 			}
 			expected := selected
@@ -197,7 +197,7 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 			}
 			for _, explicit := range []string{"192.0.2.8", "192.0.2.9"} {
 				changed = parseReplay("-panel-listen", replacementAddr, "-ip", explicit)
-				if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(true, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
+				if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.selectionSource, attempt(true, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
 					t.Fatalf("unpublished explicit machine mismatch %s: %v", explicit, e)
 				}
 			}
@@ -217,7 +217,7 @@ func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
 				t.Fatalf("HTTP backend: %+v TLS=%v err=%v", cfg, tlsConfig != nil, err)
 			}
 			changed = parseReplay("-panel-listen", replacementAddr, "-panel-url", "https://192.0.2.9:443")
-			if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(true, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
+			if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.selectionSource, attempt(true, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
 				t.Fatalf("published panel configuration correction: %v", e)
 			}
 			if err = readSelectedConfig(intentPath, &retained); err != nil || retained.Epoch != intent.Epoch || retained.Selection != expected {
@@ -321,7 +321,7 @@ func TestControllerIngressReplayParsesOmittedIP(t *testing.T) {
 	ctx := context.Background()
 	baseArgs := []string{"-version", "preview", "-sha256", protocol.Digest([]byte("fixture binary")), "-controller-url", "https://machine.example.test:7790", "-panel-listen", "127.0.0.1:7788", "-panel-url", "https://panel.example.test", "-non-interactive"}
 	initial, err := parseControllerHostSelection(baseArgs, io.Discard, 0)
-	if err != nil || initial.selection.IP != "" || initial.inferredPanelIP || !initial.nonInteractive {
+	if err != nil || initial.selection.IP != "" || !initial.selectionSource.omittedIP || !initial.nonInteractive {
 		t.Fatalf("initial arguments: %+v err=%v", initial.selection, err)
 	}
 	answers := []string{"3", "192.0.2.7", "443", "7788"}
@@ -357,10 +357,10 @@ func TestControllerIngressReplayParsesOmittedIP(t *testing.T) {
 	}
 	replayArgs := []string{"-version", "preview", "-sha256", protocol.Digest([]byte("fixture binary")), "-controller-url", "https://machine.example.test:7790", "-panel-listen", selected.PanelListen, "-panel-url", selected.PanelURL, "-non-interactive"}
 	replay, err := parseControllerHostSelection(replayArgs, io.Discard, 0)
-	if err != nil || !replay.inferredPanelIP || replay.selection.IP != "192.0.2.7" || !replay.nonInteractive {
+	if err != nil || !replay.selectionSource.omittedIP || replay.selection.IP != "192.0.2.7" || !replay.nonInteractive {
 		t.Fatalf("replay parsing: %+v err=%v", replay.selection, err)
 	}
-	resumeControllerDashboardSelection(&replay.selection, retained.Selection, replay.inferredPanelIP)
+	resumeControllerDashboardSelection(&replay.selection, retained.Selection, replay.selectionSource)
 	if replay.selection != retained.Selection || retained.Epoch != intent.Epoch || replay.selection.ControllerURL != initial.selection.ControllerURL {
 		t.Fatalf("replay changed retained machine selection or epoch: %+v", retained)
 	}
@@ -369,7 +369,7 @@ func TestControllerIngressReplayParsesOmittedIP(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		resumeControllerDashboardSelection(&changed.selection, retained.Selection, changed.inferredPanelIP)
+		resumeControllerDashboardSelection(&changed.selection, retained.Selection, changed.selectionSource)
 		if changed.selection == retained.Selection || correctUnpublishedControllerIntent(intentPath, state, retained, changed.selection) == nil {
 			t.Fatalf("changed explicit machine selection accepted: %v", extra)
 		}
@@ -532,15 +532,15 @@ func TestControllerDashboardRetrySelection(t *testing.T) {
 			if !tc.tls {
 				resumed := retained
 				resumed.DashboardIngress = false
-				resumeControllerDashboardSelection(&resumed, retained, false)
+				resumeControllerDashboardSelection(&resumed, retained, controllerSelectionSource{command: true})
 				if resumed != retained {
 					t.Fatal("matching retained ingress choice was not resumed")
 				}
 				resumed.PanelListen = "127.0.0.1:9999"
 				resumed.DashboardIngress = false
-				resumeControllerDashboardSelection(&resumed, retained, false)
-				if resumed.DashboardIngress {
-					t.Fatal("changed selection inherited retained ingress choice")
+				resumeControllerDashboardSelection(&resumed, retained, controllerSelectionSource{command: true})
+				if !resumed.DashboardIngress {
+					t.Fatal("loopback bind correction lost retained ingress choice")
 				}
 			}
 			panel := hostControllerSetupPanel(retained)

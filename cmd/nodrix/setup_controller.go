@@ -41,7 +41,8 @@ type controllerHostSelection struct {
 	Certificate, Key, Owner, PasswordFile, DSNFile, PGSocket, PGPort    string
 	ACMEDomain, ACMEEmail                                               string
 	AcceptACMETerms                                                     bool
-	DashboardIngress                                                    bool `json:",omitempty"`
+	DashboardIngress                                                    bool   `json:",omitempty"`
+	DashboardInitialIP                                                  string `json:",omitempty"`
 	SaveSSHCredentials, NoPackageInstall                                bool
 	Binary                                                              artifact.Identity
 }
@@ -116,8 +117,8 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 			fmt.Fprintln(prompts, "No controlling terminal; using explicit or generated credentials and a protected password file.")
 		}
 	}
-	result, err := runControllerDashboardSetup(ctx, &p, credentials, parsed.inferredPanelIP, func(selection *controllerHostSelection, inferredPanelIP bool) (controllerHostResult, error) {
-		return setupControllerHost(ctx, selection, exe, prompts, credentials, inferredPanelIP)
+	result, err := runControllerDashboardSetup(ctx, &p, credentials, parsed.selectionSource, func(selection *controllerHostSelection, source controllerSelectionSource) (controllerHostResult, error) {
+		return setupControllerHost(ctx, selection, exe, prompts, credentials, source)
 	})
 	if parsed.asJSON {
 		return errors.Join(err, emitRecovery(out, result))
@@ -157,8 +158,12 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 
 // Parser provenance applies to the original input only, not guided retries.
 // Each attempt and the retry menu share the same effective selection.
-func runControllerDashboardSetup(ctx context.Context, p *controllerHostSelection, credentials setupCredentials, inferredPanelIP bool, attempt func(*controllerHostSelection, bool) (controllerHostResult, error)) (controllerHostResult, error) {
-	result, err := attempt(p, inferredPanelIP)
+type controllerSelectionSource struct {
+	command, omittedIP bool
+}
+
+func runControllerDashboardSetup(ctx context.Context, p *controllerHostSelection, credentials setupCredentials, source controllerSelectionSource, attempt func(*controllerHostSelection, controllerSelectionSource) (controllerHostResult, error)) (controllerHostResult, error) {
+	result, err := attempt(p, source)
 	for credentials.read != nil && retryableDashboardSelection(err) {
 		writeHumanCommandError(credentials.terminal, "Dashboard setup", err)
 		next, retry, choiceErr := retryControllerDashboard(ctx, *p, credentials)
@@ -169,7 +174,7 @@ func runControllerDashboardSetup(ctx context.Context, p *controllerHostSelection
 			return result, context.Canceled
 		}
 		*p = next
-		result, err = attempt(p, false)
+		result, err = attempt(p, controllerSelectionSource{})
 	}
 	return result, err
 }
@@ -180,7 +185,7 @@ type parsedControllerHostSelection struct {
 	digest          string
 	asJSON          bool
 	nonInteractive  bool
-	inferredPanelIP bool
+	selectionSource controllerSelectionSource
 }
 
 // Parse and normalize the same arguments used by the host command before
@@ -215,6 +220,12 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 	if err := f.Parse(args); err != nil {
 		return parsed, err
 	}
+	parsed.selectionSource = controllerSelectionSource{command: true, omittedIP: true}
+	f.Visit(func(v *flag.Flag) {
+		if v.Name == "ip" {
+			parsed.selectionSource.omittedIP = false
+		}
+	})
 	if f.NArg() != 0 || euid != 0 || !protocol.ValidDigest(*digest) || p.Version == "" || !setupInstanceName.MatchString(p.Instance) || p.Instance == "root" || p.Instance == "postgres" {
 		return parsed, setupError("host_arguments", "select a verified release and dedicated instance; fresh host setup requires a local administrator")
 	}
@@ -251,9 +262,12 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 		return parsed, err
 	}
 	if p.IP == "" && p.PanelURL == "" {
-		p.IP = net.ParseIP(u.Hostname()).String()
-		if p.IP == "<nil>" {
+		ip := net.ParseIP(u.Hostname())
+		if ip == nil {
 			return parsed, setupError("host_arguments", "select initial dashboard IP or explicit HTTPS dashboard URL")
+		}
+		if parsed.selectionSource.omittedIP {
+			p.IP = ip.String()
 		}
 	}
 	if p.PanelURL != "" {
@@ -263,9 +277,8 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 		}
 		// A selected domain origin without a certificate uses an existing
 		// trusted HTTPS ingress, even if the machine identity is an IP.
-		if p.IP == "" && p.Certificate == "" && net.ParseIP(panelURL.Hostname()) != nil {
+		if parsed.selectionSource.omittedIP && p.IP == "" && p.Certificate == "" && net.ParseIP(panelURL.Hostname()) != nil {
 			p.IP = net.ParseIP(panelURL.Hostname()).String()
-			parsed.inferredPanelIP = true
 		}
 	}
 	if p.PanelListen == "" {
@@ -288,9 +301,6 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 	f.Visit(func(v *flag.Flag) {
 		parsed.credentials.ownerSet = parsed.credentials.ownerSet || v.Name == "owner"
 		parsed.credentials.fileSet = parsed.credentials.fileSet || v.Name == "password-file"
-		if v.Name == "ip" {
-			parsed.inferredPanelIP = false
-		}
 	})
 	parsed.selection, parsed.digest = p, *digest
 	parsed.asJSON, parsed.nonInteractive = *asJSON, *nonInteractive
@@ -331,6 +341,9 @@ func hostPanelInitialIP(p controllerHostSelection) string {
 	if p.Certificate != "" || p.ACMEDomain != "" || p.DashboardIngress {
 		return ""
 	}
+	if p.DashboardInitialIP != "" {
+		return p.DashboardInitialIP
+	}
 	if p.PanelURL == "" {
 		return p.IP
 	}
@@ -345,23 +358,54 @@ func hostControllerSetupPanel(p controllerHostSelection) controllerSetupPanel {
 	return controllerSetupPanel{Owner: p.Owner, InitialIP: hostPanelInitialIP(p), Listen: p.PanelListen, PublicURL: p.PanelURL, Certificate: p.Certificate, Key: p.Key, ACMEDomain: p.ACMEDomain, ACMEEmail: p.ACMEEmail, AcceptACMETerms: p.AcceptACMETerms, SaveSSHCredentials: p.SaveSSHCredentials}
 }
 
-// The guided ingress choice has no new CLI flag. On a later invocation,
-// restore it only when every other retained selection matches exactly.
-func resumeControllerDashboardSelection(p *controllerHostSelection, retained controllerHostSelection, inferredPanelIP bool) {
-	if inferredPanelIP {
+// Reconcile command-line replay, not an explicit guided method transition.
+func resumeControllerDashboardSelection(p *controllerHostSelection, retained controllerHostSelection, source controllerSelectionSource) {
+	if !source.command {
+		return
+	}
+	initialIP := hostPanelInitialIP(*p)
+	if source.omittedIP {
 		candidate := *p
 		candidate.IP = retained.IP
 		if sameControllerNonPanelSelection(retained, candidate) {
 			p.IP = retained.IP
 		}
 	}
-	if retained.DashboardIngress && !p.DashboardIngress {
-		candidate := *p
-		candidate.DashboardIngress = true
-		if candidate == retained {
-			*p = candidate
-		}
+	if !sameControllerNonPanelSelection(retained, *p) {
+		return
 	}
+	host, _, err := net.SplitHostPort(p.PanelListen)
+	sameOrigin := sameControllerDashboardOrigin(p.PanelURL, retained.PanelURL)
+	sameMethod := p.Certificate == "" && p.Key == "" && p.ACMEDomain == ""
+	if retained.DashboardIngress && sameMethod && sameOrigin &&
+		(p.PanelListen == retained.PanelListen || err == nil && panelLoopback(host)) {
+		p.DashboardIngress = true
+		return
+	}
+	if sameOrigin && sameMethod && retained.DashboardInitialIP != "" {
+		p.DashboardInitialIP = retained.DashboardInitialIP
+	} else if source.omittedIP && initialIP != "" && hostPanelInitialIP(*p) != initialIP {
+		// The browser IP inferred by the parser is independent of the
+		// retained machine IP; retain the selected native TLS choice.
+		p.DashboardInitialIP = initialIP
+	}
+}
+
+func sameControllerDashboardOrigin(a, b string) bool {
+	x, e := url.Parse(a)
+	y, f := url.Parse(b)
+	if e != nil || f != nil || x.Scheme != "https" || y.Scheme != "https" || x.Hostname() == "" || y.Hostname() == "" {
+		return false
+	}
+	xport, yport := x.Port(), y.Port()
+	if xport == "" {
+		xport = "443"
+	}
+	if yport == "" {
+		yport = "443"
+	}
+	xip, yip := net.ParseIP(x.Hostname()), net.ParseIP(y.Hostname())
+	return xport == yport && (strings.EqualFold(x.Hostname(), y.Hostname()) || xip != nil && yip != nil && xip.Equal(yip))
 }
 
 func hostNative(ctx context.Context, stage, program string, args ...string) error {
@@ -455,7 +499,7 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 	return nil
 }
 
-func setupControllerHost(ctx context.Context, p *controllerHostSelection, source string, prompts io.Writer, credentials setupCredentials, inferredPanelIP bool) (out controllerHostResult, err error) {
+func setupControllerHost(ctx context.Context, p *controllerHostSelection, source string, prompts io.Writer, credentials setupCredentials, selectionSource controllerSelectionSource) (out controllerHostResult, err error) {
 	out.State = "not_prepared"
 	state := filepath.Join("/var/lib", p.Instance)
 	intentDir := state + "-setup"
@@ -534,7 +578,7 @@ func setupControllerHost(ctx context.Context, p *controllerHostSelection, source
 	if err = readSelectedConfig(intentPath, &intent); err != nil {
 		return out, err
 	}
-	unpublished, err := prepareRetainedControllerSelection(ctx, p, &intent, intentPath, state, credentials, inferredPanelIP, prompts, func() (bool, error) {
+	unpublished, err := prepareRetainedControllerSelection(ctx, p, &intent, intentPath, state, credentials, selectionSource, prompts, func() (bool, error) {
 		return controllerSetupUnpublished(ctx, intentDir, unit, unitPath)
 	})
 	if err != nil {
