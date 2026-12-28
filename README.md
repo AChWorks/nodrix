@@ -4,7 +4,7 @@
 
 NODRIX is an open-source, self-hosted network management platform. Instead of maintaining separate configurations and tools on every server, use a central dashboard to organize nodes, manage supported network engines, inspect connections and diagnose problems.
 
-[Download Preview](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.3) · [Getting started](#getting-started) · [Documentation](#documentation)
+[Download Preview](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.4) · [Getting started](#getting-started) · [Documentation](#documentation)
 
 > **Preview:** NODRIX is under active development. The current release is intended for evaluation on isolated test servers, not production use. Full installed onboarding and operator acceptance is still in progress.
 
@@ -54,7 +54,7 @@ ports use one of those existing ingress/certificate methods.
 If address discovery is ambiguous, select the server IP;
 for NAT or a different public endpoint, pass explicit native options.
 The installer requests administrator
-access if needed, verifies the pinned Preview 3 launcher and
+access if needed, verifies the pinned Preview 4 launcher and
 executable, prepares native prerequisites, PostgreSQL and the Controller
 service, prompts for initial Owner credentials in interactive setup, and reports the dashboard and protected initial access details.
 No Go compiler or manual database creation is required for the ordinary
@@ -83,9 +83,9 @@ The ordinary generated Agent profile prepares the selected supported engine on f
 
 ## Preview limitations
 
-The download above installs **Preview 3**. The newer installer and panel changes on `main` have not been released. Preview 3 supports fresh installation, independent enrollment, managed engine preparation and scoped monitoring. Deferred engines and DNS/CDN functionality remain outside R1.
+The download above installs **Preview 4**. It includes the guided installer and updated operator panel and supports fresh installation, independent enrollment, managed engine preparation and scoped monitoring. Deferred engines and DNS/CDN functionality remain outside R1.
 
-On `main`, [isolated lab checks](https://github.com/AChWorks/nodrix/pull/95) covered SSH installation and retry, a panel-created Backhaul TCP connection between two Agents, scoped access, and Full and Compact recovery. The [operator guide](docs/OPERATIONS.md#connections-in-web-and-interactive-console-r1-development) explains how to verify forwarding. Field evaluation and final Owner acceptance remain open.
+The [Preview 4 installation test](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7801430148) verified SSH enrollment and Backhaul TCP forwarding with preconfigured adapters. Earlier [isolated lab checks](https://github.com/AChWorks/nodrix/pull/95) covered SSH installation and retry, a panel-created Backhaul TCP connection between two Agents, scoped access, and Full and Compact recovery. The [operator guide](docs/OPERATIONS.md#connections-in-web-and-interactive-console-r1-development) explains how to verify forwarding. Field evaluation and final Owner acceptance remain open.
 
 Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
 
