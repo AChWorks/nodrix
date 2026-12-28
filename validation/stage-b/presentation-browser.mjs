@@ -150,6 +150,19 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if (!await page.locator(".chart-values tbody tr").first().isVisible())
             failures.push({lang,issue:"chart keyboard-readable data equivalent"});
         await page.setViewportSize({width:390,height:844});
+        const exceptions = page.locator(".ov-tools [data-exceptions]");
+        await exceptions.click();
+        await page.locator("[data-view=connections]").click();
+        if (await exceptions.getAttribute("aria-pressed") !== "false")
+            failures.push({lang, issue:"node filter leaked into connections"});
+        for (const view of ["connections","fleet"]) {
+            await page.locator("[data-view="+view+"]").click();
+            if (view==="fleet" && await exceptions.getAttribute("aria-pressed") !== "true")
+                failures.push({lang,issue:"node filter not restored"});
+            await page.locator(".ov-tools [data-clear]").click();
+            if (await page.locator("[data-board="+view+"] .table-wrap").evaluate(el=>el.scrollWidth>el.clientWidth+1))
+                failures.push({lang,view,issue:"mobile overview table overflow"});
+        }
         const stacked = await page.evaluate(() => {
             const c=document.querySelector("[data-overview-traffic]").getBoundingClientRect();
             const d=document.querySelector("[data-overview-contact]").getBoundingClientRect();

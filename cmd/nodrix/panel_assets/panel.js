@@ -1713,7 +1713,7 @@ function overviewPlot(plot, period) {
   const end = Math.floor(Number(plot.dataset.end)/60);
   const start = end - period + 1;
   const rows = plot.dataset.points.split(";").filter(Boolean)
-    .map(row => row.split(",").map(Number)).filter(row => row[0]>=start);
+    .map(row => row.split(",").map(Number)).filter(row => row[0]>=start && row[0]<=end);
   if (!plot.dataset.points) return;
   const output = document.createElement("output");
   plot.replaceChildren(output);
@@ -1735,7 +1735,7 @@ function overviewPlot(plot, period) {
   const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
   const unit = ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
   const x = t => 38+396*(t-start)/(period-1);
-  const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+  const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
   function label(x,y,value,anchor="start") {
     add("text",{x,y,"font-size":10,fill:"currentColor","text-anchor":anchor}).textContent=value;
   }
@@ -1745,7 +1745,7 @@ function overviewPlot(plot, period) {
     add("line",{x1:36,x2:434,y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
     label(0,y+3,Number((max*f/scale).toPrecision(3)));
   }
-  for(let i=0;i<4;i++) label(32+130*i,114,time(start+(period-1)*i/3),"middle");
+  for(let i=0;i<4;i++) label(x(start+(period-1)*i/3),114,time(Math.round(start+(period-1)*i/3)),i===3?"end":"middle");
   for(const col of [1,2]) {
     const color = col===1 ? "#159c89" : "#577acd";
     let d="";
@@ -1758,7 +1758,7 @@ function overviewPlot(plot, period) {
     add("path",{d,fill:"none",stroke:color,"stroke-width":1.8});
   }
   const show = r => {
-    output.textContent=time(r[0])+" · ↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit+" · n="+r[3];
+    output.textContent=time(r[0])+" UTC · ↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit+" · "+r[3]+(r[3]===1?" node":" nodes");
   };
   let index=rows.length-1;
   plot.tabIndex=0;
@@ -1768,17 +1768,27 @@ function overviewPlot(plot, period) {
     index=Math.max(0,Math.min(rows.length-1,index+(e.key==="ArrowLeft"?-1:1)));
     show(rows[index]);
   };
-  plot.onfocus=()=>show(rows[index]);
-  svg.onpointermove=e=>{
+  plot.onfocus=()=>{ if (!output.textContent) show(rows[index]); };
+  const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
+  svg.onpointerdown=svg.onpointermove=e=>{
     const rect=svg.getBoundingClientRect(), pos=(e.clientX-rect.left)*440/rect.width;
-    show(rows.reduce((a,b)=>Math.abs(x(a[0])-pos)<Math.abs(x(b[0])-pos)?a:b));
+    const minute=start+Math.round((pos-38)*(period-1)/396);
+    if (minute<start || minute>end) return show(rows[index]);
+    if (!byMinute.has(minute)) {
+      output.textContent=time(minute)+" UTC · "+plot.dataset.noSamples;
+      return;
+    }
+    index=byMinute.get(minute);
+    show(rows[index]);
   };
+  show(rows[index]);
 }
 
 function bindOverview(root, signal) {
   if (!root) return;
   let current = "connections", paused = false, loading = false;
-  let period = 60, exceptions = false;
+  let period = 60;
+  const exceptions = new Set();
   const filters = new Map();
   const setup = () => {
     const tools = root.querySelector(".ov-tools");
@@ -1795,9 +1805,9 @@ function bindOverview(root, signal) {
       interval.onchange();
     }
     const except = tools.querySelector("[data-exceptions]");
-    except.onclick = () => { exceptions = !exceptions; filter(); };
+    except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
     tools.querySelector("[data-clear]").onclick = () => {
-      exceptions = false;
+      exceptions.delete(current);
       search.value = states.value = "";
       filter();
     };
@@ -1811,9 +1821,9 @@ function bindOverview(root, signal) {
       for (const row of rows) {
         row.hidden = !row.textContent.toLowerCase().includes(text) ||
           Boolean(states.value && status(row) !== states.value) ||
-          (exceptions && ["running","recent"].includes(row.dataset.state));
+          (exceptions.has(current) && ["running","recent"].includes(row.dataset.state));
       }
-      except.setAttribute("aria-pressed",String(exceptions));
+      except.setAttribute("aria-pressed",String(exceptions.has(current)));
       tools.querySelector("output").textContent = rows.filter(row=>!row.hidden).length+" / "+rows.length;
       root.querySelector("[data-empty]").hidden = !rows.length || rows.some(row => !row.hidden);
     }
@@ -1823,7 +1833,14 @@ function bindOverview(root, signal) {
         button.setAttribute("aria-pressed", String(button.dataset.view === view));
       for (const board of root.querySelectorAll("[data-board]")) {
         board.hidden = board.dataset.board !== view;
-        if (!board.hidden) rows = [...board.querySelectorAll("tbody tr")];
+        if (!board.hidden) {
+          rows = [...board.querySelectorAll("tbody tr")];
+          const headers = [...board.querySelectorAll("thead th")];
+          for (const row of rows) {
+            for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
+          }
+          board.classList.add("ov-labelled");
+        }
       }
       const [text, state] = filters.get(view) || ["", ""];
       search.value = text;
@@ -1849,7 +1866,7 @@ function bindOverview(root, signal) {
   };
   // Do not take focus from a reader or interfere with a pending selection.
   const busy = () => paused || document.hidden ||
-    root.querySelector("input:focus,select:focus,summary:focus,a:focus,[data-overview-recent-operations] details[open]") ||
+    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,[data-overview-recent-operations] details[open]") ||
     document.querySelector("#nav-drawer[open]");
   async function update(manual) {
     if (loading || signal.aborted || (!manual && busy())) return;
@@ -1897,12 +1914,17 @@ function bindOverview(root, signal) {
         });
       }
       if (incoming.querySelector(".ov-extra")) incoming.querySelector(".ov-extra").open = root.querySelector(".ov-extra").open;
+      const focusedAction = ["[data-clear]", "[data-exceptions]"].find(sel=>root.querySelector(sel+":focus"));
+      const expanded = new Set([...root.querySelectorAll(".ov-board .sample-summary[open]")].map(d=>d.closest("tr").querySelector("a").href));
+      for (const item of incoming.querySelectorAll(".ov-board .sample-summary"))
+        item.open = expanded.has(item.closest("tr").querySelector("a").href);
       const focusedTab = root.querySelector("[data-view]:focus")?.dataset.view;
       root.querySelector(".page-head > div").replaceWith(document.importNode(stamp,true));
       while (prev.nextElementSibling) prev.nextElementSibling.remove();
       root.append(incoming);
       prev.hidden = true;
       setup();
+      if (focusedAction) root.querySelector(focusedAction)?.focus({preventScroll:true});
       if (focusedTab) root.querySelector(`[data-view="${focusedTab}"]`)?.focus({preventScroll:true});
     } catch (_) {
       if (!signal.aborted) prev.hidden = false;

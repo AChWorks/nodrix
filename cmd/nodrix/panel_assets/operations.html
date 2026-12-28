@@ -67,7 +67,7 @@
 <div class="section-head"><h2>{{t $.Lang "ov_traffic"}}</h2>
 <select hidden data-period aria-label="{{t $.Lang "ov_interval"}}"><option value="15">{{t $.Lang "ov_quarter"}}</option><option selected value="60">{{t $.Lang "ov_hour"}}</option><option value="1440">{{t $.Lang "ov_day"}}</option></select></div>
 <div class="ov-rates"><strong>↓ {{t $.Lang "ov_recv"}} <bdi dir="ltr">{{monitoringBitrate .Down}}</bdi></strong><strong>↑ {{t $.Lang "ov_send"}} <bdi dir="ltr">{{monitoringBitrate .Up}}</bdi></strong></div>
-<div class="ov-plot" data-no-samples="{{t $.Lang "unknown"}}" dir="ltr" data-end="{{$o.AsOf.Unix}}" data-points="{{range .Points}}{{.Minute}},{{.Down}},{{.Up}},{{.Count}};{{end}}">
+<div class="ov-plot" aria-label="{{t $.Lang "ov_data"}} · UTC" data-no-samples="{{t $.Lang "ov_gap"}}" dir="ltr" data-end="{{$o.AsOf.Unix}}" data-points="{{range .Points}}{{.Minute}},{{.Down}},{{.Up}},{{.Count}};{{end}}">
 {{if .Points}}<noscript><a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></noscript>{{else}}<span>{{t $.Lang "unknown"}}</span>{{end}}</div>
 <small class="sub">{{.Count}} / {{countTotal $o.Contacts}} {{t $.Lang "ov_rate_note"}}</small>
 {{end}}</section></div>
@@ -87,6 +87,7 @@
 <button type="button" data-exceptions aria-pressed="false">{{t $.Lang "ov_except"}}</button>
 <output dir="ltr"></output><button type="button" data-clear>{{t $.Lang "ov_clear"}}</button></div></div>
 <div data-board="connections">
+{{if .ConnectionPreview}}<p class="sub ov-note">{{t $.Lang "ov_note"}}</p>{{end}}
 {{if .ConnectionPreview}}<div class="table-wrap"><table><thead><tr>
 <th>{{t $.Lang "ov_tunnel"}}</th><th>{{t $.Lang "ov_path"}}</th><th>{{t $.Lang "ov_engine"}}</th><th>{{t $.Lang "ov_delivery"}}</th><th dir="ltr">RTT · ms</th><th>Loss</th><th dir="ltr">↓ Mbps</th><th dir="ltr">↑ Mbps</th><th>{{t $.Lang "ov_hour"}}</th><th>{{t $.Lang "ov_evidence"}}</th>
 </tr></thead><tbody>{{range .ConnectionPreview}}
@@ -95,7 +96,7 @@
 <td><span class="status s-unknown" title="{{t $.Lang "ov_no_delivery"}}">{{t $.Lang "ov_no_delivery"}}</span></td>
 <td>—</td><td>—</td>
 <td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Ingress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td><td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Egress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td><td><span class="ov-strip" title="{{t $.Lang "ov_no_delivery"}}">—</span></td>
-<td><a href="{{connectionLink false .Kind .ID}}">{{t $.Lang (printf "overview_lifecycle_%s" .State)}}</a></td></tr>{{end}}
+<td><a data-recorded href="{{connectionLink false .Kind .ID}}">{{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
 <div data-board="fleet" data-overview-capacity>
 {{$fleet:=.Fleet}}{{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
@@ -108,7 +109,7 @@
 {{if and $res $res.Capacity}}<td>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
 <td>{{range $i,$fs:=$res.Capacity.Capacity.Filesystems}}<div title="{{index $res.Capacity.Filesystems $i}}">{{template "ops_capacity" (dict "lang" $.Lang "title" "filesystem_used" "value" $fs.Used)}}</div>{{else}}—{{end}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{with $rate}}<td dir="ltr">{{overviewMbps .Down}}</td><td dir="ltr">{{overviewMbps .Up}}</td>{{else}}<td>—</td><td>—</td>{{end}}
-<td>{{with $res}}{{template "node_fleet_observation" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
+<td>{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
 <td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}
 </div><p hidden data-empty class="empty">{{t $.Lang "ov_empty"}}</p></section>
