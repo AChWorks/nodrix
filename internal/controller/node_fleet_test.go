@@ -378,10 +378,14 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != a || monitor.Resources[a] != nil || monitor.Links[a] != nil || monitor.Nodes.NextCursor == "" {
 		t.Fatal("ungranted monitoring data or bad cursor", monitor)
 	}
+	if monitor.Summary.Total != 2 || monitor.Summary.OutsideScope != 1 || len(monitor.Summary.Preview) != 0 {
+		t.Fatalf("wrong scoped summary: %+v", monitor.Summary)
+	}
+	firstCoverage := monitor.Summary.MonitoringFleetCoverage
 	monitorQ.Cursor = monitor.Nodes.NextCursor
 	monitor, e = h.ReadMonitoringFleet(ctx, session, monitorQ)
 	must(e)
-	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != n || monitor.Resources[n] == nil || monitor.Resources[n].Capacity == nil || monitor.Links[n] == nil || monitor.Nodes.NextCursor != "" {
+	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != n || monitor.Summary.MonitoringFleetCoverage != firstCoverage || monitor.Resources[n] == nil || monitor.Resources[n].Capacity == nil || monitor.Links[n] == nil || monitor.Nodes.NextCursor != "" {
 		t.Fatal("monitoring scoped page mismatch", monitor)
 	}
 	// Re-read current grants without requiring a new login.
@@ -1167,6 +1171,25 @@ func TestNodeFleetPostgres(t *testing.T) {
 		}
 	}
 	must(txPopulated.Rollback(ctx))
+	// A display limit is not a measurement boundary. Use a population
+	// larger than the Overview preview with both present and absent evidence.
+	for i := 0; i < 26; i++ {
+		id := fmt.Sprintf("additional-node-%02d", i)
+		must(s.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest([]byte(id)), JoinSHA256: protocol.Digest([]byte(id + "-join")), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+	}
+	start := time.Now()
+	fleet30, e := s.ReadMonitoringFleet(ctx, BrowseQuery{Limit: 8})
+	must(e)
+	t.Logf("fleet summary + 8-row preview: %v", time.Since(start))
+	if fleet30.Summary.Total != 30 || fleet30.Coverage.Total != 8 || len(fleet30.Summary.Preview) != 30 || fleet30.Summary.OutsideScope != 0 || fleet30.Summary.Unqualified < 26 {
+		t.Fatalf("summary inherited preview, revoked node or missing observations: %+v", fleet30.Summary)
+	}
+	filtered, e := s.ReadMonitoringFleet(ctx, BrowseQuery{Limit: 1, Search: "additional-node-"})
+	must(e)
+	if filtered.Summary.Total != 26 || filtered.Summary.MemoryFraction() != nil {
+		t.Fatalf("filter or missing sample lost: %+v", filtered.Summary)
+	}
+
 	t.Log("MONITORING_OPERATIONS_POSTGRES_PASS: exact native FRP readiness and Backhaul component failure, native-only pagination, current record precedence, native cursor isolation, independent authorization, fleet contact aggregate and scoped filters")
 	t.Log("NODE_FLEET_POSTGRES_PASS: batched exact catalog, distinct peers, shared membership, current-fence precedence, scoped counts/addresses/capacity/history and live grant change")
 }

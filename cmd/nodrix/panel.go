@@ -268,6 +268,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"nodePathURL":                  panelNodePathURL,
 		"optionalBytes":                panelOptionalBytes,
 		"percent":                      panelPercent,
+		"fleetOrdinal":                 func(i int) int { return i + 1 },
 		"capacity":                     capacityValue,
 		"engine":                       panelEngine,
 		"opID":                         diagnostic.NewRequestID,

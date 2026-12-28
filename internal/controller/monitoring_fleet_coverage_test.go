@@ -2,6 +2,7 @@ package controller
 
 import (
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -35,5 +36,35 @@ func TestMonitoringFleetCoverage(t *testing.T) {
 	}
 	if empty := monitoringFleetCoverage(nil, nil); empty != (MonitoringFleetCoverage{}) {
 		t.Fatalf("empty page: %+v", empty)
+	}
+}
+
+func TestMonitoringFleetSummary(t *testing.T) {
+	at := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	sample := func(used, total uint64) *NodeFleetResources {
+		r := &NodeFleetResources{NodeFleetObservation: NodeFleetObservation{
+			Selection: RetainedSelection{State: "unique_retained"},
+			Source:    &evidence.SourceFreshness{State: "recent"}, Receipt: &evidence.ReceiptFreshness{State: "recent"},
+		}, CapacityAllowed: true, ObservedAt: at, Capacity: &CapacityObservation{}}
+		r.Capacity.Capacity.MemoryUnavailable = evidence.CapacityUsage{State: "observed", UsedBytes: &used, TotalBytes: &total}
+		return r
+	}
+	var s MonitoringFleetSummary
+	stale := sample(30, 30)
+	stale.Receipt.State = "stale"
+	s.include([]protocol.NodeInventory{{Node: "missing"}, {Node: "revoked", Revoked: true}, {Node: "stale"}, {Node: "restricted"}},
+		map[string]*NodeFleetResources{"missing": {}, "revoked": sample(11, 11), "foreign": sample(25, 25), "stale": stale}, false)
+	if s.MemoryFraction() != nil || s.Total != 3 || s.Stale != 1 || s.OutsideScope != 1 || s.Unqualified != 1 || len(s.Preview) != 0 {
+		t.Fatal(s)
+	}
+	s.include([]protocol.NodeInventory{{Node: "zero"}}, map[string]*NodeFleetResources{"zero": sample(0, 100)}, false)
+	if s.MemoryFraction() == nil || *s.MemoryFraction() != 0 || s.MemoryNodes != 1 {
+		t.Fatal(s)
+	}
+	r := sample(100, 300)
+	r.ObservedAt = at.Add(time.Second)
+	s.include([]protocol.NodeInventory{{Node: "full"}, {Node: "no-gauge"}}, map[string]*NodeFleetResources{"full": r, "no-gauge": sample(0, 0)}, false)
+	if *s.MemoryFraction() != 0.25 || s.MemoryNodes != 2 || s.Recent != 3 || s.Total != 6 || s.OldestMemory != at || s.LatestMemory != r.ObservedAt {
+		t.Fatal(s)
 	}
 }

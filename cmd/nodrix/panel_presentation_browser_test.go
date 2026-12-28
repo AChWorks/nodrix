@@ -77,6 +77,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
 			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
 		}
+		v.Ops.MonitoringOverview.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: 6, Recent: 1, Unqualified: 5}, Preview: nodes}
 	case "overview_empty":
 		v.Page = "overview"
 		v.Ops.Overview.Nodes, v.Ops.Overview.Resources, v.Ops.Overview.Jobs = nil, nil, nil
@@ -224,6 +225,11 @@ func panelPresentationFixture(lang, page string) panelPage {
 		} else {
 			v.Ops.MonitoringFleet.Resources["fixture-unknown"] = &controller.NodeFleetResources{NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "no_retained"}}, CapacityAllowed: true}
 			v.Ops.MonitoringFleet.Links["fixture-unknown"] = &controller.MonitoringFleetLink{}
+		}
+		v.Ops.MonitoringFleet.Summary.MonitoringFleetCoverage = controller.MonitoringFleetCoverage{Total: 5, Recent: 1, Unqualified: 4}
+		if v.Human {
+			v.Ops.MonitoringFleet.Summary.Unqualified = 2
+			v.Ops.MonitoringFleet.Summary.OutsideScope = 2
 		}
 	case "nodes", "node", "node_detail_error":
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()

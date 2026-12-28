@@ -1,6 +1,12 @@
 package main
 
 var panelMonitoringMessages = map[string][2]string{
+	"fleet_summary":       {"Matching registered nodes · all pages", "نودهای ثبت‌شدهٔ مطابق فیلترها در همهٔ صفحه‌ها"},
+	"fleet_memory":        {"Unavailable memory · measured nodes", "حافظهٔ غیرقابل‌دسترس · نودهای اندازه‌گیری‌شده"},
+	"fleet_memory_detail": {"Share of total memory unavailable across nodes with a recent, usable reading. Sample times", "سهم حافظهٔ غیرقابل‌دسترس از مجموع حافظهٔ نودهای دارای سنجهٔ معتبر و تازه. زمان نمونه‌ها"},
+	"fleet_preview":       {"Authenticated contact · first nodes in inventory order", "تماس احرازشدهٔ نودهای نخست به ترتیب موجودی"},
+	"fleet_page_contact":  {"Authenticated contact on this page", "تماس احرازشده در این صفحه"},
+
 	"overview_management_connected":            {"Management connected / registered", "اتصال مدیریت / ثبت‌شده"},
 	"overview_management_connected_notice":     {"Recent authenticated contact / registered nodes. Management contact does not establish workload health.", "تماس احرازشده اخیر / نودهای ثبت‌شده. تماس مدیریت سلامت بار کاری را تأیید نمی‌کند."},
 	"overview_connection_unavailable":          {"Active connection total and health are not qualified here. Browse the active catalog for details.", "تعداد اتصال‌های فعال و سلامت آنها در اینجا تأیید نشده است. برای جزئیات فهرست اتصال‌های فعال را ببینید."},

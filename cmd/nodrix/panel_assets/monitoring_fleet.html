@@ -1,3 +1,35 @@
+{{define "fleet_summary"}}
+{{$lang:=.lang}}
+{{with .summary}}{{if .Total}}
+<div data-fleet-summary>
+<strong>{{t $lang "fleet_summary"}} · <bdi>{{.Total}}</bdi></strong>
+<div class="fleet-summary">
+<div class="summary-row"><span>{{t $lang "monitoring_page_recent"}}</span><bdi>{{.Recent}} / {{.Total}}</bdi></div>
+<div class="summary-row"><span>{{t $lang "monitoring_page_stale"}}</span><bdi>{{.Stale}}</bdi></div>
+<div class="summary-row"><span>{{t $lang "monitoring_page_unqualified"}}</span><bdi>{{.Unqualified}}</bdi></div>
+{{if .OutsideScope}}<div class="summary-row"><span>{{t $lang "monitoring_page_outside_scope"}}</span><bdi>{{.OutsideScope}}</bdi></div>{{end}}
+</div>
+<div class="summary-row" data-fleet-memory><span>{{t $lang "fleet_memory"}} · <bdi>{{.MemoryNodes}} / {{.Total}}</bdi></span><strong>{{if .MemoryNodes}}<bdi>{{percent .MemoryFraction}}</bdi>{{else}}{{t $lang "unknown"}}{{end}}</strong></div>
+{{if .MemoryNodes}}<small class="sub">{{t $lang "fleet_memory_detail"}} · <bdi>{{date .OldestMemory}}</bdi>{{if not (.OldestMemory.Equal .LatestMemory)}} – <bdi>{{date .LatestMemory}}</bdi>{{end}}</small>{{end}}
+</div>
+{{end}}{{end}}{{end}}
+{{define "fleet_tiles"}}
+{{$fleet:=.fleet}}{{$lang:=.lang}}{{$base:=.base}}
+{{if .nodes}}
+<small class="sub">{{t $lang .label}} · <bdi>{{len .nodes}}</bdi></small>
+<div class="fleet-tiles" role="group" aria-label="{{t $lang .label}}">
+{{range $i,$node:=.nodes}}
+{{$state:=nodeContact $node $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}{{if .Revoked}}{{$state = "revoked"}}{{else if not .Enrolled}}{{$state = "not_enrolled"}}{{end}}
+{{$identity:=.Node}}{{if ne (nodeName .) .Node}}{{$identity = printf "%s · %s" (nodeName .) .Node}}{{end}}
+{{$name:=printf "%02d · %s · %s" (fleetOrdinal $i) $identity (t $lang (printf "monitoring_contact_%s" $state))}}
+{{$link:=index $fleet.Links .Node}}
+{{$tile:=printf "%02d" (fleetOrdinal $i)}}
+{{if or $.preview $link}}<a href="{{$base}}?node={{.Node}}{{if and $link $link.Resource}}&amp;resource={{$link.Resource}}{{end}}" data-contact="{{$state}}" aria-label="{{$name}}" title="{{$name}}"><bdi>{{$tile}} {{template "contact_glyph" $state}}</bdi></a>
+{{else}}<span data-contact="{{$state}}" title="{{$name}}" role="img" aria-label="{{$name}}"><bdi>{{$tile}} {{template "contact_glyph" $state}}</bdi></span>{{end}}
+{{end}}
+</div>
+{{end}}{{end}}
+{{define "contact_glyph"}}{{if eq . "recent"}}✓{{else if eq . "stale"}}◷{{else if eq . "revoked"}}×{{else if eq . "not_enrolled"}}–{{else}}?{{end}}{{end}}
 {{define "fleet_node_link"}}<a href="{{.base}}?node={{.node.Node}}{{if .link.Resource}}&amp;resource={{.link.Resource}}{{end}}">{{template "node_name" .node}}</a>{{end}}
 {{define "monitoring_fleet"}}
 {{$p := .}}{{$f := .Ops.MonitoringFleet}}{{$base := "/monitoring"}}{{if .Human}}{{$base = "/human/monitoring"}}{{end}}
@@ -9,6 +41,8 @@
 <li>{{template "fleet_node_link" (dict "base" $base "node" . "link" $link)}}{{if ne (nodeName .) .Node}} · <bdi>{{.Node}}</bdi>{{end}}</li>
 {{end}}{{end}}</ul></details>{{end}}
 <form method="get" action="{{$base}}" class="inline-form"><label>{{t .Lang "ui_search_nodes"}}<input name="q" value="{{.Ops.Query.Search}}" dir="auto"></label><details {{if or .Ops.Query.Group .Ops.Query.Contact .Error}}open{{end}}><summary>{{t .Lang "ops_more_filters"}}</summary><label>{{t .Lang "group_id"}}<input name="group" value="{{.Ops.Query.Group}}" dir="ltr"></label>{{template "monitoring_contact_filter" (dict "lang" .Lang "value" .Ops.Query.Contact)}}</details><button>{{t .Lang "ui_filter"}}</button>{{if or .Ops.Query.Search .Ops.Query.Group .Ops.Query.Contact .Ops.Query.Cursor}}<a href="{{$base}}">{{t .Lang "monitoring_clear_filters"}}</a>{{end}}</form>
+{{template "fleet_summary" (dict "lang" .Lang "summary" $f.Summary)}}
+{{template "fleet_tiles" (dict "lang" .Lang "fleet" $f "nodes" $f.Nodes.Items "base" $base "label" "fleet_page_contact" "preview" false)}}
 <details class="technical-details"><summary>{{t .Lang "monitoring_page_coverage"}} · {{t .Lang "monitoring_page_recent"}} <bdi>{{$f.Coverage.Recent}} / {{$f.Coverage.Total}}</bdi></summary>{{template "monitoring_page_coverage" (dict "lang" .Lang "coverage" .Ops.MonitoringFleet.Coverage)}}<p class="sub">{{t .Lang "monitoring_fleet_notice"}} {{t .Lang "monitoring_management_route_notice"}}</p></details>
 {{if $f.Nodes.Items}}
 <div class="table-wrap"><table data-monitoring-fleet><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "telemetry_runtime_title"}}</th><th>{{t .Lang "memory_unavailable"}}</th><th>{{t .Lang "swap_used"}}</th><th>{{t .Lang "monitoring_observation"}}</th></tr></thead><tbody>
