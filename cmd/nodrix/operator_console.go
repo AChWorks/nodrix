@@ -498,11 +498,21 @@ func (c *operatorConsole) menu(installOnly bool) error {
 			return c.installMenu()
 		}
 		c.heading("Operator console", "کنسول مدیریت")
+		daily := func() {
+			c.line("3. Operations and monitoring", "3. عملیات و مانیتورینگ")
+			c.line("4. Native service logs", "4. لاگ سرویس‌های بومی")
+			c.line("5. Backup and recovery", "5. پشتیبان‌گیری و بازیابی")
+		}
+		if c.role != "" {
+			c.line("Daily tasks", "کارهای روزمره")
+			daily()
+			c.line("Setup and preferences", "راه‌اندازی و تنظیمات")
+		}
 		c.line("1. Installation & setup", "1. نصب و راه‌اندازی")
 		c.line("2. Select Controller / Agent socket", "2. انتخاب سوکت Controller یا Agent")
-		c.line("3. Operations and monitoring", "3. عملیات و مانیتورینگ")
-		c.line("4. Native service logs", "4. لاگ سرویس‌های بومی")
-		c.line("5. Backup and recovery", "5. پشتیبان‌گیری و بازیابی")
+		if c.role == "" {
+			daily()
+		}
 		c.line("6. Language (EN / FA)", "6. زبان (EN / FA)")
 		localAgent := c.role == "controller" && c.localRoles.agent.found
 		if localAgent {
@@ -598,11 +608,12 @@ func consoleGroups(role string) []consoleGroup {
 	}
 	return []consoleGroup{
 		{"Overview and nodes", "نمای کلی و نودها", []string{"overview", "nodes", "node", "capabilities", "guided-registration", "register", "revoke", "node-metadata-save", "address-review"}},
-		{"Connectivity — connections and resources", "اتصالات و منابع شبکه", []string{"connections", "guided-connection", "guided-connection-detail", "guided-connection-correction", "creation-status", "creation-confirm", "connection-save", "resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
+		{"Connections", "اتصالات", []string{"connections", "guided-connection", "guided-connection-detail", "guided-connection-correction", "creation-status", "creation-confirm", "connection-save"}},
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},
 		{"Users, permissions and API / MCP access", "کاربران، مجوزها و دسترسی API / MCP", []string{"human-accounts", "human-account", "human-connections", "human-account-save", "human-connection-save", "access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
 		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel", "guided-path", "path-submit-prepared"}},
+		{"Resources and services", "منابع و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
 	}
 }
 

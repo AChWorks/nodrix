@@ -61,13 +61,13 @@
 {{if and (eq $.Page "human_resources") (or .CanConnections .CanConnectionNew .CanServices .CanServiceSave)}}{{template "human_catalog_tabs" $}}{{end}}
 {{if or (eq $.Page "human_nodes") (eq $.Page "human_resources") (eq $.Page "human_jobs")}}
 <section class="card"><form method="get" class="inline-form">
-<label>{{if eq $.Page "human_nodes"}}{{t $.Lang "ui_search_nodes"}}{{else}}{{t $.Lang "search"}}{{end}}<input name="q" value="{{.Query.Search}}" dir="auto"></label>
-{{if eq $.Page "human_nodes"}}<label>{{t $.Lang "group_id"}}<input name="group" value="{{.Query.Group}}" dir="ltr"></label>{{template "monitoring_contact_filter" (dict "lang" $.Lang "value" .Query.Contact)}}{{template "node_role_filter" (dict "lang" $.Lang "value" .Query.Role)}}{{else}}<label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>{{end}}
+{{if eq $.Page "human_nodes"}}{{template "node_search" (dict "lang" $.Lang "query" .Query)}}{{else}}<label>{{t $.Lang "search"}}<input name="q" value="{{.Query.Search}}" dir="auto"></label>
+<label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>{{end}}
 {{if eq $.Page "human_resources"}}<label>{{t $.Lang "engine"}}<input name="engine" value="{{.Query.Engine}}" dir="ltr"></label>{{end}}
 {{if eq $.Page "human_jobs"}}<label>{{t $.Lang "state"}}<input name="state" value="{{.Query.State}}" dir="ltr"></label>{{end}}<button>{{t $.Lang "show"}}</button>
 </form>
 {{if .Observed}}
-<p class="sub">{{t $.Lang "as_of"}}: <bdi>{{date .AsOf}}</bdi></p>
+{{if or (ne $.Page "human_nodes") (not $.NodeSummary)}}<p class="sub">{{t $.Lang "as_of"}}: <bdi>{{date .AsOf}}</bdi></p>{{end}}
 {{if eq $.Page "human_nodes"}}{{template "node_inventory_table" (dict "page" $ "nodes" .Nodes "epoch" .Epoch "at" .AsOf "complete" .Observed)}}{{end}}
 {{if eq $.Page "human_resources"}}
 {{template "engine_fleet_discovery" $}}

@@ -306,6 +306,8 @@ export async function validateFragmentNavigationBrowser(page, base) {
             // replace rather than push. Back/Forward never loses the DOM.
             await openNode();
             const initial=await state(),before=reads.length;
+            assert(!await draft().isVisible(),"metadata expanded on initial load");
+            await p.locator("#node-metadata > summary").click();
             await draft().fill("fragment-draft");
             await edit().click();
             await atNode(lang,"#node-metadata");
@@ -357,6 +359,7 @@ export async function validateFragmentNavigationBrowser(page, base) {
             // does not erase a draft when the destination never commits.
             for(const nested of [false,true]){
                 await openNode();
+                if(nested) await p.locator("#node-metadata > summary").click();
                 if(nested) await draft().fill("retain-uncommitted-draft");
                 const start=await state(),count=reads.length;
                 const hash=nested?"#node-metadata":"#node-view-resources";
@@ -400,6 +403,7 @@ export async function validateFragmentNavigationBrowser(page, base) {
             // Declined routed click and declined cross-resource Back both
             // preserve the exact fragment, draft and managed entry.
             await local("#node-view-overview").click();
+            await p.locator("#node-metadata > summary").click();
             await draft().fill("do-not-discard");
             await local("#node-view-resources").click();
             await atNode(lang,"#node-view-resources","node-view-resources");

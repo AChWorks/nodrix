@@ -589,3 +589,23 @@ meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
 a.context-link { display:inline-block; font-weight:600; padding:.1em .45em; border:1px solid var(--line); border-radius:var(--radius-small); background:var(--sub); text-decoration:none; }
 a.context-link:hover { border-color:var(--accent); background:var(--hover); text-decoration:none; }
 :is(td,dd,.record,.section-head) a:not(.button,.back-link,.context-link):hover { text-decoration:underline; }
+
+/* Compact fleet and enrollment surfaces */
+.overview-grid .summary-card { gap: var(--s1); align-self: start; }
+.overview-grid .summary-row { padding-block: var(--s1); }
+.overview-grid .summary-card > details { margin-block-start: auto; }
+.node-methods h2 { display: flex; align-items: center; gap: var(--s2); }
+.node-edit { display: inline-flex; align-items: center; min-block-size: 44px; min-inline-size: 44px; }
+.node-filters { min-width: 0; max-width: 100%; }
+[data-install-options] summary span { display: block; float: none; }
+[data-node-summary] .metrics { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); }
+[data-node-summary] .metrics > div { display: flex; gap: var(--s1); align-items: baseline; }
+@media (min-width: 801px) {
+  .node-methods { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 800px) {
+  .inline-form:has(.node-filters) { gap: var(--s2); }
+  .inline-form:has(.node-filters) > label { flex-basis: 100%; }
+  [data-node-inventory] td:first-child { align-items: center; }
+  [data-node-inventory] td:first-child .sub { width: auto; }
+}

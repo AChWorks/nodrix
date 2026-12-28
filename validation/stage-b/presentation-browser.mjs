@@ -732,6 +732,7 @@ export async function validateDetailOrganizationBrowser(page, base) {
             await page.goto(base+"/nodes/fixture-node?lang="+lang);
             const nav=page.locator("[data-detail-navigation]");
             const draft=page.locator("#node-metadata input[name=group_id]").first();
+            await page.locator("#node-metadata > summary").click();
             await draft.fill("retained-local-draft");
             const count=requests.length;
             await nav.locator('a[href="#node-view-resources"]').focus();

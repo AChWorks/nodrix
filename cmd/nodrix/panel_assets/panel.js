@@ -346,7 +346,11 @@ function bindDetailViews(listen) {
       }
     });
   }
-  syncDetailViews=hash=>views.forEach(sync=>sync(hash));
+  syncDetailViews=hash=>{
+    views.forEach(sync=>sync(hash));
+    const target=fragmentTarget(hash);
+    if(target instanceof HTMLDetailsElement) target.open=true;
+  };
   syncDetailViews(location.hash);
   listen(window,"hashchange",()=>{
     if(!readNavigationOwnsFragments) syncDetailViews(location.hash);
@@ -360,6 +364,19 @@ function bindPanelView() {
   bindFieldDescriptions(document);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
+  const options=document.querySelector("[data-install-options]");
+  if(options) {
+    const mirror=options.querySelector("[name=mirror_url]");
+    const expiry=options.querySelector("[name=certificate_expiry]");
+    const update=()=>{
+      options.querySelector("[data-install-values]").textContent=[
+        mirror.value ? mirror.labels[0].textContent : "",
+        expiry.value || options.querySelector("#independent-cert-help").textContent
+      ].filter(Boolean).join(" · ");
+    };
+    listen(options,"input",update);
+    update();
+  }
   listen(document.getElementById("theme"),"click", () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
