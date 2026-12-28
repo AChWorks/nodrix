@@ -19,7 +19,7 @@ export const views = {
         facet("add node", 'main a[href="#add"]', 'main a[href="/node-onboarding"]'),
         facet("new connection", 'main a[href="#newConnection"]', 'main a[href="/connectivity/connections/new"]'),
         facet("traffic card", "main .chart-area", "main [data-overview-traffic]"),
-        facet("traffic plot", "main .chart-area svg", "main [data-overview-traffic] [data-link-rate-chart]"),
+        facet("traffic plot", "main .chart-area svg", "main [data-overview-traffic] [data-link-rate-chart] svg"),
         facet("node capacity", 'main .table-card:has(.card-head a[href="#nodes"]) table', "main [data-overview-node-capacity]"),
         facet("all recent operations", 'main .grid.split a[href="#operations"]', 'main [data-overview-recent-operations] a[href="/operations"]')],
         layout:{name:"traffic and adjacent summary", reference:["main .grid.split > :first-child","main .grid.split > :nth-child(2)"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}},

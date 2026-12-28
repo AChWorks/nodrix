@@ -345,15 +345,26 @@ func panelPresentationFixture(lang, page string) panelPage {
 		}
 	case "connection_review", "connection_initial_review":
 		form := connectionFixtureForm()
+		// The first client dial does not match the selected server listener;
+		// the correction changes only that dial endpoint.
+		form.Set("control_dial", "10.211.0.1:29941")
 		draft, err := connectionFormDraft(form)
 		if err != nil {
 			panic(err)
 		}
-		review := controller.CreationOwnerReview{Plan: controller.CreationPlanRecord{WorkflowID: draft.WorkflowID, Pair: &draft.Pair}}
+		review := controller.CreationOwnerReview{Plan: controller.CreationPlanRecord{WorkflowID: draft.WorkflowID, Name: draft.Name, Revision: 1, Pair: &draft.Pair}}
 		for i, endpoints := range [][]controller.PairEndpoint{draft.Connectivity, draft.Transfer} {
-			stage := controller.CreationPlannedStage{ID: []string{"fixture-link", "fixture-forward"}[i]}
+			stage := controller.CreationPlannedStage{ID: []string{"connectivity", "transfer"}[i]}
+			if i == 1 {
+				for _, command := range review.Plan.Stages[0].Commands {
+					stage.Dependencies = append(stage.Dependencies, controller.InspectSelection{
+						Node: command.Node, Resource: command.Resource.Key(), Source: "central", OperationID: command.ID,
+					})
+				}
+			}
 			for _, endpoint := range endpoints {
-				stage.Commands = append(stage.Commands, protocol.Command{Node: endpoint.Node, Resource: endpoint.Resource, Action: "ensure"})
+				id := "pair-" + protocol.Digest([]byte(draft.WorkflowID+"\x00"+stage.ID+"\x00"+endpoint.Node+"\x00"+endpoint.Resource.Key()))
+				stage.Commands = append(stage.Commands, protocol.Command{ID: id, Node: endpoint.Node, Resource: endpoint.Resource, Action: "ensure"})
 			}
 			review.Plan.Stages = append(review.Plan.Stages, stage)
 		}
@@ -362,10 +373,11 @@ func panelPresentationFixture(lang, page string) panelPage {
 			// verified member and correcting the other member's tunnel.
 			review.Plan.Stages = review.Plan.Stages[1:]
 			commands := review.Plan.Stages[0].Commands
-			commands[0].ID = "fixture-retained"
-			commands[1].ID = "fixture-corrected"
-			commands[1].Resource.Backhaul.Tunnel = "10.211.0.1:29941"
-			review.RetainedJobs = map[string]string{"fixture-retained": "verified"}
+			commands[1].ID = "correction-" + protocol.Digest([]byte(draft.WorkflowID+"\x002\x00"+commands[1].ID))
+			commands[1].Resource.Backhaul.Tunnel = commands[0].Resource.Backhaul.Tunnel
+			review.RetainedJobs = map[string]string{commands[0].ID: "verified"}
+			review.Plan.Name, review.Plan.Revision = "", 2
+			review.Plan.BaseStageRevision = 2
 		}
 		raw, err := json.Marshal(review)
 		if err != nil {
@@ -575,6 +587,21 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 				if strings.Contains(body, "fixture-frp") || strings.Contains(body, "fixture-protected") {
 					t.Fatal("unrelated effects in review")
 				}
+				initial := panelPresentationFixture(lang, "connection_initial_review").Ops.ConnectionDraft.Review
+				if len(initial.Plan.Stages) != 2 || len(initial.Plan.Stages[0].Commands) != 2 {
+					t.Fatal("initial link stage missing")
+				}
+				forward := review.Plan.Stages[len(review.Plan.Stages)-1]
+				var deps []controller.InspectSelection
+				for _, c := range initial.Plan.Stages[0].Commands {
+					deps = append(deps, controller.InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID})
+					if !strings.Contains(body, "<bdi>"+c.Node+" · "+c.Resource.Key()+"</bdi>") {
+						t.Fatalf("forwarding dependency not displayed: %s / %s", c.Node, c.Resource.Key())
+					}
+				}
+				if forward.ID != "transfer" || !reflect.DeepEqual(forward.Dependencies, deps) {
+					t.Fatal("forwarding dependencies differ from compiled link selections")
+				}
 				if name == "connection_initial_review" {
 					draft, err := connectionFormDraft(page.Ops.ConnectionDraft.Values)
 					if err != nil || len(review.Plan.Stages) != 2 || len(review.RetainedJobs) != 0 {
@@ -591,39 +618,51 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 							}
 						}
 					}
-					for _, want := range []string{"STL: GRE", "Backhaul: TCP", "10.211.0.1:19941"} {
+					for _, want := range []string{"STL: GRE", "Backhaul: TCP", "10.211.0.1:19941", "10.211.0.1:29941"} {
 						if !strings.Contains(body, want) {
 							t.Fatalf("initial review missing %q", want)
 						}
 					}
-					if strings.Contains(body, "10.211.0.1:29941") || strings.Contains(body, connectionReviewDisposition(lang, "verified")) {
+					if strings.Contains(body, connectionReviewDisposition(lang, "verified")) {
 						t.Fatal("initial review contains correction evidence")
 					}
 				} else {
-					if len(review.Plan.Stages) != 1 || len(review.Plan.Stages[0].Commands) != 2 || review.RetainedJobs["fixture-retained"] != "verified" || len(review.RetainedJobs) != 1 {
+					if len(review.Plan.Stages) != 1 || len(forward.Commands) != 2 || len(review.RetainedJobs) != 1 {
 						t.Fatal("correction lacks retained and corrected effects")
 					}
-					commands := review.Plan.Stages[0].Commands
-					if commands[0].ID != "fixture-retained" || commands[1].ID != "fixture-corrected" || commands[1].Resource.Backhaul.Tunnel != "10.211.0.1:29941" {
+					commands := forward.Commands
+					original := initial.Plan.Stages[1].Commands
+					if review.RetainedJobs[commands[0].ID] != "verified" || !reflect.DeepEqual(commands[0], original[0]) ||
+						commands[1].ID != "correction-"+protocol.Digest([]byte(initial.Plan.WorkflowID+"\x002\x00"+original[1].ID)) ||
+						commands[0].Resource.Backhaul.Role != protocol.BackhaulServer || commands[1].Resource.Backhaul.Role != protocol.BackhaulClient ||
+						commands[0].Resource.Backhaul.Tunnel != "10.211.0.1:19941" || commands[1].Resource.Backhaul.Tunnel != commands[0].Resource.Backhaul.Tunnel ||
+						original[1].Resource.Backhaul.Tunnel != "10.211.0.1:29941" {
 						t.Fatal("incorrect correction fixture")
 					}
-					initial, err := connectionFormDraft(connectionFixtureForm())
-					if err != nil || len(initial.Transfer) != 2 {
-						t.Fatalf("initial transfer fixture: %v", err)
+					expected := original[1]
+					expected.ID = commands[1].ID
+					client := *expected.Resource.Backhaul
+					client.Tunnel = commands[0].Resource.Backhaul.Tunnel
+					expected.Resource.Backhaul = &client
+					if !reflect.DeepEqual(commands[1], expected) {
+						t.Fatal("correction changed an unrelated client field")
 					}
-					initial.Transfer[1].Resource.Backhaul.Tunnel = "10.211.0.1:29941"
-					for i, endpoint := range initial.Transfer {
-						if commands[i].Node != endpoint.Node || !reflect.DeepEqual(commands[i].Resource, endpoint.Resource) {
-							t.Fatal("correction changed an unrelated effect")
-						}
-					}
-					for _, want := range []string{"Backhaul: TCP", "10.211.0.1:29941", connectionReviewDisposition(lang, "verified")} {
+					for _, want := range []string{"Backhaul: TCP", commands[0].Node, commands[1].Node, "10.211.0.1:19941", connectionReviewDisposition(lang, "verified")} {
 						if !strings.Contains(body, want) {
 							t.Fatalf("correction review missing %q", want)
 						}
 					}
-					if strings.Contains(body, "STL: GRE") {
-						t.Fatal("correction review contains completed link stage")
+					for _, c := range commands {
+						member := `<h4><bdi dir="ltr">Backhaul: TCP</bdi> · <bdi>` + c.Node + `</bdi></h4>`
+						if !strings.Contains(body, member) {
+							t.Fatalf("correction review missing member %s", c.Node)
+						}
+					}
+					if strings.Count(body, `<dd><bdi dir="ltr">10.211.0.1:19941</bdi></dd>`) != 2 {
+						t.Fatal("correction review must display the listener and matching dial")
+					}
+					if strings.Contains(body, "STL: GRE") || strings.Contains(body, "10.211.0.1:29941") {
+						t.Fatal("correction review contains completed link stage or incorrect dial")
 					}
 				}
 			})
