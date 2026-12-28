@@ -350,12 +350,17 @@ func readCreationChild(ctx context.Context, reader rowReader, r CreationStageRec
 	if err != nil {
 		return child, err
 	}
+	return validateCreationChild(r, ref, j)
+}
+
+func validateCreationChild(r CreationStageRecord, ref CreationOperationRef, j Job) (CreationStageChild, error) {
+	child := CreationStageChild{Reference: ref}
 	c := j.Command
 	if c.Validate() != nil || c.ID != ref.ID || c.Fingerprint() != ref.Fingerprint ||
 		c.Actor != r.Actor || c.Epoch != r.Epoch || c.WriterGeneration != r.WriterGeneration {
 		return child, creationConflict("retained_job")
 	}
-	if err = validatePreparedStageJob(j); err != nil {
+	if err := validatePreparedStageJob(j); err != nil {
 		return child, err
 	}
 	child.Job = &j

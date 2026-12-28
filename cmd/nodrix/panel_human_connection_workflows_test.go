@@ -89,9 +89,13 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	query := url.Values{"node_a": {nodes[0]}, "node_b": {nodes[1]}, "connectivity": {"new"}, "mode": {"gre"}, "transfer": {"backhaul:tcp"}, "workflow_id": {"human-create-workflow"}, "lang": {"en"}}
 	raw = p.get(base+"/new?"+query.Encode(), 200)
 	excludeConnectionText(t, raw, "192.0.2.71", "192.0.2.72")
+	requirePanelText(t, raw, panelText("en", "connection_profile_unknown"))
+	excludeConnectionText(t, raw, panelText("en", "connection_profile_matches"))
 	one := other.get(base+"/new?"+query.Encode(), 200)
 	requirePanelText(t, one, "192.0.2.71")
 	excludeConnectionText(t, one, "192.0.2.72")
+	requirePanelText(t, one, panelText("en", "connection_profile_unknown"))
+	excludeConnectionText(t, one, panelText("en", "connection_profile_matches"))
 	if opsValue(t, one, "prefix_a") != "" || opsValue(t, one, "control_port") != "" {
 		t.Fatal("missing peer capability invented complete proposal")
 	}
@@ -99,6 +103,9 @@ func testHumanConnectionWorkflows(t *testing.T, ctx context.Context, store *cont
 	setGrants("operator-other-create", otherGrants)
 	other = login("operator-other-create")
 	both := other.get(base+"/new?"+query.Encode(), 200)
+	for _, text := range []string{panelText("en", "connection_profile_matches"), "STL: IPIP", "Reported at both endpoints", `value="gre" selected`} {
+		requirePanelText(t, both, text)
+	}
 	if opsValue(t, both, "underlay_a") != "192.0.2.71" || opsValue(t, both, "underlay_b") != "192.0.2.72" || opsValue(t, both, "prefix_a") == "" || opsValue(t, both, "control_port") == "" {
 		t.Fatal("authorized two-node proposal unavailable")
 	}

@@ -184,8 +184,17 @@ func (p panelConfig) validate() error {
 }
 
 func loadPanelConfig(path string) (panelConfig, error) {
+	return loadPanelConfigForUID(path, uint32(os.Geteuid()))
+}
+
+func loadPanelConfigForUID(path string, expectedUID uint32) (panelConfig, error) {
 	var p panelConfig
-	if err := config(path, &p); err != nil {
+	f, err := openConfigForUID(path, expectedUID)
+	if err != nil {
+		return p, diagnostic.Wrap("panel.read_config", err)
+	}
+	defer f.Close()
+	if err = decodeConfig(f, &p); err != nil {
 		return p, diagnostic.Wrap("panel.read_config", err)
 	}
 	return p, p.validate()

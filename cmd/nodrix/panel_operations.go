@@ -25,12 +25,17 @@ type panelOperations struct {
 	ManagementPaths                                    *panelManagementPaths
 	TelemetryConfiguration                             *panelTelemetryConfiguration
 	NativeEdit                                         *nativeEditDraft
+	ConfigurationInspectionID                          string
 	TargetResourceJSON                                 string
 	Connections                                        []controller.ConnectionSummary
 	Connection                                         *controller.ConnectionDetail
 	ConnectionStatus                                   *controller.CreationOwnerStatus
 	ConnectionOwner                                    string
 	ConnectionDraft                                    *panelConnectionDraft
+	ConnectionReceipt                                  bool
+	ConnectionReceiptInitial                           bool
+	ConnectionTrafficUnavailable                       bool
+	ConnectionTrafficNode                              string
 	ConnectionRetirement                               *panelConnectionRetirement
 	ConnectionDelete                                   *panelConnectionDelete
 	CorrectionChoices                                  []panelConnectionChoice
@@ -47,6 +52,8 @@ type panelOperations struct {
 	ServiceAttachment                           *controller.InspectSelection
 	PathRuns                                    []controller.PathRunSummary
 	PathSchedules                               []panelPathScheduleView
+	PathScheduleUnavailable                     bool
+	PathNodeNames                               map[string]string
 	PathRun, PathCompare                        *controller.PathRunView
 	PathPrepared                                *controller.PreparedPathRun
 	ProbeDefinitions                            []controller.ProbeDefinitionRow
@@ -64,6 +71,7 @@ type panelOperations struct {
 	Overview                                    *controller.OperationalOverview
 	MonitoringOverview                          *controller.MonitoringOverview
 	MonitoringInstances                         *controller.MonitoringInstancePage
+	InstanceInventoryDenied                     bool
 	MonitoringIncidents                         *panelIncidentRead
 	OverviewLink                                string
 	OverviewLinkUnavailable                     bool
@@ -106,6 +114,7 @@ func (p *panel) operationalRoutes() {
 		handler ownerHandler
 	}{
 		{"GET /overview", p.operationalOverview},
+		{"GET /settings/management", p.managementInventory},
 		{"GET /nodes", p.operationalNodes},
 		{"GET /node-onboarding", p.onboardingAddPage},
 		{"GET /node-onboarding/bundles", p.onboardingCatalogPage},
@@ -152,6 +161,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /connectivity/connections/group/save", p.operationalConnectionGroupSave},
 		{"GET /connectivity/services", p.operationalServices},
 		{"GET /connectivity/services/edit", p.operationalServiceEdit},
+		{"GET /connectivity/services/binding-options", p.serviceBindingOptions},
 		{"POST /connectivity/services/save", p.operationalServiceSave},
 		{"GET /connectivity", p.operationalResources},
 		{"POST /connectivity/inspect", p.operationalInspect},
@@ -207,7 +217,7 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
-	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor"), Dependency: values.Get("dependency"), Contact: values.Get("contact")}
+	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor"), Dependency: values.Get("dependency"), Contact: values.Get("contact"), Role: values.Get("role"), Source: values.Get("source"), Destination: values.Get("destination"), Direction: values.Get("direction"), Workload: values.Get("workload"), Since: values.Get("since"), Until: values.Get("until")}
 	if err != nil {
 		return attempted, controller.ErrBrowseQuery
 	}
@@ -219,16 +229,27 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	}
 	allowedEmpty := map[string]bool{"q": true}
 	if kind == "nodes" {
-		allowedEmpty["group"], allowedEmpty["contact"] = true, true
+		allowedEmpty["group"], allowedEmpty["contact"], allowedEmpty["role"] = true, true, true
 	}
 	if kind == "resources" {
 		allowedEmpty["node"], allowedEmpty["engine"] = true, true
+		if cursors, ok := values["discovery_cursor"]; ok {
+			if len(cursors) != 1 || cursors[0] == "" {
+				return attempted, controller.ErrBrowseQuery
+			}
+			values.Del("discovery_cursor")
+		}
 	}
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
 	}
 	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" || kind == "services" {
 		allowedEmpty["node"] = true
+	}
+	if kind == "path_runs" {
+		for _, key := range []string{"source", "destination", "direction", "workload", "since", "until"} {
+			allowedEmpty[key] = true
+		}
 	}
 	for k, v := range values {
 		if allowedEmpty[k] && len(v) == 1 && v[0] == "" {
@@ -283,10 +304,17 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 		p.fail(w, r, v, "overview.link", err)
 		return
 	}
+	times, from, until, err := overviewTimeQuery(r)
+	if err != nil {
+		p.fail(w, r, v, "overview.link", err)
+		return
+	}
+	v.Ops.MonitoringFrom, v.Ops.MonitoringUntil = from, until
 	if selected {
 		v.Ops.OverviewLink = node + "/" + resource
 		v.Ops.Query.Node, v.Ops.Resource = node, resource
 		values := url.Values{"resource": {resource}, "limit": {"25"}}
+		monitoringTimeValues(values, times)
 		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, values.Encode(), "")
 		if e != nil {
 			v.Ops.OverviewLinkUnavailable = true
@@ -324,6 +352,7 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.loadNodeSummary(ctx, w, &v, s)
 	p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
 	p.render(w, r, v, 200)
 }
@@ -369,6 +398,8 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.loadEngineDiscovery(ctx, r, &v, s, q)
+	p.loadEngineModes(ctx, &v, s, x.Items)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -1048,7 +1079,7 @@ func attemptedBrowseFilters(raw string) string {
 			continue
 		}
 		switch decoded {
-		case "q", "node", "engine", "state", "limit", "cursor", "group":
+		case "q", "node", "engine", "state", "limit", "cursor", "group", "role":
 			fields = append(fields, field)
 		}
 	}

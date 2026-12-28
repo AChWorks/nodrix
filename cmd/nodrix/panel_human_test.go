@@ -144,6 +144,37 @@ func TestNativeHumanPanel(t *testing.T) {
 	}
 	create("operator-a", "fixture-node-a")
 	create("operator-b", "fixture-node-b")
+	// The test client does not follow the save redirect. Its pending flash
+	// names operator-b even though the filtered account table must not.
+	pendingSearch := owner.get("/settings/users?q=OPERATOR-A&lang=en", 200)
+	requirePanelText(t, pendingSearch, `id="operation-notice"`)
+	requirePanelText(t, pendingSearch, `<bdi class="mono">operator-b</bdi>`)
+	requirePanelText(t, pendingSearch, `href="/settings/users/operator-a"`)
+	excludeConnectionText(t, pendingSearch, `href="/settings/users/operator-b"`)
+	searchPage := owner.get("/settings/users?q=OPERATOR-A&lang=en", 200)
+	requirePanelText(t, searchPage, "operator-a")
+	requirePanelText(t, searchPage, `href="/settings/users/operator-a"`)
+	excludeConnectionText(t, searchPage, "operator-b")
+	filtered, err := store.SearchHumanAccounts(ctx, 0, "", "OPERATOR-A")
+	must(err)
+	if len(filtered.Accounts) != 1 || filtered.Accounts[0].ID != "operator-a" || filtered.NextCursor != "" {
+		t.Fatal("case-insensitive account search returned incorrect rows")
+	}
+	cursorPage := owner.get("/settings/users?cursor=operator-a&q=OPERATOR-A&lang=en", 200)
+	excludeConnectionText(t, cursorPage, `href="/settings/users/operator-a"`, `href="/settings/users/operator-b"`)
+	nextSearchPage := owner.get("/settings/users?cursor=operator-a&q=OPERATOR-&lang=en", 200)
+	requirePanelText(t, nextSearchPage, `href="/settings/users/operator-b"`)
+	excludeConnectionText(t, nextSearchPage, `href="/settings/users/operator-a"`)
+	found, err := store.SearchHumanAccounts(ctx, 1, "", "operator-")
+	must(err)
+	if len(found.Accounts) != 1 || found.NextCursor == "" {
+		t.Fatal("filtered account pagination missing")
+	}
+	foundNext, err := store.SearchHumanAccounts(ctx, 1, found.NextCursor, "operator-")
+	must(err)
+	if len(foundNext.Accounts) != 1 || foundNext.Accounts[0].ID != "operator-b" {
+		t.Fatal("filtered account pagination incorrect")
+	}
 	saveOnly := form("operator-c", "fixture-node-a", "", pass, true)
 	saveOnly["grant_operation"] = []string{"service_save", "node_metadata_save"}
 	saveOnly["grant_node"] = []string{"*", "fixture-node-a"}
@@ -181,9 +212,10 @@ func TestNativeHumanPanel(t *testing.T) {
 	a.request("POST", "/human/settings/preview", "application/x-www-form-urlencoded", strings.NewReader("kind=channels"), http.StatusForbidden)
 	// An independent account's valid confirmation material is not a substitute.
 	a.request("POST", "/human/settings/preview", "application/x-www-form-urlencoded", strings.NewReader(url.Values{"csrf": {b.csrf}, "kind": {"channels"}}.Encode()), http.StatusForbidden)
-	for _, path := range []string{"/settings", "/settings/users", "/settings/access", "/restore", "/nodes", "/operations"} {
+	for _, path := range []string{"/settings", "/settings/management", "/settings/users", "/settings/access", "/restore", "/nodes", "/operations"} {
 		a.get(path, 403)
 	}
+	a.post("/backups/"+strings.Repeat("a", 32)+"/restore", url.Values{"catalog": {"fixture"}}, 403)
 	a.post("/settings/users/preview", form("operator-b", "fixture-node-a", "", pass, true), 403)
 	body := a.get("/human/nodes?lang=fa", 200)
 	requirePanelText(t, body, "fixture-node-a")
@@ -271,10 +303,12 @@ func TestNativeHumanPanel(t *testing.T) {
 		job := a.get("/human/jobs/fixture-job-a-visible-one?lang="+lang, 200)
 		requirePanelText(t, job, "fixture-job-a-visible-one")
 		requirePanelText(t, job, "address:visible-one")
+		requirePanelText(t, job, `data-job-evidence`)
+		requirePanelText(t, job, panelText(lang, "ops_recorded_progress"))
+		exclude(job, "synthetic retained fixture")
 		if lang == "en" {
 			requirePanelText(t, job, "Agent receipt")
 			requirePanelText(t, job, ">Present</dd>")
-			exclude(job, "synthetic retained fixture")
 		}
 	}
 	a.get("/human/jobs/fixture-job-a-visible-two", 403) // list != detail
@@ -468,6 +502,9 @@ func TestNativeHumanPanel(t *testing.T) {
 		}
 		for _, grant := range grants {
 			addHumanServiceGrant(f, grant[0], grant[1], grant[2])
+			if grant[0] == "creation_pair_preview" {
+				f["grant_action"][len(f["grant_action"])-1] = "ensure"
+			}
 		}
 		raw, _ := owner.post("/settings/users/preview", f, 200)
 		submit(owner, "/settings/users", opsValue(t, raw, "prepared"), 303)
@@ -562,6 +599,14 @@ func TestNativeHumanPanel(t *testing.T) {
 		t.Log("CONNECTION_NODE_PICKER_SCOPED_PAGINATION_PASS")
 
 	}
+	if browserMode == "1" {
+		// Place both enrolled path endpoints beyond the initial suggestions.
+		for i := 0; i < 25; i++ {
+			id := fmt.Sprintf("before-path-%03d", i)
+			must(store.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest([]byte(id)), JoinSHA256: protocol.Digest([]byte("path-" + id)), ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}))
+		}
+
+	}
 	if browserMode == "connection-reuse" {
 		createMonitorAccount("operator-connection-reuse", [][3]string{
 			{"connection_save", "fixture-node-a", "address:visible-one"},
@@ -571,7 +616,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	if browserMode == "connections" {
 		var grants [][3]string
 		for _, node := range []string{"fixture-node-a", "fixture-node-b"} {
-			for _, operation := range []string{"connection_save", "connection_detail", "connections"} {
+			for _, operation := range []string{"connection_save", "connection_detail", "connections", "creation_pair_preview"} {
 				grants = append(grants, [3]string{operation, node, "*"})
 			}
 		}
@@ -624,6 +669,8 @@ func TestNativeHumanPanel(t *testing.T) {
 					}
 					current, err := store.ReadService(ctx, "fixture-service-b-one", 0)
 					must(err)
+					enterService, err := store.ReadService(ctx, "fixture-service-b-two", 0)
+					must(err)
 					created, err := store.ReadService(ctx, "fixture-service-new-operator-b", 0)
 					must(err)
 					saveOnlyService, err := store.ReadService(ctx, "fixture-save-only", 0)
@@ -636,6 +683,9 @@ func TestNativeHumanPanel(t *testing.T) {
 						t.Fatal("save-only browser draft mutated current state")
 					}
 					if current.CurrentRevision != 2 || current.Record.Name != "Browser current logical fixture" ||
+						enterService.CurrentRevision != 11 || enterService.Record.Name != "fixture-service-b-two" ||
+						len(enterService.Record.Endpoints) != 1 || enterService.Record.Endpoints[0].Address != "example.invalid" ||
+						enterService.Record.UpdatedBy != "human:operator-b" ||
 						created.CurrentRevision != 1 || len(created.Record.Bindings) != 1 ||
 						created.Record.UpdatedBy != "human:operator-b" {
 						t.Fatal("browser catalog durable readback or native queue changed")
@@ -646,6 +696,30 @@ func TestNativeHumanPanel(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestHumanAccountSearchPaginationLink(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := panelPage{Page: "human_settings", Lang: "en", Dir: "ltr", HumanView: &panelHumanView{
+		Base: "/settings/users", Back: "/settings/users", Observed: true,
+		Search: "OPERATOR- &+", Next: "operator-a",
+		Accounts: []controller.HumanAccount{{ID: "operator-a"}},
+	}}
+	var rendered bytes.Buffer
+	if err := tpl.ExecuteTemplate(&rendered, "panel.html", page); err != nil {
+		t.Fatal(err)
+	}
+	link := regexp.MustCompile(`href="(/settings/users\?cursor=[^"]+)"`).FindStringSubmatch(rendered.String())
+	if len(link) != 2 {
+		t.Fatal("missing account search pagination link")
+	}
+	u, err := url.Parse(html.UnescapeString(link[1]))
+	if err != nil || u.Query().Get("cursor") != "operator-a" || u.Query().Get("q") != "OPERATOR- &+" {
+		t.Fatal("account pagination did not preserve search and cursor")
 	}
 }
 

@@ -18,14 +18,40 @@ import (
 // non-secret maintenance selections. The existing session signature and
 // CSRF boundary bind the single reviewed admission.
 type panelManagementPaths struct {
-	Node                                                     string
+	Node, Name                                               string
 	Runtime                                                  *protocol.AgentRuntimeObservation
 	Operation                                                *controller.AgentUpdateStatus
 	Primary, Alternates, Expected, Raw, Signature, AttemptID string
 	Review                                                   *protocol.AgentUpdateSelection
-	CanEdit, CanCancel, Uncertain                            bool
+	CanEdit, CanCancel, Uncertain, Reported                  bool
 	Address, Replacement, AddressNext                        string
 	AddressReview                                            *controller.AddressReviewPage
+	AddressNodeNames                                         map[string]string
+}
+
+// Management inventory uses the same owner-only, paginated node evidence as
+// the fleet view. Route changes remain exclusively node-scoped and reviewed.
+func (p *panel) managementInventory(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "settings_management")
+	if !ok {
+		return
+	}
+	q, err := opQuery(r, "nodes")
+	if err != nil {
+		p.fail(w, r, v, "management", err)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	x, err := p.backup.store.ListNodes(ctx, q)
+	if err != nil {
+		p.fail(w, r, v, "management", err)
+		return
+	}
+	v.Ops.Query, v.Ops.Nodes, v.Ops.AsOf = q, x.Items, x.AsOf
+	v.Ops.ReadComplete = true
+	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	p.render(w, r, v, http.StatusOK)
 }
 
 func managementPathsURL(node, operation string) string {
@@ -52,7 +78,7 @@ func managementRecoveryCommand(paths protocol.ManagementPathSelection) string {
 }
 
 func managementPathsView(n protocol.NodeInventory, op *controller.AgentUpdateStatus) *panelManagementPaths {
-	v := &panelManagementPaths{Node: n.Node, Runtime: n.LastRuntime, Operation: op}
+	v := &panelManagementPaths{Node: n.Node, Name: panelNodeName(n), Runtime: n.LastRuntime, Operation: op, Reported: panelNodeReportedRoute(n) != nil}
 	if r := n.LastRuntime; r != nil && r.ManagementPaths != nil {
 		p := *r.ManagementPaths
 		v.Primary, v.Alternates, v.Expected = p.Primary, strings.Join(p.Alternates, "\n"), p.Fingerprint()
@@ -161,6 +187,15 @@ func (p *panel) operationalManagementPaths(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		d.AddressReview = &review
+		var nodeIDs []string
+		for _, item := range review.Items {
+			if item.Node != "" {
+				nodeIDs = append(nodeIDs, item.Node)
+			}
+		}
+		// Owner-only, bounded to this already selected review page. Missing
+		// names never suppress the exact reference or its stable identity.
+		d.AddressNodeNames, _ = p.backup.store.PathNodeNames(ctx, nodeIDs)
 		if review.NextCursor != "" {
 			next := url.Values{"address": {review.Address}, "address_cursor": {review.NextCursor}}
 			if review.Replacement != "" {

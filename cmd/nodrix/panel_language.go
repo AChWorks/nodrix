@@ -29,6 +29,9 @@ func viewSignature(key, raw string) string {
 }
 
 func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
+	if v.ViewState != "" {
+		return
+	}
 	// Human catalog attempts have their own session-bound, current-grant
 	// checked language renderer. Never serialize Owner rendering context
 	// or stale server observations into a human view.
@@ -58,7 +61,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
 			ManagementPaths: o.ManagementPaths, TelemetryConfiguration: o.TelemetryConfiguration, ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
-			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON,
+			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON, TargetResourceJSON: o.TargetResourceJSON, ConfigurationInspectionID: o.ConfigurationInspectionID,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
 			Query: o.Query, QueryAttempt: o.QueryAttempt,
@@ -87,6 +90,9 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		return
 	}
 	raw := r.PostForm.Get("view_state")
+	if p.configurationDraftLanguage(w, r, s, raw, r.PostForm.Get("view_signature"), false) {
+		return
+	}
 	var view languageView
 	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, raw)), []byte(r.PostForm.Get("view_signature"))) ||
 		json.Unmarshal([]byte(raw), &view) != nil || (view.Status != 200 && view.Status != 422) {

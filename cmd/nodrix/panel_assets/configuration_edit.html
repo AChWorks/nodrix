@@ -1,13 +1,13 @@
 {{define "native_configuration_edit"}}
 {{if .page.Ops}}{{with .page.Ops.NativeEdit}}
-<section class="card"><h2>{{t $.page.Lang "configuration_apply"}}</h2><p>{{t $.page.Lang "configuration_edit_notice"}}</p>
+<section class="card" id="native-configuration-edit"><h2>{{t $.page.Lang "configuration_apply"}}</h2><p>{{t $.page.Lang "configuration_edit_notice"}}</p>
 <form method="post" action="{{if $.page.Human}}/human/jobs{{else}}/operations{{end}}/{{$.job.Command.ID}}/configuration-preview" class="fields">
-<input type="hidden" name="csrf" value="{{$.page.CSRF}}"><input type="hidden" name="id" value="{{opID}}">
+<input type="hidden" name="csrf" value="{{$.page.CSRF}}"><input type="hidden" name="id" value="{{if $.page.Ops.DraftID}}{{$.page.Ops.DraftID}}{{else}}{{opID}}{{end}}">
 {{if .Resource.FRP}}{{template "frp_fields" $.page}}
 {{else}}{{with .Resource.Backhaul}}
 <p><bdi>{{nativeEngineModeLabel "backhaul" .Transport}} · {{.Role}} · {{.Credential}}</bdi></p>
 {{template "connection_field" (dict "lang" $.page.Lang "key" "tunnel" "values" $.page.Ops.NativeEdit.Values "required" true)}}
-{{if eq .Role "server"}}{{if connectionAcceptUDP (printf "backhaul:%s" .Transport)}}<label class="check"><input type="checkbox" name="accept_udp" value="yes" {{if .UDP}}checked{{end}}>{{t $.page.Lang "connection_enable_udp_forwarding"}}</label>{{end}}
+{{if eq .Role "server"}}{{if connectionAcceptUDP (printf "backhaul:%s" .Transport)}}<label class="check"><input type="checkbox" name="accept_udp" value="yes" {{if eq ($.page.Ops.NativeEdit.Values.Get "accept_udp") "yes"}}checked{{end}}>{{t $.page.Lang "connection_enable_udp_forwarding"}}</label>{{end}}
 {{if .Native}}{{template "backhaul_mappings" (dict "lang" $.page.Lang "rows" $.page.Ops.NativeEdit.Mappings)}}
 {{else}}{{template "connection_field" (dict "lang" $.page.Lang "key" "entry" "values" $.page.Ops.NativeEdit.Values "required" true)}}{{template "connection_field" (dict "lang" $.page.Lang "key" "backend_endpoint" "values" $.page.Ops.NativeEdit.Values "required" true)}}{{end}}{{end}}
 {{if .Native}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.page.Lang "advanced"}}</summary>{{template "backhaul_native_options" (dict "lang" $.page.Lang "values" $.page.Ops.NativeEdit.Values "fields" (connectionBackhaulFields (printf "backhaul:%s" .Transport) .Role))}}</details>{{end}}

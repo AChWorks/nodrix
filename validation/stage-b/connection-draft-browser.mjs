@@ -1,3 +1,4 @@
+import {validateConnectionKeyboardBrowser} from "./connection-keyboard-browser.mjs";
 // Disposable TestNativeOperationalWorkspace only. No native confirmation.
 export async function validateConnectionDraftBrowser(page, base) {
     const origin = new URL(base);
@@ -12,9 +13,16 @@ export async function validateConnectionDraftBrowser(page, base) {
     await login.locator('input[name=password]').fill("synthetic-panel-test-password-only");
     await login.locator("button").click();
     const path = "/connectivity/connections";
+    await validateConnectionKeyboardBrowser(page, base, path, ["fixture-planning-a", "fixture-planning-b"]);
     const query = "?workflow_id=browser-planning&node_a=fixture-planning-a&node_b=fixture-planning-b&connectivity=new&mode=gre&transfer=backhaul%3Atcp";
     const form = page.locator("[data-connection-selection]");
     const field = name => form.locator('[name="' + name + '"]');
+    const setNode = async (name, id) => {
+        const picker = form.locator("[data-single-node-picker]").filter({has:page.locator('input[name="'+name+'"]')});
+        await picker.locator("summary").click();
+        await picker.locator("[data-node-search]").fill(id);
+        await picker.locator("[data-node-manual]").click();
+    };
     const composition = form.locator("[data-connection-composition]");
     let matrixCount = 0;
     for (const lang of ["en", "fa"]) {
@@ -44,11 +52,11 @@ export async function validateConnectionDraftBrowser(page, base) {
     await field("underlay_a").fill("192.0.2.199");
     await field("control_port").fill("19943");
     await field("gre_key").fill("0");
-    await field("node_b").fill("fixture-planning-c");
+    await setNode("node_b","fixture-planning-c");
     check(!await form.locator("[data-connection-configuration]").isVisible(), "stale configuration displayed");
-    await field("node_b").fill("fixture-planning-b");
+    await setNode("node_b","fixture-planning-b");
     check(await composition.isVisible() && await field("underlay_a").inputValue()==="192.0.2.199", "undo lost input");
-    await field("node_b").fill("fixture-planning-c");
+    await setNode("node_b","fixture-planning-c");
     const apply=form.locator('button[formaction$="/suggest"]').first();
     await Promise.all([page.waitForURL("**/connections/suggest*"),apply.click()]);
     check(await field("underlay_b").inputValue()==="192.0.2.63", "changed B suggestion not rebuilt");

@@ -24,6 +24,7 @@ type NodeFleetSnapshot struct {
 type NodeFleetEntry struct {
 	Discovery   *NodeFleetDiscovery
 	Resources   *NodeFleetResources
+	CPU         *NodeFleetCPU
 	Connections *NodeConnectionCounts
 	Instances   *NodeInstanceCounts
 	// A compact first page for an explicit detail view. The existing
@@ -31,6 +32,7 @@ type NodeFleetEntry struct {
 	ConnectionPreview                      []NodeFleetConnection
 	Services                               *BrowsePage[ServiceSummary]
 	Paths                                  *BrowsePage[PathRunSummary]
+	PathNodeNames                          map[string]string
 	SelectedConnection                     *ConnectionDetail
 	SelectedPath                           *PathRunView
 	ConnectionUnavailable, PathUnavailable bool
@@ -254,13 +256,18 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 			out.Nodes[capabilityScopes[i].Node].Discovery = fleetDiscovery(r)
 		}
 	}
-	if detail {
-		resources, e := s.readFleetResources(ctx, tx, at, nodes, principal, true)
-		if e != nil {
-			return NodeFleetSnapshot{}, e
-		}
-		for id, resource := range resources {
-			out.Nodes[id].Resources = resource
+	// Inventory needs the same independently authorized capacity gauge as
+	// detail. History remains detail-only and separately authorized.
+	resources, e := s.readFleetResources(ctx, tx, at, nodes, principal, detail)
+	if e != nil {
+		return NodeFleetSnapshot{}, e
+	}
+	for id, resource := range resources {
+		out.Nodes[id].Resources = resource
+	}
+	if !detail {
+		if err = s.readFleetCPU(ctx, tx, at, nodes, principal, out.Nodes); err != nil {
+			return NodeFleetSnapshot{}, err
 		}
 	}
 	if len(instanceNodes) > 0 {
@@ -277,7 +284,7 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 		for _, id := range connectionNodes {
 			peers[id] = map[string]struct{}{}
 		}
-		err = s.visitConnections(ctx, tx, "", "", connectionNodes, "", 64, allow, func(c ConnectionSummary, scope []accessPair) (bool, error) {
+		err = s.visitConnections(ctx, tx, "", "", connectionNodes, "", 64, allow, func(c ConnectionSummary, scope []accessPair, _ []CreationPairMember) (bool, error) {
 			if c.Retired {
 				return true, nil
 			}
@@ -444,6 +451,18 @@ func (s *Store) fillFleetConnectivity(ctx context.Context, tx pgx.Tx, at time.Ti
 			return err
 		}
 		entry.Paths = &page
+		var ids []string
+		for _, item := range page.Items {
+			for _, id := range []string{item.Sender, item.Receiver} {
+				if principal == nil || principal.allows("node", id, "*", "") || principal.allows("nodes", id, "*", "") {
+					ids = append(ids, id)
+				}
+			}
+		}
+		entry.PathNodeNames, err = pathNodeNames(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
 	}
 	if sel := selection.Connection; sel != nil {
 		entry.ConnectionUnavailable = true

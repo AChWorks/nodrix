@@ -29,7 +29,7 @@ func monitoringIncidentQuery(values url.Values) (*panelIncidentRead, error) {
 		}
 		values.Del("lang")
 	}
-	for _, k := range []string{"policy", "revision", "node", "resource"} {
+	for _, k := range []string{"policy", "revision", "node", "resource", "state"} {
 		if a := values[k]; len(a) == 1 && a[0] == "" {
 			values.Del(k)
 		}
@@ -48,7 +48,7 @@ func monitoringIncidentQuery(values url.Values) (*panelIncidentRead, error) {
 }
 func incidentBrowseValues(q controller.IncidentBrowseQuery) url.Values {
 	v := url.Values{"view": {"incidents"}}
-	for k, x := range map[string]string{"node": q.Node, "resource": q.Resource, "policy": q.PolicyID, "revision": q.Revision, "cursor": q.Cursor} {
+	for k, x := range map[string]string{"node": q.Node, "resource": q.Resource, "policy": q.PolicyID, "revision": q.Revision, "state": q.State, "cursor": q.Cursor} {
 		if x != "" {
 			v.Set(k, x)
 		}

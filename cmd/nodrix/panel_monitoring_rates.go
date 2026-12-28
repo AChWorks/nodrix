@@ -48,6 +48,50 @@ func panelCountTotal(counts []controller.OperationalCount) int64 {
 	return total
 }
 
+func panelCountState(counts []controller.OperationalCount, state string) int64 {
+	for _, c := range counts {
+		if c.State == state {
+			return c.Count
+		}
+	}
+	return 0
+}
+
+type panelOverviewTraffic struct {
+	Ingress, Egress                        *float64
+	IngressAt, EgressAt                    time.Time
+	IngressSamples, EgressSamples, Samples int
+	Intervals                              int
+}
+
+// Each direction can have a different latest qualified interval. Do not
+// substitute zero for a missing direction or combine separate boundaries.
+func panelOverviewTrafficSummary(report *controller.MonitoringRates) panelOverviewTraffic {
+	var out panelOverviewTraffic
+	if report == nil {
+		return out
+	}
+	out.Samples = len(report.Rows)
+	for _, row := range report.Rows {
+		if row.Link != nil && row.Link.From != nil {
+			out.Intervals++
+		}
+	}
+	series := panelMonitoringLinkSeries(report)
+	out.IngressSamples, out.EgressSamples = len(series.Ingress), len(series.Egress)
+	for _, point := range series.Ingress {
+		if out.Ingress == nil || point.At.After(out.IngressAt) {
+			out.Ingress, out.IngressAt = point.Rate, point.At
+		}
+	}
+	for _, point := range series.Egress {
+		if out.Egress == nil || point.At.After(out.EgressAt) {
+			out.Egress, out.EgressAt = point.Rate, point.At
+		}
+	}
+	return out
+}
+
 func panelMonitoringBitrate(v *float64) string {
 	if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
 		return "—"
@@ -112,7 +156,7 @@ func panelMonitoringLinkSeries(report *controller.MonitoringRates) panelLinkRate
 		if at.After(out.Until) {
 			out.Until = at
 		}
-		if row.Link == nil || row.Link.Reading == nil {
+		if row.Link == nil || row.Link.From == nil || row.Link.Reading == nil {
 			continue
 		}
 		for _, v := range []*float64{row.Link.Reading.Ingress.Bytes.PerSecond, row.Link.Reading.Egress.Bytes.PerSecond} {
@@ -123,7 +167,7 @@ func panelMonitoringLinkSeries(report *controller.MonitoringRates) panelLinkRate
 	}
 	for _, row := range report.Rows {
 		at := row.To.ReceivedAt
-		if at.IsZero() || row.Link == nil || row.Link.Reading == nil {
+		if at.IsZero() || row.Link == nil || row.Link.From == nil || row.Link.Reading == nil {
 			continue
 		}
 		x := 204.0
@@ -171,6 +215,46 @@ func overviewLinkQuery(r *http.Request) (node, resource string, selected bool, e
 	}
 	return node, resource, true, nil
 }
+
+// Overview uses the same receipt-time interval semantics as exact
+// Monitoring history. No interval is inferred when the fields are empty.
+func overviewTimeQuery(r *http.Request) (url.Values, string, string, error) {
+	raw, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, "", "", controller.ErrBrowseQuery
+	}
+	values := url.Values{}
+	display := map[string]string{}
+	var from, until time.Time
+	for _, key := range []string{"from", "until"} {
+		v, ok := raw[key]
+		if !ok {
+			continue
+		}
+		if len(v) != 1 {
+			return nil, "", "", controller.ErrBrowseQuery
+		}
+		t, e := monitoringTime(v[0])
+		if e != nil {
+			return nil, "", "", controller.ErrBrowseQuery
+		}
+		if t.IsZero() {
+			continue
+		}
+		values.Set(key, t.Format(time.RFC3339Nano))
+		display[key] = t.Format("2006-01-02T15:04:05.999999999")
+		if key == "from" {
+			from = t
+		} else {
+			until = t
+		}
+	}
+	if !from.IsZero() && !until.IsZero() && !from.Before(until) {
+		return nil, "", "", controller.ErrBrowseQuery
+	}
+	return values, display["from"], display["until"], nil
+}
+
 func panelOverviewLinkChoices(v panelPage) []string {
 	var out []string
 	if v.Ops.MonitoringOverview != nil {

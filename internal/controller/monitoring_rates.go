@@ -31,10 +31,22 @@ type MonitoringRateInterval[T any] struct {
 }
 
 type MonitoringRateRow struct {
-	To      CounterObservationRef
-	CPU     *MonitoringRateInterval[evidence.CPUUtilization]
-	Network *MonitoringRateInterval[[]evidence.NodeInterfaceRates]
-	Link    *MonitoringRateInterval[evidence.LinkCounterInterval]
+	To                                 CounterObservationRef
+	CPU                                *MonitoringRateInterval[evidence.CPUUtilization]
+	Network                            *MonitoringRateInterval[[]evidence.NodeInterfaceRates]
+	Link                               *MonitoringRateInterval[evidence.LinkCounterInterval]
+	LinkIdentity, LinkPreviousIdentity *MonitoringLinkIdentity
+}
+
+// MonitoringLinkIdentity binds each endpoint of an interval to native intent.
+// It is not a health or freshness assertion.
+type MonitoringLinkIdentity struct {
+	Node, Epoch, Resource, SpecSHA256 string
+	Fence                             *int64
+}
+
+func monitoringLinkIdentity(v evidence.ManagedLinkEvidence) *MonitoringLinkIdentity {
+	return &MonitoringLinkIdentity{Node: v.Node, Epoch: v.Epoch, Resource: v.Resource, SpecSHA256: v.SpecSHA256, Fence: v.Fence}
 }
 
 func MonitoringRateAnchor(row TelemetryHistoryRow) string {
@@ -260,10 +272,16 @@ func projectLinkMonitoringRates(ctx context.Context, out MonitoringRates, src ev
 	}
 	for i, pos := range positions {
 		row := &out.Rows[i]
+		if sample, ok := src.Observation(pos); ok {
+			row.LinkIdentity = monitoringLinkIdentity(sample)
+		}
 		row.Link = &MonitoringRateInterval[evidence.LinkCounterInterval]{Reason: rateDisposition(analysis.Samples[pos])}
 		if v, ok := intervals[pos]; ok {
 			from, _ := src.Reference(v.From)
 			row.Link = monitoringInterval(from, v.Interval.Elapsed, &v.Interval, v.RollupExclusion, v.Interval.WallClockRegressed, scope)
+			if sample, ok := src.Observation(v.From); ok {
+				row.LinkPreviousIdentity = monitoringLinkIdentity(sample)
+			}
 		}
 	}
 	return out, ctx.Err()

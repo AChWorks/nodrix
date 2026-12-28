@@ -201,6 +201,31 @@ func testDelegatedCreationWorkflow(t *testing.T, ctx context.Context, s *Store, 
 	_, e = s.SaveAccessClient(ctx, limited, owner)
 	must(e)
 	call(limitedToken, "creation_status", accessID{d.WorkflowID}, 403)
+	for _, tc := range []struct {
+		name    string
+		extra   []AccessGrant
+		manage  bool
+		detail  int
+		history int
+	}{
+		{"list", nil, false, 403, 403},
+		{"partial-status", []AccessGrant{{"creation_status", "node-a", "*", ""}}, false, 403, 403},
+		{"full-status", []AccessGrant{{"creation_status", "node-a", "*", ""}, {"creation_status", "node-b", "*", ""}}, true, 403, 200},
+		{"partial-detail", []AccessGrant{{"connection_detail", "node-a", "*", ""}}, false, 403, 403},
+		{"full-detail", []AccessGrant{{"connection_detail", "node-a", "*", ""}, {"connection_detail", "node-b", "*", ""}}, true, 200, 403},
+	} {
+		gs := []AccessGrant{{"connections", "node-a", "*", ""}, {"connections", "node-b", "*", ""}}
+		c, tok := newChange("workflow-matrix-"+tc.name, append(gs, tc.extra...))
+		_, e = s.SaveAccessClient(ctx, c, owner)
+		must(e)
+		var page BrowsePage[ConnectionSummary]
+		must(json.Unmarshal(call(tok, "connections", accessBrowse{Search: d.WorkflowID}, 200), &page))
+		if len(page.Items) != 1 || page.Items[0].Kind != "workflow" || page.Items[0].ManageAllowed != tc.manage {
+			t.Fatalf("%s: incorrect workflow destination projection: %+v", tc.name, page.Items)
+		}
+		call(tok, "connection_detail", ConnectionSelection{Kind: "workflow", ID: d.WorkflowID}, tc.detail)
+		call(tok, "creation_status", accessID{d.WorkflowID}, tc.history)
+	}
 	foreignDraft := d
 	foreignDraft.ExpectedPlanRevision = 1
 	foreignDraft.ExpectedStageRevision = 1
@@ -616,6 +641,34 @@ func testDelegatedConnections(t *testing.T, ctx context.Context, s *Store, call 
 	call(ownerToken, "connections", accessBrowse{Search: "catalog-conn", Limit: 1, Cursor: cursor}, 400)
 	call(token, "connection_detail", ConnectionSelection{Kind: "group", ID: "catalog-conn-b"}, 403)
 	call(token, "connection_detail", ConnectionSelection{Kind: "group", ID: "catalog-conn-a"}, 200)
+	// Listing and detail are independently granted over every member, not
+	// just the first node or the list grant.
+	for _, tc := range []struct {
+		id      string
+		detail  []AccessGrant
+		allowed bool
+	}{
+		{"list-only", nil, false},
+		{"partial-detail", []AccessGrant{{Operation: "connection_detail", Node: a.Node, Resource: a.Resource}}, false},
+		{"wrong-resource", []AccessGrant{{Operation: "connection_detail", Node: a.Node, Resource: a.Resource}, {Operation: "connection_detail", Node: b.Node, Resource: "connection:catalog-conn-b"}}, false},
+		{"full-detail", []AccessGrant{{Operation: "connection_detail", Node: a.Node, Resource: a.Resource}, {Operation: "connection_detail", Node: b.Node, Resource: b.Resource}}, true},
+	} {
+		grants := []AccessGrant{{Operation: "connections", Node: a.Node, Resource: a.Resource}, {Operation: "connections", Node: b.Node, Resource: b.Resource}}
+		grants = append(grants, tc.detail...)
+		c, tok := newChange("conn-matrix-"+tc.id, grants)
+		_, err = s.SaveAccessClient(ctx, c, "fixture-owner")
+		must(err)
+		var result BrowsePage[ConnectionSummary]
+		must(json.Unmarshal(call(tok, "connections", accessBrowse{Search: "catalog-conn-b"}, 200), &result))
+		if len(result.Items) != 1 || result.Items[0].ID != "catalog-conn-b" || result.Items[0].ManageAllowed != tc.allowed {
+			t.Fatalf("%s: incorrect list/detail grant projection: %+v", tc.id, result.Items)
+		}
+		status := 403
+		if tc.allowed {
+			status = 200
+		}
+		call(tok, "connection_detail", ConnectionSelection{Kind: "group", ID: "catalog-conn-b"}, status)
+	}
 	strip := group("catalog-conn-b", a)
 	strip.ExpectedRevision = 1
 	call(token, "connection_save", strip, 403)

@@ -6,7 +6,75 @@ export async function validateReadNavigationBrowser(page, base) {
     const errors=[];
     page.on("request",r=>requests.push({url:r.url(),method:r.method(),type:r.resourceType()}));
     page.on("pageerror",e=>errors.push(String(e)));
+    // Navigation is a native list until the enhancement has actually bound.
+    // Exercise both owner and scoped-human shells in both directions.
+    await page.setViewportSize({width:390,height:900});
+    await page.route("**/assets/panel.js",r=>r.abort());
+    for (const lang of ["en","fa"]) for (const path of ["/overview","/human/nodes"]) {
+        await page.goto(base+path+"?lang="+lang);
+        assert(await page.locator("#navigation").isVisible(),"no-script navigation hidden: "+path+" "+lang);
+        assert(!await page.locator("#nav-toggle").isVisible(),"nonfunctional no-script toggle visible");
+        assert(await page.locator("#navigation a").count()>0,"no-script navigation has no links");
+    }
+    await page.unroute("**/assets/panel.js");
+    for (const lang of ["en","fa"]) {
+        await page.goto(base+"/overview?lang="+lang);
+        const toggle=page.locator("#nav-toggle"), nav=page.locator("#navigation");
+        assert(await toggle.isVisible() && !await nav.isVisible(),"mobile navigation did not collapse");
+        await toggle.click();
+        assert(await nav.isVisible() && await toggle.getAttribute("aria-expanded")==="true","mobile navigation did not open");
+        await page.keyboard.press("Escape");
+        assert(!await nav.isVisible() && await toggle.getAttribute("aria-expanded")==="false" &&
+            await toggle.evaluate(el=>el===document.activeElement),"Escape did not close navigation and restore focus");
+        await toggle.click();
+        await nav.locator('a[href="/nodes"]').click();
+        await page.waitForURL(u=>u.pathname==="/nodes");
+        await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
+        assert(!await page.locator("#navigation").isVisible() &&
+            await page.locator("#nav-toggle").getAttribute("aria-expanded")==="false","navigation remained open after route change");
+
+        await page.goto(base+"/connectivity/connections/new?lang="+lang);
+        const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
+        const disclosure=picker.locator("[data-node-disclosure]");
+        const summary=picker.locator("summary"), search=picker.locator("[data-node-search]");
+        await toggle.click();
+        await summary.click();
+        await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
+        await search.evaluate(el=>el.addEventListener("keydown",event=>{
+            if(event.key==="Escape") event.preventDefault();
+        },{once:true}));
+        await page.keyboard.press("Escape");
+        assert(await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
+            await search.evaluate(el=>el===document.activeElement),"prevented Escape dismissed picker or navigation");
+        await page.keyboard.press("Escape");
+        assert(!await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
+            await toggle.getAttribute("aria-expanded")==="true" &&
+            await summary.evaluate(el=>el===document.activeElement),"Escape did not dismiss picker first");
+        await page.keyboard.press("Escape");
+        assert(!await nav.isVisible() && await toggle.evaluate(el=>el===document.activeElement),
+            "second Escape did not close navigation");
+
+        // An open picker still takes precedence when focus has moved outside it.
+        await toggle.click();
+        await summary.click();
+        await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
+        await toggle.focus();
+        await page.keyboard.press("Escape");
+        assert(!await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
+            await summary.evaluate(el=>el===document.activeElement),"outside Escape did not dismiss picker first");
+        await toggle.focus();
+        await toggle.evaluate(el=>el.addEventListener("keydown",event=>{
+            if(event.key==="Escape") event.preventDefault();
+        },{once:true}));
+        await page.keyboard.press("Escape");
+        assert(await nav.isVisible() && await toggle.getAttribute("aria-expanded")==="true" &&
+            await toggle.evaluate(el=>el===document.activeElement),"prevented Escape closed navigation");
+        await page.keyboard.press("Escape");
+        assert(!await nav.isVisible() && await toggle.evaluate(el=>el===document.activeElement),
+            "Escape did not close navigation after picker dismissal");
+    }
     await page.setViewportSize({width:1440,height:900});
+    const desktopRequestStart=requests.length;
     await page.goto(base+"/overview?lang=en");
     await page.evaluate(()=>{
         window.fixtureDocument={header:document.querySelector(".topbar"),sidebar:document.querySelector("#navigation")};
@@ -67,7 +135,10 @@ export async function validateReadNavigationBrowser(page, base) {
     const beforeLocal=requests.length;
     await page.locator('select[name=connectivity]').selectOption("direct");
     assert(requests.length===beforeLocal,"local display selection read the server");
-    await page.locator('input[name=node_a]:not([type=hidden])').fill("unsaved-fixture");
+    const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
+    await picker.locator("summary").click();
+    await picker.locator("[data-node-search]").fill("unsaved-fixture");
+    await picker.locator("[data-node-manual]").click();
     let dialogSeen=false;
     page.once("dialog",async d=>{dialogSeen=d.type()==="confirm";await d.dismiss();});
     await page.locator('#navigation a[href="/settings"]').click();
@@ -126,8 +197,9 @@ export async function validateReadNavigationBrowser(page, base) {
     assert(allDescriptions,"description reference broken");
     await go("/monitoring");
 
-    const reads=requests.filter(r=>r.type==="fetch");
-    const documentRequests=requests.filter(r=>r.type==="document");
+    const desktopRequests=requests.slice(desktopRequestStart);
+    const reads=desktopRequests.filter(r=>r.type==="fetch");
+    const documentRequests=desktopRequests.filter(r=>r.type==="document");
     assert(documentRequests.length===1,"unexpected full-document read before auth transition");
     assert(reads.length>5&&reads.every(r=>r.method==="GET"),"non-GET navigation intercepted");
 

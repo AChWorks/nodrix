@@ -94,7 +94,7 @@ a { color: var(--accent); text-decoration: none; text-underline-offset: .2em; }
 a:hover { text-decoration: underline; }
 /* Links in prose require a non-color-only affordance; standalone
    navigation and data links are distinguished by context and weight. */
-:is(p,.field-help,small.sub) a:not(.button,.back-link) { text-decoration: underline; }
+:is(p,.field-help,small.sub) a:not(.button,.back-link,.context-link) { text-decoration: underline; }
 :is(td,dd,.record,.section-head) a:not(.button,.back-link) { font-weight: 600; }
 .back-link { display: inline-flex; align-items: center; gap: var(--s1); align-self: start;
   width: fit-content; max-width: 100%; color: var(--muted); font-size: .875rem; font-weight: 550; }
@@ -164,13 +164,13 @@ button .panel-icon,.button .panel-icon { width: 18px; height: 18px; }
   :root:not([data-theme=light]) #theme .icon-moon { display: none; }
   :root:not([data-theme=light]) #theme .icon-sun { display: inline; }
 }
-.layout { display: grid; grid-template-columns: minmax(210px,240px) minmax(0,1fr); min-height: calc(100vh - var(--header-height)); align-items: start; }
+.layout { display: grid; grid-template-columns: 220px minmax(0,1fr); min-height: calc(100vh - var(--header-height)); align-items: start; }
 aside { background: var(--surface); border-inline-end: 1px solid var(--line); padding: var(--s5) var(--s3); display: flex; flex-direction: column; gap: var(--s5); }
 aside nav { display: flex; flex-direction: column; gap: var(--s1); }
 .nav-caption { color: var(--muted); font-size: .76rem; margin: var(--s1) var(--s3) var(--s2); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
 aside nav a {
-  padding: var(--s3); display: flex; align-items: center; gap: var(--s3); color: var(--ink);
-  text-decoration: none; border-radius: var(--radius-small); font-size: .93rem; min-height: var(--control-height);
+  padding: var(--s3); display: flex; align-items: center; gap: var(--s3); color: var(--muted);
+  text-decoration: none; border-radius: var(--radius-small); font-size: .93rem; font-weight: 570; min-height: var(--control-height);
 }
 aside nav .panel-icon { color: var(--muted); }
 aside nav a[aria-current=page],aside nav a:hover { background: var(--hover); color: var(--accent); text-decoration: none; }
@@ -234,12 +234,13 @@ main.login-main { grid-column: 1/-1; align-items: center; justify-content: cente
 .summary-card > .context-actions { margin-block-start: auto; }
 .summary-card > .section-head { margin: 0; }
 .overview-grid .summary-card > .section-head { display: grid; justify-items: start; align-items: start; gap: var(--s1); }
+.overview-grid .summary-card { overflow-wrap: anywhere; }
 .summary-row { display: flex; justify-content: space-between; align-items: center; gap: var(--s4); padding: var(--s3) 0; border-block-end: 1px solid var(--line); }
 .summary-row:last-child { border: 0; }
 .context-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); }
 .context-actions form { margin: 0; }
 .pagination { display: flex; justify-content: flex-end; }
-@media (min-width: 1024px) { .overview-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (min-width: 1024px) { .overview-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 
  /* Forms: native semantics and consistent shared component anatomy. */
 .fields { display: flex; flex-direction: column; gap: var(--form-gap); max-inline-size: 72rem; }
@@ -398,11 +399,20 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 .capacity-trend-point { fill: var(--accent); stroke: var(--surface); stroke-width: 1; }
 .capacity-trend-times { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--s1); font-size: .8rem; color: var(--muted); direction: ltr; }
 .preview-card { border-inline-start: 3px solid var(--accent); }
+.service-dependency-group { margin-block: var(--s3); }
+.service-dependency-node { border: 1px solid var(--control-line); border-radius: var(--radius-small); padding: var(--s2); overflow-wrap: anywhere; }
+.service-dependency-links { margin-inline-start: var(--s4); border-inline-start: 1px solid var(--control-line); padding-block: var(--s2); display: grid; gap: var(--s2); }
+.service-dependency-links > .service-dependency-node { position: relative; margin-inline-start: var(--s4); }
+.service-dependency-links > .service-dependency-node::before { content: ""; position: absolute; inset-inline-end: 100%; top: 50%; width: var(--s4); border-block-start: 1px solid var(--control-line); }
 .working-msg { color: var(--muted); font-size: .9rem; }
 
 /* A single ordinary Connection draft, with a compact planned topology.
    Technical identifiers may be long; cards remain usable in both directions. */
 .connection-draft { display:flex; flex-direction:column; gap:var(--s4); min-inline-size:0; inline-size:100%; }
+.connection-steps { display:flex; flex-wrap:wrap; gap:var(--s3); list-style:none; padding:0; margin-block:var(--s3); color:var(--muted); }
+.connection-steps li { display:flex; align-items:center; gap:var(--s1); min-inline-size:0; }
+.connection-steps li[aria-current=step] { color:var(--accent); font-weight:600; }
+.connection-steps li span { border:1px solid currentColor; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; min-inline-size:1.6rem; min-block-size:1.6rem; }
 main.focused-page > .connection-draft { max-inline-size:76rem; }
 .connection-config-layout { display:grid; gap:var(--s4); min-inline-size:0; }
 .connection-config-context { display:flex; flex-direction:column; gap:var(--s3); min-inline-size:0; }
@@ -457,7 +467,8 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
   .language-switch a[lang],.language-switch button[lang] { min-width: 30px; padding-inline: var(--s1); }
   .top-actions button { padding-inline: var(--s2); }
   .nav-toggle { display: flex; align-self: flex-start; margin: var(--s3) var(--s4) 0; }
-  aside { display: none; border-inline-end: 0; border-block-end: 1px solid var(--line); padding: var(--s2) var(--s4); }
+  aside { border-inline-end: 0; border-block-end: 1px solid var(--line); padding: var(--s2) var(--s4); }
+  aside[data-nav-enhanced=true] { display: none; }
   aside[data-open=true] { display: flex; }
   aside .owner-label { display: none; }
   main { padding: var(--s4); gap: var(--s4); }
@@ -557,3 +568,24 @@ meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
 .detail-navigation { gap: var(--s2); }
 .connection-pair-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
 .connection-pair-summary > bdi { padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--sub); overflow-wrap: anywhere; min-width: 0; }
+
+/* One primary searchable Node selection, matching the approved control. */
+[data-single-node-picker] > details > summary {
+  display:flex; align-items:center; justify-content:space-between; gap:var(--s2);
+  border:1px solid var(--control-line); background:var(--surface);
+  border-radius:var(--radius-small); min-height:var(--control-height);
+  padding:var(--s3); box-shadow:var(--control-shadow); font-weight:400;
+}
+[data-single-node-picker] > details > summary bdi { min-width:0; overflow-wrap:anywhere; }
+[data-single-node-picker] > details > summary > .panel-icon { flex:none; margin:0; transform:none; color:var(--muted); }
+[data-single-node-picker] > details[open] > summary > .panel-icon { transform:rotate(180deg); }
+[data-single-node-picker] .node-picker-panel { border:1px solid var(--line); border-radius:var(--radius-small); padding:var(--s3); background:var(--surface); }
+
+.profile-summary { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); border:1px solid var(--line); background:var(--sub); border-radius:var(--radius-small); padding:var(--s3); }
+.fingerprint-command { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); margin-block:var(--s2); }
+.fingerprint-command code { flex:1 1 18rem; overflow-wrap:anywhere; min-width:0; background:var(--sub); border-radius:var(--radius-small); padding:var(--s2); }
+
+/* Compact contextual actions are visibly distinct from documentation links. */
+a.context-link { display:inline-block; font-weight:600; padding:.1em .45em; border:1px solid var(--line); border-radius:var(--radius-small); background:var(--sub); text-decoration:none; }
+a.context-link:hover { border-color:var(--accent); background:var(--hover); text-decoration:none; }
+:is(td,dd,.record,.section-head) a:not(.button,.back-link,.context-link):hover { text-decoration:underline; }

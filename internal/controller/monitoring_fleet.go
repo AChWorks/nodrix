@@ -18,6 +18,34 @@ type MonitoringFleetPage struct {
 	Nodes     BrowsePage[protocol.NodeInventory]
 	Resources map[string]*NodeFleetResources
 	Links     map[string]*MonitoringFleetLink
+	Coverage  MonitoringFleetCoverage
+}
+
+// Coverage describes only the nodes on this authorized page. A recent
+// retained resource sample is not a guarantee of collection continuity,
+// valid individual gauges, or present node health.
+type MonitoringFleetCoverage struct {
+	Total, Recent, Stale, Unqualified, OutsideScope int
+}
+
+func monitoringFleetCoverage(nodes []protocol.NodeInventory, resources map[string]*NodeFleetResources) MonitoringFleetCoverage {
+	out := MonitoringFleetCoverage{Total: len(nodes)}
+	for _, node := range nodes {
+		r := resources[node.Node]
+		switch {
+		case r == nil:
+			out.OutsideScope++
+		case r.Selection.State != "unique_retained" || r.Source == nil || r.Receipt == nil:
+			out.Unqualified++
+		case r.Source.State == "stale" || r.Receipt.State == "stale":
+			out.Stale++
+		case r.Source.State == "recent" && r.Receipt.State == "recent":
+			out.Recent++
+		default:
+			out.Unqualified++
+		}
+	}
+	return out
 }
 
 type MonitoringFleetLink struct {
@@ -82,6 +110,7 @@ func (s *Store) readMonitoringFleetFrom(ctx context.Context, tx pgx.Tx, at time.
 	if err != nil {
 		return MonitoringFleetPage{}, err
 	}
+	out.Coverage = monitoringFleetCoverage(out.Nodes.Items, out.Resources)
 	return out, nil
 }
 

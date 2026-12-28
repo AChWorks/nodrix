@@ -1,0 +1,4 @@
+.connection-draft [data-repeat-add],
+.connection-draft [data-repeat-remove] {
+  display: none;
+}

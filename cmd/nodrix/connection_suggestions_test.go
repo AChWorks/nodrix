@@ -59,7 +59,10 @@ func publishConnectionPlanningFixture(t *testing.T, ctx context.Context, s *cont
 	now := time.Now().UTC()
 	report := evidence.CapabilityEvidence{
 		TelemetryIdentity: evidence.TelemetryIdentity{Node: node, Epoch: epoch, Resource: protocol.TelemetryCapabilityResource, StartedAt: now, ObservedAt: now, SourceAnchor: poll.SourceAnchor, RuntimeOrder: protocol.RuntimeOrder{Series: "planning-fixture", Sequence: 1}},
-		Configured:        []string{}, Adapters: []engine.AdapterCapability{}, State: "complete",
+		Configured:        []string{"stl", "backhaul"}, Adapters: []engine.AdapterCapability{
+			{Adapter: "stl", StartedAt: now, ObservedAt: now, Qualification: "needs_validation", Checks: []engine.CapabilityCheck{}, Profiles: []engine.ModeProfile{{Mode: "ipip", Role: "peer"}}},
+			{Adapter: "backhaul", StartedAt: now, ObservedAt: now, Qualification: "needs_validation", Checks: []engine.CapabilityCheck{}, Profiles: []engine.ModeProfile{{Mode: "tcp", Role: "server"}, {Mode: "tcp", Role: "client"}}},
+		}, State: "complete",
 		Network: &engine.ConnectionNetwork{AddressState: "observed", Addresses: []engine.ConnectionAddress{{Interface: "eth0", Prefix: prefix, Candidate: true}},
 			RouteState: "observed", Routes: []string{"10.0.0.0/8"}, BindState: "observed", Binds: []string{"tcp:0.0.0.0:50001"}},
 	}
@@ -128,12 +131,22 @@ func testPanelConnectionPlanning(t *testing.T, ctx context.Context, p *panelTest
 		t.Fatal("native occupied prefix ignored")
 	}
 	raw := p.get("/connectivity/connections/new?"+form.Encode(), 200)
+	for _, text := range []string{"Reported endpoint profiles", "STL: IPIP", "Reported at both endpoints", "Pair not reported"} {
+		requirePanelText(t, raw, text)
+	}
 	for _, k := range []string{"underlay_a", "underlay_b", "prefix_a", "prefix_b", "control_port"} {
 		if opsValue(t, raw, k) != next.Values[k] {
 			t.Fatal("Web proposal differs", k)
 		}
 	}
 	requirePanelText(t, raw, "Refresh empty suggestions")
+	withoutMode := url.Values{}
+	for k, val := range form {
+		withoutMode[k] = append([]string(nil), val...)
+	}
+	withoutMode.Set("mode", "") // the initial form's Automatic option
+	suggestedMode := p.get("/connectivity/connections/new?"+withoutMode.Encode(), 200)
+	requirePanelText(t, suggestedMode, `value="ipip" selected`)
 	form.Set("underlay_a", "198.51.100.9")
 	form.Set("control_port", "19941")
 	form.Set("name", "Manual planning name")

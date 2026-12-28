@@ -129,6 +129,13 @@ type agentConfig struct {
 var errUnexpectedConfigOwner = errors.New("unexpected config owner")
 
 func openConfig(path string) (*os.File, error) {
+	return openConfigForUID(path, uint32(os.Geteuid()))
+}
+
+// Only callers that already established the exact service account through
+// their owning installation contract may explicitly select another UID.
+// All general config reads retain the current effective-user boundary.
+func openConfigForUID(path string, expectedUID uint32) (*os.File, error) {
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("absolute config path required")
 	}
@@ -144,7 +151,7 @@ func openConfig(path string) (*os.File, error) {
 	}
 	if e == nil {
 		uid := st.Sys().(*syscall.Stat_t).Uid
-		if uid != 0 && uid != uint32(os.Geteuid()) {
+		if uid != 0 && uid != expectedUID {
 			e = errUnexpectedConfigOwner
 		}
 	}
@@ -667,7 +674,11 @@ func main() {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		if err := runOperatorConsole(ctx, args, os.Stdin, os.Stdout, operatorTerminal(), installOnly); err != nil {
-			slog.Error("operator console stopped", diagnostic.Describe(err).Attrs()...)
+			if operatorTerminal() && isTerminal(os.Stderr) {
+				writeHumanCommandError(os.Stderr, "Console", err)
+			} else {
+				slog.Error("operator console stopped", diagnostic.Describe(err).Attrs()...)
+			}
 			os.Exit(1)
 		}
 		return
@@ -728,7 +739,11 @@ func main() {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		if err := setupCommand(ctx, os.Args[2:], os.Stdout, os.Stderr); err != nil {
-			slog.Error("setup stopped", diagnostic.Describe(err).Attrs()...)
+			if operatorTerminal() && isTerminal(os.Stderr) && !setupStructuredOutput(os.Args[2:]) {
+				writeHumanCommandError(os.Stderr, "Setup", err)
+			} else {
+				slog.Error("setup stopped", diagnostic.Describe(err).Attrs()...)
+			}
 			os.Exit(1)
 		}
 		return
@@ -747,6 +762,9 @@ func main() {
 		}
 		if len(os.Args) == 3 && os.Args[2] == "-controller-setup-input" {
 			run = func() error { return runControllerSetupInput(ctx, os.Stdin, os.Stdout) }
+		}
+		if len(os.Args) == 3 && os.Args[2] == "-controller-setup-certificate-check" {
+			run = func() error { return runControllerSetupCertificateCheck(os.Stdin) }
 		}
 		if len(os.Args) == 3 && os.Args[2] == "-controller-setup-panel-probe" {
 			run = func() error { return runControllerSetupPanelProbe(ctx, os.Stdin, os.Stdout) }

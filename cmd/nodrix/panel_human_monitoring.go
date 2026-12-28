@@ -171,3 +171,45 @@ func (p *panel) humanDoctor(w http.ResponseWriter, r *http.Request, s panelSessi
 	setDoctorReport(v.Ops, report)
 	p.render(w, r, v, http.StatusOK)
 }
+
+// Exact probe reads have their own grant and dependency checks. Diagnosis
+// access alone must never imply access to a later selected observation.
+func (p *panel) humanProbe(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.humanCatalogPage(w, r, s, "probe_detail", "/human/monitoring")
+	if !ok {
+		return
+	}
+	v.Ops.Form = map[string]string{"node": r.PathValue("node"), "id": r.PathValue("id")}
+	values, err := probePageQuery(r, v.Ops, probePolicyFields, nil)
+	if err == nil {
+		var policy controller.DiscoveryPolicy
+		policy, err = controller.ParseDiscoveryPolicy(values.Encode())
+		if err == nil {
+			setProbePolicy(v.Ops.Form, policy)
+			ctx, cancel := p.operationContext(r)
+			defer cancel()
+			report, failure := humanCatalogCall[controller.ProbeReport](p, ctx, s, "probe", map[string]string{
+				"node": v.Ops.Form["node"], "id": v.Ops.Form["id"], "query": values.Encode(),
+			})
+			if failure != nil {
+				setHumanCatalogFailure(&v, failure)
+				p.render(w, r, v, failure.Status)
+				return
+			}
+			v.Ops.Probe, v.Ops.ReadComplete = &report, true
+			if v.HumanView.Selected != nil && v.HumanView.Selected.Allows("probe_definition", report.Node, report.Resource, "") {
+				definition, definitionFailure := humanCatalogCall[controller.ProbeDefinitionRow](p, ctx, s, "probe_definition", map[string]string{
+					"node": report.Node, "id": report.ID,
+				})
+				if definitionFailure == nil {
+					v.Ops.ProbeDefinition = &definition
+				}
+			}
+			p.render(w, r, v, http.StatusOK)
+			return
+		}
+	}
+	f := localCatalogFailure(controller.ErrBrowseQuery)
+	setHumanCatalogFailure(&v, f)
+	p.render(w, r, v, f.Status)
+}

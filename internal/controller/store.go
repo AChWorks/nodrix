@@ -37,6 +37,10 @@ type Store struct {
 	creationCleanupAuthority atomic.Pointer[creationCleanupAuthority]
 }
 
+// WriterGeneration is the store's initialized writer identity. Catalog writes
+// independently verify that this writer is still current at the save boundary.
+func (s *Store) WriterGeneration() string { return s.writerGeneration }
+
 func Open(ctx context.Context, dsn, epoch string) (*Store, error) {
 	return OpenWithWriterKey(ctx, dsn, epoch, "")
 }

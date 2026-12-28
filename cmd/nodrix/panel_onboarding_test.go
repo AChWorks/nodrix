@@ -331,3 +331,57 @@ func TestSSHIdentityFailurePresentation(t *testing.T) {
 		}
 	}
 }
+
+// The exact revision must be submitted, never silently replace a previously
+// selected stale profile. Multiple compatible profiles remain explicit.
+func TestOnboardingProfileSelectionContract(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	profiles := []onboardingProfileView{
+		{ID: "one", Selection: "one:current-revision", Version: "v1", IssuerSHA256: "issuer"},
+		{ID: "two", Selection: "two:current-revision", Version: "v2", IssuerSHA256: "issuer"},
+	}
+	for _, test := range []struct {
+		name     string
+		profiles []onboardingProfileView
+		selected string
+		auto     bool
+	}{
+		{"single", profiles[:1], "", true},
+		{"single-retained", profiles[:1], profiles[0].Selection, true},
+		{"stale", profiles[:1], "one:old-revision", false},
+		{"multiple", profiles, "", false},
+		{"multiple-retained", profiles, profiles[1].Selection, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, lang := range []string{"en", "fa"} {
+				var out bytes.Buffer
+				err := tpl.ExecuteTemplate(&out, "onboarding_profile_selection", map[string]any{"lang": lang, "profiles": test.profiles, "selected": test.selected})
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw := out.String()
+				if test.auto {
+					requirePanelText(t, out.Bytes(), `type="hidden" name="profile" value="one:current-revision"`)
+					requirePanelText(t, out.Bytes(), `data-profile-summary`)
+					if strings.Contains(raw, `<select name="profile"`) {
+						t.Fatal("unexpected profile selection")
+					}
+				} else {
+					requirePanelText(t, out.Bytes(), `<select name="profile" required>`)
+					if strings.Contains(raw, `type="hidden" name="profile"`) {
+						t.Fatal("profile auto-selected")
+					}
+					if test.name == "stale" && strings.Contains(raw, `value="one:current-revision" selected`) {
+						t.Fatal("stale revision implicitly replaced")
+					}
+					if test.name == "multiple-retained" {
+						requirePanelText(t, out.Bytes(), `value="two:current-revision" selected`)
+					}
+				}
+			}
+		})
+	}
+}

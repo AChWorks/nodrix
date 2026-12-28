@@ -107,6 +107,45 @@ func setProbePolicy(f map[string]string, p controller.DiscoveryPolicy) {
 	f["source_age"], f["receipt_age"], f["contact_age"] = p.SourceMaxAge.String(), p.ReceiptMaxAge.String(), p.ContactMaxAge.String()
 }
 
+// This is a navigation hint only; the exact read rechecks the selected
+// observation and all of its dependencies at the application boundary.
+func humanCanReadProbe(a *controller.HumanAccount, r controller.ProbeReport) bool {
+	if a == nil || !a.Allows("probe", r.Node, r.Resource, "") {
+		return false
+	}
+	if r.Observation != nil {
+		for _, d := range r.Observation.Spec.NativeDependencies() {
+			if !a.Allows("probe", d.Node, d.Resource, "") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func probeDetailURL(human bool, node, id string, form map[string]string) string {
+	base := "/monitoring/reachability/"
+	if human {
+		base = "/human/monitoring/reachability/"
+	}
+	q := url.Values{}
+	for _, key := range probePolicyFields {
+		if form[key] != "" {
+			q.Set(key, form[key])
+		}
+	}
+	u := base + url.PathEscape(node) + "/" + url.PathEscape(id)
+	if len(q) != 0 {
+		u += "?" + q.Encode()
+	}
+	return u
+}
+
+func doctorIncidentsURL(human bool, node, resource string) string {
+	q := controller.IncidentBrowseQuery{Node: node, Resource: resource, State: "active"}
+	return monitoringBase(human) + "?" + incidentBrowseValues(q).Encode()
+}
+
 var doctorIdentityFields = []string{"node", "resource", "source", "operation", "fence", "epoch", "writer_generation"}
 
 func doctorQueryFields() []string {

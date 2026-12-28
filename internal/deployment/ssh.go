@@ -150,6 +150,57 @@ func (l SSHLogin) config() (*ssh.ClientConfig, error) {
 	}}, nil
 }
 
+// A fingerprint identifies a key, not its SSH signature algorithm. A server
+// may offer several keys and the default negotiation can select a different
+// one from the independently supplied pin. Only after that mismatch, retry
+// with each supported ordinary host-key algorithm. Every attempt still
+// checks the exact pin in the handshake before any authentication.
+func withPinnedSSH(ctx context.Context, l SSHLogin, attempt func(*ssh.ClientConfig) error) error {
+	cfg, err := l.config()
+	if err != nil {
+		return err
+	}
+	verify := cfg.HostKeyCallback
+	matched, rejected := false, false
+	cfg.HostKeyCallback = func(host string, remote net.Addr, key ssh.PublicKey) error {
+		err := verify(host, remote, key)
+		matched = err == nil
+		rejected = err != nil
+		return err
+	}
+	err = attempt(cfg)
+	if err == nil || !rejected {
+		return err
+	}
+	conflict := err
+	// ssh-rsa is still in the library's default host-key negotiation.
+	// Preserve that existing compatibility rather than admitting it as a
+	// new algorithm; the exact fingerprint remains mandatory.
+	algorithms := append(ssh.SupportedAlgorithms().HostKeys, ssh.KeyAlgoRSA)
+	for _, algorithm := range algorithms {
+		if err := ctx.Err(); err != nil {
+			return diagnostic.Wrap("deployment.ssh.handshake", err)
+		}
+		switch algorithm {
+		case ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSA:
+		default:
+			continue
+		}
+		matched, rejected = false, false
+		cfg.HostKeyAlgorithms = []string{algorithm}
+		err = attempt(cfg)
+		if err == nil || matched {
+			// A matching host may have rejected credentials, or the
+			// selected operation may have failed. Never repeat it.
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return diagnostic.Wrap("deployment.ssh.handshake", err)
+	}
+	return conflict
+}
+
 func sshHandshake(ctx context.Context, raw net.Conn, peer SSHPeer, config *ssh.ClientConfig, stage string) (*ssh.Client, error) {
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	conn, ch, req, err := ssh.NewClientConn(raw, peer.Address, config)
@@ -172,38 +223,51 @@ func sshHandshake(ctx context.Context, raw net.Conn, peer SSHPeer, config *ssh.C
 	return ssh.NewClient(conn, ch, req), nil
 }
 
-// One selected transport for ordinary SSH, recovery and key observation.
+// One selected route for ordinary SSH, recovery and key observation.
 // The optional jump is authenticated only under its independently pinned
 // identity. No exported raw client or arbitrary proxy operation.
-func withSSHTransport(ctx context.Context, address string, selectedJump *SSHLogin, use func(net.Conn) error) error {
+func withSSHRoute(ctx context.Context, address string, selectedJump *SSHLogin, use func(func() (net.Conn, error)) error) error {
 	var dial net.Dialer
-	var raw net.Conn
-	var err error
 	if selectedJump != nil {
-		jc, e := selectedJump.config()
-		if e != nil {
-			return e
-		}
-		jumpRaw, e := dial.DialContext(ctx, "tcp", selectedJump.peer.Address)
-		if e != nil {
-			return diagnostic.Wrap("deployment.ssh.jump_connect", e)
-		}
-		jump, e := sshHandshake(ctx, jumpRaw, selectedJump.peer, jc, "jump_handshake")
-		if e != nil {
-			return e
-		}
-		defer jump.Close()
-		stop := context.AfterFunc(ctx, func() { jump.Close() })
-		defer stop()
-		raw, err = jump.DialContext(ctx, "tcp", address)
-	} else {
-		raw, err = dial.DialContext(ctx, "tcp", address)
+		return withPinnedSSH(ctx, *selectedJump, func(jc *ssh.ClientConfig) error {
+			jumpRaw, err := dial.DialContext(ctx, "tcp", selectedJump.peer.Address)
+			if err != nil {
+				return diagnostic.Wrap("deployment.ssh.jump_connect", err)
+			}
+			jump, err := sshHandshake(ctx, jumpRaw, selectedJump.peer, jc, "jump_handshake")
+			if err != nil {
+				return err
+			}
+			defer jump.Close()
+			stop := context.AfterFunc(ctx, func() { jump.Close() })
+			defer stop()
+			return use(func() (net.Conn, error) {
+				raw, err := jump.DialContext(ctx, "tcp", address)
+				if err != nil {
+					return nil, diagnostic.Wrap("deployment.ssh.target_connect", err)
+				}
+				return raw, nil
+			})
+		})
 	}
-	if err != nil {
-		return diagnostic.Wrap("deployment.ssh.target_connect", err)
-	}
-	defer raw.Close()
-	return use(raw)
+	return use(func() (net.Conn, error) {
+		raw, err := dial.DialContext(ctx, "tcp", address)
+		if err != nil {
+			return nil, diagnostic.Wrap("deployment.ssh.target_connect", err)
+		}
+		return raw, nil
+	})
+}
+
+func withSSHTransport(ctx context.Context, address string, selectedJump *SSHLogin, use func(net.Conn) error) error {
+	return withSSHRoute(ctx, address, selectedJump, func(dial func() (net.Conn, error)) error {
+		raw, err := dial()
+		if err != nil {
+			return err
+		}
+		defer raw.Close()
+		return use(raw)
+	})
 }
 
 // Scope is bootstrap/recovery only. No exported raw client, arbitrary
@@ -213,25 +277,32 @@ func withSSH(ctx context.Context, access SSHAccess, use func(*ssh.Client) error)
 }
 
 func withSSHObserved(ctx context.Context, access SSHAccess, wrap func(net.Conn) net.Conn, use func(*ssh.Client) error) error {
-	tc, err := access.Target.config()
-	if err != nil {
+	// Reject invalid target selections before authenticating the jump.
+	if _, err := access.Target.config(); err != nil {
 		return err
 	}
-	return withSSHTransport(ctx, access.Target.peer.Address, access.Jump, func(raw net.Conn) error {
-		if wrap != nil {
-			raw = wrap(raw)
-		}
-		client, err := sshHandshake(ctx, raw, access.Target.peer, tc, "target_handshake")
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-		stop := context.AfterFunc(ctx, func() { client.Close() })
-		defer stop()
-		if err := ctx.Err(); err != nil {
-			return diagnostic.Wrap("deployment.ssh.operation", err)
-		}
-		return use(client)
+	return withSSHRoute(ctx, access.Target.peer.Address, access.Jump, func(dial func() (net.Conn, error)) error {
+		return withPinnedSSH(ctx, access.Target, func(tc *ssh.ClientConfig) error {
+			raw, err := dial()
+			if err != nil {
+				return err
+			}
+			defer raw.Close()
+			if wrap != nil {
+				raw = wrap(raw)
+			}
+			client, err := sshHandshake(ctx, raw, access.Target.peer, tc, "target_handshake")
+			if err != nil {
+				return err
+			}
+			defer client.Close()
+			stop := context.AfterFunc(ctx, func() { client.Close() })
+			defer stop()
+			if err := ctx.Err(); err != nil {
+				return diagnostic.Wrap("deployment.ssh.operation", err)
+			}
+			return use(client)
+		})
 	})
 }
 

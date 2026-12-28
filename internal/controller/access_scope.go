@@ -30,6 +30,14 @@ func (p accessPrincipal) browse(op string, q BrowseQuery, nodeWide bool) (Browse
 // The purpose binds its cursor separately from ordinary inventory reads.
 func (p accessPrincipal) browseActions(op string, q BrowseQuery, nodeWide bool, purpose string, actions ...string) (BrowseQuery, error) {
 	q.accessScope = []accessPair{}
+	if op == "nodes" {
+		q.capabilityScope = []accessPair{}
+		for _, g := range p.Grants {
+			if accessMatch(g.Operation, "capabilities") && g.Resource == "*" && accessMatch(g.Action, "") {
+				q.capabilityScope = append(q.capabilityScope, accessPair{g.Node, g.Resource})
+			}
+		}
+	}
 	for _, g := range p.Grants {
 		if !accessMatch(g.Operation, op) || !slices.ContainsFunc(actions, func(action string) bool { return accessMatch(g.Action, action) }) || nodeWide && g.Resource != "*" || q.Node != "" && !accessMatch(g.Node, q.Node) {
 			continue

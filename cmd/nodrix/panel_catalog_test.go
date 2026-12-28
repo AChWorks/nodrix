@@ -40,7 +40,10 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	}
 	requirePanelText(t, p.get("/nodes?group=edge&lang=en", 200), row.Node)
 	empty := p.get("/nodes?group=obsolete", 200)
-	requirePanelText(t, empty, "No nodes in this selection. Add a node or change your filters.")
+	requirePanelText(t, empty, "No matching records.")
+	if strings.Contains(string(empty), "No nodes in this selection. Add a node or change your filters.") {
+		t.Fatal("filtered empty result rendered unfiltered empty prompt")
+	}
 	requirePanelText(t, empty, `href="/node-onboarding"`)
 	// Select an exact native record from Connectivity, then use the same
 	// revisioned service API as CLI and MCP through the ordinary form.
@@ -54,6 +57,39 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	raw = p.get(editURL, 200)
 	requirePanelText(t, raw, row.Resource)
 	sf := url.Values{"service_id": {"catalog-fixture"}, "service_name": {"Fixture service"}, "expected_revision": {opsValue(t, raw, "expected_revision")}, "writer_generation": {opsValue(t, raw, "writer_generation")}, "endpoint_id": {"entry"}, "endpoint_address": {"example.test"}, "endpoint_protocol": {"tcp"}, "endpoint_port": {"443"}, "binding_selection": {opsValue(t, raw, "binding_selection")}, "binding_endpoints": {"entry"}}
+	// Server-only draft actions retain exact form values without saving.
+	draft, err := url.ParseQuery(sf.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.Add("endpoint_id", "destination")
+	draft.Add("endpoint_address", "127.0.0.1")
+	draft.Add("endpoint_protocol", "tcp")
+	draft.Add("endpoint_port", "8080")
+	draft.Set("draft_action", "preview")
+	preview, _ := p.post("/connectivity/services/save?lang=en", draft, 200)
+	for _, text := range []string{`value="destination"`, `value="127.0.0.1"`, row.Resource, `name="binding_selection"`, `name="csrf"`} {
+		requirePanelText(t, preview, text)
+	}
+	previewFA := switchFixtureView(t, p, preview, "fa", 200)
+	requirePanelText(t, previewFA, `value="127.0.0.1"`)
+	requirePanelText(t, previewFA, `name="binding_selection"`)
+	draft.Set("draft_action", "browse")
+	browse, _ := p.post("/connectivity/services/save?lang=fa", draft, 200)
+	requirePanelText(t, browse, `name="binding_option"`)
+	requirePanelText(t, browse, `value="127.0.0.1"`)
+	draft.Set("draft_action", "remove_binding")
+	draft.Set("draft_binding", "0")
+	removed, _ := p.post("/connectivity/services/save", draft, 200)
+	if strings.Contains(string(removed), `name="binding_selection"`) {
+		t.Fatal("server draft did not remove selected binding")
+	}
+	draft.Del("draft_action")
+	draft.Set("binding_endpoints", "missing")
+	draftFailure, _ := p.post("/connectivity/services/save?lang=en", draft, 422)
+	requirePanelText(t, draftFailure, `value="127.0.0.1"`)
+	requirePanelText(t, draftFailure, `name="binding_selection"`)
+	requirePanelText(t, draftFailure, `value="missing"`)
 	// Ordinary bad binding should identify the affected field, retain the
 	// draft across locale switches, and allow correction without re-entry.
 	sf.Set("binding_endpoints", "unknown-endpoint")
@@ -80,6 +116,14 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	sf.Set("expected_revision", opsValue(t, raw, "expected_revision"))
 	sf.Set("existing", "yes")
 	sf.Set("service_name", "New display")
+	sf.Set("service_ui", "1")
+	implicit, _ := p.post("/connectivity/services/save", sf, 200)
+	requirePanelText(t, implicit, `value="New display"`)
+	unchanged, e := s.ReadService(ctx, "catalog-fixture", 0)
+	if e != nil || unchanged.CurrentRevision != 1 || unchanged.Record.Name != "Fixture service" {
+		t.Fatal("implicit UI submission saved service", e, unchanged)
+	}
+	sf.Set("draft_action", "save")
 	p.post("/connectivity/services/save", sf, 303)
 	sf.Set("service_name", "Stale draft")
 	failed, _ = p.post("/connectivity/services/save", sf, 422)
@@ -96,6 +140,9 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	if e != nil || got.CurrentRevision != 2 || got.Record.Name != "New display" || len(got.Record.Endpoints) != 1 || got.Record.Endpoints[0].ID != "entry" {
 		t.Fatal("service mutation", e, got)
 	}
-	requirePanelText(t, p.get("/connectivity/services?q=New+display", 200), "catalog-fixture")
+	list := p.get("/connectivity/services?q=New+display", 200)
+	for _, value := range []string{"catalog-fixture", "example.test", "443", row.Node, row.Resource, panelText("en", "service_health_unknown")} {
+		requirePanelText(t, list, value)
+	}
 	t.Log("PANEL_CATALOG_PASS native PostgreSQL and owner Web groups, stable endpoint associations, exact retry, revision conflict and EN/FA draft retention")
 }

@@ -1,0 +1,132 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestPathFilterQueryAndCursor(t *testing.T) {
+	values := url.Values{"source": {"a"}, "destination": {"b"}, "direction": {"b_to_a"}, "workload": {"udp"}, "since": {"2026-01-01T00:00:00Z"}, "until": {"2026-02-01T00:00:00Z"}, "limit": {"1"}}
+	q, err := ParseBrowseQuery("path_runs", values.Encode())
+	if err != nil || q.Values().Encode() != values.Encode() {
+		t.Fatal(q, err)
+	}
+	s := &Store{epoch: "epoch", writerGeneration: "writer"}
+	position, _, err := s.browsePosition("path_runs", q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	position.LastSequence = 42
+	q.Cursor, err = cursorEncode(position)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.browsePosition("path_runs", q); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*BrowseQuery){
+		func(q *BrowseQuery) { q.Source = "other" },
+		func(q *BrowseQuery) { q.Destination = "other" },
+		func(q *BrowseQuery) { q.Direction = "a_to_b" },
+		func(q *BrowseQuery) { q.Workload = "tcp" },
+		func(q *BrowseQuery) { q.Since = "" },
+		func(q *BrowseQuery) { q.Until = "" },
+	} {
+		changed := q
+		change(&changed)
+		if _, _, err := s.browsePosition("path_runs", changed); !errors.Is(err, ErrBrowseQuery) {
+			t.Fatal("cursor reused with different filter", changed, err)
+		}
+	}
+	for _, raw := range []string{"source=bad%20id", "direction=both", "workload=icmp", "since=2026-01-01", "until=bad", "since=2026-02-01T00%3A00%3A00Z&until=2026-01-01T00%3A00%3A00Z", "source=a&source=b"} {
+		if _, err := ParseBrowseQuery("path_runs", raw); !errors.Is(err, ErrBrowseQuery) {
+			t.Fatal("invalid filter accepted", raw, err)
+		}
+	}
+	if _, err := ParseBrowseQuery("nodes", "source=a"); !errors.Is(err, ErrBrowseQuery) {
+		t.Fatal("path filter accepted for nodes", err)
+	}
+}
+
+func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
+	dsn := os.Getenv("NODRIX_TEST_PATH_FILTER_DSN")
+	if dsn == "" {
+		t.Skip("requires dedicated private PostgreSQL path filter fixture")
+	}
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil || cfg.Database != "nodrix_stage_b_test_path_filter" || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
+		t.Fatal("select empty private socket database")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	c, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables int
+	err = c.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&tables)
+	c.Close(ctx)
+	if err != nil || tables != 0 {
+		t.Fatal("fixture not empty", err)
+	}
+	s, err := Open(ctx, dsn, "path-filter-epoch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"a", "b"} {
+		cert, secret := protocol.Digest([]byte(id)), id+"-fixture-only-enrollment-secret"
+		must(s.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+		_, err = s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: id, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Secret: secret})
+		must(err)
+	}
+	for _, id := range []string{"one", "two", "three"} {
+		run := protocol.PathRun{ID: id, PlanID: "plan", Revision: 1, WindowSeconds: 10, Directions: []protocol.PathDirection{
+			{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: "a", Address: "192.0.2.1"}, Receiver: protocol.PathEndpoint{Node: "b", Address: "192.0.2.2"}, Port: 5201, Protocol: "tcp", DurationSeconds: 1, Streams: 1},
+			{Direction: "b_to_a", Sender: protocol.PathEndpoint{Node: "b", Address: "192.0.2.2"}, Receiver: protocol.PathEndpoint{Node: "a", Address: "192.0.2.1"}, Port: 5201, Protocol: "udp", DurationSeconds: 1, Streams: 1},
+		}}
+		must(s.EnqueuePathRun(ctx, run, "fixture-owner"))
+	}
+	_, err = s.db.Exec(ctx, `UPDATE jobs SET created_at=CASE command->'path_workload'->>'run_id' WHEN 'one' THEN '2026-01-01T00:00:00Z'::timestamptz WHEN 'two' THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-03T00:00:00Z'::timestamptz END WHERE command->'path_workload' IS NOT NULL`)
+	must(err)
+	q := BrowseQuery{Source: "b", Destination: "a", Direction: "b_to_a", Workload: "udp", Since: "2026-01-01T00:00:00Z", Until: "2026-01-03T00:00:00Z", Limit: 1}
+	page, err := s.ListPathRuns(ctx, q)
+	must(err)
+	wantMatch := PathRunDirectionSummary{Direction: "b_to_a", Sender: "b", Receiver: "a", Workload: "udp"}
+	if len(page.Items) != 1 || page.Items[0].ID != "two" || page.Items[0].Sender != "a" || len(page.Items[0].Matches) != 1 || page.Items[0].Matches[0] != wantMatch || page.NextCursor == "" {
+		t.Fatal("reverse match not paginated before anchor projection", page)
+	}
+	q.Cursor = page.NextCursor
+	page, err = s.ListPathRuns(ctx, q)
+	must(err)
+	if len(page.Items) != 1 || page.Items[0].ID != "one" || page.Items[0].Sender != "a" || len(page.Items[0].Matches) != 1 || page.Items[0].Matches[0] != wantMatch || page.NextCursor != "" {
+		t.Fatal("second filtered page", page)
+	}
+	q.Cursor, q.Workload = "", "tcp"
+	page, err = s.ListPathRuns(ctx, q)
+	must(err)
+	if len(page.Items) != 0 {
+		t.Fatal("mixed direction fields matched separate directions", page)
+	}
+	page, err = s.ListPathRuns(ctx, BrowseQuery{Limit: 1})
+	must(err)
+	if len(page.Items) != 1 || len(page.Items[0].Matches) != 2 ||
+		page.Items[0].Matches[0] != (PathRunDirectionSummary{Direction: "a_to_b", Sender: "a", Receiver: "b", Workload: "tcp"}) ||
+		page.Items[0].Matches[1] != wantMatch {
+		t.Fatal("unfiltered run must show both actual directions", page)
+	}
+}

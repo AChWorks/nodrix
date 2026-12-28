@@ -19,6 +19,8 @@ import (
 // independent grants; none is a prerequisite to an authorized preview,
 // confirmation, or logical save.
 func (p *panel) fillHumanConnectionDraft(ctx context.Context, s panelSession, d *panelConnectionDraft) {
+	defer qualifyConnectionChoices(d)
+	d.Capabilities = nil
 	nodes, failed := humanCatalogCall[controller.BrowsePage[protocol.NodeInventory]](p, ctx, s, "nodes", humanBrowseInput(controller.BrowseQuery{Limit: 25}))
 	if failed == nil {
 		d.Nodes = nodes.Items
@@ -60,17 +62,7 @@ func (p *panel) fillHumanConnectionDraft(ctx context.Context, s panelSession, d 
 			q.Cursor = page.NextCursor
 		}
 	}
-	// Keep previously submitted selections separate from fresh readback.
-	// They are merely form values; the typed operation rechecks them.
-	for _, raw := range d.Values["reuse"] {
-		if slices.ContainsFunc(d.Choices, func(c panelConnectionChoice) bool { return c.Raw == raw }) {
-			continue
-		}
-		sel, err := parseServiceAttach(raw)
-		if err == nil && sel != nil && (sel.Node == d.Values.Get("node_a") || sel.Node == d.Values.Get("node_b")) {
-			d.Choices = append(d.Choices, panelConnectionChoice{Selection: *sel, Raw: raw, Selected: true, Unobserved: true})
-		}
-	}
+	preserveConnectionReuseChoices(d)
 }
 
 func humanConnectionServiceURL(v *panelHumanView, sel controller.InspectSelection) string {
@@ -210,7 +202,7 @@ func (p *panel) humanConnectionLanguage(w http.ResponseWriter, r *http.Request, 
 		p.render(w, r, v, http.StatusConflict)
 		return true
 	}
-	d := &panelConnectionDraft{Group: view.Group, Raw: view.Raw, Signature: view.Signature, ReviewRevision: view.ReviewRevision, Outcome: view.Outcome}
+	d := &panelConnectionDraft{Values: view.Values, Group: view.Group, Raw: view.Raw, Signature: view.Signature, ReviewRevision: view.ReviewRevision, Outcome: view.Outcome}
 	if view.Raw != "" {
 		var review controller.CreationOwnerReview
 		if !hmac.Equal([]byte(humanConnectionSignature(s, view.ReviewRevision, view.Raw)), []byte(view.Signature)) || json.Unmarshal([]byte(view.Raw), &review) != nil {
@@ -234,17 +226,30 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	revision := v.HumanView.Selected.Revision
+	rowAction := r.PostForm.Get("row_action")
+	r.PostForm.Del("row_action")
 	d := newPanelConnectionDraft(r.PostForm)
+	var rowErr error
+	if rowAction != "" && !d.SelectionChanged && v.HumanView.CanConnectionNew {
+		rowErr = editConnectionRows(d.Values, rowAction)
+		d = newPanelConnectionDraft(d.Values)
+	}
 	d.Values.Del("csrf")
-	if strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+	editDraft := d.Values.Get("edit_draft") == "yes"
+	d.Values.Del("edit_draft")
+	if editDraft || rowAction != "" || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
 		if !v.HumanView.CanConnectionNew {
 			p.renderHumanConnection(w, r, s, v, nil, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"}, revision)
 			return
 		}
 		ctx, cancel := p.operationContext(r)
-		p.fillConnectionSuggestions(ctx, s, d, true)
+		p.fillConnectionSuggestions(ctx, s, d, !editDraft && (rowAction == "" || d.SelectionChanged))
 		cancel()
-		p.renderHumanConnection(w, r, s, v, d, nil, revision)
+		var failure *humanCatalogFailure
+		if rowErr != nil {
+			failure = localCatalogFailure(rowErr)
+		}
+		p.renderHumanConnection(w, r, s, v, d, failure, revision)
 		return
 	}
 	draft, err := connectionFormDraft(d.Values)
@@ -255,14 +260,13 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 		// Preview is only the submitted logical association, not an
 		// authorized save or a native Job. Use the verified session writer.
 		group := connectionGroupDraft(draft, s.Human.WriterGeneration())
-		d = &panelConnectionDraft{Group: &group}
+		d.Group = &group
 	} else {
 		ctx, cancel := p.operationContext(r)
 		review, failed := humanCatalogCall[controller.CreationOwnerReview](p, ctx, s, "creation_pair_preview", draft)
 		cancel()
 		failure = failed
 		if failure == nil {
-			d = &panelConnectionDraft{}
 			if err = prepareHumanConnection(d, review, s, revision); err != nil {
 				failure = localCatalogFailure(err)
 			}
@@ -405,5 +409,7 @@ func (p *panel) humanConnectionReceipt(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	v.Notice, v.NoticeID = panelText(v.Lang, key), id+" / "+strconv.FormatInt(revision, 10)
+	v.Ops.ConnectionReceipt = true
+	v.Ops.ConnectionReceiptInitial = revision == 1 && (key == "connection_confirmed" || key == "connection_saved")
 	p.render(w, r, v, http.StatusOK)
 }

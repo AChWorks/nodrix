@@ -220,7 +220,10 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
 	p.get("/nodes?lang=en", 200)
 	empty := p.get("/nodes?q=does-not-exist", 200)
-	requirePanelText(t, empty, "No nodes in this selection. Add a node or change your filters.")
+	requirePanelText(t, empty, "No matching records.")
+	if bytes.Contains(empty, []byte("No nodes in this selection. Add a node or change your filters.")) {
+		t.Fatal("filtered empty result rendered unfiltered empty prompt")
+	}
 	requirePanelText(t, empty, `href="/node-onboarding"`)
 	cancelRead.Store(true)
 	failed = p.get("/nodes?q=fixture", 422)

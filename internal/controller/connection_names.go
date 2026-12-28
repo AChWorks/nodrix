@@ -17,6 +17,10 @@ func readWorkflowConnectionName(ctx context.Context, q rowReader, id string) (ou
 	if err != nil {
 		return out, err
 	}
+	return validateWorkflowConnectionName(out)
+}
+
+func validateWorkflowConnectionName(out ConnectionRecord) (ConnectionRecord, error) {
 	v := ConnectionChange{Kind: connectionWorkflow, ID: out.ID, CatalogEdit: CatalogEdit{WriterGeneration: out.WriterGeneration, ExpectedRevision: out.Revision - 1}, ConnectionDocument: ConnectionDocument{Name: out.Name}}
 	digest, err := catalogDigest(v, out.UpdatedBy)
 	if err != nil || out.Revision <= 0 || !validConnectionName(out.Name) || !v.CatalogEdit.valid() || out.UpdatedBy == "" || digest != out.changeDigest {

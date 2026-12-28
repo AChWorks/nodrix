@@ -111,6 +111,23 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	if view.Progress.State != "partial" {
 		t.Fatal(view.Progress)
 	}
+	assertWorkflowProjectionParity(t, ctx, s, "node-a", "frp:removed")
+	checkInventoryWorkflow := func(want bool) {
+		t.Helper()
+		page, err := s.ReadMonitoringInstances(ctx, BrowseQuery{Node: "node-a", Search: "frp:removed"})
+		must(err)
+		if len(page.Items) != 1 {
+			t.Fatalf("expected one inventory row: %+v", page.Items)
+		}
+		found := false
+		for _, c := range page.Items[0].Connections {
+			found = found || c.Kind == connectionWorkflow && c.ID == p.WorkflowID
+		}
+		if found != want {
+			t.Fatalf("inventory workflow association=%v, want %v: %+v", found, want, page.Items[0].Connections)
+		}
+	}
+	checkInventoryWorkflow(true)
 	prepare := func(id, action string, c protocol.Command) protocol.Command {
 		t.Helper()
 		q, e := s.PreviewOperation(ctx, protocol.Command{ID: id, Node: c.Node, Action: action, Resource: c.Resource}, actor)
@@ -129,6 +146,8 @@ func TestNativeCreationCleanupArbitration(t *testing.T) {
 	if view.Progress.State != "failed" || view.Progress.Failure == nil {
 		t.Fatal("terminal failure not derived", view.Progress)
 	}
+	assertWorkflowProjectionParity(t, ctx, s, "node-a", "frp:removed")
+	checkInventoryWorkflow(false)
 	selection := func(c protocol.Command) InspectSelection {
 		return InspectSelection{Node: c.Node, Resource: c.Resource.Key(), Source: "central", OperationID: c.ID, Fence: c.Fence, Epoch: c.Epoch, WriterGeneration: c.WriterGeneration}
 	}

@@ -1,0 +1,168 @@
+package main
+
+import (
+	"bytes"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/engine"
+	"github.com/AChWorks/nodrix/internal/evidence"
+)
+
+func TestInstanceInventoryPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "monitoring_engines")
+		v.Ops.MonitoringInstances = &controller.MonitoringInstancePage{
+			BrowsePage: controller.BrowsePage[controller.MonitoringInstance]{Items: []controller.MonitoringInstance{
+				{Node: "node-a", Resource: "backhaul:one", Mode: "wss", Role: "client", RecordState: "retained_match", LocalState: "unknown", LocalReason: "unobserved", ConnectionsRead: true,
+					Connections: []controller.MonitoringInstanceConnection{{Kind: "group", ID: "hidden-detail", Name: "Named link"}, {Kind: "group", ID: "visible-detail", Name: "Other link", CanDetail: true}}},
+			}},
+		}
+		v.EngineDiscovery = &controller.BrowsePage[controller.MonitoringInstanceDiscovery]{
+			Items: []controller.MonitoringInstanceDiscovery{{Node: "node-a", NodeFleetDiscovery: &controller.NodeFleetDiscovery{
+				Report: &evidence.CapabilityEvidence{Adapters: []engine.AdapterCapability{{Adapter: "frp", Qualification: "needs_validation", RoleArtifacts: []engine.RoleArtifactEvidence{
+					{Role: "server", Artifact: engine.ArtifactEvidence{Version: "fixture-version"}},
+					{Role: "client"},
+				}}}},
+			}}},
+		}
+		var out bytes.Buffer
+		if err := tpl.ExecuteTemplate(&out, "monitoring_instances", v); err != nil {
+			t.Fatal(err)
+		}
+		raw := out.String()
+		for _, want := range []string{"wss", "client", "fixture-version", "Named link", "Other link", "visible-detail", panelText(lang, "unknown"), panelText(lang, "engine_fleet_discovery_notice")} {
+			if !strings.Contains(raw, want) {
+				t.Fatalf("%s: missing %q", lang, want)
+			}
+		}
+		if strings.Contains(raw, "hidden-detail") {
+			t.Fatalf("%s: ungranted detail link exposed", lang)
+		}
+	}
+}
+
+func TestEngineFleetDiscoveryIndependentPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, page := range []string{"connectivity", "human_resources", "monitoring_engines"} {
+			v := panelPresentationFixture(lang, page)
+			v.EngineDiscovery = &controller.BrowsePage[controller.MonitoringInstanceDiscovery]{Items: []controller.MonitoringInstanceDiscovery{{
+				Node: "no-instance", NodeFleetDiscovery: &controller.NodeFleetDiscovery{
+					Report: &evidence.CapabilityEvidence{Adapters: []engine.AdapterCapability{{Adapter: "frp", RoleArtifacts: []engine.RoleArtifactEvidence{{Role: "client", Artifact: engine.ArtifactEvidence{Version: "observed-version"}}}}}},
+				},
+			}}}
+			v.EngineDiscoveryNext = "/fixture?discovery_cursor=next"
+			name := "operational"
+			if page == "human_resources" {
+				name = "human_access"
+				v.HumanView.Resources = nil
+			} else if page == "monitoring_engines" {
+				v.Ops.MonitoringInstances = &controller.MonitoringInstancePage{}
+			}
+			var out bytes.Buffer
+			if err := tpl.ExecuteTemplate(&out, name, v); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"no-instance", "observed-version", "discovery_cursor=next", panelText(lang, "engine_fleet_discovery_notice")} {
+				if !strings.Contains(out.String(), want) {
+					t.Fatalf("%s/%s missing %q", lang, page, want)
+				}
+			}
+			v.EngineDiscovery = nil
+			out.Reset()
+			if err := tpl.ExecuteTemplate(&out, "engine_fleet_discovery", v); err != nil || strings.Contains(out.String(), "no-instance") {
+				t.Fatalf("%s/%s disclosed missing capability scope: %v", lang, page, err)
+			}
+		}
+	}
+}
+
+func TestDiscoveryCursorQuerySeparation(t *testing.T) {
+	for _, tc := range []struct {
+		raw string
+		ok  bool
+	}{
+		{"/human/resources?node=one&cursor=instances&discovery_cursor=discovery", true},
+		{"/human/resources?discovery_cursor=", false},
+		{"/human/resources?discovery_cursor=a&discovery_cursor=b", false},
+	} {
+		q, err := opQuery(httptest.NewRequest("GET", tc.raw, nil), "resources")
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s: %v", tc.raw, err)
+		}
+		if tc.ok && (q.Node != "one" || q.Cursor != "instances") {
+			t.Fatalf("discovery cursor replaced instance cursor: %+v", q)
+		}
+	}
+}
+
+func TestEngineInstanceModePresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPage{Lang: lang, EngineModes: map[engineModeKey]*controller.EngineInstanceMode{
+			{"node-a", "frp:one"}: {Node: "node-a", Resource: "frp:one", Mode: "tcp, udp", Role: "client"},
+		}}
+		rows := []controller.ResourceInventory{{Node: "node-a", Resource: "frp:one"}, {Node: "node-b", Resource: "frp:hidden"}}
+		var out bytes.Buffer
+		if err := tpl.ExecuteTemplate(&out, "engine_instance_modes", map[string]any{"page": v, "rows": rows}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "tcp, udp") || !strings.Contains(out.String(), "client") || strings.Contains(out.String(), "frp:hidden") {
+			t.Fatalf("%s: wrong mode projection: %s", lang, out.String())
+		}
+	}
+}
+
+func TestCapabilityOnlyEngineNavigationAndPartialInventory(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "human_resources")
+		humanNav(v.HumanView, controller.HumanAccount{Grants: []controller.AccessGrant{{Operation: "capabilities", Node: "node-a", Resource: "*"}}})
+		if !v.HumanView.CanEngineDiscovery {
+			t.Fatal("capability grant not exposed in navigation")
+		}
+		v.HumanView.CanResources = false
+		v.HumanView.ResourcesUnavailable = true
+		v.EngineDiscovery = &controller.BrowsePage[controller.MonitoringInstanceDiscovery]{Items: []controller.MonitoringInstanceDiscovery{{
+			Node: "node-a", NodeFleetDiscovery: &controller.NodeFleetDiscovery{},
+		}}}
+		var out bytes.Buffer
+		if err := tpl.ExecuteTemplate(&out, "human_access", v); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "node-a") || !strings.Contains(out.String(), panelText(lang, "engine_inventory_scope")) || strings.Contains(out.String(), panelText(lang, "no_operational_records")) {
+			t.Fatalf("%s: capability-only page misrepresents inventory", lang)
+		}
+		v = panelPresentationFixture(lang, "monitoring_engines")
+		v.Ops.InstanceInventoryDenied = true
+		v.EngineDiscovery = &controller.BrowsePage[controller.MonitoringInstanceDiscovery]{Items: []controller.MonitoringInstanceDiscovery{{Node: "node-a", NodeFleetDiscovery: &controller.NodeFleetDiscovery{}}}}
+		out.Reset()
+		if err := tpl.ExecuteTemplate(&out, "monitoring_instances", v); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), panelText(lang, "engine_inventory_scope")) || strings.Contains(out.String(), `data-monitoring-instance>`) {
+			t.Fatalf("%s: denied instance inventory rendered", lang)
+		}
+	}
+	var scoped panelHumanView
+	humanNav(&scoped, controller.HumanAccount{Grants: []controller.AccessGrant{{Operation: "capabilities", Node: "node-a", Resource: "frp:one"}}})
+	if scoped.CanEngineDiscovery {
+		t.Fatal("non-node-wide capability grant implied node discovery")
+	}
+}

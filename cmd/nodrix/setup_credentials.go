@@ -212,7 +212,9 @@ func showSetupCredentials(tty io.Writer, result controllerHostResult) error {
 		_, err := fmt.Fprintln(tty, "Initial password file no longer exists. Use your current dashboard credentials.")
 		return err
 	}
-	p, err := loadPanelConfig(result.Setup.PanelConfiguration)
+	// Host setup runs as root, but the panel config belongs to the verified
+	// dedicated service UID. Do not loosen the ordinary config-reader policy.
+	p, err := loadPanelConfigForUID(result.Setup.PanelConfiguration, result.panelServiceUID)
 	if err != nil {
 		return diagnostic.Wrap("deployment.controller_setup.credentials", err)
 	}

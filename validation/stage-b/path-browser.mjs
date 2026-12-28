@@ -49,7 +49,9 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
         await page.goto(base+path+"/new?node=fixture-node-a&lang=fa");
         const field = n => page.locator('main [name="'+n+'"]');
         const fill = (n,v) => field(n).fill(v);
-        await fill("node_b","fixture-node-b");
+        const picker = page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_b]')});
+        await picker.locator("summary").click();
+        await picker.locator('[data-node-choice="fixture-node-b"]').click();
         await fill("plan_id",plan);
         await field("mode").selectOption("forward");
         await field("f_protocol").selectOption(translated?"tcp":"udp");
@@ -66,7 +68,7 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
             await field("f_connector_role").selectOption("receiver");
         }
         const id = await field("run_id").inputValue();
-        await page.locator('form[action="'+path+'/preview"] button').click();
+        await page.locator('form[action="'+path+'/preview"] button.primary').click();
         const manual=page.locator('form[action="'+path+'/submit"]');
         await manual.waitFor();
         const prepared=JSON.parse(await manual.locator('[name="prepared"]').inputValue());

@@ -10,11 +10,13 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 type panelPathScheduleView struct {
 	ID, Interval, PlanID, MaxBytes, TotalBytes string
 	Paused                                     bool
+	Directions                                 []protocol.PathDirection
 	Status                                     controller.PathScheduleStatus
 	Error                                      string
 }
@@ -41,9 +43,22 @@ func (p *panel) pathScheduleSettings(v *panelPage) backupGeneration {
 	return g
 }
 
+func pathScheduleConfigUnavailable(failures []string) bool {
+	for _, failure := range failures {
+		if strings.HasPrefix(failure, "path_schedules:") {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *panel) fillPathScheduleList(ctx context.Context, v *panelPage) {
 	g := p.pathScheduleSettings(v)
 	v.Ops.PathSchedules = nil
+	v.Ops.PathScheduleUnavailable = pathScheduleConfigUnavailable(g.failures)
+	if v.Ops.PathScheduleUnavailable {
+		return
+	}
 	for _, c := range g.pathSchedules {
 		q := v.Ops.Query
 		if q.Node != "" {
@@ -61,7 +76,7 @@ func (p *panel) fillPathScheduleList(ctx context.Context, v *panelPage) {
 				continue
 			}
 		}
-		row := panelPathScheduleView{ID: c.ID, Interval: c.Interval.String(), PlanID: c.Run.PlanID, MaxBytes: pathOptionalBytes(c.MaxOfferedBytesPerRun), TotalBytes: pathOptionalBytes(c.TotalOfferedBytes), Paused: c.Paused}
+		row := panelPathScheduleView{ID: c.ID, Interval: c.Interval.String(), PlanID: c.Run.PlanID, MaxBytes: pathOptionalBytes(c.MaxOfferedBytesPerRun), TotalBytes: pathOptionalBytes(c.TotalOfferedBytes), Paused: c.Paused, Directions: c.Run.Directions}
 		state, err := p.backup.store.ReadPathScheduleStatus(ctx, c)
 		if err != nil {
 			row.Error = diagnostic.Describe(err).String()

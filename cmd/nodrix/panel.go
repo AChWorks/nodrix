@@ -63,6 +63,12 @@ type panelPage struct {
 	TelemetryRetention                                     *panelTelemetryRetentionView
 	NodeFleet                                              *controller.NodeFleetSnapshot
 	NodeFleetFailed                                        bool
+	NodeSummary                                            *controller.NodeSummary
+	EngineDiscovery                                        *controller.BrowsePage[controller.MonitoringInstanceDiscovery]
+	EngineDiscoveryNext                                    string
+	EngineDiscoveryFailed                                  bool
+	EngineModes                                            map[engineModeKey]*controller.EngineInstanceMode
+	EngineModesFailed                                      bool
 	Human                                                  bool
 	ReadNavigation                                         bool
 	HumanView                                              *panelHumanView
@@ -84,10 +90,13 @@ type panelPage struct {
 	Offline                                                bool
 	Catalogs                                               []panelCatalogChoice
 	Catalog                                                string
+	BackupQuery                                            string
 	CatalogObserved                                        bool
 	Overview                                               controller.BackupCatalogOverview
+	LastBackup                                             *controller.BackupEntry
 	Backup                                                 *controller.BackupEntry
 	Deliveries                                             []controller.BackupDeliveryEntry
+	DeliveriesObserved                                     bool
 	Schedules                                              []panelScheduleView
 	Destinations                                           []panelDestinationView
 	Retention                                              []panelRetentionView
@@ -213,12 +222,14 @@ func newPanelTemplate() (*template.Template, error) {
 		"frpSelectionURL":              frpSelectionURL,
 		"payloadText":                  func(b []byte) string { return string(b) },
 		"routeOrder":                   func(index int) int { return index + 1 },
+		"accessOperationLabel":         panelAccessOperationLabel,
 		"hasAdapterReport":             func(s []string) bool { return s != nil },
 		"providerFlag":                 panelProviderFlag,
 		"engineName":                   func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
 		"nodeState":                    panelNodeState,
 		"nodeURL":                      panelNodeURL,
 		"nodeName":                     panelNodeName,
+		"pathNodeName":                 panelPathNodeName,
 		"nodeLocation":                 panelNodeLocation,
 		"nodeContact":                  panelNodeContact,
 		"nodeContactWindow":            panelNodeContactWindow,
@@ -234,6 +245,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"monitoringDiagnosable":        monitoringDiagnosable,
 		"monitoringComponentName":      monitoringComponentName,
 		"monitoringResourceURL":        monitoringResourceURL,
+		"connectionTrafficURL":         connectionTrafficURL,
 		"monitoringRateURL":            monitoringRateURL,
 		"monitoringRateAnchor":         controller.MonitoringRateAnchor,
 		"monitoringBitrate":            panelMonitoringBitrate,
@@ -246,6 +258,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"monitoringLinkSeries":         panelMonitoringLinkSeries,
 		"overviewLinkChoices":          panelOverviewLinkChoices,
 		"countTotal":                   panelCountTotal,
+		"countState":                   panelCountState,
+		"overviewTraffic":              panelOverviewTrafficSummary,
 		"displayedJobCounts":           panelDisplayedJobCounts,
 		"capacityTrends":               panelCapacityTrends,
 		"nodeFleetEntry":               panelNodeFleetEntry,
@@ -258,6 +272,9 @@ func newPanelTemplate() (*template.Template, error) {
 		"opID":                         diagnostic.NewRequestID,
 		"elapsed":                      func(ns int64) string { return time.Duration(ns).String() },
 		"doctorFields":                 func() []string { return doctorIdentityFields },
+		"humanCanReadProbe":            humanCanReadProbe,
+		"probeDetailURL":               probeDetailURL,
+		"doctorIncidentsURL":           doctorIncidentsURL,
 		"probeKinds":                   func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
 		"probeLayers":                  func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
 		"probeProtocolFields": func() []string {
@@ -350,11 +367,13 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /login", p.login)
 	p.mux.HandleFunc("POST /logout", p.withSession(p.logout))
 	p.mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	p.mux.HandleFunc("GET /assets/connection-no-script.css", p.asset("connection-no-script.css", "text/css; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	p.mux.HandleFunc("GET /backups", p.withOwner(p.backups))
 	p.mux.HandleFunc("POST /backups/create", p.withOwner(p.createBackup))
 	p.mux.HandleFunc("GET /backups/{id}", p.withOwner(p.backupDetail))
 	p.mux.HandleFunc("GET /backups/{id}/download", p.withOwner(p.download))
+	p.mux.HandleFunc("POST /backups/{id}/restore", p.withOwner(p.importCatalogBackup))
 	p.mux.HandleFunc("POST /backups/{id}/deliver", p.withOwner(p.deliver))
 	p.mux.HandleFunc("GET /schedules", p.withOwner(p.schedules))
 	p.mux.HandleFunc("POST /schedules", p.withOwner(p.saveSchedule))
@@ -743,7 +762,14 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 		return
 	}
 	v.CatalogObserved = true
-	if q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q"))); q != "" {
+	for i := range v.Overview.Catalog.Entries {
+		if v.Overview.Catalog.Entries[i].ID == v.Overview.Catalog.LastCompletedID {
+			v.LastBackup = &v.Overview.Catalog.Entries[i]
+			break
+		}
+	}
+	v.BackupQuery = r.URL.Query().Get("q")
+	if q := strings.ToLower(strings.TrimSpace(v.BackupQuery)); q != "" {
 		var filtered []controller.BackupEntry
 		for _, e := range v.Overview.Catalog.Entries {
 			hay := e.ID + " " + e.State + " " + e.ArtifactState
@@ -848,6 +874,7 @@ func (p *panel) backupDetail(w http.ResponseWriter, r *http.Request, s panelSess
 		return
 	}
 	v.Deliveries = d.Attempts
+	v.DeliveriesObserved = true
 	var destinations []panelDestinationView
 	for _, d := range v.Destinations {
 		for _, s := range v.Schedules {
@@ -871,8 +898,13 @@ func (p *panel) download(w http.ResponseWriter, r *http.Request, s panelSession)
 		http.NotFound(w, r)
 		return
 	}
-	f, _, a, err := controller.OpenCatalogBackup(r.Context(), path, id)
+	f, entry, a, err := controller.OpenCatalogBackup(r.Context(), path, id)
 	if err != nil {
+		if entry.ID == "" {
+			entry = controller.BackupEntry{ID: id, State: controller.BackupOutcomeUnknown, ArtifactState: controller.BackupArtifactUnavailable}
+		}
+		v.Backup = &entry
+		v.Destinations = nil
 		p.fail(w, r, v, "download", err)
 		return
 	}

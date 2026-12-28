@@ -119,6 +119,8 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	monitor := create("operator-monitor", [][3]string{{"capacity", node, protocol.TelemetryNodeResource}, {"history", node, protocol.TelemetryNodeResource}, {"resources", node, link.Key()}, {"diagnosis", node, link.Key()}, {"diagnosis", node, probe.Resource()}})
 	fleet := create("operator-monitor-fleet", [][3]string{{"nodes", node, "*"}, {"nodes", other, "*"}, {"capacity", other, protocol.TelemetryNodeResource}, {"history", node, protocol.TelemetryNodeResource}})
 	limited := create("operator-doctor-limited", [][3]string{{"diagnosis", node, link.Key()}})
+	probeReader := create("operator-doctor-probe", [][3]string{{"diagnosis", node, link.Key()}, {"diagnosis", node, probe.Resource()}, {"probe", node, probe.Resource()}, {"probe", node, link.Key()}, {"probe_definition", node, probe.Resource()}, {"probe_definition", node, link.Key()}, {"history", node, probe.Resource()}, {"history", node, link.Key()}, {"job", node, link.Key()}})
+	probePartial := create("operator-probe-partial", [][3]string{{"diagnosis", node, link.Key()}, {"diagnosis", node, probe.Resource()}, {"probe", node, probe.Resource()}})
 	streamOnly := create("operator-stream", [][3]string{{"streams", node, "*"}})
 	ratesOnly := create("operator-rates-only", [][3]string{{"history", node, protocol.TelemetryNodeResource}, {"history", node, link.Key()}})
 	capacityOnly := create("operator-capacity-only", [][3]string{{"capacity", node, protocol.TelemetryNodeResource}})
@@ -364,19 +366,47 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 	report := monitor.get(doctor+"&lang=en", 200)
 	requirePanelText(t, report, op)
 	requirePanelText(t, report, probe.ID)
+	excludeConnectionText(t, report, `href="/human/monitoring/reachability/`, `href="/human/jobs/`+op, `href="`+html.EscapeString(monitoringResourceURL(true, node, link.Key()))+`"`, "view=incidents")
+	// The Doctor language links retain its already-authorized selection;
+	// they do not confer the separate history grant.
+	requirePanelText(t, report, `resource=`+url.QueryEscape(link.Key()))
+	unauthorizedHistory := monitor.get(monitoringResourceURL(true, node, link.Key())+"&lang=en", 200)
+	requirePanelText(t, unauthorizedHistory, "This action is not authorized for this account.")
+	excludeConnectionText(t, unauthorizedHistory, "data-monitoring-rates")
 	for _, forbidden := range []string{"action=\"/connectivity/", "href=\"/connectivity/", "href=\"/monitoring/reachability", "href=\"/nodes/"} {
 		if strings.Contains(string(report), forbidden) {
 			t.Fatal("owner control in scoped diagnosis", forbidden)
 		}
 	}
 	requirePanelText(t, monitor.get(doctor+"&lang=fa", 200), probe.ID)
+	probeURL := "/human/monitoring/reachability/" + node + "/" + probe.ID
+	for _, lang := range []string{"en", "fa"} {
+		withProbe := probeReader.get(doctor+"&lang="+lang, 200)
+		requirePanelText(t, withProbe, `href="`+probeURL+`?`)
+		requirePanelText(t, withProbe, `href="/human/jobs/`+op+`"`)
+		requirePanelText(t, withProbe, `resource=`+url.QueryEscape(link.Key()))
+		detail := probeReader.get(probeURL+"?source_age=10m&receipt_age=20m&contact_age=3m&lang="+lang, 200)
+		requirePanelText(t, detail, "192.0.2.21")
+		requirePanelText(t, detail, `name="contact_age" value="3m0s"`)
+		requirePanelText(t, detail, `resource=`+url.QueryEscape(probe.Resource()))
+		requirePanelText(t, detail, panelText(lang, "doctor_probe_status_notice"))
+		excludeConnectionText(t, detail, `href="/monitoring/`, `href="/connectivity`, `action="/monitoring/`)
+		partial := probePartial.get(doctor+"&lang="+lang, 200)
+		excludeConnectionText(t, partial, `href="`+probeURL)
+	}
+	monitor.get(probeURL, 403)
+	probePartial.get(probeURL, 403)
+	probeReader.get("/human/monitoring/reachability/"+other+"/"+probe.ID, 403)
+	probeReader.get(probeURL+"?source_age=10m&source_age=20m", 422)
 	denied := limited.get(doctor, 403)
 	if strings.Contains(string(denied), probe.ID) {
 		t.Fatal("associated probe rendered without grant")
 	}
 	streamOnly.get(doctor, 403)
 	monitor.get(doctor+"&fence=99", 422)
-	owner.get(strings.Replace(doctor, "/human/diagnosis", "/connectivity/diagnosis", 1), 200)
+	ownerDoctor := owner.get(strings.Replace(doctor, "/human/diagnosis", "/connectivity/diagnosis", 1), 200)
+	requirePanelText(t, ownerDoctor, "state=active")
+	requirePanelText(t, ownerDoctor, `resource=`+url.QueryEscape(link.Key()))
 	after, err := store.ListJobs(ctx, controller.BrowseQuery{Node: node})
 	must(err)
 	if !reflect.DeepEqual(before.Items, after.Items) {

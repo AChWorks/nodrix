@@ -14,9 +14,10 @@ import (
 // ConnectionMemberInspection identifies an ordinary retained Job, not an
 // inspection of live native state. It is deliberately a minimal projection.
 type ConnectionMemberInspection struct {
-	ID         string     `json:"id"`
-	State      string     `json:"state"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	ID                     string     `json:"id"`
+	State                  string     `json:"state"`
+	FinishedAt             *time.Time `json:"finished_at,omitempty"`
+	ConfigurationAvailable bool       `json:"configuration_available,omitempty"`
 }
 
 // One scoped, indexed read for the selected current records in the detail
@@ -49,13 +50,13 @@ func (s *Store) fillConnectionMemberInspections(ctx context.Context, tx pgx.Tx, 
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT x.node,x.resource,i.id,i.state,i.finished_at,i.command
+	rows, err := tx.Query(ctx, `SELECT x.node,x.resource,i.id,i.state,i.finished_at,i.command,i.receipt
         FROM jsonb_to_recordset($1::jsonb) AS x(node text,resource text,source text,operation_id text,fence bigint,epoch text,writer_generation text)
         LEFT JOIN desired d ON x.source='central' AND d.node=x.node AND d.resource=x.resource AND d.operation_id=x.operation_id AND d.verified_fence=x.fence
         LEFT JOIN jobs origin ON origin.id=d.operation_id
         LEFT JOIN returned_state r ON x.source='returned' AND r.node=x.node AND r.resource=x.resource AND r.operation_id=x.operation_id AND r.fence=x.fence
         CROSS JOIN LATERAL (
-            SELECT j.id,j.state,j.finished_at,j.command FROM jobs j
+            SELECT j.id,j.state,j.finished_at,j.command,j.receipt FROM jobs j
             WHERE j.node=x.node AND j.resource=x.resource
             AND j.command->>'action'='inspect' AND j.command ? 'instance_lifecycle'
             AND coalesce(j.command->>'writer_generation','')=coalesce(x.writer_generation,'') AND j.command->>'epoch'=x.epoch
@@ -73,13 +74,24 @@ func (s *Store) fillConnectionMemberInspections(ctx context.Context, tx pgx.Tx, 
 		var node, resource string
 		var item ConnectionMemberInspection
 		var command protocol.Command
-		if err = rows.Scan(&node, &resource, &item.ID, &item.State, &item.FinishedAt, &command); err != nil {
+		var receipt *protocol.Receipt
+		if err = rows.Scan(&node, &resource, &item.ID, &item.State, &item.FinishedAt, &command, &receipt); err != nil {
 			return diagnostic.Wrap("connection.inspection.decode", err)
 		}
 		if allowJob != nil && !allowJob(command) {
 			continue
 		}
+		item.ConfigurationAvailable = NativeConfigurationAvailable(Job{State: item.State, Command: command, Receipt: receipt})
 		members[positions[accessPair{node, resource}]].Inspection = &item
 	}
 	return diagnostic.Wrap("connection.inspection.iterate", rows.Err())
+}
+
+// NativeConfigurationAvailable is presentation eligibility, not authority or
+// a substitute for the exact selection checks performed at preview and submit.
+func NativeConfigurationAvailable(j Job) bool {
+	c, r := j.Command, j.Receipt
+	return j.State == "verified" && c.Action == "inspect" && c.InstanceLifecycle != nil && r != nil && !r.LocalAuthority &&
+		(c.Resource.Backhaul != nil || c.Resource.FRP != nil) && (r.DesiredLifecycle == protocol.InstanceActive || r.DesiredLifecycle == protocol.InstanceStopped) &&
+		r.LifecycleRevision != "" && r.NativeInstanceIdentity != "" && r.NativeInstanceRevision != ""
 }

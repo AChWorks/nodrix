@@ -51,37 +51,8 @@ func panelNodeContactWindow() string {
 	return controller.DefaultDiscoveryPolicy().ContactMaxAge.String()
 }
 
-type nodeReportedRoute struct {
-	Label, Locator string
-	Index          int
-}
-
-func panelNodeReportedRoute(n protocol.NodeInventory) *nodeReportedRoute {
-	r := n.LastRuntime
-	if r == nil || n.Revoked || !n.Enrolled || n.WriterGeneration != n.ControllerWriterGeneration || r.WriterGeneration != n.WriterGeneration ||
-		n.LastSeen == nil || !r.ReceivedAt.Equal(*n.LastSeen) || r.ManagementPath < 0 {
-		return nil
-	}
-	v := &nodeReportedRoute{Label: "node_route_index", Index: r.ManagementPath}
-	p := r.ManagementPaths
-	if p == nil {
-		return v
-	}
-	if p.Node != n.Node || r.ManagementPath > len(p.Alternates) || p.Validate() != nil {
-		return nil
-	}
-	if r.ManagementPath == 0 {
-		v.Label = "management_primary"
-		v.Locator = p.Primary
-		if p.Primary == "" {
-			v.Label = "management_direct"
-			v.Locator = p.ControllerURL
-		}
-	} else {
-		v.Label = "node_route_alternate"
-		v.Locator = p.Alternates[r.ManagementPath-1]
-	}
-	return v
+func panelNodeReportedRoute(n protocol.NodeInventory) *controller.NodeReportedRoute {
+	return controller.ReportedNodeRoute(n)
 }
 
 func panelNodeURL(human bool, node string) string {
@@ -90,6 +61,21 @@ func panelNodeURL(human bool, node string) string {
 		base = "/human/nodes/"
 	}
 	return base + url.PathEscape(node)
+}
+
+func (p *panel) loadNodeSummary(ctx context.Context, w http.ResponseWriter, v *panelPage, s panelSession) {
+	var summary controller.NodeSummary
+	var err error
+	if s.Human != nil {
+		summary, err = p.humanAccess.ReadNodeSummary(ctx, *s.Human)
+	} else {
+		summary, err = p.backup.store.ReadNodeSummary(ctx)
+	}
+	if err != nil {
+		slog.Warn("node summary read failed", append([]any{"request_id", w.Header().Get(diagnostic.RequestIDHeader)}, diagnostic.Describe(err).Attrs()...)...)
+		return
+	}
+	v.NodeSummary = &summary
 }
 
 // Supplemental reads never turn a successful basic inventory read into

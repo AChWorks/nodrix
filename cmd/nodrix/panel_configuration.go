@@ -1,11 +1,15 @@
 package main
 
 import (
+	"crypto/hmac"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+	"reflect"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -16,10 +20,7 @@ type nativeEditDraft struct {
 }
 
 func configurationAvailable(j controller.Job) bool {
-	c, r := j.Command, j.Receipt
-	return j.State == "verified" && c.Action == "inspect" && c.InstanceLifecycle != nil && r != nil && !r.LocalAuthority &&
-		(c.Resource.Backhaul != nil || c.Resource.FRP != nil) && (r.DesiredLifecycle == protocol.InstanceActive || r.DesiredLifecycle == protocol.InstanceStopped) &&
-		r.LifecycleRevision != "" && r.NativeInstanceIdentity != "" && r.NativeInstanceRevision != ""
+	return controller.NativeConfigurationAvailable(j)
 }
 
 func fillConfigurationForm(o *panelOperations, j controller.Job) {
@@ -107,8 +108,243 @@ func readNativeConfigurationTarget(from protocol.Resource, v url.Values) (protoc
 	return to, to.Validate()
 }
 
+// Match the controls rendered for the inspected representation, not the
+// browser-supplied role, transport or engine.
+func configurationEditableFields(r protocol.Resource) (fields, rows []string) {
+	if b := r.Backhaul; b != nil {
+		fields = append(fields, "tunnel")
+		if b.Role == "server" {
+			if connectionAcceptUDP("backhaul:" + b.Transport) {
+				fields = append(fields, "accept_udp")
+			}
+			if b.Native == nil {
+				fields = append(fields, "entry", "backend_endpoint")
+			} else {
+				rows = backhaulMappingFields
+			}
+		}
+		if b.Native != nil {
+			for _, field := range backhaulFormFields(b.Transport, b.Role) {
+				fields = append(fields, field.Key)
+			}
+		}
+	} else if f := r.FRP; f != nil {
+		if f.Server != nil {
+			fields = []string{"frp_control", "frp_proxy_bind", "frp_force_tls", "frp_registration_bind"}
+			rows = frpPortFields
+		} else if f.Client != nil {
+			fields = []string{"frp_server", "frp_source", "frp_enable_tls", "frp_server_name", "frp_system_ca", "frp_login_fail_exit", "frp_client_id", "frp_user", "frp_proxies_empty"}
+			rows = frpProxyFields
+		}
+	}
+	return fields, rows
+}
+
+// Project only editable public fields. In particular, never copy submitted
+// credential or TLS material into the response.
+func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url.Values) {
+	fillConfigurationForm(o, j)
+	if o.NativeEdit == nil {
+		return
+	}
+	if protocol.ValidID(values.Get("id")) {
+		o.DraftID = values.Get("id")
+	}
+	keys, rows := configurationEditableFields(j.Command.Resource)
+	if j.Command.Resource.Backhaul != nil {
+		for _, key := range keys {
+			o.NativeEdit.Values[key] = append([]string(nil), values[key]...)
+		}
+		if len(rows) != 0 {
+			o.NativeEdit.Mappings, _ = nativeFormRows(values, rows)
+		}
+		return
+	}
+	for _, key := range keys {
+		o.Form[key] = values.Get(key)
+	}
+	if f := j.Command.Resource.FRP; f != nil && f.Server != nil {
+		o.FRPPortRows, _ = nativeFormRows(values, rows)
+	} else if f != nil && f.Client != nil {
+		o.FRPProxyRows, _ = nativeFormRows(values, rows)
+	}
+}
+
+// The signed language state contains only editable fields and inspection
+// identity. The retained resource, including material references, is re-read.
+type configurationLanguageDraft struct {
+	InspectionID string
+	Values       url.Values
+	Reopened     bool `json:",omitempty"`
+}
+
+func configurationLanguageValues(o *panelOperations) url.Values {
+	all := editNativeFieldValues(o)
+	safe := make(url.Values)
+	copyField := func(key string) {
+		if values, ok := all[key]; ok {
+			safe[key] = append([]string(nil), values...)
+		}
+	}
+	fields, rows := configurationEditableFields(o.NativeEdit.Resource)
+	for _, key := range fields {
+		copyField(key)
+	}
+	for _, key := range rows {
+		copyField(key)
+	}
+	if o.DraftID != "" {
+		safe.Set("id", o.DraftID)
+	}
+	return safe
+}
+
+func configurationLanguageDomain(human bool) string {
+	if human {
+		return "human-configuration-draft:"
+	}
+	return "owner-configuration-draft:"
+}
+
+func (p *panel) configurationDraftLanguage(w http.ResponseWriter, r *http.Request, s panelSession, raw, signature string, human bool) bool {
+	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, configurationLanguageDomain(human)+raw)), []byte(signature)) {
+		return false
+	}
+	var draft configurationLanguageDraft
+	if json.Unmarshal([]byte(raw), &draft) != nil || !protocol.ValidID(draft.InspectionID) {
+		http.Error(w, panelText(panelLang(r), "selection_changed"), http.StatusBadRequest)
+		return true
+	}
+	var v panelPage
+	var ok bool
+	if human {
+		v, ok = p.humanNativePage(w, r, s)
+	} else {
+		v, ok = p.livePage(w, r, s, "operation_new")
+	}
+	if !ok {
+		return true
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var j controller.Job
+	if human {
+		var f *humanCatalogFailure
+		j, f = humanCatalogCall[controller.Job](p, ctx, s, "job", map[string]string{"id": draft.InspectionID})
+		if f != nil {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, f)
+			return true
+		}
+	} else {
+		var err error
+		j, err = p.backup.store.Job(ctx, draft.InspectionID)
+		if err != nil {
+			p.fail(w, r, v, "configuration.preview", err)
+			return true
+		}
+	}
+	copy := r.Clone(r.Context())
+	copy.SetPathValue("id", draft.InspectionID)
+	copy.PostForm = draft.Values
+	var inputErr error
+	if !draft.Reopened {
+		inputErr = errors.New("invalid native configuration")
+	}
+	p.configurationDraftFailure(w, copy, s, v, j, inputErr, human)
+	return true
+}
+
+func signConfigurationLanguageDraft(s panelSession, v *panelPage, j controller.Job, human, reopened bool) {
+	if s.ViewKey == "" {
+		return
+	}
+	draft := configurationLanguageDraft{InspectionID: j.Command.ID, Values: configurationLanguageValues(v.Ops), Reopened: reopened}
+	if raw, err := json.Marshal(draft); err == nil {
+		v.ViewState = string(raw)
+		v.ViewSignature = viewSignature(s.ViewKey, configurationLanguageDomain(human)+v.ViewState)
+	}
+}
+
+// Redisplay only after rechecking the original inspection and, for a Human,
+// the current Job and preview grants. Neither the proposed values nor the
+// inspection are used to confer authority.
+func (p *panel) configurationDraftFailure(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, j controller.Job, err error, human bool) {
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	if human {
+		current, f := humanCatalogCall[controller.Job](p, ctx, s, "job", map[string]string{"id": r.PathValue("id")})
+		if f != nil {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, f)
+			return
+		}
+		if !reflect.DeepEqual(current, j) {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, &humanCatalogFailure{Status: http.StatusConflict, Class: "conflict"})
+			return
+		}
+	}
+	checked, checkErr := p.backup.store.CheckNativeConfigurationInspection(ctx, j.Command.ID, "panel-owner:"+p.cfg.Owner)
+	if checkErr != nil || !reflect.DeepEqual(checked, j) {
+		if checkErr == nil {
+			checkErr = errors.New("review the exact configuration again")
+		}
+		if human {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, &humanCatalogFailure{Status: http.StatusConflict, Class: "conflict"})
+		} else {
+			p.fail(w, r, v, "configuration.preview", checkErr)
+		}
+		return
+	}
+	if human {
+		fresh := &panelHumanView{Base: v.HumanView.Base, Back: v.HumanView.Back}
+		if e := p.ownHumanView(r, s, fresh); e != nil {
+			p.humanFailure(w, r, v, e)
+			return
+		}
+		if fresh.Selected.Revision != v.HumanView.Selected.Revision ||
+			!fresh.Selected.Allows("job", j.Command.Node, j.Command.Resource.Key(), "") ||
+			!fresh.Selected.Allows("operation_preview", j.Command.Node, j.Command.Resource.Key(), protocol.NativeConfigurationAction) {
+			v.HumanView = fresh
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"})
+			return
+		}
+		v.HumanView = fresh
+	}
+	fillSubmittedConfiguration(v.Ops, j, r.PostForm)
+	v.Ops.Job = &j
+	if err == nil {
+		if human {
+			v.Page = "human_job"
+			v.HumanView.Job = &j
+			v.HumanView.Observed = true
+		} else {
+			v.Page = "job"
+			b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
+			v.Ops.ResourceJSON = string(b)
+		}
+		signConfigurationLanguageDraft(s, &v, j, human, true)
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
+	v.Page = "native_configuration_draft"
+	signConfigurationLanguageDraft(s, &v, j, human, false)
+	if human {
+		f := localCatalogFailure(err)
+		setHumanCatalogFailure(&v, f)
+		p.render(w, r, v, f.Status)
+	} else {
+		// Some parser diagnostics include submitted field names. Keep those
+		// out of the response while preserving the classified error.
+		err = diagnostic.WithDetail("configuration.input", "validation", panelText(v.Lang, "human_catalog_invalid"), err)
+		p.fail(w, r, v, "configuration.preview", err)
+	}
+}
+
 func (p *panel) operationalConfigurationPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
+		return
+	}
+	if r.PostForm.Get("edit_draft") == "yes" {
+		p.configurationBackEdit(w, r, s, false)
 		return
 	}
 	v, ok := p.livePage(w, r, s, "operation_new")
@@ -123,20 +359,30 @@ func (p *panel) operationalConfigurationPreview(w http.ResponseWriter, r *http.R
 		return
 	}
 	target, err := readNativeConfigurationTarget(j.Command.Resource, r.PostForm)
+	decodeFailed := err != nil
 	var c protocol.Command
 	if err == nil {
 		c, err = p.backup.store.PreviewNativeConfiguration(ctx, controller.NativeConfigurationPreview{InspectionID: j.Command.ID, OperationID: r.PostForm.Get("id"), Target: target}, "panel-owner:"+p.cfg.Owner)
 	}
 	if err != nil {
+		if decodeFailed || diagnostic.Describe(err).Class == "validation" {
+			p.configurationDraftFailure(w, r, s, v, j, err, false)
+			return
+		}
 		p.fail(w, r, v, "configuration.preview", err)
 		return
 	}
 	raw, _ := json.Marshal(c)
 	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
+	v.Ops.ConfigurationInspectionID = j.Command.ID
 	p.render(w, r, v, http.StatusOK)
 }
 func (p *panel) humanConfigurationPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
+		return
+	}
+	if r.PostForm.Get("edit_draft") == "yes" {
+		p.configurationBackEdit(w, r, s, true)
 		return
 	}
 	v, ok := p.humanNativePage(w, r, s)
@@ -152,7 +398,7 @@ func (p *panel) humanConfigurationPreview(w http.ResponseWriter, r *http.Request
 	}
 	target, err := readNativeConfigurationTarget(j.Command.Resource, r.PostForm)
 	if err != nil {
-		p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(err))
+		p.configurationDraftFailure(w, r, s, v, j, err, true)
 		return
 	}
 	status, result := p.humanAccess.PreviewSelectedConfiguration(ctx, *s.Human, controller.NativeConfigurationPreview{InspectionID: j.Command.ID, OperationID: r.PostForm.Get("id"), Target: target})
@@ -167,7 +413,120 @@ func (p *panel) humanConfigurationPreview(w http.ResponseWriter, r *http.Request
 	if result.Error != nil {
 		failure.Stage, failure.Class = result.Error.Stage, result.Error.Class
 	}
+	if failure.Class == "validation" && (status == http.StatusUnprocessableEntity || status == http.StatusBadRequest) {
+		p.configurationDraftFailure(w, r, s, v, j, errors.New("invalid native configuration"), true)
+		return
+	}
 	p.humanReviewCommand(w, r, s, v, protocol.Command{}, failure)
+}
+
+// Reopen only a signed review of this exact inspection. Values come from the
+// typed target, while the preview continues to resolve authority and revision
+// from the retained inspection rather than from browser-supplied fields.
+func configurationBackTarget(j controller.Job, c protocol.Command) (protocol.Resource, error) {
+	if !configurationAvailable(j) || c.ConfigurationApplication == nil {
+		return protocol.Resource{}, errors.New("review the exact configuration again")
+	}
+	expected, err := protocol.ConfigurationActionFromInspection(j.Command, *j.Receipt, c.ID, c.ConfigurationApplication.Target)
+	if err != nil || c.Node != expected.Node || c.Fence != expected.Fence || c.Epoch != expected.Epoch ||
+		c.WriterGeneration != expected.WriterGeneration || !reflect.DeepEqual(c.Resource, expected.Resource) ||
+		!reflect.DeepEqual(c.ConfigurationApplication, expected.ConfigurationApplication) {
+		return protocol.Resource{}, errors.New("review the exact configuration again")
+	}
+	return c.ConfigurationApplication.Target, nil
+}
+
+func (p *panel) configurationBackEdit(w http.ResponseWriter, r *http.Request, s panelSession, human bool) {
+	var v panelPage
+	var ok bool
+	if human {
+		v, ok = p.humanNativePage(w, r, s)
+	} else {
+		v, ok = p.livePage(w, r, s, "job")
+	}
+	if !ok {
+		return
+	}
+	raw, sig := r.PostForm.Get("prepared"), r.PostForm.Get("signature")
+	expected := operationSignature(s.ViewKey, raw)
+	if human {
+		revision := r.PostForm.Get("review_revision")
+		if revision == "" || revision != v.HumanView.Selected.Revision {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(errors.New("review the exact configuration again")))
+			return
+		}
+		expected = humanNativeSignature(s, revision, raw)
+	}
+	var c protocol.Command
+	if s.ViewKey == "" || !hmac.Equal([]byte(expected), []byte(sig)) || json.Unmarshal([]byte(raw), &c) != nil {
+		if human {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(errors.New("review the exact configuration again")))
+		} else {
+			p.fail(w, r, v, "configuration.edit", errors.New("review the exact configuration again"))
+		}
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	var j controller.Job
+	if human {
+		var f *humanCatalogFailure
+		j, f = humanCatalogCall[controller.Job](p, ctx, s, "job", map[string]string{"id": r.PathValue("id")})
+		if f != nil {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, f)
+			return
+		}
+		if !v.HumanView.Selected.Allows("operation_preview", j.Command.Node, j.Command.Resource.Key(), protocol.NativeConfigurationAction) {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"})
+			return
+		}
+	} else {
+		var err error
+		j, err = p.backup.store.Job(ctx, r.PathValue("id"))
+		if err != nil {
+			p.fail(w, r, v, "configuration.edit", err)
+			return
+		}
+	}
+	target, err := configurationBackTarget(j, c)
+	if err != nil {
+		if human {
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, localCatalogFailure(err))
+		} else {
+			p.fail(w, r, v, "configuration.edit", err)
+		}
+		return
+	}
+	if human {
+		fresh := &panelHumanView{Base: v.HumanView.Base, Back: v.HumanView.Back}
+		if err := p.ownHumanView(r, s, fresh); err != nil {
+			p.humanFailure(w, r, v, err)
+			return
+		}
+		if fresh.Selected.Revision != v.HumanView.Selected.Revision ||
+			!fresh.Selected.Allows("job", j.Command.Node, j.Command.Resource.Key(), "") ||
+			!fresh.Selected.Allows("operation_preview", j.Command.Node, j.Command.Resource.Key(), protocol.NativeConfigurationAction) {
+			v.HumanView = fresh
+			p.humanReviewCommand(w, r, s, v, protocol.Command{}, &humanCatalogFailure{Status: http.StatusConflict, Class: "conflict"})
+			return
+		}
+		v.HumanView = fresh
+	}
+	draft := j
+	draft.Command.Resource = target
+	fillConfigurationForm(v.Ops, draft)
+	v.Ops.DraftID = c.ID
+	if human {
+		v.Page = "human_job"
+		v.HumanView.Job = &j
+		v.HumanView.Observed = true
+	} else {
+		v.Ops.Job = &j
+		b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
+		v.Ops.ResourceJSON = string(b)
+	}
+	signConfigurationLanguageDraft(s, &v, j, human, true)
+	p.render(w, r, v, http.StatusOK)
 }
 
 // TUI field codec: retain the existing form's exact values, including

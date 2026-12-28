@@ -81,6 +81,7 @@ func (p *panel) humanNativeAdmitted(w http.ResponseWriter, r *http.Request, s pa
 
 type humanNativeReview struct {
 	Revision, Raw, Signature, Outcome string
+	ConfigurationInspectionID         string
 	Failure                           *humanCatalogFailure
 }
 
@@ -116,6 +117,7 @@ func (p *panel) renderHumanNativeReview(w http.ResponseWriter, r *http.Request, 
 		json.Unmarshal([]byte(review.Raw), &command) == nil {
 		setPrepared(v.Ops, command, review.Raw, review.Signature)
 		v.Ops.ReviewRevision, v.Ops.SubmissionOutcome = review.Revision, review.Outcome
+		v.Ops.ConfigurationInspectionID = review.ConfigurationInspectionID
 		if raw, err := json.Marshal(review); err == nil {
 			v.ViewState = string(raw)
 			v.ViewSignature = viewSignature(s.ViewKey, "human-native:"+v.ViewState)
@@ -142,6 +144,9 @@ func (p *panel) humanLifecyclePreview(w http.ResponseWriter, r *http.Request, s 
 
 func (p *panel) humanReviewCommand(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, c protocol.Command, f *humanCatalogFailure) {
 	review := humanNativeReview{Revision: v.HumanView.Selected.Revision, Failure: f}
+	if c.ConfigurationApplication != nil {
+		review.ConfigurationInspectionID = r.PathValue("id")
+	}
 	if f == nil {
 		raw, err := json.Marshal(c)
 		if err != nil {

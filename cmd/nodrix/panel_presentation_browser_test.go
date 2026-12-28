@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -43,6 +44,25 @@ func panelPresentationFixture(lang, page string) panelPage {
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "onboarding_command_form":
+		v = onboardingIdentityTemplateFixture(lang, "create")
+		v.Page = "onboarding_command"
+		v.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", Profile: v.Onboarding.Profiles[0].Selection}
+	case "connections_populated":
+		v.Page = "connections"
+		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl"}, Members: 2}}
+	case "path_runs_populated":
+		v.Page = "path_runs"
+		v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
+	case "path_detail_retained":
+		v.Page = "path_detail"
+		v.Ops.PathRun = &controller.PathRunView{Intent: protocol.PathRun{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1}, State: "unknown",
+			Directions: []controller.PathDirectionResult{{Direction: "a_to_b", State: "unknown", Reason: "unmeasured"}}}
+	case "diagnosis_selected":
+		v.Page = "diagnosis"
+		v.Ops.Doctor = &controller.DoctorReport{Selection: controller.InspectSelection{Node: "fixture-node", Resource: "address:one", OperationID: "fixture-op", Source: "central"}, Management: evidence.ManagementHealth{State: "unknown"}}
+	case "settings_management":
+		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 	case "overview":
 		v.Ops.MonitoringRates = monitoringRatesPresentationFixture(true)
 		v.Ops.OverviewLink = "fixture-node/" + v.Ops.MonitoringRates.Resource
@@ -222,7 +242,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 		paths := protocol.ManagementPathSelection{Node: n.Node, Epoch: "fixture-epoch", ControllerURL: "https://controller.example.invalid:7443", Primary: "192.0.2.18:7443", Alternates: []string{"[2001:db8::20]:17443"}}
 		identity := protocol.AgentRuntimeIdentity{Artifact: artifact.Identity{Bytes: 123456, SHA256: protocol.Digest([]byte("fixture-candidate"))}, OS: "linux", Arch: "amd64", PID: 123, BootID: "fixture-boot", StartTicks: "123456"}
 		if page != "node_management_unavailable" {
-			n.LastRuntime = &protocol.AgentRuntimeObservation{AgentRuntimeReport: protocol.AgentRuntimeReport{Identity: identity, ManagementPaths: &paths, ManagementPath: 1, ManagementChanges: true}, ReceivedAt: time.Now().UTC()}
+			observed := time.Now().UTC()
+			n.LastSeen = &observed
+			n.LastRuntime = &protocol.AgentRuntimeObservation{AgentRuntimeReport: protocol.AgentRuntimeReport{Identity: identity, ManagementPaths: &paths, ManagementPath: 1, ManagementChanges: true}, ReceivedAt: observed, WriterGeneration: n.WriterGeneration}
 		}
 		desired := paths
 		desired.Primary = "relay.example.invalid:7443"
@@ -296,7 +318,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			}
 		}
 
-	case "operation_stl", "operation_backhaul", "operation_frp", "operation_route":
+	case "operation_stl", "operation_backhaul", "operation_frp", "operation_address", "operation_route":
 		v.Page, v.Ops.Engine = "operation_new", strings.TrimPrefix(page, "operation_")
 		v.Ops.Prepared = nil
 		v.Ops.Form = map[string]string{"node": "fixture-node", "action": "ensure", "backend": "gre", "role": "server", "transport": "tcp", "attachment_kind": "stl-link"}
@@ -321,17 +343,64 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.Human = true
 			v.HumanView = &panelHumanView{CanConnectionNew: true}
 		}
-	case "connection_review":
-		review, err := connectionReviewFixture()
+	case "connection_review", "connection_initial_review":
+		form := connectionFixtureForm()
+		// The first client dial does not match the selected server listener;
+		// the correction changes only that dial endpoint.
+		form.Set("control_dial", "10.211.0.1:29941")
+		draft, err := connectionFormDraft(form)
 		if err != nil {
 			panic(err)
 		}
+		review := controller.CreationOwnerReview{Plan: controller.CreationPlanRecord{
+			WorkflowID: draft.WorkflowID, Name: draft.Name, Revision: 1, Pair: &draft.Pair,
+			Epoch: "fixture-epoch", WriterGeneration: protocol.Digest([]byte("fixture-writer")),
+			Actor: "panel-owner:fixture-owner", Origin: "panel-owner",
+		}}
+		for i, endpoints := range [][]controller.PairEndpoint{draft.Connectivity, draft.Transfer} {
+			stage := controller.CreationPlannedStage{ID: []string{"connectivity", "transfer"}[i], Dependencies: []controller.InspectSelection{}}
+			if i == 1 {
+				for _, command := range review.Plan.Stages[0].Commands {
+					stage.Dependencies = append(stage.Dependencies, controller.InspectSelection{
+						Node: command.Node, Resource: command.Resource.Key(), Source: "central", OperationID: command.ID,
+						Epoch: command.Epoch, WriterGeneration: command.WriterGeneration, Fence: command.Fence,
+					})
+				}
+			}
+			for j, endpoint := range endpoints {
+				id := "pair-" + protocol.Digest([]byte(draft.WorkflowID+"\x00"+stage.ID+"\x00"+endpoint.Node+"\x00"+endpoint.Resource.Key()))
+				command := protocol.Command{ID: id, Node: endpoint.Node, Resource: endpoint.Resource, Action: "ensure",
+					Epoch: review.Plan.Epoch, WriterGeneration: review.Plan.WriterGeneration, Actor: review.Plan.Actor, Fence: int64(j + 1)}
+				command.Version = command.WireVersion()
+				stage.Commands = append(stage.Commands, command)
+			}
+			review.Plan.Stages = append(review.Plan.Stages, stage)
+		}
+		if page == "connection_review" {
+			// A correction review covers the remaining stage, retaining one
+			// verified member and correcting the other member's tunnel.
+			review.Plan.Stages = review.Plan.Stages[1:]
+			commands := review.Plan.Stages[0].Commands
+			commands[1].ID = "correction-" + protocol.Digest([]byte(draft.WorkflowID+"\x002\x00"+commands[1].ID))
+			commands[1].Resource.Backhaul.Tunnel = commands[0].Resource.Backhaul.Tunnel
+			review.RetainedJobs = map[string]string{commands[0].ID: "verified"}
+			review.Plan.Name, review.Plan.Revision = "", 2
+			review.Plan.BaseStageRevision = 2
+		}
+		planRaw, err := json.Marshal(review.Plan)
+		if err != nil {
+			panic(err)
+		}
+		review.Digest = protocol.Digest(planRaw)
 		raw, err := json.Marshal(review)
 		if err != nil {
 			panic(err)
 		}
 		v.Page = "connection_new"
 		v.Ops.ConnectionDraft = &panelConnectionDraft{Review: &review, Raw: string(raw), Signature: "fixture-exact-review"}
+		if page == "connection_initial_review" {
+			v.Ops.ConnectionDraft.Values = form
+		}
 	case "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done":
 		v.Page = "connection_detail"
 		selection := controller.ConnectionRetirementSelection{WorkflowID: "fixture", PlanRevision: 1, StageRevision: 1, WriterGeneration: "fixture-writer"}
@@ -414,7 +483,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		}
 	case "settings_access":
 		v.Ops = nil
-		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active"}}}
+		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active", Grants: []controller.AccessGrant{{Operation: "nodes", Node: "fixture-node", Resource: "*"}}}}}
 	case "human_nodes", "human_node", "human_node_limited", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users":
 		v.Human = page != "owner_users"
 		if page == "owner_users" {
@@ -468,6 +537,190 @@ func panelPresentationFixture(lang, page string) panelPage {
 	return v
 }
 
+// Keep empty, populated, initial-review and correction-review comparisons
+// distinct. These synthetic pages exercise presentation, not live effects.
+func TestViewCoverageFixtureStates(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, tc := range []struct {
+			name, present, absent string
+		}{
+			{"connections_populated", "Fixture connection", panelText(lang, "ui_connections_empty")},
+			{"connections", panelText(lang, "ui_connections_empty"), "Fixture connection"},
+			{"path_runs_populated", "fixture-path", ""},
+			{"path_runs", panelText(lang, "no_operational_records"), "fixture-path"},
+			{"path_detail_retained", "fixture-path", ""},
+			{"diagnosis_selected", "fixture-op", ""},
+			{"settings_management", `action="/settings/management"`, ""},
+			{"onboarding_command_form", `name="node"`, ""},
+			{"connection_initial_review", `<li aria-current="step"><span>2</span>`, ""},
+			{"connection_review", `class="card preview-card"`, `class="connection-steps"`},
+		} {
+			t.Run(lang+"/"+tc.name, func(t *testing.T) {
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", panelPresentationFixture(lang, tc.name)); err != nil {
+					t.Fatal(err)
+				}
+				body := out.String()
+				if !strings.Contains(body, tc.present) || (tc.absent != "" && strings.Contains(body, tc.absent)) {
+					t.Fatalf("fixture %s: missing %q or unexpectedly contains %q", tc.name, tc.present, tc.absent)
+				}
+			})
+		}
+		for _, name := range []string{"overview", "overview_empty"} {
+			t.Run(lang+"/"+name+"/plot", func(t *testing.T) {
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", panelPresentationFixture(lang, name)); err != nil {
+					t.Fatal(err)
+				}
+				for _, marker := range []string{"data-overview-traffic", "data-link-rate-chart", "data-overview-node-capacity"} {
+					want := marker == "data-overview-traffic" || name == "overview"
+					if strings.Contains(out.String(), marker) != want {
+						t.Fatalf("%s: unexpected %s presence", name, marker)
+					}
+				}
+			})
+		}
+		for _, name := range []string{"connection_initial_review", "connection_review"} {
+			t.Run(lang+"/"+name+"/effects", func(t *testing.T) {
+				page := panelPresentationFixture(lang, name)
+				review := page.Ops.ConnectionDraft.Review
+				prepared, err := json.Marshal(review)
+				if err != nil || string(prepared) != page.Ops.ConnectionDraft.Raw {
+					t.Fatalf("prepared review differs from displayed review: %v", err)
+				}
+				var out bytes.Buffer
+				if err := tpl.ExecuteTemplate(&out, "panel.html", page); err != nil {
+					t.Fatal(err)
+				}
+				body := out.String()
+				if strings.Contains(body, "fixture-frp") || strings.Contains(body, "fixture-protected") {
+					t.Fatal("unrelated effects in review")
+				}
+				initial := panelPresentationFixture(lang, "connection_initial_review").Ops.ConnectionDraft.Review
+				if len(initial.Plan.Stages) != 2 || len(initial.Plan.Stages[0].Commands) != 2 {
+					t.Fatal("initial link stage missing")
+				}
+				form := connectionFixtureForm()
+				form.Set("control_dial", "10.211.0.1:29941")
+				draft, err := connectionFormDraft(form)
+				if err != nil || len(draft.Connectivity) != 2 {
+					t.Fatalf("fixture draft: %v", err)
+				}
+				writer := protocol.Digest([]byte("fixture-writer"))
+				for _, r := range []*controller.CreationOwnerReview{initial, review} {
+					planRaw, err := json.Marshal(r.Plan)
+					if err != nil || r.Digest != protocol.Digest(planRaw) ||
+						r.Plan.Epoch != "fixture-epoch" || r.Plan.WriterGeneration != writer ||
+						r.Plan.Actor != "panel-owner:fixture-owner" || r.Plan.Origin != "panel-owner" {
+						t.Fatalf("prepared plan identity or digest differs: %v", err)
+					}
+					for _, stage := range r.Plan.Stages {
+						for _, command := range stage.Commands {
+							if command.Epoch != r.Plan.Epoch || command.WriterGeneration != r.Plan.WriterGeneration ||
+								command.Actor != r.Plan.Actor || command.Version != command.WireVersion() ||
+								command.Action != "ensure" || command.Fence <= 0 {
+								t.Fatalf("unprepared command identity: %+v", command)
+							}
+						}
+					}
+				}
+				forward := review.Plan.Stages[len(review.Plan.Stages)-1]
+				var deps []controller.InspectSelection
+				for i, endpoint := range draft.Connectivity {
+					id := "pair-" + protocol.Digest([]byte(draft.WorkflowID+"\x00connectivity\x00"+endpoint.Node+"\x00"+endpoint.Resource.Key()))
+					dep := controller.InspectSelection{Node: endpoint.Node, Resource: endpoint.Resource.Key(), Source: "central", OperationID: id,
+						Epoch: "fixture-epoch", WriterGeneration: writer, Fence: int64(i + 1)}
+					deps = append(deps, dep)
+					c := initial.Plan.Stages[0].Commands[i]
+					if c.Node != dep.Node || c.Resource.Key() != dep.Resource || c.ID != dep.OperationID ||
+						c.Epoch != dep.Epoch || c.WriterGeneration != dep.WriterGeneration || c.Fence != dep.Fence {
+						t.Fatalf("prepared link command differs from selection: %+v", c)
+					}
+					if !strings.Contains(body, "<bdi>"+dep.Node+" · "+dep.Resource+"</bdi>") {
+						t.Fatalf("forwarding dependency not displayed: %s / %s", dep.Node, dep.Resource)
+					}
+				}
+				if forward.ID != "transfer" || !reflect.DeepEqual(forward.Dependencies, deps) {
+					t.Fatalf("forwarding dependencies differ from prepared link selections: got %+v, want %+v", forward.Dependencies, deps)
+				}
+				if name == "connection_initial_review" {
+					draft, err := connectionFormDraft(page.Ops.ConnectionDraft.Values)
+					if err != nil || len(review.Plan.Stages) != 2 || len(review.RetainedJobs) != 0 ||
+						review.Plan.Revision != 1 || review.Plan.BaseStageRevision != 0 || review.Plan.Name != draft.Name {
+						t.Fatalf("initial review shape: %v", err)
+					}
+					for i, endpoints := range [][]controller.PairEndpoint{draft.Connectivity, draft.Transfer} {
+						if len(review.Plan.Stages[i].Commands) != len(endpoints) {
+							t.Fatal("initial commands differ from draft")
+						}
+						for j, endpoint := range endpoints {
+							command := review.Plan.Stages[i].Commands[j]
+							id := "pair-" + protocol.Digest([]byte(draft.WorkflowID+"\x00"+review.Plan.Stages[i].ID+"\x00"+endpoint.Node+"\x00"+endpoint.Resource.Key()))
+							if command.ID != id || command.Fence != int64(j+1) || command.Node != endpoint.Node || !reflect.DeepEqual(command.Resource, endpoint.Resource) {
+								t.Fatal("initial effect differs from draft")
+							}
+						}
+					}
+					for _, want := range []string{"STL: GRE", "Backhaul: TCP", "10.211.0.1:19941", "10.211.0.1:29941"} {
+						if !strings.Contains(body, want) {
+							t.Fatalf("initial review missing %q", want)
+						}
+					}
+					if strings.Contains(body, connectionReviewDisposition(lang, "verified")) {
+						t.Fatal("initial review contains correction evidence")
+					}
+				} else {
+					if len(review.Plan.Stages) != 1 || len(initial.Plan.Stages[1].Commands) != 2 ||
+						len(forward.Commands) != 2 || len(review.RetainedJobs) != 1 ||
+						review.Plan.Revision != 2 || review.Plan.BaseStageRevision != 2 || review.Plan.Name != "" ||
+						!reflect.DeepEqual(review.Plan.Pair, initial.Plan.Pair) ||
+						!reflect.DeepEqual(forward.Dependencies, initial.Plan.Stages[1].Dependencies) {
+						t.Fatal("correction lacks retained and corrected effects")
+					}
+					commands := forward.Commands
+					original := initial.Plan.Stages[1].Commands
+					if review.RetainedJobs[commands[0].ID] != "verified" || !reflect.DeepEqual(commands[0], original[0]) ||
+						commands[1].ID != "correction-"+protocol.Digest([]byte(initial.Plan.WorkflowID+"\x002\x00"+original[1].ID)) ||
+						commands[0].Resource.Backhaul.Role != protocol.BackhaulServer || commands[1].Resource.Backhaul.Role != protocol.BackhaulClient ||
+						commands[0].Resource.Backhaul.Tunnel != "10.211.0.1:19941" || commands[1].Resource.Backhaul.Tunnel != commands[0].Resource.Backhaul.Tunnel ||
+						original[1].Resource.Backhaul.Tunnel != "10.211.0.1:29941" {
+						t.Fatal("incorrect correction fixture")
+					}
+					expected := original[1]
+					expected.ID = commands[1].ID
+					client := *expected.Resource.Backhaul
+					client.Tunnel = commands[0].Resource.Backhaul.Tunnel
+					expected.Resource.Backhaul = &client
+					if !reflect.DeepEqual(commands[1], expected) {
+						t.Fatal("correction changed an unrelated client field")
+					}
+					for _, want := range []string{"Backhaul: TCP", commands[0].Node, commands[1].Node, "10.211.0.1:19941", connectionReviewDisposition(lang, "verified")} {
+						if !strings.Contains(body, want) {
+							t.Fatalf("correction review missing %q", want)
+						}
+					}
+					for _, c := range commands {
+						member := `<h4><bdi dir="ltr">Backhaul: TCP</bdi> · <bdi>` + c.Node + `</bdi></h4>`
+						if !strings.Contains(body, member) {
+							t.Fatalf("correction review missing member %s", c.Node)
+						}
+					}
+					if strings.Count(body, `<dd><bdi dir="ltr">10.211.0.1:19941</bdi></dd>`) != 2 {
+						t.Fatal("correction review must display the listener and matching dial")
+					}
+					if strings.Contains(body, "STL: GRE") || strings.Contains(body, "10.211.0.1:29941") {
+						t.Fatal("correction review contains completed link stage or incorrect dial")
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestPanelPresentationBrowserFixture(t *testing.T) {
 	if os.Getenv("NODRIX_UI_AUDIT") != "1" {
 		t.Skip("presentation only")
@@ -481,7 +734,9 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
-	cases := panelPresentationCases
+	cases := append(append([]string(nil), panelPresentationCases...), "operation_address",
+		"connections_populated", "path_runs_populated", "path_detail_retained", "diagnosis_selected",
+		"settings_management", "connection_initial_review", "onboarding_command_form")
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
 	// Synthetic browse data for DOM interaction only. The real authorized
 	// endpoint, scope changes and cursors have independent PostgreSQL tests.

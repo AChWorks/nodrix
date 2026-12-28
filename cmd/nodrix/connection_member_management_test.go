@@ -135,6 +135,7 @@ func testConnectionMemberManagement(t *testing.T, ctx context.Context, s *contro
 	}
 	a := section(owner.get(path+"?lang=en", 200), 0)
 	requirePanelText(t, a, "Inspect for edit / lifecycle")
+	excludeConnectionText(t, a, "#native-configuration-edit", "/operations/new?job=")
 	requirePanelText(t, a, "/connectivity/diagnosis?")
 	v := form(a)
 	if v.Get("operation") != members[0].OperationID {
@@ -150,6 +151,7 @@ func testConnectionMemberManagement(t *testing.T, ctx context.Context, s *contro
 		t.Fatal("pending inspection not resumable", d)
 	}
 	requirePanelText(t, section(owner.get(path, 200), 0), location)
+	excludeConnectionText(t, section(owner.get(path, 200), 0), "#native-configuration-edit")
 	before, err := s.ListJobs(ctx, controller.BrowseQuery{Node: nodes[0]})
 	must(err)
 	out := run("group\n" + groupID + "\nmanage\n1\nresume\n")
@@ -169,6 +171,33 @@ func testConnectionMemberManagement(t *testing.T, ctx context.Context, s *contro
 	}
 	requirePanelText(t, section(owner.get(path+"?lang=fa", 200), 0), location)
 	requirePanelText(t, owner.get(location+"?lang=en", 200), "configuration-preview")
+	managed := section(owner.get(path+"?lang=en", 200), 0)
+	requirePanelText(t, managed, location+"#native-configuration-edit")
+	requirePanelText(t, managed, "Edit native configuration")
+	editURL := location + "/configuration-preview?lang=en"
+	edited, _ := owner.post(editURL, url.Values{"id": {"member-web-edit"}, "tunnel": {"127.0.0.1:24712"}}, 200)
+	requirePanelText(t, edited, "Proposed configuration")
+	requirePanelText(t, edited, `name="edit_draft"`)
+	editReview := url.Values{"edit_draft": {"yes"}, "prepared": {opsValue(t, edited, "prepared")}, "signature": {opsValue(t, edited, "signature")}}
+	var reviewed protocol.Command
+	must(json.Unmarshal([]byte(editReview.Get("prepared")), &reviewed))
+	if reviewed.Node != nodes[0] || reviewed.ConfigurationApplication.Selection.NativeRevision != observed.NativeInstanceRevision {
+		t.Fatal("review lost selected native revision")
+	}
+	back, _ := owner.post(editURL, editReview, 200)
+	requirePanelText(t, back, `name="tunnel" value="127.0.0.1:24712"`)
+	requirePanelText(t, back, id+"/configuration-preview")
+	again, _ := owner.post(editURL, url.Values{"id": {"member-web-edit-again"}, "tunnel": {"127.0.0.1:24712"}}, 200)
+	var rereviewed protocol.Command
+	must(json.Unmarshal([]byte(opsValue(t, again, "prepared")), &rereviewed))
+	if rereviewed.ConfigurationApplication.Selection.NativeRevision != observed.NativeInstanceRevision || rereviewed.ConfigurationApplication.Target.Backhaul.Tunnel != "127.0.0.1:24712" {
+		t.Fatal("back-edit lost target or source revision")
+	}
+	tampered := url.Values{"edit_draft": {"yes"}, "prepared": {editReview.Get("prepared") + " "}, "signature": editReview["signature"]}
+	owner.post(editURL, tampered, 422)
+	if _, err := s.Job(ctx, "member-web-edit"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal("configuration review or back-edit admitted work", err)
+	}
 
 	// Independent Job grant is not conferred by connection-detail. A
 	// current grant edit removes only the advisory inspection link.
@@ -185,23 +214,77 @@ func testConnectionMemberManagement(t *testing.T, ctx context.Context, s *contro
 	scoped := append(append([]controller.AccessGrant{}, grants...), controller.AccessGrant{Operation: "job", Node: nodes[0], Resource: resource.Key()})
 	user := makeAccount("member-job-reader", "", scoped)
 	makeAccount("member-detail-reader", "", grants)
+	detailOnly := append([]controller.AccessGrant{}, grants[:2]...)
+	makeAccount("member-detail-only", "", detailOnly)
+	previewOnly := append(append([]controller.AccessGrant{}, detailOnly...), controller.AccessGrant{Operation: "operation_preview", Node: nodes[0], Resource: resource.Key(), Action: protocol.NativeConfigurationAction})
+	makeAccount("member-preview-no-job", "", previewOnly)
 	login := func(name string) *panelTestClient {
+		t.Helper()
 		p := panelClientAt(t, owner.server)
 		p.post("/login", url.Values{"owner": {name}, "password": {panelTestPassword}}, 303)
+		// Use this session's token so denied POSTs exercise grants, not CSRF.
+		p.csrf = opsValue(t, p.get("/human/settings?lang=en", 200), "csrf")
 		return p
 	}
 	reader, restricted := login(user.ID), login("member-detail-reader")
+	detailReader, previewReader := login("member-detail-only"), login("member-preview-no-job")
+	if reader.csrf == restricted.csrf || reader.csrf == detailReader.csrf || reader.csrf == previewReader.csrf {
+		t.Fatal("human sessions share confirmation material")
+	}
 	humanPath := connectionLink(true, "group", groupID)
 	requirePanelText(t, section(reader.get(humanPath+"?lang=en", 200), 0), "/human/jobs/"+id)
+	excludeConnectionText(t, section(reader.get(humanPath+"?lang=en", 200), 0), "#native-configuration-edit")
 	raw := restricted.get(humanPath, 200)
 	excludeConnectionText(t, raw, "/human/jobs/"+id)
 	requirePanelText(t, section(raw, 0), "/human/resources/inspect")
 	excludeConnectionText(t, section(raw, 1), "/human/resources/inspect")
 	restricted.get("/human/jobs/"+id, 403)
-	reader.get("/human/jobs/"+id, 200)
+	humanEditURL := "/human/jobs/" + id + "/configuration-preview?lang=en"
+	formPreview := func(operationID string) url.Values {
+		return url.Values{"id": {operationID}, "tunnel": {"127.0.0.1:24713"}}
+	}
+	for _, denied := range []*panelTestClient{detailReader, previewReader} {
+		excludeConnectionText(t, denied.get(humanPath+"?lang=en", 200), "/human/jobs/"+id)
+		denied.get("/human/jobs/"+id, 403)
+		body, _ := denied.post(humanEditURL, formPreview("member-denied-edit"), 403)
+		excludeConnectionText(t, body, `name="prepared"`)
+	}
+	excludeConnectionText(t, reader.get("/human/jobs/"+id+"?lang=en", 200), "configuration-preview")
+	noPreview, _ := reader.post(humanEditURL, formPreview("member-no-preview"), 403)
+	excludeConnectionText(t, noPreview, `name="prepared"`)
+	editable := append(append([]controller.AccessGrant{}, scoped...), controller.AccessGrant{Operation: "operation_preview", Node: nodes[0], Resource: resource.Key(), Action: protocol.NativeConfigurationAction})
+	user = makeAccount(user.ID, user.Revision, editable)
+	humanManaged := section(reader.get(humanPath+"?lang=en", 200), 0)
+	requirePanelText(t, humanManaged, "/human/jobs/"+id+"#native-configuration-edit")
+	excludeConnectionText(t, section(reader.get(humanPath+"?lang=en", 200), 1), "#native-configuration-edit")
+	requirePanelText(t, reader.get("/human/jobs/"+id+"?lang=en", 200), `action="/human/jobs/`+id+`/configuration-preview"`)
+	requirePanelText(t, section(reader.get(humanPath+"?lang=fa", 200), 0), "/human/jobs/"+id+"#native-configuration-edit")
+	humanReview, _ := reader.post(humanEditURL, formPreview("member-human-edit"), 200)
+	humanBack := url.Values{"edit_draft": {"yes"}, "prepared": {opsValue(t, humanReview, "prepared")}, "signature": {opsValue(t, humanReview, "signature")}, "review_revision": {opsValue(t, humanReview, "review_revision")}}
+	var humanCommand protocol.Command
+	must(json.Unmarshal([]byte(humanBack.Get("prepared")), &humanCommand))
+	if humanCommand.Node != nodes[0] || humanCommand.ConfigurationApplication == nil || humanCommand.ConfigurationApplication.Selection.NativeRevision != observed.NativeInstanceRevision || humanCommand.ConfigurationApplication.Target.Backhaul == nil || humanCommand.ConfigurationApplication.Target.Backhaul.Tunnel != "127.0.0.1:24713" {
+		t.Fatal("human review lost exact native selection or target")
+	}
+	reopened, _ := reader.post(humanEditURL, humanBack, 200)
+	requirePanelText(t, reopened, `name="tunnel" value="127.0.0.1:24713"`)
+	for _, invalid := range []url.Values{
+		{"edit_draft": {"yes"}, "prepared": {humanBack.Get("prepared") + " "}, "signature": humanBack["signature"], "review_revision": humanBack["review_revision"]},
+		{"edit_draft": {"yes"}, "review_revision": humanBack["review_revision"]},
+	} {
+		rejected, _ := reader.post(humanEditURL, invalid, 422)
+		excludeConnectionText(t, rejected, `name="tunnel" value="127.0.0.1:24713"`, `name="prepared"`)
+	}
 	makeAccount(user.ID, user.Revision, grants)
+	rejected, _ := reader.post(humanEditURL, humanBack, 422)
+	excludeConnectionText(t, rejected, `name="tunnel" value="127.0.0.1:24713"`)
 	excludeConnectionText(t, reader.get(humanPath, 200), "/human/jobs/"+id)
 	reader.get("/human/jobs/"+id, 403)
+	for _, id := range []string{"member-denied-edit", "member-no-preview", "member-human-edit"} {
+		if _, err := s.Job(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("preview or rejected draft admitted work", id, err)
+		}
+	}
 
 	// Resume from the actual connection TUI, not a copied inspection ID.
 	// Existing editor preserves the exact member, token, role and active
@@ -239,6 +322,7 @@ func testConnectionMemberManagement(t *testing.T, ctx context.Context, s *contro
 		t.Fatal("current form still targets original selection")
 	}
 	excludeConnectionText(t, current(a), "/operations/"+id)
+	excludeConnectionText(t, current(a), "#native-configuration-edit")
 	if !bytes.Contains(a, []byte("value=\""+members[0].OperationID+"\"")) {
 		t.Fatal("original history lost")
 	}

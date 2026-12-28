@@ -114,6 +114,11 @@ func TestMonitoringLinkRatesProjection(t *testing.T) {
 	if r.Reading == nil || r.Reading.Ingress.Bytes.PerSecond == nil || *r.Reading.Ingress.Bytes.PerSecond != 100 || *r.Reading.Egress.Bytes.PerSecond != 0 || r.From.Sequence != 1 {
 		t.Fatal(r)
 	}
+	if got.Rows[0].LinkIdentity == nil || got.Rows[0].LinkPreviousIdentity == nil ||
+		*got.Rows[0].LinkIdentity.Fence != 1 || *got.Rows[0].LinkPreviousIdentity.Fence != 1 ||
+		got.Rows[0].LinkPreviousIdentity.SpecSHA256 != protocol.Digest([]byte("spec")) {
+		t.Fatal("missing exact identity for off-page predecessor")
+	}
 	if v := got.Rows[1].Link; v.Reading != nil || v.Reason != "counter_decreased_reset_or_wrap" {
 		t.Fatal("reset qualified", v)
 	}

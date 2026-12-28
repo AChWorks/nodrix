@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"math"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,95 @@ func TestMonitoringLinkChartMissingAndZero(t *testing.T) {
 	}
 }
 
+func TestOverviewTrafficSummary(t *testing.T) {
+	if got := panelOverviewTrafficSummary(nil); got.Ingress != nil || got.Egress != nil || got.Samples != 0 || got.Intervals != 0 {
+		t.Fatalf("missing report became a measurement: %+v", got)
+	}
+	r := monitoringRatesPresentationFixture(true)
+	got := panelOverviewTrafficSummary(r)
+	if got.Samples != 2 || got.Intervals != 1 || got.IngressSamples != 1 || got.EgressSamples != 1 || got.Ingress == nil || *got.Ingress != 100 || got.Egress == nil || *got.Egress != 0 {
+		t.Fatalf("qualified and zero readings: %+v", got)
+	}
+	r.Rows[1].Link.Reading.Ingress.Bytes.PerSecond = nil
+	got = panelOverviewTrafficSummary(r)
+	if got.Ingress != nil || got.IngressSamples != 0 || got.Egress == nil || *got.Egress != 0 {
+		t.Fatalf("missing direction became zero: %+v", got)
+	}
+	r.Rows = append(r.Rows, controller.MonitoringRateRow{Link: &controller.MonitoringRateInterval[evidence.LinkCounterInterval]{From: &r.Rows[0].To, Reason: "counter_decreased"}})
+	got = panelOverviewTrafficSummary(r)
+	if got.Samples != 3 || got.Intervals != 2 || got.IngressSamples != 0 || got.EgressSamples != 1 {
+		t.Fatalf("unqualified interval and baseline coverage: %+v", got)
+	}
+	// A rate without an in-range predecessor cannot contribute to interval
+	// coverage, even if a malformed projection happens to include a reading.
+	baseline := *r.Rows[1].Link.Reading
+	baseline.Ingress.Bytes.PerSecond = opsPtr(float64(999))
+	r.Rows[0].Link.Reading = &baseline
+	got = panelOverviewTrafficSummary(r)
+	if got.Samples != 3 || got.Intervals != 2 || got.IngressSamples != 0 || got.EgressSamples != 1 || got.Ingress != nil {
+		t.Fatalf("sample counted as an interval: %+v", got)
+	}
+}
+
+func TestOverviewSummaryPresentation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "overview")
+		domain := controller.IncidentDomainReport{PolicyID: "finding-policy", Revision: "r1", DomainKey: protocol.Digest([]byte("finding")), Checkpoint: controller.IncidentCheckpoint{ActiveID: "finding", ActiveState: "unresolved"}}
+		domain.Definition.Node, domain.Definition.Resource = "finding-node", "node:resources"
+		v.Ops.MonitoringOverview.RecordedFindings = 1
+		v.Ops.MonitoringOverview.Findings = []controller.IncidentDomainReport{domain}
+		v.Ops.MonitoringOverview.ConnectionLifecycle = []controller.OperationalCount{{State: "running", Count: 1}, {State: "inactive", Count: 2}, {State: "mixed", Count: 3}, {State: "unknown", Count: 4}}
+		var b bytes.Buffer
+		if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		recent := strings.Index(b.String(), panelText(lang, "recent_operations"))
+		if recent < 0 || !strings.Contains(b.String()[recent:], `href="/operations"`) || !strings.Contains(b.String()[recent:], `href="/operations/new"`) {
+			t.Fatalf("%s missing recent operations navigation", lang)
+		}
+		for _, want := range []string{`data-overview-management`, `3 / 6`, `contact=recent`, `state=active`, `data-overview-connections`, `data-overview-selected-traffic`, `800 bit/s`, `0 bit/s`, `1 / 1`, `data-overview-findings`, "finding-node", "finding-policy", "view=incidents&amp;state=active", panelText(lang, "overview_recorded_findings_notice")} {
+			if !strings.Contains(b.String(), want) {
+				t.Fatalf("%s missing %s", lang, want)
+			}
+		}
+		for _, state := range []string{"running", "inactive", "mixed", "unknown"} {
+			if !strings.Contains(b.String(), `data-lifecycle-bucket="`+state+`"`) || !strings.Contains(b.String(), panelText(lang, "overview_lifecycle_"+state)) {
+				t.Fatalf("%s missing lifecycle bucket %s", lang, state)
+			}
+		}
+		if !strings.Contains(b.String(), panelText(lang, "overview_connection_lifecycle_notice")) {
+			t.Fatalf("%s missing recorded lifecycle qualification", lang)
+		}
+		v.Ops.MonitoringRates = nil
+		b.Reset()
+		if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), panelText(lang, "overview_traffic_select")) {
+			t.Fatalf("%s missing unselected traffic state", lang)
+		}
+	}
+}
+
+func TestIncidentActiveFilterURLs(t *testing.T) {
+	v, err := monitoringIncidentQuery(url.Values{"view": {"incidents"}, "state": {"active"}, "limit": {"3"}})
+	if err != nil || v.Query.State != "active" {
+		t.Fatalf("active query: %+v %v", v, err)
+	}
+	v.Query.Cursor = "cursor"
+	values := incidentBrowseValues(v.Query)
+	if values.Get("state") != "active" || values.Get("cursor") != "cursor" {
+		t.Fatalf("pagination dropped filter: %v", values)
+	}
+	if _, err = monitoringIncidentQuery(url.Values{"view": {"incidents"}, "state": {"resolved"}}); err == nil {
+		t.Fatal("unsupported state accepted")
+	}
+}
+
 func TestOverviewLinkQuery(t *testing.T) {
 	const resource = "stl:lnk_11111111111111111111111111111111"
 	for _, tc := range []struct {
@@ -117,6 +207,36 @@ func TestOverviewLinkQuery(t *testing.T) {
 		node, key, selected, err := overviewLinkQuery(httptest.NewRequest("GET", "/overview?"+tc.query, nil))
 		if selected != tc.selected || (err != nil) != tc.invalid || selected && (node != "fixture-node" || key != resource) {
 			t.Fatalf("%s: %s %s %v %v", tc.query, node, key, selected, err)
+		}
+	}
+}
+
+func TestOverviewTimeQuery(t *testing.T) {
+	q := url.Values{"from": {"2026-12-14T11:00"}, "until": {"2026-12-14T15:00:00+02:00"}}
+	values, from, until, err := overviewTimeQuery(httptest.NewRequest("GET", "/overview?"+q.Encode(), nil))
+	if err != nil || values.Get("from") != "2026-12-14T11:00:00Z" || values.Get("until") != "2026-12-14T13:00:00Z" || from != "2026-12-14T11:00:00" || until != "2026-12-14T13:00:00" {
+		t.Fatal(values, from, until, err)
+	}
+	for _, query := range []string{"from=invalid", "from=2026-12-14T11:00&until=2026-12-14T10:00", "from=&from="} {
+		if _, _, _, err = overviewTimeQuery(httptest.NewRequest("GET", "/overview?"+query, nil)); err == nil {
+			t.Fatal("invalid time accepted", query)
+		}
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "overview")
+		v.Ops.MonitoringFrom, v.Ops.MonitoringUntil = from, until
+		tpl, e := newPanelTemplate()
+		if e != nil {
+			t.Fatal(e)
+		}
+		var b bytes.Buffer
+		if e = tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
+			t.Fatal(e)
+		}
+		for _, want := range []string{"data-monitoring-page-coverage", `name="from"`, `name="until"`, "from=2026-12-14T11%3A00%3A00Z", "until=2026-12-14T13%3A00%3A00Z"} {
+			if !strings.Contains(b.String(), want) {
+				t.Fatalf("%s missing %s", lang, want)
+			}
 		}
 	}
 }
