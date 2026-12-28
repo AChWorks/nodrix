@@ -63,6 +63,22 @@ func TestConnectionPresentationStepsAndEvidence(t *testing.T) {
 			if !strings.Contains(configure, `<li aria-current="step"><span>1</span>`) || !strings.Contains(configure, `name="csrf"`) {
 				t.Fatal("configure step or CSRF missing")
 			}
+			for _, goal := range []string{"direct", "private", "composed", "existing", "logical"} {
+				if !strings.Contains(configure, `data-link-goal="`+goal+`"`) {
+					t.Errorf("missing shortcut %q", goal)
+				}
+			}
+			for _, engine := range []string{"frp", "backhaul:tcp"} {
+				mapped := url.Values{"node_a": {"alpha"}, "node_b": {"beta"}, "connectivity": {"direct"}, "transfer": {engine}, "server_side": {"b"}}
+				page.Ops.ConnectionDraft = newPanelConnectionDraft(mapped)
+				route := render(t, page)
+				for _, value := range []string{`data-map-node="client">alpha`, `data-map-node="server">beta`, "127.0.0.1", panelText(lang, "link_destination_address")} {
+					if !strings.Contains(route, value) {
+						t.Errorf("%s missing %q", engine, value)
+					}
+				}
+			}
+			page.Ops.ConnectionDraft = draft
 			draft.Review = &controller.CreationOwnerReview{}
 			review := render(t, page)
 			if !strings.Contains(review, `<li aria-current="step"><span>2</span>`) || !strings.Contains(review, `name="prepared"`) || !strings.Contains(review, `name="edit_draft"`) {

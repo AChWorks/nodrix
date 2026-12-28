@@ -4189,9 +4189,15 @@ operator journey and safe failure disposition in #69. Existing correction and
 continuation paths remain available; advanced editing, parity and interrupted
 operation recovery gaps are deferred unless they demonstrably block ordinary use.
 
-Connectivity opens the unified Connections catalog in Web; the Controller
-TUI has the corresponding Connectivity group and guided New connection,
-details and correction. Both human interfaces compile the same typed
+In Web, open **Connectivity → Connections**. In the Controller console,
+open **Operations and monitoring → Connections** for guided creation,
+details and correction. Individual resources and logical services are in
+**Resources and services**. With a selected role, daily tasks appear first
+and the main menu keeps its existing shortcut numbers.
+
+In Web, select both nodes and choose the connection goal. Check the resulting
+path and transfer settings, then verify which node owns each address and port.
+Review new operations separately from reused resources. Both interfaces compile the same typed
 pair selection and use the existing Controller review and ordinary Jobs.
 Select two Node IDs, direct/external connectivity, explicitly reused
 resources or a new plain STL link or protected pairing (WireGuard, IPsec,
@@ -4849,8 +4855,10 @@ not final product completion or distribution readiness.
 ## Coordinated path qualification
 
 From **Connectivity → Network Tests**, select the two enrolled nodes,
-one or both directions, numeric sender/receiver IPs, optional source and
-receiver interfaces and endpoint-local managed resource keys. Preview
+one or both directions and numeric sender/receiver IPs. Expand the options
+for each direction to specify interfaces and endpoint-local managed resource keys.
+The latest readings on a results page are scoped to its matching directions
+and workloads. Check the measurement time and expand the details for raw values. Preview
 resolves the selected resource fences and specification digests. Choose
 TCP or UDP, listener port, duration, parallel streams, rate per stream,
 optional payload/block size, and an overall coordination window. Blank

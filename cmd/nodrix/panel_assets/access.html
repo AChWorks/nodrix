@@ -1,6 +1,6 @@
 {{define "access_management"}}
 <div class="page-head"><h1>{{t .Lang "settings_access"}}</h1><p>{{t .Lang "access_desc"}}</p></div>
-{{template "settings_tabs" .}}<div class="context-actions"><a class="button" href="/settings/access">{{t .Lang "access_clients"}}</a></div>
+{{template "settings_tabs" .}}<div class="context-actions">{{if and .Access.Draft (not .Access.Prepared) (not .Access.Draft.ExpectedRevision)}}<a class="button primary" href="#add-client">{{t .Lang "access_add"}}</a>{{else}}<a class="button" href="/settings/access">{{t .Lang "access_clients"}}</a>{{end}}</div>
 <section class="card">
 <h2>{{t .Lang "access_listener"}}</h2>
 <p>{{if .Access.Enabled}}{{t .Lang "access_configured"}} <bdi class="mono">{{.Access.Listener}}</bdi>{{else}}{{t .Lang "access_disabled"}}{{end}}</p>
@@ -12,7 +12,7 @@
 <h2>{{t $.Lang "access_review"}}</h2>
 <p>{{t $.Lang "access_prepared_only"}}</p>
 <dl><dt>{{t $.Lang "access_action"}}</dt><dd>{{t $.Lang (printf "access_%s" .Prepared.Action)}}</dd>
-{{with .Prepared.Change}}<dt>{{t $.Lang "id"}}</dt><dd><bdi class="mono">{{.ID}}</bdi></dd><dt>{{t $.Lang "access_expected_revision"}}</dt><dd><bdi class="mono">{{if .ExpectedRevision}}{{.ExpectedRevision}}{{else}}—{{end}}</bdi></dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi class="mono">{{.Revision}}</bdi></dd><dt>{{t $.Lang "access_expiry"}}</dt><dd><bdi>{{if .ExpiresAt}}{{accessExpiry .ExpiresAt}}{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</bdi></dd>{{end}}
+{{with .Prepared.Change}}<dt>{{t $.Lang "id"}}</dt><dd><bdi class="mono">{{.ID}}</bdi></dd><dt>{{t $.Lang "access_expected_revision"}}</dt><dd><bdi class="mono">{{if .ExpectedRevision}}{{.ExpectedRevision}}{{else}}—{{end}}</bdi></dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi class="mono">{{.Revision}}</bdi></dd><dt>{{t $.Lang "access_expires"}}</dt><dd><bdi>{{if .ExpiresAt}}{{accessExpiry .ExpiresAt}}{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</bdi></dd>{{end}}
 {{with .Prepared.Revoke}}<dt>{{t $.Lang "id"}}</dt><dd><bdi>{{.ID}}</bdi></dd><dt>{{t $.Lang "access_expected_revision"}}</dt><dd><bdi class="mono">{{.ExpectedRevision}}</bdi></dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi>{{.Revision}}</bdi></dd>{{end}}
 </dl>
 {{with .Prepared.Change}}{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}{{end}}
@@ -32,26 +32,26 @@
 {{else}}
 {{if .Selected}}
 <section class="card"><h2><bdi>{{.Selected.ID}}</bdi></h2>
-<dl><dt>{{t $.Lang "state"}}</dt><dd><span class="status s-{{.Selected.State}}">{{t $.Lang .Selected.State}}</span></dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi class="mono">{{.Selected.Revision}}</bdi></dd><dt>{{t $.Lang "access_expiry"}}</dt><dd>{{if .Selected.ExpiresAt}}<bdi>{{accessExpiry .Selected.ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</dd><dt>{{t $.Lang "access_updated_by"}}</dt><dd><bdi>{{.Selected.UpdatedBy}}</bdi> · <bdi>{{date .Selected.UpdatedAt}}</bdi></dd></dl>
+<dl><dt>{{t $.Lang "state"}}</dt><dd><span class="status s-{{.Selected.State}}">{{t $.Lang .Selected.State}}</span></dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi class="mono">{{.Selected.Revision}}</bdi></dd><dt>{{t $.Lang "access_expires"}}</dt><dd>{{if .Selected.ExpiresAt}}<bdi>{{accessExpiry .Selected.ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</dd><dt>{{t $.Lang "access_updated_by"}}</dt><dd><bdi>{{.Selected.UpdatedBy}}</bdi> · <bdi>{{date .Selected.UpdatedAt}}</bdi></dd></dl>
 {{template "access_grants_table" (dict "lang" $.Lang "grants" .Selected.Grants)}}
 </section>
 {{else if not .Draft}}
 <p>{{t $.Lang "access_reconcile"}}</p>
 {{else if .ListObserved}}
 <section class="card"><h2>{{t $.Lang "access_clients"}}</h2>
-<form method="get" action="/settings/access" class="inline-form"><label>{{t $.Lang "search"}}<input type="search" name="q" value="{{.Search}}" dir="auto"></label><button>{{t $.Lang "show"}}</button></form>
-<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "id"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "access_expiry"}}</th><th>{{t $.Lang "access_grants"}}</th><th>{{t $.Lang "details"}}</th></tr></thead><tbody>
-{{range .Clients}}<tr><td data-label="{{t $.Lang "id"}}"><bdi>{{.ID}}</bdi></td><td data-label="{{t $.Lang "state"}}"><span class="status s-{{.State}}">{{t $.Lang .State}}</span></td><td data-label="{{t $.Lang "access_expiry"}}">{{if .ExpiresAt}}<bdi>{{accessExpiry .ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</td><td data-label="{{t $.Lang "access_grants"}}">{{template "access_grants_summary" (dict "lang" $.Lang "grants" .Grants)}}</td><td><a class="button" href="/settings/access/{{.ID}}">{{t $.Lang "details"}}</a></td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "access_no_clients"}}</td></tr>{{end}}
+<form method="get" action="/settings/access" class="inline-form"><label>{{t $.Lang "search_client_id"}}<input type="search" name="q" value="{{.Search}}" dir="auto"></label><button>{{t $.Lang "show"}}</button></form>
+<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "id"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "access_expires"}}</th><th>{{t $.Lang "access_grants"}}</th><th>{{t $.Lang "details"}}</th></tr></thead><tbody>
+{{range .Clients}}<tr><td data-label="{{t $.Lang "id"}}"><bdi>{{.ID}}</bdi></td><td data-label="{{t $.Lang "state"}}"><span class="status s-{{.State}}">{{t $.Lang .State}}</span></td><td data-label="{{t $.Lang "access_expires"}}">{{if .ExpiresAt}}<bdi>{{accessExpiry .ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</td><td data-label="{{t $.Lang "access_grants"}}">{{template "access_grants_summary" (dict "lang" $.Lang "grants" .Grants)}}</td><td><a class="button" href="/settings/access/{{.ID}}">{{t $.Lang "details"}}</a></td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "access_no_clients"}}</td></tr>{{end}}
 </tbody></table></div>{{if .NextCursor}}<div class="pagination"><a class="button" href="/settings/access?cursor={{.NextCursor | urlquery}}&amp;q={{.Search | urlquery}}{{if .Limit}}&amp;limit={{.Limit}}{{end}}">{{t $.Lang "access_next"}}</a></div>{{end}}
 </section>
 {{end}}
 {{with .Draft}}
-<section class="card"><h2>{{if .ExpectedRevision}}{{t $.Lang "access_change"}}{{else}}{{t $.Lang "access_add"}}{{end}}</h2>
+<section class="card"{{if not .ExpectedRevision}} id="add-client"{{end}}><h2>{{if .ExpectedRevision}}{{t $.Lang "access_change"}}{{else}}{{t $.Lang "access_add"}}{{end}}</h2>
 <form method="post" action="/settings/access/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="expected_revision" value="{{.ExpectedRevision}}">
 <label>{{t $.Lang "id"}}<input name="id" dir="ltr" value="{{.ID}}" required {{if .ExpectedRevision}}readonly{{end}}></label>
 {{if .ExpectedRevision}}<label>{{t $.Lang "access_action"}}<span class="select-control"><select name="action"><option value="edit" {{if eq .Action "edit"}}selected{{end}}>{{t $.Lang "access_edit"}}</option><option value="issue" {{if eq .Action "issue"}}selected{{end}}>{{t $.Lang "access_rotate"}}</option><option value="revoke" {{if eq .Action "revoke"}}selected{{end}}>{{t $.Lang "access_revoke"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>{{else}}<input type="hidden" name="action" value="issue">{{end}}
-<label>{{t $.Lang "access_expiry"}}<input name="expires_at" value="{{.Expiry}}" placeholder="2027-01-01T00:00:00Z" dir="ltr"></label>
+{{template "expiry_picker" $.Lang}}<label>{{t $.Lang "access_expiry"}}<input name="expires_at" value="{{.Expiry}}" placeholder="2027-01-01T00:00:00Z" dir="ltr"></label>
 <p class="sub">{{t $.Lang "access_grant_help"}}</p>
 <fieldset><legend>{{t $.Lang "access_grants"}}</legend>
 <div data-repeat-list>{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" .)}}{{end}}</div>
@@ -60,19 +60,21 @@
 </fieldset>
 <datalist id="access-operations"><option value="*"></option>{{range $.Access.Operations}}<option value="{{.}}"></option>{{end}}</datalist>
 <datalist id="access-resources"><option value="*"></option>{{range $.Access.Catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}</datalist>
+<p class="sub">{{t $.Lang "access_before_issue"}}</p>
 <button class="primary" type="submit">{{t $.Lang "access_prepare"}}</button>
 </form>
 </section>{{end}}
 {{end}}
 {{end}}
 {{end}}
+{{define "expiry_picker"}}<label hidden data-expiry-picker>{{t . "expiry_utc"}}<input type="datetime-local" step="1" dir="ltr" disabled></label>{{end}}
 {{define "access_grant_row"}}
 <fieldset data-repeat-row><legend>{{t .lang "access_grant"}}</legend><div class="two-col">
 <label>{{t .lang "access_operation"}}<span class="suggestion-control" dir="ltr"><input list="access-operations" name="grant_operation" dir="ltr" value="{{with .grant}}{{.Operation}}{{end}}">{{template "panel_icon" "search"}}</span></label>
 <label>{{t .lang "access_node"}}<input name="grant_node" dir="ltr" value="{{with .grant}}{{.Node}}{{end}}"></label>
 <label>{{t .lang "access_resource"}}<span class="suggestion-control" dir="ltr"><input list="access-resources" name="grant_resource" dir="ltr" value="{{with .grant}}{{.Resource}}{{end}}">{{template "panel_icon" "search"}}</span></label>
 <label>{{t .lang "access_native_action"}}<input name="grant_action" dir="ltr" value="{{with .grant}}{{.Action}}{{end}}"></label>
-</div><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "access_remove_grant"}}</button></fieldset>
+</div><small class="sub">{{t .lang "access_wildcard"}}</small><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "access_remove_grant"}}</button></fieldset>
 {{end}}
 {{define "access_grants_table"}}
 <p class="sub">{{t .lang "access_scope_help"}}</p><div class="table-wrap"><table><thead><tr><th>{{t .lang "access_operation"}}</th><th>{{t .lang "access_node"}}</th><th>{{t .lang "access_resource"}}</th><th>{{t .lang "access_native_action"}}</th></tr></thead><tbody>{{range .grants}}<tr><td data-label="{{t $.lang "access_operation"}}">{{if eq .Operation "*"}}{{t $.lang "access_all_operations"}}{{else}}{{accessOperationLabel $.lang .Operation}}{{end}} <small class="sub"><bdi dir="ltr">{{.Operation}}</bdi></small></td><td data-label="{{t $.lang "access_node"}}">{{if eq .Node "*"}}{{t $.lang "access_all_nodes"}}{{else}}<bdi dir="ltr">{{.Node}}</bdi>{{end}}</td><td data-label="{{t $.lang "access_resource"}}">{{if eq .Resource "*"}}{{t $.lang "access_all_resources"}}{{else}}<bdi dir="ltr" class="mono">{{.Resource}}</bdi>{{end}}</td><td data-label="{{t $.lang "access_native_action"}}">{{if eq .Action "*"}}{{t $.lang "access_all_actions"}}{{else if .Action}}<bdi dir="ltr">{{.Action}}</bdi>{{else}}{{t $.lang "access_no_action"}}{{end}}</td></tr>{{else}}<tr><td colspan="4">{{t .lang "access_no_grants"}}</td></tr>{{end}}</tbody></table></div>

@@ -51,6 +51,8 @@ type panelOperations struct {
 	ServiceAttach                               string
 	ServiceAttachment                           *controller.InspectSelection
 	PathRuns                                    []controller.PathRunSummary
+	PathLatest                                  []panelPathReading
+	PathSuggestions                             []controller.PathRunSummary
 	PathSchedules                               []panelPathScheduleView
 	PathScheduleUnavailable                     bool
 	PathNodeNames                               map[string]string
@@ -80,6 +82,7 @@ type panelOperations struct {
 	Resources                                   []controller.ResourceInventory
 	Jobs                                        []controller.OperationSummary
 	Job                                         *controller.Job
+	JobWorkflowURL                              string
 	Monitoring                                  *humanMonitoringReads
 	MonitoringFleet                             *controller.MonitoringFleetPage
 	MonitoringCatalog                           *panelMonitoringCatalog
@@ -446,6 +449,11 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		return
 	}
 	v.Ops.Job = &j
+	if !v.Human && s.Human == nil {
+		if id := p.backup.store.PanelJobConnection(ctx, j.Command, p.cfg.Owner); id != "" {
+			v.Ops.JobWorkflowURL = connectionURL("workflow", id) + "#connection-view-history"
+		}
+	}
 	fillConfigurationForm(v.Ops, j)
 	b, _ := json.MarshalIndent(j.Command.Resource, "", "  ")
 	v.Ops.ResourceJSON = string(b)
@@ -1216,7 +1224,13 @@ func panelDisplayedJobCounts(jobs []controller.OperationSummary) []controller.Op
 	for state := range counts {
 		states = append(states, state)
 	}
-	sort.Strings(states)
+	sort.Slice(states, func(i, j int) bool {
+		needsReview := func(state string) bool { return state == "rejected" || state == "uncertain" }
+		if needsReview(states[i]) != needsReview(states[j]) {
+			return needsReview(states[i])
+		}
+		return states[i] < states[j]
+	})
 	result := make([]controller.OperationalCount, 0, len(states))
 	for _, state := range states {
 		result = append(result, controller.OperationalCount{State: state, Count: counts[state]})

@@ -154,8 +154,9 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if(await page.locator("[data-link-rate-chart], [data-overview-node-capacity], .overview-distribution").count())
             failures.push({lang,issue:"empty overview fabricated chart or measurements"});
         await page.goto(url("operations",lang));
-        const counts=await page.locator("[data-page-operation-summary] .metric strong").allTextContents();
-        if(JSON.stringify(counts)!==JSON.stringify(["2","1"]) || !await page.locator("[data-page-operation-summary]").isVisible())
+        const counts=await page.locator("[data-page-operation-summary] a").evaluateAll(links=>links.map(a=>
+            [a.pathname,new URL(a.href).searchParams.get("state"),a.querySelector("strong").textContent]));
+        if(JSON.stringify(counts)!==JSON.stringify([["/operations","uncertain","2"],["/operations","verified","1"]]) || !await page.locator("[data-page-operation-summary]").isVisible())
             failures.push({lang,issue:"current filtered page counts",counts});
         await page.goto(url("operations_empty",lang));
         if(await page.locator("[data-page-operation-summary]").count()) failures.push({lang,issue:"empty operations summary"});
@@ -221,12 +222,25 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             const p=el.querySelector("p").getBoundingClientRect(), a=el.querySelector(".button").getBoundingClientRect(), c=el.getBoundingClientRect();
             return {gap:a.top-p.bottom, bottom:c.bottom-a.bottom, actionTop:a.top, rowTop:c.top, width:c.width};
         }));
-        if(cards.length!==4||cards.some(c=>c.gap<8||c.bottom<16||c.width>1200)||cards.some(a=>cards.some(b=>Math.abs(a.rowTop-b.rowTop)<1&&Math.abs(a.actionTop-b.actionTop)>1)))
+        if(cards.length!==4||new Set(cards.map(c=>c.rowTop)).size!==2||cards.some(c=>c.gap<8||c.bottom<16||c.width>1200)||cards.some(a=>cards.some(b=>Math.abs(a.rowTop-b.rowTop)<1&&Math.abs(a.actionTop-b.actionTop)>1)))
             failures.push({lang,issue:"onboarding options hierarchy/action alignment",cards});
         await page.goto(url("storage",lang));
         if(!await page.locator("main").getByText("9.17 MB",{exact:true}).first().isVisible() || !await page.locator("main").getByText("9172659 B",{exact:true}).first().isVisible())
             failures.push({lang,issue:"adaptive storage size or exact byte evidence missing"});
         await page.setViewportSize({width:390,height:844});
+        await page.goto(url("nodes",lang));
+        for(const selector of ["[data-node-inventory] a","[data-node-inventory] [data-contact-state]"]) {
+            const box=await page.locator(selector).first().boundingBox();
+            if(!box || box.y+box.height>844) failures.push({lang,issue:"first node below mobile fold",selector,box});
+        }
+        await page.goto(url("onboarding_command_form",lang));
+        const options=page.locator("[data-install-options]");
+        if(await options.evaluate(el=>el.open)) failures.push({lang,issue:"unexpected advanced install options"});
+        await options.locator("summary").click();
+        await options.locator("[name=certificate_expiry]").fill("2027-01-02T03:04");
+        await options.locator("summary").click();
+        if(!(await options.locator("summary").innerText()).includes("2027-01-02T03:04"))
+            failures.push({lang,issue:"collapsed certificate choice"});
         await page.goto(url("connection_new",lang));
         const endpointHelp = await page.evaluate(() => {
             const help = document.getElementById("connection-endpoint-help");
@@ -351,6 +365,24 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const stlMode = selectionForm.locator("select[name=mode]");
         const configured = page.locator("[data-connection-configuration]");
         const selectionNotice = page.locator("[data-selection-changed]");
+        const transfer=selectionForm.locator("select[name=transfer]");
+        const initialTransfer=await transfer.inputValue();
+        const side=configured.locator("select[name=server_side]");
+        const originalSide=await side.inputValue();
+        const mapped=()=>configured.locator("p [data-map-node]").allTextContents();
+        const original=await mapped();
+        await side.selectOption(originalSide==="a"?"b":"a");
+        const changed=await mapped();
+        if(original.length!==3||original[0]===original[1]||original[0]!==changed[1]||original[1]!==changed[0]||changed[1]!==changed[2])
+            failures.push({lang,issue:"server and client attribution",original,changed});
+        await side.selectOption(originalSide);
+        for(const [goal,path,forward] of [["logical","direct",false],["direct","direct",true],["private","new",false],["existing","existing",false],["composed","new",true]]) {
+            const button=selectionForm.locator('[data-link-goal="'+goal+'"]');
+            await button.click();
+            if(await button.getAttribute("aria-pressed")!=="true" || await networkPath.inputValue()!==path ||
+               await transfer.inputValue()!==(forward?initialTransfer:"none"))
+                failures.push({lang,issue:"goal or preserved transfer",goal});
+        }
         const initialPath = await networkPath.inputValue();
         const initialMode = await stlMode.inputValue();
         await networkPath.selectOption("direct");
@@ -732,6 +764,7 @@ export async function validateDetailOrganizationBrowser(page, base) {
             await page.goto(base+"/nodes/fixture-node?lang="+lang);
             const nav=page.locator("[data-detail-navigation]");
             const draft=page.locator("#node-metadata input[name=group_id]").first();
+            await page.locator("#node-metadata > summary").click();
             await draft.fill("retained-local-draft");
             const count=requests.length;
             await nav.locator('a[href="#node-view-resources"]').focus();

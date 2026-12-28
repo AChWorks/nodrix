@@ -72,6 +72,19 @@ var panelMessages = map[string][2]string{
 	"access_edit":              {"Edit grants / expiration", "ویرایش مجوزها و انقضا"},
 	"access_revoke":            {"Revoke credential", "لغو Credential"},
 	"access_revision":          {"Revision", "شناسه نسخه"},
+	"search_user_id":           {"Search user ID", "جست‌وجوی شناسهٔ کاربر"},
+	"search_client_id":         {"Search client ID", "جست‌وجوی شناسهٔ کلاینت"},
+	"review_user_account":      {"Review account change", "بازبینی تغییر حساب"},
+	"review_user_channels":     {"Review API and MCP channels", "بازبینی مسیرهای API و MCP"},
+	"review_user_connection":   {"Review linked connection", "بازبینی اتصال وابسته"},
+	"access_before_issue":      {"When issuing or rotating a key, save it on the next screen. It appears only once.", "هنگام صدور یا تعویض کلید، آن را در صفحهٔ بعد ذخیره کنید. کلید فقط یک بار نمایش داده می‌شود."},
+	"access_wildcard":          {"* includes every value of that field within the row’s other limits.", "علامت * همهٔ مقادیر آن فیلد را در محدودهٔ سایر شرط‌های ردیف مجاز می‌کند."},
+	"expiry_utc":               {"Choose expiration in UTC or enter the exact time below", "انقضا را به وقت UTC انتخاب کنید یا زمان دقیق را در فیلد بعد وارد کنید"},
+	"management_nodes":         {"Node management routes", "مسیرهای مدیریت نودها"},
+	"review_routes":            {"Review routes", "بررسی مسیرها"},
+	"server_only":              {"Read only here. Change these settings on the server.", "فقط خواندنی است. این تنظیمات را روی سرور تغییر دهید."},
+	"endpoint_guide":           {"TLS and recovery guide", "راهنمای TLS و بازیابی"},
+	"access_expires":           {"Expiration", "زمان انقضا"},
 	"access_expiry":            {"Optional expiration (RFC3339 with timezone)", "انقضای اختیاری (RFC3339 با منطقه زمانی)"},
 	"access_no_expiry":         {"No expiration", "بدون انقضا"},
 	"access_updated_by":        {"Last updated by", "آخرین تغییر توسط"},
@@ -184,6 +197,19 @@ var panelMessages = map[string][2]string{
 	"compact":                    {"Compact — excludes raw telemetry history", "فشرده — بدون تاریخچه خام پایش"},
 	"profile":                    {"Native backup profile (optional)", "پروفایل پشتیبان‌گیری بومی (اختیاری)"},
 	"default_profile":            {"Default compatible native tools", "ابزارهای بومی سازگار پیش‌فرض"},
+	"last_archive_state":         {"Local file of last successful backup", "فایل محلی آخرین پشتیبان موفق"},
+	"last_delivery_attempt":      {"Latest recorded delivery attempt", "آخرین تلاش ثبت‌شده برای ارسال"},
+	"time_unknown":               {"Start time unknown", "زمان شروع نامعلوم"},
+	"check_status":               {"Check status again", "بررسی دوبارهٔ وضعیت"},
+	"retry_warning":              {"Check file availability and the destination before sending. An uncertain result may mean the file arrived. Sending again can create duplicates.", "پیش از ارسال، موجودی فایل و مقصد را بررسی کنید. اگر نتیجه نامعلوم است، شاید فایل به مقصد رسیده باشد و ارسال دوباره نسخهٔ تکراری بسازد."},
+	"schedule_first":             {"Create a schedule first", "ابتدا زمان‌بندی بسازید"},
+	"interval_explained":         {"24h means 24 hours and 30m means 30 minutes. The interval normally starts when the scheduled run finishes. If no final result was recorded, it starts at the scheduled attempt.", "24h یعنی ۲۴ ساعت و 30m یعنی ۳۰ دقیقه. فاصله معمولاً از پایان اجرای زمان‌بندی‌شده محاسبه می‌شود. اگر نتیجهٔ نهایی ثبت نشود، زمان شروع تلاش ملاک است."},
+	"cleanup_preview":            {"Preview cleanup", "پیش‌نمایش پاک‌سازی"},
+	"retention_policies":         {"Configured retention policies (including paused)", "سیاست‌های نگهداری تنظیم‌شده (شامل متوقف‌شده‌ها)"},
+	"restore_source":             {"Source database", "پایگاه دادهٔ مبدأ"},
+	"writer_explained":           {"The writer is the Controller authorized to record changes.", "نویسنده همان کنترلر مجاز به ثبت تغییرات است."},
+	"restore_review":             {"Review before restoring", "بازبینی پیش از بازیابی"},
+	"restore_impact":             {"Restoring writes to the target database and may interrupt service. A ready writer alone does not mean recovery is ready. Review outstanding checks and dependencies.", "بازیابی در پایگاه دادهٔ مقصد می‌نویسد و ممکن است سرویس را مختل کند. آماده بودن نویسنده به‌تنهایی به معنی آمادگی کل بازیابی نیست. بررسی‌ها و وابستگی‌های باقی‌مانده را مرور کنید."},
 	"last_backup":                {"Last recorded successful backup", "آخرین پشتیبان موفق ثبت‌شده"},
 	"last_attempt":               {"Latest delivery attempt", "آخرین تلاش ارسال"},
 	"last_delivery":              {"Last acknowledged delivery", "آخرین ارسال تأییدشده"},
@@ -281,7 +307,7 @@ var panelMessages = map[string][2]string{
 	"new_retention":              {"Add retention policy", "افزودن سیاست نگهداری"},
 	"restore_desc":               {"First import and verify a complete ZIP or all parts. Then review the destination and restore plan before applying it.", "ابتدا فایل ZIP کامل یا همه بخش‌های آن را وارد و بررسی کنید. سپس مقصد و برنامه بازیابی را بازبینی کنید و پس از آن اجرا کنید."},
 	"upload":                     {"Upload ZIP files", "بارگذاری فایل‌های ZIP"},
-	"local_files":                {"Select files on the destination server", "انتخاب فایل‌های موجود روی سرور مقصد"},
+	"local_files":                {"Manual server paths (advanced)", "ورود دستی مسیرهای سرور (پیشرفته)"},
 	"ordinary":                   {"Complete native ZIP", "ZIP کامل بومی"},
 	"multipart":                  {"Multipart ZIP set", "مجموعه ZIP چندبخشی"},
 	"file_type":                  {"Archive type", "نوع آرشیو"},
@@ -410,7 +436,7 @@ func panelPageTitle(lang, page string) string {
 	case "connectivity":
 		page = "native_resources"
 	case "settings_management":
-		page = "management"
+		page = "management_nodes"
 	}
 	return panelText(lang, page)
 }

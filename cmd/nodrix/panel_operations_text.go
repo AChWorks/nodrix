@@ -1,8 +1,19 @@
 package main
 
 var panelOperationMessages = map[string][2]string{
+	"node_method_operations":             {"For a fresh install when you can run a command on the host.", "برای نصب تازه، وقتی خودتان روی سرور دستور اجرا می‌کنید."},
+	"node_method_connectivity":           {"Install remotely when the controller can reach the host over SSH.", "برای نصب از راه دور، وقتی کنترلر از طریق SSH به سرور دسترسی دارد."},
+	"node_method_nodes":                  {"Register an existing Agent with a prepared certificate and join secret.", "برای ثبت Agent موجود که گواهی و رمز عضویت آن آماده است."},
+	"node_method_backup":                 {"Transfer files manually when online enrollment is unavailable.", "برای انتقال دستی فایل‌ها، وقتی عضویت آنلاین ممکن نیست."},
+	"node_command_steps":                 {"Create the command, run it on the host, then check last contact in Nodes.", "دستور را بسازید، روی سرور اجرا کنید و سپس آخرین تماس را در فهرست نودها بررسی کنید."},
+	"node_install_options":               {"Advanced · Mirror and certificate expiry", "پیشرفته · Mirror و انقضای گواهی"},
+	"ops_receipt_present":                {"Recorded", "ثبت شده"},
 	"ops_recorded_observation":           {"Receipt observation", "مشاهده رسید"},
 	"ops_recorded_progress":              {"Recorded operation evidence", "شواهد ثبت‌شده عملیات"},
+	"ops_more_filters":                   {"More filters", "فیلترهای بیشتر"},
+	"ops_show_fields":                    {"Show operation fields", "نمایش فیلدهای عملیات"},
+	"ops_uncertain_next":                 {"Refresh and verify the current resource state before considering a retry.", "پیش از تصمیم برای تکرار، صفحه را تازه و وضعیت فعلی منبع را بررسی کنید."},
+	"ops_rejected_next":                  {"Check the receipt and resource settings before editing.", "پیش از ویرایش، رسید و تنظیمات منبع را بررسی کنید."},
 	"ops_progress_notice":                {"This job exposes its current state and retained receipt, not a complete stage history. When applicable, connection workflow stages are shown on the connection.", "این عملیات وضعیت فعلی و رسید ثبت‌شده را نشان می‌دهد، نه تاریخچه کامل مراحل. مراحل گردش کار اتصال، در صورت وجود، در صفحه اتصال نمایش داده می‌شوند."},
 	"ops_finished":                       {"Finished", "پایان"},
 	"ops_choose_task":                    {"Choose a task", "انتخاب کار"},

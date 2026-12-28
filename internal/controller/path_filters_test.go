@@ -104,6 +104,21 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 	_, err = s.db.Exec(ctx, `UPDATE jobs SET created_at=CASE command->'path_workload'->>'run_id' WHEN 'one' THEN '2026-01-01T00:00:00Z'::timestamptz WHEN 'two' THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-03T00:00:00Z'::timestamptz END WHERE command->'path_workload' IS NOT NULL`)
 	must(err)
 	q := BrowseQuery{Source: "b", Destination: "a", Direction: "b_to_a", Workload: "udp", Since: "2026-01-01T00:00:00Z", Until: "2026-01-03T00:00:00Z", Limit: 1}
+	batch, results, err := s.PathRunResults(ctx, BrowseQuery{Limit: 2})
+	must(err)
+	if len(batch.Items) != 2 || len(results) != 2 {
+		t.Fatal("unexpected result page", batch, results)
+	}
+	for _, row := range batch.Items {
+		if len(results[row.ID]) != 2 {
+			t.Fatal("missing direction", row.ID)
+		}
+		for _, d := range results[row.ID] {
+			if d.State != "pending" || d.Receiver != nil {
+				t.Fatal("pending job shown as measurement", d)
+			}
+		}
+	}
 	page, err := s.ListPathRuns(ctx, q)
 	must(err)
 	wantMatch := PathRunDirectionSummary{Direction: "b_to_a", Sender: "b", Receiver: "a", Workload: "udp"}

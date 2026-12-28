@@ -4,7 +4,7 @@
 {{define "probe_definition_status"}}
 <strong>{{t .page.Lang (printf "probe_definition_%s" .row.ReportState)}}</strong>{{if not .row.Active}}<small class="sub">{{t .page.Lang "probe_node_inactive"}}</small>{{end}}
 {{with .row.Actual}}{{if .Effective}}<small class="sub">{{if .Effective.Paused}}{{t $.page.Lang "probe_schedule_paused"}}{{else if .ScheduledCollection}}{{t $.page.Lang "probe_schedule_eligible"}}{{else}}{{t $.page.Lang "probe_schedule_disabled"}}{{end}}</small>{{end}}{{end}}
-{{with .row.ReportAt}}<small class="sub">{{t $.page.Lang "reported_at"}} <bdi>{{date .}}</bdi></small>{{end}}
+{{with .row.ReportAt}}<small class="sub">{{t $.page.Lang "probe_last_report"}} <bdi>{{date .}}</bdi></small>{{else}}<small class="sub">{{t .page.Lang "probe_no_report"}}</small>{{end}}
 {{end}}
 {{define "probe_definitions"}}
 <div class="page-head section-head"><div><a class="back-link" href="/monitoring">{{template "panel_icon" "chevron-right"}}{{t .Lang "monitoring"}}</a><h1>{{t .Lang "reachability"}}</h1><p>{{t .Lang "probe_definition_notice"}}</p></div><a class="button primary" href="/monitoring/reachability/definitions/new?node={{.Ops.Query.Node}}">{{t .Lang "probe_create"}}</a></div>

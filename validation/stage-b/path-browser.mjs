@@ -31,7 +31,7 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
                     heading:document.querySelector("h1")?.textContent,
                     theme:document.documentElement.dataset.theme,
                     font:document.fonts.check("14px Vazirmatn"),
-                    result:[...document.querySelectorAll("main .capacity-reading strong")].map(e=>e.textContent.trim()).filter(s=>/^[0-9.]+ bit\/s$/.test(s))
+                    result:[...document.querySelectorAll("main .capacity-reading strong")].map(e=>e.textContent.trim()).filter(s=>/^\d+(?:\.\d+)?(?:e[+-]?\d+)? [kMGT]?bit\/s$/.test(s))
                 }));
                 if (response.status()!==200 || actual.scroll>width+1 || actual.dir!==(lang==="fa"?"rtl":"ltr") || actual.theme!==theme || (lang==="fa"&&!actual.font) || !actual.heading ||
                     ((name==="native"||name==="compare"||name==="service") && (actual.result.length!==(name==="service"?1:2)||actual.result.some(s=>parseFloat(s)<=0)))) {
@@ -52,11 +52,13 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
         const picker = page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_b]')});
         await picker.locator("summary").click();
         await picker.locator('[data-node-choice="fixture-node-b"]').click();
+        await field("plan_id").locator("xpath=ancestor::details[1]/summary").click();
         await fill("plan_id",plan);
         await field("mode").selectOption("forward");
         await field("f_protocol").selectOption(translated?"tcp":"udp");
         await fill("f_sender_address","127.0.0.1");
         await fill("f_receiver_address","127.0.0.2");
+        await field("f_sender_interface").locator("xpath=ancestor::details[1]/summary").click();
         await fill("f_sender_interface","lo");
         await fill("f_receiver_interface","lo");
         await fill("f_port","5201");

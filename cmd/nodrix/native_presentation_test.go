@@ -119,6 +119,7 @@ func TestConnectionReviewProjection(t *testing.T) {
 				"STL: GRE", "Backhaul: TCP", "STL: WireGuard", "fixture-node-a", "fixture-node-b", "192.0.2.11",
 				"10.211.0.1:19941", "127.0.0.1:18888", "fixture-proxy", "127.0.0.1:8080",
 				panelText(lang, "connection_review_dynamic_port"), panelText(lang, "connection_review_recipient"),
+				panelText(lang, "link_queue_create"), panelText(lang, "link_review_create"), panelText(lang, "link_entry"), panelText(lang, "link_exit"),
 				panelText(lang, "connection_review_planned_notice"), panelText(lang, "connection_enable_udp_forwarding"),
 				"51821", "51820", "fixture-exact-review", "name=\"prepared\"", "name=\"signature\"",
 			} {
@@ -135,6 +136,18 @@ func TestConnectionReviewProjection(t *testing.T) {
 				t.Error("reviewed JSON was not retained unchanged")
 			}
 		}
+	}
+	correction := review
+	correction.Plan.Revision = 2
+	page := panelPresentationFixture("en", "connection_new")
+	page.Ops.ConnectionDraft.Review = &correction
+	var corrected bytes.Buffer
+	if err := tpl.ExecuteTemplate(&corrected, "panel.html", page); err != nil {
+		t.Fatal(err)
+	}
+	summary, _, found := strings.Cut(corrected.String(), `<article class="record">`)
+	if !found || !strings.Contains(summary, "127.0.0.1:18888") || !strings.Contains(summary, panelText("en", "link_review_correct")) || !strings.Contains(corrected.String(), panelText("en", "link_queue_correct")) {
+		t.Error("missing reviewed route or correction intent")
 	}
 	after, err := json.Marshal(review)
 	if err != nil || !bytes.Equal(raw, after) {

@@ -245,6 +245,9 @@ type PathRunView struct {
 	Directions []PathDirectionResult `json:"directions"`
 }
 
+const pathRunSQL = `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp()
+ FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`
+
 type pathRunReader interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
@@ -260,11 +263,16 @@ func (s *Store) readPathRun(ctx context.Context, reader pathRunReader, id string
 	if !protocol.ValidID(id) {
 		return out, diagnostic.Known("path.run.read", "validation", errors.New("valid run ID required"))
 	}
-	rows, err := reader.Query(ctx, `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp()
- FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`, id)
+	rows, err := reader.Query(ctx, pathRunSQL, id)
 	if err != nil {
 		return out, err
 	}
+	return s.scanPathRun(rows, id)
+}
+
+func (s *Store) scanPathRun(rows pgx.Rows, id string) (PathRunView, error) {
+	var out PathRunView
+	var err error
 	defer rows.Close()
 	children := map[string]PathRunChild{}
 	for rows.Next() {

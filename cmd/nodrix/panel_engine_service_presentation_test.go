@@ -36,7 +36,7 @@ func TestServiceListAndDraftPresentation(t *testing.T) {
 					t.Fatalf("%s: missing %q", lang, value)
 				}
 			}
-			for _, value := range []string{"example.invalid", "frp:one", "run-a"} {
+			for _, value := range []string{"example.invalid", "frp:one", "run-a", panelText(lang, "link_service_details")} {
 				if strings.Contains(raw, value) != allowed {
 					t.Fatalf("%s: detail grant %v, value %q", lang, allowed, value)
 				}
@@ -52,7 +52,7 @@ func TestServiceListAndDraftPresentation(t *testing.T) {
 		if err := tpl.ExecuteTemplate(&out, "service_edit", v); err != nil {
 			t.Fatal(err)
 		}
-		for _, value := range []string{`data-service-draft`, `data-service-preview`, "example.invalid", "frp:one", "run-a", panelText(lang, "service_preview_help"), `name="csrf"`} {
+		for _, value := range []string{`data-service-draft`, `data-service-preview`, panelText(lang, "link_service_state"), panelText(lang, "link_service_revision"), "example.invalid", "frp:one", "run-a", panelText(lang, "service_preview_help"), `name="csrf"`} {
 			if !strings.Contains(out.String(), value) {
 				t.Fatalf("%s: draft missing %q", lang, value)
 			}

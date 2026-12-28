@@ -229,6 +229,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"nodeState":                    panelNodeState,
 		"nodeURL":                      panelNodeURL,
 		"nodeName":                     panelNodeName,
+		"pathBitrate":                  panelBitrate,
 		"pathNodeName":                 panelPathNodeName,
 		"nodeLocation":                 panelNodeLocation,
 		"nodeContact":                  panelNodeContact,

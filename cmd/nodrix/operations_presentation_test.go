@@ -22,6 +22,8 @@ func TestOperationEvidencePresentation(t *testing.T) {
 			for _, receipt := range []bool{false, true} {
 				v := operationalTemplateFixture(lang, "job")
 				v.Ops.Job.Receipt.Detail = detail
+				const workflow = "/connectivity/connections/workflow/fixture-pair#connection-view-history"
+				v.Ops.JobWorkflowURL = workflow
 				if !receipt {
 					v.Ops.Job.Receipt = nil
 				}
@@ -35,6 +37,12 @@ func TestOperationEvidencePresentation(t *testing.T) {
 					t.Fatalf("%s human=%v receipt=%v: %v", lang, human, receipt, err)
 				}
 				body := out.String()
+				if strings.Contains(body, workflow) == human || !strings.Contains(body, panelText(lang, "ops_rejected_next")) {
+					t.Fatalf("wrong workflow visibility or missing next check for human=%v", human)
+				}
+				if strings.Count(body, `class="status s-rejected"`) != 1 || strings.Contains(body, panelText(lang, "observed")+": "+panelText(lang, "unknown")) {
+					t.Fatalf("repeated status or contradictory receipt observation for human=%v", human)
+				}
 				if !strings.Contains(body, "data-job-evidence") || !strings.Contains(body, panelText(lang, "ops_progress_notice")) {
 					t.Fatalf("missing qualified evidence: %s", body)
 				}
@@ -92,6 +100,13 @@ func TestOperationsListAndTaskChoices(t *testing.T) {
 						t.Errorf("%s missing %s", page, key)
 					}
 				}
+				base := "/operations"
+				if page == "human_jobs" {
+					base = "/human/jobs"
+				}
+				if !strings.Contains(body, base+"?state=uncertain") || !strings.Contains(body, "<details><summary>"+panelText(lang, "operation_id")+"</summary>") {
+					t.Errorf("%s missing filter or operation ID disclosure", page)
+				}
 				if page == "human_jobs" && strings.Contains(body, `href="/human/nodes/fixture-node"`) {
 					t.Fatal("node link exposed without node grant")
 				}
@@ -103,7 +118,7 @@ func TestOperationsListAndTaskChoices(t *testing.T) {
 func TestDisplayedJobCountsAndPagination(t *testing.T) {
 	jobs := []controller.OperationSummary{{State: "queued"}, {State: "rejected"}, {State: "queued"}}
 	got := panelDisplayedJobCounts(jobs)
-	if len(got) != 2 || got[0].State != "queued" || got[0].Count != 2 || got[1].State != "rejected" || got[1].Count != 1 {
+	if len(got) != 2 || got[1].State != "queued" || got[1].Count != 2 || got[0].State != "rejected" || got[0].Count != 1 {
 		t.Fatal(got)
 	}
 	q := controller.BrowseQuery{Node: "selected-node", State: "rejected", Search: "address", Limit: 25}

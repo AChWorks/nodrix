@@ -64,7 +64,7 @@
 {{if and (eq (len .profiles) 1) (or (not .selected) (eq .selected $first.Selection))}}
 <div class="field" data-profile-summary><span class="field-label">{{t .lang "onboarding_profile"}}</span><input type="hidden" name="profile" value="{{$first.Selection}}">
 <div class="profile-summary"><bdi>{{$first.ID}} · {{$first.Version}}</bdi>{{if $first.IssuerSHA256}}<small class="sub">{{t .lang "onboarding_issuer_configured"}}</small>{{end}}</div>
-<small class="sub">{{t .lang "onboarding_profile_auto_help"}}</small></div>
+{{if not .compact}}<small class="sub">{{t .lang "onboarding_profile_auto_help"}}</small>{{end}}</div>
 {{else}}
 <div class="field"><label>{{t .lang "onboarding_profile"}}<span class="select-control"><select name="profile" required><option value="">—</option>{{range .profiles}}<option value="{{.Selection}}" {{if eq $.selected .Selection}}selected{{end}}>{{.ID}} · {{.Version}}{{if .IssuerSHA256}} · {{t $.lang "onboarding_issuer_configured"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_profile_help"}}</small></div>
 {{end}}
@@ -95,11 +95,11 @@
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
 <div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
-{{if not .Offline}}<div class="workspace-grid option-grid">
-<section class="card option-card"><h2>{{t .Lang "onboarding_command"}}</h2><p>{{t .Lang "onboarding_command_help"}}</p><a class="button primary" href="/node-onboarding/command">{{t .Lang "onboarding_command_create"}}</a></section>
-<section class="card option-card"><h2>{{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "onboarding_ssh_help"}}</p><a class="button" href="/node-onboarding/ssh">{{t .Lang "onboarding_ssh_install"}}</a></section>
-<section class="card option-card"><h2>{{t .Lang "onboarding_existing"}}</h2><p>{{t .Lang "register_help"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
-<section class="card option-card"><h2>{{t .Lang "onboarding_offline"}}</h2><p>{{t .Lang "onboarding_offline_help"}}</p><a class="button" href="/node-onboarding/offline">{{t .Lang "onboarding_choose_bundle"}}</a></section>
+{{if not .Offline}}<div class="workspace-grid option-grid node-methods">
+<section class="card option-card"><h2>{{template "panel_icon" "operations"}} {{t .Lang "onboarding_command"}}</h2><p>{{t .Lang "node_method_operations"}}</p><a class="button primary" href="/node-onboarding/command">{{t .Lang "onboarding_command_create"}}</a></section>
+<section class="card option-card"><h2>{{template "panel_icon" "connectivity"}} {{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "node_method_connectivity"}}</p><a class="button" href="/node-onboarding/ssh">{{t .Lang "onboarding_ssh_install"}}</a></section>
+<section class="card option-card"><h2>{{template "panel_icon" "nodes"}} {{t .Lang "onboarding_existing"}}</h2><p>{{t .Lang "node_method_nodes"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
+<section class="card option-card"><h2>{{template "panel_icon" "backup"}} {{t .Lang "onboarding_offline"}}</h2><p>{{t .Lang "node_method_backup"}}</p><a class="button" href="/node-onboarding/offline">{{t .Lang "onboarding_choose_bundle"}}</a></section>
 </div>{{end}}
 {{else if or (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline")}}
 {{template "onboarding_independent" .}}
@@ -184,20 +184,22 @@
 {{end}}
 
 {{define "onboarding_independent"}}
-<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang .Page}}</h1><p>{{if eq .Page "onboarding_command"}}{{t .Lang "onboarding_command_help"}}{{else if eq .Page "onboarding_ssh"}}{{t .Lang "onboarding_ssh_help"}}{{else}}{{t .Lang "onboarding_offline_help"}}{{end}}</p></div>
+<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang .Page}}</h1><p>{{if eq .Page "onboarding_command"}}{{t .Lang "node_command_steps"}}{{else if eq .Page "onboarding_ssh"}}{{t .Lang "onboarding_ssh_help"}}{{else}}{{t .Lang "onboarding_offline_help"}}{{end}}</p></div>
 {{if and (not .Offline) .Onboarding.Independent}}
 {{$i := .Onboarding.Independent}}
 {{if not $i.State}}
-<section class="card">{{if eq $i.Mode "command"}}<h2>{{t .Lang "onboarding_node_config"}}</h2>{{end}}<p>{{t .Lang "onboarding_independent_help"}}</p>
+<section class="card">{{if eq $i.Mode "command"}}<h2>{{t .Lang "onboarding_node_config"}}</h2>{{else}}<p>{{t .Lang "onboarding_independent_help"}}</p>{{end}}
 {{if .Onboarding.ProfilesUnavailable}}<p class="alert">{{t .Lang "onboarding_profiles_unavailable"}}</p>{{end}}
 {{if .Onboarding.Profiles}}
 <form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}" {{if eq $i.Mode "ssh"}}data-ssh-selection data-ssh-install-progress{{end}}>
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$i.ID}}">
 <label>{{t .Lang "node"}}<input name="node" value="{{$i.Node}}" dir="ltr" required></label>
-{{template "onboarding_profile_selection" (dict "lang" .Lang "profiles" .Onboarding.Profiles "selected" $i.Profile)}}
+{{template "onboarding_profile_selection" (dict "lang" .Lang "profiles" .Onboarding.Profiles "selected" $i.Profile "compact" (eq $i.Mode "command"))}}
+{{if eq $i.Mode "command"}}<details data-install-options {{if or .Error $i.MirrorURL $i.CertificateExpiry}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "node_install_options"}} <span data-install-values>{{if $i.MirrorURL}}{{t .Lang "onboarding_mirror"}} · {{end}}{{if $i.CertificateExpiry}}<bdi>{{$i.CertificateExpiry}}</bdi>{{else}}{{t .Lang "onboarding_cert_default"}}{{end}}</span></summary><div class="fields">{{if eq (len .Onboarding.Profiles) 1}}<small class="sub">{{t .Lang "onboarding_profile_auto_help"}}</small>{{end}}<p class="sub">{{t .Lang "onboarding_independent_help"}}</p>{{end}}
 {{if ne $i.Mode "offline"}}
 <div class="field"><label for="independent-mirror">{{t .Lang "onboarding_mirror"}}</label><input id="independent-mirror" name="mirror_url" type="url" dir="ltr" value="{{$i.MirrorURL}}" placeholder="https://mirror.example.com/nodrix" aria-describedby="independent-mirror-help"><small id="independent-mirror-help" class="field-help">{{t .Lang "onboarding_mirror_help"}}</small></div>
 {{end}}
+{{if eq $i.Mode "command"}}{{template "independent_cert_expiry" (dict "Lang" .Lang "expiry" $i.CertificateExpiry)}}</div></details>{{end}}
 <details class="technical-details" {{if or $i.EnrollmentDialAddress $i.ManagementDialAddress}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "onboarding_alternate_route"}}</summary><div class="fields"><p class="sub">{{t .Lang "onboarding_alternate_route_help"}}</p>
 {{if ne $i.Mode "offline"}}
 <div class="field"><label for="independent-enrollment-route">{{t .Lang "onboarding_enrollment_route"}}</label><input id="independent-enrollment-route" name="enrollment_dial_address" dir="ltr" value="{{$i.EnrollmentDialAddress}}" placeholder="relay.example.com:443" aria-describedby="independent-enrollment-route-help"><small id="independent-enrollment-route-help" class="field-help">{{t .Lang "onboarding_enrollment_route_help"}}</small></div>
@@ -205,7 +207,7 @@
 <div class="field"><label for="independent-management-route">{{t .Lang "onboarding_management_route"}}</label><input id="independent-management-route" name="management_dial_address" dir="ltr" value="{{$i.ManagementDialAddress}}" placeholder="relay.example.com:7790" aria-describedby="independent-management-route-help"><small id="independent-management-route-help" class="field-help">{{t .Lang "onboarding_management_route_help"}}</small></div>
 </div></details>
 {{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $i.RegistrationExpiryMode "value" $i.RegistrationExpiry)}}
-<div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$i.CertificateExpiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>
+{{if ne $i.Mode "command"}}{{template "independent_cert_expiry" (dict "Lang" .Lang "expiry" $i.CertificateExpiry)}}{{end}}
 {{if eq $i.Mode "ssh"}}
 <fieldset><legend>{{t .Lang "onboarding_target"}}</legend>
 {{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "target" "peer" $i.Target "optional" false "observe" true "keyConfigured" .Onboarding.KeyConfigured)}}
@@ -359,3 +361,5 @@
 <a class="button" hidden data-progress-receipt href="/node-onboarding/ssh/{{.id}}">{{t .lang "onboarding_progress_open"}}</a>
 </div>
 {{end}}
+
+{{define "independent_cert_expiry"}}<div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{.expiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>{{end}}

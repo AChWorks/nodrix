@@ -5,7 +5,7 @@
 {{if or (not .Human) .HumanView.CanResources .HumanView.CanEngineDiscovery}}<a href="{{$base}}?view=engines" {{if eq $view "engines"}}aria-current="page"{{end}}>{{t .Lang "native_resources"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorConnections}}<a href="{{$base}}?view=connections" {{if eq $view "connections"}}aria-current="page"{{end}}>{{t .Lang "connections"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorServices}}<a href="{{$base}}?view=services" {{if eq $view "services"}}aria-current="page"{{end}}>{{t .Lang "services"}}</a>{{end}}
-{{if or (not .Human) .HumanView.CanMonitorPaths}}<a href="{{$base}}?view=paths" {{if eq $view "paths"}}aria-current="page"{{end}}>{{t .Lang "path_history"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanMonitorPaths}}<a href="{{$base}}?view=paths" {{if eq $view "paths"}}aria-current="page"{{end}}>{{t .Lang "path_monitor_results"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorIncidents}}<a href="{{$base}}?view=incidents" {{if eq $view "incidents"}}aria-current="page"{{end}}>{{t .Lang "monitoring_incidents"}}</a>{{end}}
 </nav>
 {{end}}

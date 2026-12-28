@@ -71,10 +71,12 @@ type connectionReviewField struct {
 	Dir   string
 }
 type connectionReviewMemberView struct {
-	Title  string
-	Node   string
-	Action string
-	Fields []connectionReviewField
+	Title              string
+	Node               string
+	Action             string
+	Fields             []connectionReviewField
+	Routes             []connectionReviewField
+	Entry, Destination bool
 }
 
 // Distinguish an already admitted exact operation from a proposed new one.
@@ -180,7 +182,9 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 		v.Title = nativeEngineModeLabel(r.Engine, b.Transport)
 		localized("role", panelText(lang, "backhaul_"+b.Role))
 		add("tunnel", b.Tunnel)
-		if b.Role == protocol.BackhaulServer {
+		v.Entry = b.Role == protocol.BackhaulServer
+		v.Destination = b.Role == protocol.BackhaulClient
+		if v.Entry {
 			if p, ok := protocol.BackhaulProfile(b.Transport); ok && p.AcceptUDP {
 				boolean("connection_enable_udp_forwarding", b.UDP)
 			}
@@ -188,6 +192,8 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 			if len(mappings) == 0 {
 				localized("connection_mappings", panelText(lang, "connection_review_control_only"))
 			}
+			first := len(v.Fields)
+
 			for i, m := range mappings {
 				bind := m.Bind
 				if m.EndPort != 0 {
@@ -202,10 +208,12 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 					bind + " → " + backend, "ltr",
 				})
 			}
+			v.Routes = v.Fields[first:]
 		}
 	case r.FRP != nil:
 		f := r.FRP
 		if s := f.Server; s != nil {
+			v.Entry = true
 			localized("role", panelText(lang, "backhaul_server"))
 			add("frp_control", s.Control)
 			add("frp_proxy_bind", s.ProxyBind)
@@ -219,6 +227,8 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 			add("frp_server", cl.Server)
 			add("frp_source", cl.Source)
 			boolean("frp_enable_tls", cl.EnableTLS)
+			v.Destination = true
+			first := len(v.Fields)
 			for _, p := range cl.Proxies {
 				remote := fmt.Sprint(p.RemotePort)
 				if p.RemotePort == 0 {
@@ -226,6 +236,7 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 				}
 				add("frp_proxy", fmt.Sprintf("%s (%s): %s → %s", p.Name, strings.ToUpper(p.Protocol), remote, p.Backend))
 			}
+			v.Routes = v.Fields[first:]
 		}
 	}
 	return v

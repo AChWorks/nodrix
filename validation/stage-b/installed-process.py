@@ -286,7 +286,7 @@ def fixture(life, *, path_only=False, artifact_lifecycle=False, enrollment_only=
         if checked_run("git", "status", "--porcelain"):
             raise RuntimeError("packaged candidate qualification requires its clean fixture checkout")
         info = checked_run("go", "version", "-m", "-json", str(destination))
-        metadata = {s["Key"]: s["Value"] for s in json.loads(info)["Settings"]}
+        metadata = {s["Key"]: s.get("Value", "") for s in json.loads(info)["Settings"]}
         if metadata.get("vcs.revision") != revision or metadata.get("vcs.modified") != "false":
             raise RuntimeError("selected candidate executable differs from clean fixture revision")
         print("PACKAGED_CANDIDATE_VERIFIED", revision, actual, destination.stat().st_size, flush=True)

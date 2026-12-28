@@ -235,11 +235,20 @@ export async function validateHumanPanelBrowser(page, base) {
     ]) {
         await page.goto(base+path+"?lang=en&limit=1&"+filter);
         const table=page.locator("main table");
+        const revealJobID=async()=>{
+            if(path!=="/human/jobs")return;
+            const disclosure=table.locator("tbody tr td:first-child details");
+            assert(await disclosure.count()===1 && !await disclosure.evaluate(d=>d.open),"job ID not folded");
+            await disclosure.locator("summary").click();
+            assert(await disclosure.locator("bdi").isVisible(),"job ID inaccessible");
+        };
+        await revealJobID();
         assert((await table.innerText()).includes(first)&&!(await table.innerText()).includes(second),"wrong first scoped row");
         const continuation=page.locator('main a[href*="cursor="]');
         assert(await continuation.count()===1,"missing scoped pagination");
         await continuation.click();
         await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
+        await revealJobID();
         assert((await table.innerText()).includes(second)&&!(await table.innerText()).includes(first),"wrong second scoped row");
         assert(!(await table.innerText()).includes("fixture-node-a")&&!(await table.innerText()).includes("hidden"),"foreign row in scoped table");
         assert(await page.locator('main a[href*="cursor="]').count()===0,"unexpected extra page");
@@ -248,6 +257,7 @@ export async function validateHumanPanelBrowser(page, base) {
         await form.locator('input[name=q]').fill("visible-one");
         await form.locator("button").click();
         await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
+        await revealJobID();
         const rows=await table.innerText();
         assert(rows.includes("visible-one")&&!rows.includes("visible-two")&&!rows.includes("hidden"),"search did not filter authorized records");
     }
@@ -262,7 +272,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.locator('main a[href="/human/jobs/fixture-job-b-visible-one"]').click();
     await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await readMain()).includes("fixture-job-b-visible-one"),"exact authorized detail missing");
-    assert((await readMain()).includes("address:visible-one")&&(await readMain()).includes("Agent receipt")&&(await page.locator("main dd").filter({hasText:/^Present$/}).count())===1,"receipt evidence not rendered");
+    assert((await readMain()).includes("address:visible-one")&&(await readMain()).includes("Agent receipt")&&(await page.locator("[data-job-evidence] p").filter({hasText:/^Receipt observation · Present$/}).count())===1,"receipt evidence not rendered");
     assert(!(await readMain()).includes("synthetic retained fixture"),"raw receipt detail rendered");
     for (const path of ["/human/jobs/fixture-job-a-visible-one","/human/jobs/fixture-job-b-visible-two"]) {
         const result=await page.goto(base+path+"?lang=en");

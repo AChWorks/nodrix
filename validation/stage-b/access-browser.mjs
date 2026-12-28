@@ -30,6 +30,15 @@ export async function validateAccessBrowser(page, base) {
     }
     await page.setViewportSize({width:390,height:844});
     await page.goto(base+"?lang=fa&state=detail");
+    const picker=page.locator("[data-expiry-picker] input");
+    const exact=page.locator("input[name=expires_at]");
+    await picker.fill("2027-01-02T03:04");
+    await picker.blur();
+    if(await exact.inputValue()!=="2027-01-02T03:04:00Z")throw Error("UTC picker changed instant");
+    const offset="2027-01-02T06:34:00+03:30";
+    await exact.fill(offset);
+    if(await exact.inputValue()!==offset || !(await picker.inputValue()).startsWith("2027-01-02T03:04"))
+        throw Error("exact offset lost");
     const rows=page.locator("[data-repeat-row]");
     const initial=await rows.count();
     await page.locator("[data-repeat-add]").click();

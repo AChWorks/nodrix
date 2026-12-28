@@ -346,7 +346,11 @@ function bindDetailViews(listen) {
       }
     });
   }
-  syncDetailViews=hash=>views.forEach(sync=>sync(hash));
+  syncDetailViews=hash=>{
+    views.forEach(sync=>sync(hash));
+    const target=fragmentTarget(hash);
+    if(target instanceof HTMLDetailsElement) target.open=true;
+  };
   syncDetailViews(location.hash);
   listen(window,"hashchange",()=>{
     if(!readNavigationOwnsFragments) syncDetailViews(location.hash);
@@ -360,6 +364,30 @@ function bindPanelView() {
   bindFieldDescriptions(document);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
+  for(const filters of document.querySelectorAll(".node-filters")) {
+    const group=filters.querySelector("[name=group]");
+    const role=filters.querySelector("[name=role]");
+    const refresh=()=>{
+      const values=[group.value,role.value && role.selectedOptions[0].textContent].filter(Boolean);
+      filters.querySelector("[data-filter-values]").textContent=values.map(v=>" · "+v).join("");
+    };
+    listen(filters,"input",refresh);
+    listen(window,"pageshow",refresh);
+    refresh();
+  }
+  const options=document.querySelector("[data-install-options]");
+  if(options) {
+    const mirror=options.querySelector("[name=mirror_url]");
+    const expiry=options.querySelector("[name=certificate_expiry]");
+    const update=()=>{
+      options.querySelector("[data-install-values]").textContent=[
+        mirror.value ? mirror.labels[0].textContent : "",
+        expiry.value || options.querySelector("#independent-cert-help").textContent
+      ].filter(Boolean).join(" · ");
+    };
+    listen(options,"input",update);
+    update();
+  }
   listen(document.getElementById("theme"),"click", () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -458,6 +486,28 @@ function bindPanelView() {
   }
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
+
+  // Keep the precise RFC3339 value as the sole submitted field. The picker
+  // edits UTC directly, independent of the browser's timezone or DST rules.
+  for (const label of document.querySelectorAll("[data-expiry-picker]")) {
+    const picker = label.querySelector("input");
+    const exact = picker.form.elements.namedItem("expires_at");
+    if (!exact || picker.type !== "datetime-local") continue;
+    picker.disabled = false;
+    label.hidden = false;
+    const display = () => {
+      const ms = Date.parse(exact.value);
+      picker.value = Number.isFinite(ms) ? new Date(ms).toISOString().slice(0,19) : "";
+    };
+    display();
+    picker.defaultValue = picker.value;
+    listen(exact,"input",display);
+    listen(picker,"change",() => {
+      if (!picker.validity.valid) return;
+      exact.value = picker.value ? new Date(picker.valueAsNumber).toISOString().replace(".000Z","Z") : "";
+      exact.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+  }
 
   // Inventory browsing is independently authorized; the service save still
   // validates every exact retained reference and its full dependency scope.
@@ -736,6 +786,38 @@ function bindPanelView() {
   // Both selection and settings now live in the same native POST form:
   // reconfigure carries user values without browser storage or GET URLs.
   for (const form of document.querySelectorAll("[data-connection-selection]")) {
+    // Shortcuts only change the native selectors. Keep the latest transfer
+    // choice when toggling a private link or a metadata-only association.
+    const goals = form.querySelector("[data-link-goals]");
+    const path = form.elements.namedItem("connectivity");
+    const transfer = form.elements.namedItem("transfer");
+    if (goals && path && transfer) {
+      let lastTransfer = "";
+      const syncGoals = () => {
+        const forwards = transfer.value !== "none";
+        if (forwards) lastTransfer = transfer.value;
+        const selected = path.value === "existing" ? "existing" :
+          path.value === "new" ? (forwards ? "composed" : "private") :
+          (forwards ? "direct" : "logical");
+        for (const item of goals.querySelectorAll("[data-link-goal]"))
+          item.setAttribute("aria-pressed", String(item.dataset.linkGoal === selected));
+      };
+      listen(goals, "click", event => {
+        const goal = event.target.closest("[data-link-goal]")?.dataset.linkGoal;
+        if (!goal) return;
+        path.value = goal === "existing" ? "existing" :
+          goal === "private" || goal === "composed" ? "new" : "direct";
+        if (goal === "logical" || goal === "private") transfer.value = "none";
+        else if (goal !== "existing") transfer.value = lastTransfer || transfer.options[1].value;
+        path.dispatchEvent(new Event("change", {bubbles:true}));
+        transfer.dispatchEvent(new Event("change", {bubbles:true}));
+      });
+      listen(path, "change", syncGoals);
+      listen(transfer, "change", syncGoals);
+      listen(window, "pageshow", syncGoals);
+      syncGoals();
+      goals.hidden = false;
+    }
     const configuration = form.querySelector("[data-connection-configuration]");
     const notice = form.querySelector("[data-selection-changed]");
     if (!configuration || !notice) continue;
@@ -776,6 +858,10 @@ function bindPanelView() {
       for (const value of composition.querySelectorAll("[data-connection-value]"))
         value.textContent=get(value.dataset.connectionValue)||"—";
       const server = get("server_side")==="b" ? "b" : "a";
+      for (const label of configuration.querySelectorAll("[data-map-node]")) {
+        const side = label.dataset.mapNode === "server" ? server : (server === "a" ? "b" : "a");
+        label.textContent = get("node_"+side);
+      }
       for (const role of composition.querySelectorAll("[data-connection-role]"))
         role.textContent=role.dataset.connectionRole===server ? composition.dataset.roleServer : composition.dataset.roleClient;
       let host=get("server_host");
@@ -797,6 +883,9 @@ function bindPanelView() {
     };
     listen(form,"input", update);
     listen(form,"change", update);
+    listen(form, "click", event => {
+      if (event.target.closest("[data-repeat-add]")) update();
+    });
     listen(window,"pageshow", update);
     // Preserve the exact server-rendered initial effective values,
     // including native IP canonicalization. Live changes are advisory.

@@ -2,12 +2,32 @@ package main
 
 import (
 	"bytes"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
+
+func TestPathReadingsRespectDirectionAndZero(t *testing.T) {
+	match := controller.PathRunDirectionSummary{Direction: "a_to_b", Sender: "a", Receiver: "b", Workload: "tcp"}
+	rows := []controller.PathRunSummary{
+		{ID: "old", Matches: []controller.PathRunDirectionSummary{match}},
+		{ID: "new", Matches: []controller.PathRunDirectionSummary{match}},
+		{ID: "pending", Matches: []controller.PathRunDirectionSummary{match}},
+	}
+	current := &evidence.ReceiverMeasurement{CapturedAt: time.Unix(2, 0)}
+	readings := latestPathReadings(rows, map[string][]controller.PathDirectionResult{
+		"old":     {{Direction: match.Direction, State: "observed", Receiver: &evidence.ReceiverMeasurement{GoodputBPS: 500, CapturedAt: time.Unix(1, 0)}}},
+		"new":     {{Direction: match.Direction, State: "observed", Receiver: current}, {Direction: "b_to_a", State: "observed", Receiver: current}},
+		"pending": {{Direction: match.Direction, State: "pending"}},
+	})
+	if len(readings) != 1 || readings[0].ID != "new" || readings[0].Reading != current || panelBitrate(current.GoodputBPS) != "0 bit/s" || panelBitrate(2e6) != "2 Mbit/s" {
+		t.Fatal(readings)
+	}
+}
 
 func TestPathReviewAndChildReceipts(t *testing.T) {
 	tpl, err := newPanelTemplate()
@@ -19,7 +39,7 @@ func TestPathReviewAndChildReceipts(t *testing.T) {
 		Sender: protocol.PathEndpoint{Node: "node-a", Address: "192.0.2.1", Interface: "eth0",
 			Dependencies: []protocol.ProbeDependency{{Node: "node-a", Resource: "stl:link", Fence: 7, SpecSHA256: "selected-digest"}}},
 		Receiver: protocol.PathEndpoint{Node: "node-b", Address: "192.0.2.2"},
-		Port: 5201, Protocol: "tcp", DurationSeconds: 5, Streams: 1,
+		Port:     5201, Protocol: "tcp", DurationSeconds: 5, Streams: 1,
 	}
 	run := protocol.PathRun{ID: "run-1", PlanID: "plan-1", Revision: 1, WindowSeconds: 30, Directions: []protocol.PathDirection{direction}}
 	task := &protocol.PathTask{Direction: direction, Role: "sender"}
