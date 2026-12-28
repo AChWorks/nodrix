@@ -237,19 +237,22 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 			if ingress && panelLoopback(previousHost) {
 				host, local = previousHost, previousPort
 			}
-			backend, e := ask("Local HTTP ingress backend port (/back to choose another method)", local)
+			backend, e := ask("Local HTTP ingress loopback address or port (/back to choose another method)", net.JoinHostPort(host, local))
 			if e != nil {
 				return p, false, e
 			}
 			if backend == "/back" {
 				continue
 			}
-			b, e := strconv.ParseUint(backend, 10, 16)
-			if e != nil || b == 0 {
-				fmt.Fprintln(c.terminal, "Select a valid local TCP port.")
+			if !strings.Contains(backend, ":") {
+				backend = net.JoinHostPort(host, backend)
+			}
+			bindHost, _, _ := net.SplitHostPort(backend)
+			if _, ok := validSetupBind(backend); !ok || !panelLoopback(bindHost) {
+				fmt.Fprintln(c.terminal, "Select a loopback address with a TCP port from 1 to 65535.")
 				continue
 			}
-			next.PanelListen = net.JoinHostPort(host, strconv.FormatUint(b, 10))
+			next.PanelListen = backend
 			next.DashboardIngress = true
 			fmt.Fprintln(c.terminal, "Configure your existing reverse proxy to forward to http://"+next.PanelListen+". NODRIX does not change it.")
 		} else if method == "4" {

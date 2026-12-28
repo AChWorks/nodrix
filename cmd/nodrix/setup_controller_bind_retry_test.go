@@ -84,3 +84,11 @@ func TestControllerForwardedACMEToManual(t *testing.T) {
 		t.Fatalf("selection %+v err %v", got, err)
 	}
 }
+
+func TestControllerIngressRetryLoopbackOnly(t *testing.T) {
+	prior := controllerHostSelection{DashboardIngress: true, PanelURL: "https://panel.example.test:9443", PanelListen: "[::1]:8080"}
+	got, ok, err := retryControllerDashboard(context.Background(), prior, bindAnswers(t, "3", "", "", "0.0.0.0:8080", "3", "", "", "127.0.0.1:8080"))
+	if err != nil || !ok || got.PanelListen != "127.0.0.1:8080" || got.PanelURL != prior.PanelURL || !got.DashboardIngress {
+		t.Fatalf("selection %+v err %v", got, err)
+	}
+}
