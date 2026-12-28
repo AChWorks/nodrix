@@ -68,7 +68,7 @@ export const views = {
     operations: {case:"operations", variants:["operations_empty"], workflow:"/operations", facets:[search,table]},
     job: {case:"job", workflow:"/operations/:id", facets:[
         facet("progress evidence","main .timeline","main [data-job-evidence]"),records]},
-    newOperation: {case:"operation_new", workflow:"/operations/new", facets:[
+    newOperation: {case:"operation_stl", workflow:"/operations/new", facets:[
         facet("engine selection","main #op-engine",'main select[name=engine]')]},
     backups: {case:"backups", workflow:"/backups", facets:[tabs,table]},
     backupDetail: {case:"backup", workflow:"/backups/:id", facets:[records]},

@@ -46,7 +46,7 @@ are complementary checks, not claims that they have run.
 | probes | definitions / `probe_definitions` | Definitions are separate from reachability history and editing. A table alone does not establish schedules, observations or editor functionality. |
 | operations | `/operations` / `operations`, `operations_empty` | Populated and empty states use the same native search input. Stage status, filtering, retry and grants require separate tests. |
 | job | `/operations/:id` / `job` | Retained receipt/progress, not a prototype stage timeline or execution. Exact stage outcomes and permitted retry/cancel not established. |
-| newOperation | `/operations/new` / `operation_new` | Compares actual engine selectors rather than unrelated first inputs; native typed editor retains advanced contracts. Other fields, preview and submission not exercised. |
+| newOperation | `/operations/new` / `operation_stl` | This draft exposes the engine selector. The `operation_new` fixture shows an already prepared review and omits the editor. Other fields, preview and submission not exercised. |
 | backups | `/backups` / `backups` | Catalog and native recovery tabs replace illustrative history; actual verified backup, chart and create effects unverified. |
 | backupDetail | `/backups/:id` / `backup` | Native retained record, not proof of archive integrity or successful download/delivery. |
 | schedules | `/schedules` / `schedules` | Interval selectors are specific; native editor is in a disclosure and may be hidden by default. Configured delivery and named-profile lifecycle are not established; no profile functionality is added. |

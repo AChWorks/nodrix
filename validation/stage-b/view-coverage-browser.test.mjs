@@ -49,7 +49,7 @@ test("populated and empty states and initial and correction reviews stay distinc
     assert.equal(views.newConnection.facets.find(f => f.name === "connection name").reference, "main input[data-draft=name]");
 });
 
-test("actual overview snapshots distinguish plots, capacity and closed disclosures", {skip: !process.env.PANEL_URL}, async () => {
+test("live snapshots distinguish overview evidence, closed disclosures and operation draft vs review", {skip: !process.env.PANEL_URL}, async () => {
     const base = allowedFixtureURL(process.env.PANEL_URL);
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
@@ -69,6 +69,12 @@ test("actual overview snapshots distinguish plots, capacity and closed disclosur
         const capacity = facets.find(f => f.name === "node capacity");
         for (const lang of ["en","fa"]) for (const width of [1440,390]) {
             await page.setViewportSize({width,height:900});
+            const engine = views.newOperation.facets[0].native;
+            await page.goto(`${base}/?case=${views.newOperation.case}&lang=${lang}`);
+            assert.equal((await snapshot(page, [engine])).facets[engine].visible, true);
+            await page.goto(`${base}/?case=operation_new&lang=${lang}`);
+            assert.equal(await page.locator("#operation-preview").isVisible(), true);
+            assert.equal(await page.locator(engine).count(), 0);
             await page.goto(`${reference}?audit=${lang}-${width}#overview`);
             if (lang === "fa") await page.evaluate(() => document.getElementById("direction").click());
             const closed = "main .chart-area details table";
