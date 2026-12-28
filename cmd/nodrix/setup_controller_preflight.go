@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 // Only the fresh, unpublished setup path performs this observation. Hold
@@ -58,6 +59,40 @@ func preflightControllerListeners(ctx context.Context, p controllerHostSelection
 		return diagnostic.WithDetail("deployment.controller_setup.host_bind."+selected.stage, "unavailable", detail, err)
 	}
 	return nil
+}
+
+// Called with the intent lock held, after reading the retained intent.
+// Reconciliation must update the caller's effective selection even if a
+// later preflight fails and the operator chooses a dashboard retry.
+func prepareRetainedControllerSelection(ctx context.Context, p *controllerHostSelection, intent *controllerHostIntent, intentPath, state string, credentials setupCredentials, inferredPanelIP bool, prompts io.Writer, checkUnpublished func() (bool, error)) (bool, error) {
+	credentials.resume(p, intent.Selection)
+	resumeControllerDashboardSelection(p, intent.Selection, inferredPanelIP)
+	if !protocol.ValidID(intent.Epoch) {
+		return false, setupError("host_conflict", "retained setup identity is invalid; use native recovery")
+	}
+	unpublished, err := checkUnpublished()
+	if err != nil {
+		return false, err
+	}
+	if unpublished {
+		if err = preflightControllerListeners(ctx, *p); err != nil {
+			return unpublished, err
+		}
+		if err = preflightControllerPrerequisites(*p); err != nil {
+			return unpublished, err
+		}
+	}
+	if intent.Selection != *p {
+		if !unpublished {
+			return unpublished, setupError("host_conflict", "native installation has been published; preserve existing settings and use native configuration/recovery")
+		}
+		if err = correctUnpublishedControllerIntent(intentPath, state, *intent, *p); err != nil {
+			return unpublished, err
+		}
+		intent.Selection = *p
+		fmt.Fprintln(prompts, "Dashboard selection corrected. Retained installation identity and credentials preserved.")
+	}
+	return unpublished, nil
 }
 
 // Validate only explicit material here. Existing panelTLS owns the shared

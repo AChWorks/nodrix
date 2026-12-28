@@ -13,6 +13,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"golang.org/x/sys/unix"
 )
 
 func TestControllerPreflightConflictingListeners(t *testing.T) {
@@ -50,6 +51,179 @@ func TestControllerPreflightConflictingListeners(t *testing.T) {
 	}
 	if err = preflightControllerListeners(context.Background(), controllerHostSelection{Listen: address, PanelListen: "127.0.0.1:0"}); err != nil {
 		t.Fatal("preflight did not release sockets:", err)
+	}
+}
+
+func TestControllerIngressEffectiveSelectionReplayAndRetry(t *testing.T) {
+	ctx := context.Background()
+	for _, initialOrigin := range []string{"https://panel.example.test", "https://192.0.2.7"} {
+		t.Run(initialOrigin, func(t *testing.T) {
+			dir := t.TempDir()
+			state, intentDir := filepath.Join(dir, "state"), filepath.Join(dir, "setup")
+			if err := os.Mkdir(state, 0700); err != nil {
+				t.Fatal(err)
+			}
+			dsn := filepath.Join(dir, "dsn")
+			if err := os.WriteFile(dsn, []byte("fixture-dsn"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			occupied, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer occupied.Close()
+			machine, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			machineAddr := machine.Addr().String()
+			replacement, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacementAddr := replacement.Addr().String()
+			machine.Close()
+			replacement.Close()
+			_, oldPort, _ := net.SplitHostPort(occupied.Addr().String())
+			_, newPort, _ := net.SplitHostPort(replacementAddr)
+			base := []string{"-version", "preview", "-sha256", protocol.Digest([]byte("fixture binary")), "-controller-url", "https://machine.example.test:7790", "-listen", machineAddr, "-dsn-file", dsn}
+			initialArgs := append(append([]string{}, base...), "-panel-listen", occupied.Addr().String(), "-panel-url", initialOrigin)
+			initial, err := parseControllerHostSelection(initialArgs, io.Discard, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantIP := ""
+			if initialOrigin == "https://192.0.2.7" {
+				wantIP = "192.0.2.7"
+			}
+			if initial.selection.IP != wantIP || initial.inferredPanelIP != (wantIP != "") {
+				t.Fatalf("initial parser provenance: %+v inferred=%v", initial.selection, initial.inferredPanelIP)
+			}
+			var output bytes.Buffer
+			answers := []string{"3", "192.0.2.8", "443", oldPort}
+			credentials := setupCredentials{terminal: &output, read: func(_ context.Context, prompt string, _ bool) ([]byte, error) {
+				if len(answers) == 0 {
+					t.Fatalf("unexpected prompt: %s", prompt)
+				}
+				answer := answers[0]
+				answers = answers[1:]
+				return []byte(answer), nil
+			}}
+			selected, retry, err := retryControllerDashboard(ctx, initial.selection, credentials)
+			if err != nil || !retry || len(answers) != 0 || selected.IP != wantIP {
+				t.Fatalf("initial guided ingress: %+v retry=%v err=%v", selected, retry, err)
+			}
+			// Omitted credential flags must also be reconciled before a failed
+			// preflight returns the effective selection to the retry menu.
+			selected.Owner = "retained-owner"
+			intent := controllerHostIntent{Epoch: "controller-retained-epoch", Selection: selected}
+			if err = publishControllerHostIntent(ctx, intentDir, intent, []byte(panelTestPassword)); err != nil {
+				t.Fatal(err)
+			}
+			intentPath := filepath.Join(intentDir, "intent.json")
+			replayArgs := append(append([]string{}, base...), "-panel-listen", selected.PanelListen, "-panel-url", selected.PanelURL)
+			parseReplay := func(extra ...string) parsedControllerHostSelection {
+				t.Helper()
+				parsed, e := parseControllerHostSelection(append(append([]string{}, replayArgs...), extra...), io.Discard, 0)
+				if e != nil {
+					t.Fatal(e)
+				}
+				return parsed
+			}
+			// This is the same locked read/reconciliation/preflight path and
+			// retry loop as host setup, without native host installation.
+			var stages []string
+			attempt := func(unpublished bool, calls *[]bool) func(*controllerHostSelection, bool) (controllerHostResult, error) {
+				return func(p *controllerHostSelection, inferred bool) (controllerHostResult, error) {
+					*calls = append(*calls, inferred)
+					lock, e := os.Open(intentDir)
+					if e != nil {
+						t.Fatal(e)
+					}
+					defer lock.Close()
+					if e = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); e != nil {
+						t.Fatal(e)
+					}
+					defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
+					var retained controllerHostIntent
+					if e = readSelectedConfig(intentPath, &retained); e != nil {
+						t.Fatal(e)
+					}
+					_, e = prepareRetainedControllerSelection(ctx, p, &retained, intentPath, state, credentials, inferred, &output, func() (bool, error) { return unpublished, nil })
+					if e != nil {
+						stages = append(stages, diagnostic.Describe(e).Stage)
+					}
+					return controllerHostResult{State: retained.Epoch}, e
+				}
+			}
+			replay := parseReplay()
+			if !replay.inferredPanelIP || replay.selection.IP != "192.0.2.8" {
+				t.Fatalf("replay parser provenance: %+v", replay)
+			}
+			var calls []bool
+			// Exact published replay reconciles the inferred IP but does not
+			// preflight or change the retained intent.
+			result, err := runControllerDashboardSetup(ctx, &replay.selection, setupCredentials{}, replay.inferredPanelIP, attempt(false, &calls))
+			if err != nil || result.State != intent.Epoch || replay.selection != selected {
+				t.Fatalf("exact replay: result=%+v selection=%+v err=%v", result, replay.selection, err)
+			}
+			for _, extra := range [][]string{{"-ip", "192.0.2.7"}, {"-ip", "192.0.2.8"}, {"-controller-url", "https://other.example.test:7790"}} {
+				changed := parseReplay(extra...)
+				if extra[0] == "-ip" && extra[1] == wantIP {
+					continue // An explicit selection equal to the retained one is not a mismatch.
+				}
+				_, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(false, &calls))
+				if e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
+					t.Fatalf("published machine mismatch: %v err=%v", extra, e)
+				}
+			}
+			changed := parseReplay("-panel-listen", replacementAddr)
+			if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(false, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
+				t.Fatalf("published dashboard correction: %v", e)
+			}
+			replay = parseReplay()
+			answers = []string{"3", "192.0.2.8", "443", newPort}
+			calls = nil
+			stages = nil
+			result, err = runControllerDashboardSetup(ctx, &replay.selection, credentials, replay.inferredPanelIP, attempt(true, &calls))
+			if err != nil || result.State != intent.Epoch || len(answers) != 0 || len(calls) != 2 || !calls[0] || calls[1] || len(stages) != 1 || stages[0] != "deployment.controller_setup.host_bind.dashboard" {
+				t.Fatalf("occupied retry: result=%+v calls=%v stages=%v answers=%v err=%v output=%s", result, calls, stages, answers, err, output.String())
+			}
+			expected := selected
+			expected.PanelListen = replacementAddr
+			var retained controllerHostIntent
+			if err = readSelectedConfig(intentPath, &retained); err != nil || retained.Epoch != intent.Epoch || retained.Selection != expected || replay.selection != expected {
+				t.Fatalf("corrected selection: retained=%+v effective=%+v err=%v", retained, replay.selection, err)
+			}
+			for _, explicit := range []string{"192.0.2.8", "192.0.2.9"} {
+				changed = parseReplay("-panel-listen", replacementAddr, "-ip", explicit)
+				if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(true, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
+					t.Fatalf("unpublished explicit machine mismatch %s: %v", explicit, e)
+				}
+			}
+			panel := hostControllerSetupPanel(retained.Selection)
+			panel.PasswordFile = filepath.Join(intentDir, "owner-password")
+			cfg := panelConfig{Listen: panel.Listen, PublicURL: panel.PublicURL, State: filepath.Join(dir, "panel-state"), Catalog: filepath.Join(dir, "backups"), Owner: panel.Owner}
+			panelPath := filepath.Join(state, "panel.json")
+			if err = panelCommand(ctx, controllerPanelInitArgs(panelPath, cfg, panel), strings.NewReader(""), &output); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err = loadPanelConfig(panelPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tlsConfig, err := panelTLS(cfg)
+			if err != nil || tlsConfig != nil || cfg.Listen != replacementAddr || cfg.PublicURL != selected.PanelURL {
+				t.Fatalf("HTTP backend: %+v TLS=%v err=%v", cfg, tlsConfig != nil, err)
+			}
+			changed = parseReplay("-panel-listen", replacementAddr, "-panel-url", "https://192.0.2.9:443")
+			if _, e := runControllerDashboardSetup(ctx, &changed.selection, setupCredentials{}, changed.inferredPanelIP, attempt(true, &calls)); e == nil || diagnostic.Describe(e).Stage != "deployment.controller_setup.host_conflict" {
+				t.Fatalf("published panel configuration correction: %v", e)
+			}
+			if err = readSelectedConfig(intentPath, &retained); err != nil || retained.Epoch != intent.Epoch || retained.Selection != expected {
+				t.Fatalf("rejected correction changed retained intent: %+v err=%v", retained, err)
+			}
+		})
 	}
 }
 

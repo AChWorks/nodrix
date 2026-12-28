@@ -116,21 +116,9 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 			fmt.Fprintln(prompts, "No controlling terminal; using explicit or generated credentials and a protected password file.")
 		}
 	}
-	result, err := setupControllerHost(ctx, p, exe, prompts, credentials, parsed.inferredPanelIP)
-	for credentials.read != nil && retryableDashboardSelection(err) {
-		writeHumanCommandError(credentials.terminal, "Dashboard setup", err)
-		next, retry, choiceErr := retryControllerDashboard(ctx, p, credentials)
-		if choiceErr != nil {
-			err = choiceErr
-			break
-		}
-		if !retry {
-			err = context.Canceled
-			break
-		}
-		p = next
-		result, err = setupControllerHost(ctx, p, exe, prompts, credentials, parsed.inferredPanelIP)
-	}
+	result, err := runControllerDashboardSetup(ctx, &p, credentials, parsed.inferredPanelIP, func(selection *controllerHostSelection, inferredPanelIP bool) (controllerHostResult, error) {
+		return setupControllerHost(ctx, selection, exe, prompts, credentials, inferredPanelIP)
+	})
 	if parsed.asJSON {
 		return errors.Join(err, emitRecovery(out, result))
 	}
@@ -165,6 +153,25 @@ func setupCommand(ctx context.Context, args []string, out, prompts io.Writer) er
 		}
 	}
 	return err
+}
+
+// Parser provenance applies to the original input only, not guided retries.
+// Each attempt and the retry menu share the same effective selection.
+func runControllerDashboardSetup(ctx context.Context, p *controllerHostSelection, credentials setupCredentials, inferredPanelIP bool, attempt func(*controllerHostSelection, bool) (controllerHostResult, error)) (controllerHostResult, error) {
+	result, err := attempt(p, inferredPanelIP)
+	for credentials.read != nil && retryableDashboardSelection(err) {
+		writeHumanCommandError(credentials.terminal, "Dashboard setup", err)
+		next, retry, choiceErr := retryControllerDashboard(ctx, *p, credentials)
+		if choiceErr != nil {
+			return result, choiceErr
+		}
+		if !retry {
+			return result, context.Canceled
+		}
+		*p = next
+		result, err = attempt(p, false)
+	}
+	return result, err
 }
 
 type parsedControllerHostSelection struct {
@@ -341,12 +348,16 @@ func hostControllerSetupPanel(p controllerHostSelection) controllerSetupPanel {
 // The guided ingress choice has no new CLI flag. On a later invocation,
 // restore it only when every other retained selection matches exactly.
 func resumeControllerDashboardSelection(p *controllerHostSelection, retained controllerHostSelection, inferredPanelIP bool) {
+	if inferredPanelIP {
+		candidate := *p
+		candidate.IP = retained.IP
+		if sameControllerNonPanelSelection(retained, candidate) {
+			p.IP = retained.IP
+		}
+	}
 	if retained.DashboardIngress && !p.DashboardIngress {
 		candidate := *p
 		candidate.DashboardIngress = true
-		if inferredPanelIP && retained.IP == "" {
-			candidate.IP = ""
-		}
 		if candidate == retained {
 			*p = candidate
 		}
@@ -444,7 +455,7 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 	return nil
 }
 
-func setupControllerHost(ctx context.Context, p controllerHostSelection, source string, prompts io.Writer, credentials setupCredentials, inferredPanelIP bool) (out controllerHostResult, err error) {
+func setupControllerHost(ctx context.Context, p *controllerHostSelection, source string, prompts io.Writer, credentials setupCredentials, inferredPanelIP bool) (out controllerHostResult, err error) {
 	out.State = "not_prepared"
 	state := filepath.Join("/var/lib", p.Instance)
 	intentDir := state + "-setup"
@@ -486,17 +497,17 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 		if err = deployment.TrustedInstallDirectory(filepath.Dir(intentDir)); err != nil {
 			return out, err
 		}
-		if err = preflightControllerListeners(ctx, p); err != nil {
+		if err = preflightControllerListeners(ctx, *p); err != nil {
 			return out, err
 		}
-		if err = preflightControllerPrerequisites(p); err != nil {
+		if err = preflightControllerPrerequisites(*p); err != nil {
 			return out, err
 		}
-		password, e := credentials.initial(ctx, &p)
+		password, e := credentials.initial(ctx, p)
 		if e != nil {
 			return out, e
 		}
-		initial := controllerHostIntent{Selection: p, Epoch: "controller-" + diagnostic.NewRequestID()}
+		initial := controllerHostIntent{Selection: *p, Epoch: "controller-" + diagnostic.NewRequestID()}
 		err = publishControllerHostIntent(ctx, intentDir, initial, password)
 		clear(password)
 		if err != nil {
@@ -523,32 +534,11 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	if err = readSelectedConfig(intentPath, &intent); err != nil {
 		return out, err
 	}
-	credentials.resume(&p, intent.Selection)
-	resumeControllerDashboardSelection(&p, intent.Selection, inferredPanelIP)
-	if !protocol.ValidID(intent.Epoch) {
-		return out, setupError("host_conflict", "retained setup identity is invalid; use native recovery")
-	}
-	unpublished, e := controllerSetupUnpublished(ctx, intentDir, unit, unitPath)
-	if e != nil {
-		return out, e
-	}
-	if unpublished {
-		if err = preflightControllerListeners(ctx, p); err != nil {
-			return out, err
-		}
-		if err = preflightControllerPrerequisites(p); err != nil {
-			return out, err
-		}
-	}
-	if intent.Selection != p {
-		if !unpublished {
-			return out, setupError("host_conflict", "native installation has been published; preserve existing settings and use native configuration/recovery")
-		}
-		if err = correctUnpublishedControllerIntent(intentPath, state, intent, p); err != nil {
-			return out, err
-		}
-		intent.Selection = p
-		fmt.Fprintln(prompts, "Dashboard selection corrected. Retained installation identity and credentials preserved.")
+	unpublished, err := prepareRetainedControllerSelection(ctx, p, &intent, intentPath, state, credentials, inferredPanelIP, prompts, func() (bool, error) {
+		return controllerSetupUnpublished(ctx, intentDir, unit, unitPath)
+	})
+	if err != nil {
+		return out, err
 	}
 	out.State = "intent_retained"
 	out.Owner = p.Owner
@@ -619,7 +609,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	}
 	executable := installed.Path
 	if unpublished && p.Certificate != "" {
-		if err = hostSetupChild(ctx, executable, "-controller-setup-certificate-check", account, selectedHostPanelCertificate(p), nil, prompts); err != nil {
+		if err = hostSetupChild(ctx, executable, "-controller-setup-certificate-check", account, selectedHostPanelCertificate(*p), nil, prompts); err != nil {
 			return out, diagnostic.WithDetail("deployment.controller_setup.host_certificate_access", "configuration", "The dedicated Controller service account cannot use the selected dashboard certificate/key. Check directory traversal and read access, certificate/key match, validity and hostname; preserve private key access for only the intended service.", err)
 		}
 	}
@@ -704,7 +694,7 @@ func setupControllerHost(ctx context.Context, p controllerHostSelection, source 
 	}
 	// Retrying a configured installation need not retain an initial password.
 	defer clear(password)
-	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: hostControllerSetupPanel(p)}
+	plan := localControllerSetupPlan{Directory: state, Epoch: intent.Epoch, ControllerURL: p.ControllerURL, Listen: p.Listen, Socket: filepath.Join("/run", p.Instance, "api.sock"), Version: p.Version, AgentBinary: executable, AgentIdentity: p.Binary, Panel: hostControllerSetupPanel(*p)}
 	fmt.Fprintln(prompts, "Preparing Controller identity, configuration and dashboard...")
 	var prepared controllerSetupResult
 	err = hostSetupChild(ctx, executable, "-controller-setup-input", account, controllerSetupInput{Plan: plan, DSN: dsn, Password: password}, &prepared, prompts)
