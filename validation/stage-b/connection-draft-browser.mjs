@@ -19,7 +19,7 @@ export async function validateConnectionDraftBrowser(page, base) {
     const field = name => form.locator('[name="' + name + '"]');
     const setNode = async (name, id) => {
         const picker = form.locator("[data-single-node-picker]").filter({has:page.locator('input[name="'+name+'"]')});
-        await picker.locator("summary").click();
+        await picker.locator("[data-node-search]").click();
         await picker.locator("[data-node-search]").fill(id);
         await picker.locator("[data-node-manual]").click();
     };

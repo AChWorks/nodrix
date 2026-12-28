@@ -50,7 +50,7 @@ export async function validatePathBrowser(page, base, capture = async () => {}) 
         const field = n => page.locator('main [name="'+n+'"]');
         const fill = (n,v) => field(n).fill(v);
         const picker = page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_b]')});
-        await picker.locator("summary").click();
+        await picker.locator("[data-node-search]").click();
         await picker.locator('[data-node-choice="fixture-node-b"]').click();
         await field("plan_id").locator("xpath=ancestor::details[1]/summary").click();
         await fill("plan_id",plan);

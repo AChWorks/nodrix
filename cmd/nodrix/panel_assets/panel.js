@@ -155,42 +155,86 @@ function bindSSHPeerSelection(form, listen, signal) {
   }
 }
 
-// A native disclosure and ordinary buttons remain keyboard/touch operable.
+// Node comboboxes and credential disclosures share scoped, cancellable reads.
 // The read endpoint uses current session scope and the existing browse cursor.
 function bindNodePickers(listen, signal) {
+  let closeCurrent;
   for (const field of document.querySelectorAll("[data-node-picker]")) {
     const value = field.querySelector("input[name]");
     const disclosure = field.querySelector("[data-node-disclosure]");
-    const summary = disclosure.querySelector("summary");
+    const panel = field.querySelector(".node-picker-panel");
     const search = field.querySelector("[data-node-search]");
     const status = field.querySelector("[data-node-status]");
     const results = field.querySelector("[data-node-results]");
     const more = field.querySelector("[data-node-more]");
     const single = field.hasAttribute("data-single-node-picker");
-    const selected = field.querySelector("[data-node-selection]");
     const manual = field.querySelector("[data-node-manual]");
-    const required = value.required;
-    let next = "", serial = 0, timer, request;
-    disclosure.hidden = false;
+    const isOpen = () => single ? !panel.hidden : disclosure.open;
+    const pending = () => search.value !== value.value;
+    let next = "", serial = 0, timer, request, active = -1;
     value.removeAttribute("list");
     if (single) {
-      // Preserve a real named input and its defaultValue for native form
-      // submission, draft detection and no-JS fallback. The enhanced
-      // disclosure is the only visible selection control.
+      // Keep search text out of the request. A named input still provides
+      // exact-ID submission and the native fallback before enhancement.
+      search.defaultValue = value.defaultValue;
+      search.value = value.value;
+      search.required = value.required;
       value.hidden = true;
       value.required = false;
+      search.hidden = false;
       listen(field.querySelector("label"), "click", event => {
         event.preventDefault();
-        disclosure.open = true;
         search.focus();
+        open();
       });
+      listen(search,"focus", () => {
+        if (!pending()) search.select();
+        open();
+      });
+      listen(search,"click", open);
+      listen(search,"invalid", open);
       listen(value.form, "submit", event => {
-        if (required && !value.value.trim() && !event.submitter?.formNoValidate && !value.form.noValidate) {
-          event.preventDefault();
-          disclosure.open = true;
-          search.focus();
-        }
+        // Also protect formnovalidate edit actions and programmatic changes.
+        if (event.defaultPrevented || !pending()) return;
+        event.preventDefault();
+        search.setCustomValidity(field.dataset.pending);
+        search.focus();
+        open();
+        search.reportValidity();
       });
+      listen(document,"pointerdown",event => {
+        if (isOpen() && !field.contains(event.target)) close(false);
+      });
+      listen(document,"keydown",event => {
+        if (event.defaultPrevented || event.key !== "Escape" || event.isComposing || !isOpen()) return;
+        event.preventDefault();
+        close(true);
+      });
+    } else {
+      disclosure.hidden = false;
+    }
+    function reveal() {
+      closeCurrent?.(false);
+      closeCurrent = close;
+      panel.hidden = false;
+      search.setAttribute("aria-expanded","true");
+    }
+    function open() {
+      if (isOpen()) return;
+      reveal();
+      manual.hidden = !pending() || !search.value.trim();
+      read();
+    }
+    function close(restore) {
+      if (restore) {
+        search.value = value.value;
+        search.setCustomValidity("");
+        search.focus();
+      }
+      reset();
+      if (closeCurrent === close) closeCurrent = undefined;
+      panel.hidden = true;
+      search.setAttribute("aria-expanded","false");
     }
     function cancel() {
       ++serial;
@@ -201,21 +245,24 @@ function bindNodePickers(listen, signal) {
     }
     function reset() {
       cancel();
+      active = -1;
+      search.removeAttribute("aria-activedescendant");
       results.replaceChildren();
       status.textContent = "";
     }
     function select(id) {
       value.value = id;
-      if (single) selected.textContent = id || field.dataset.placeholder;
+      if (single) close(true);
+      else {
+        search.value = "";
+        disclosure.open = false;
+        value.focus();
+      }
       value.dispatchEvent(new Event("input", {bubbles:true}));
       value.dispatchEvent(new Event("change", {bubbles:true}));
-      search.value = "";
-      if (manual) manual.hidden = true;
-      disclosure.open = false;
-      (single ? summary : value).focus();
     }
     async function read(cursor = "") {
-      if (!disclosure.open || signal.aborted) return;
+      if (!isOpen() || signal.aborted) return;
       const current = ++serial;
       request?.abort();
       request = new AbortController();
@@ -223,7 +270,7 @@ function bindNodePickers(listen, signal) {
       if (!cursor) results.replaceChildren();
       status.textContent = field.dataset.loading;
       const url = new URL(field.dataset.nodeOptions, window.location.href);
-      url.searchParams.set("q", search.value.trim());
+      url.searchParams.set("q", single && !pending() ? "" : search.value.trim());
       if (cursor) url.searchParams.set("cursor",cursor);
       try {
         const response = await fetch(url, {
@@ -231,7 +278,7 @@ function bindNodePickers(listen, signal) {
         });
         if (!response.ok || response.redirected) throw new Error("read unavailable");
         const page = await response.json();
-        if (signal.aborted || current !== serial || !disclosure.open) return;
+        if (signal.aborted || current !== serial || !isOpen()) return;
         if (!cursor) results.replaceChildren();
         for (const item of page.items) {
           const id = typeof item === "string" ? item : item.reference;
@@ -241,21 +288,32 @@ function bindNodePickers(listen, signal) {
           button.textContent = typeof item === "string" ? id : id+" — "+item.resource;
           button.dir = "auto";
           if (id === value.value) button.setAttribute("aria-current","true");
+          if (single) {
+            button.id = results.id+"-"+results.childElementCount;
+            button.setAttribute("role","option");
+            button.setAttribute("aria-selected","false");
+            button.tabIndex = -1;
+          }
           results.appendChild(button);
         }
         next = page.next_cursor || "";
         more.hidden = !next;
         status.textContent = results.childElementCount ? "" : field.dataset.empty;
-        if (cursor && page.items.length && (document.activeElement === more || document.activeElement === document.body))
-          results.children[results.childElementCount-page.items.length].focus();
+        if (cursor && page.items.length && (document.activeElement === more || document.activeElement === document.body)) {
+          const first = results.childElementCount-page.items.length;
+          if (single) {
+            search.focus();
+            highlight(first);
+          } else results.children[first].focus();
+        }
       } catch (_) {
-        if (signal.aborted || current !== serial || !disclosure.open) return;
+        if (signal.aborted || current !== serial || !isOpen()) return;
         reset();
         status.textContent = field.dataset.failed;
-        search.focus();
+        if (!single) search.focus();
       }
     }
-    listen(disclosure,"toggle", () => {
+    if (!single) listen(disclosure,"toggle", () => {
       reset();
       if (!disclosure.open) {
         search.value = "";
@@ -266,13 +324,16 @@ function bindNodePickers(listen, signal) {
         if (other !== disclosure) other.open = false;
       // An input can arrive before the asynchronous native toggle
       // event. Never clear a query the operator just typed.
-      if (manual) manual.hidden = !search.value.trim();
       search.focus();
       read();
     });
     listen(search,"input", () => {
       reset();
-      if (manual) manual.hidden = !search.value.trim();
+      if (single) {
+        if (!isOpen()) reveal();
+        search.setCustomValidity(pending() && search.value ? field.dataset.pending : "");
+        manual.hidden = !search.value.trim();
+      }
       status.textContent = field.dataset.loading;
       timer = setTimeout(() => read(), 180);
     });
@@ -284,12 +345,42 @@ function bindNodePickers(listen, signal) {
     if (manual) listen(manual, "click", () => {
       if (search.value.trim()) select(search.value.trim());
     });
-    listen(disclosure,"keydown", event => {
-      if (event.defaultPrevented) return;
+    function highlight(index) {
+      const items = results.children;
+      items[active]?.setAttribute("aria-selected","false");
+      active = index;
+      items[active].setAttribute("aria-selected","true");
+      search.setAttribute("aria-activedescendant",items[active].id);
+      items[active].scrollIntoView({block:"nearest"});
+    }
+    listen(field,"keydown", event => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (single) {
+        if (event.target !== search) return;
+        if (event.key === "Escape" && (isOpen() || pending())) {
+          event.preventDefault();
+          close(true);
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          open();
+          const items = results.children;
+          if (!items.length) return;
+          highlight(Math.max(0, Math.min(items.length-1, active+(event.key === "ArrowDown" ? 1 : -1))));
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          if (active >= 0) select(results.children[active].dataset.nodeChoice);
+          else if (!isOpen()) open();
+          else {
+            reset();
+            read();
+          }
+        }
+        return;
+      }
       if (event.key === "Escape" && disclosure.open) {
         event.preventDefault();
         disclosure.open = false;
-        summary.focus();
+        disclosure.querySelector("summary").focus();
       } else if (event.target === search && event.key === "Enter") {
         event.preventDefault();
         clearTimeout(timer);

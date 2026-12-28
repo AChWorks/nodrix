@@ -150,7 +150,7 @@ export async function validateHumanPanelBrowser(page, base) {
         const form = page.locator('form[action="'+path+'/preview"]');
         for (const side of ["a","b"]) {
             const picker = form.locator("[data-single-node-picker]").filter({has:page.locator("input[name=node_"+side+"]")});
-            await picker.locator("summary").press("Enter");
+            await picker.locator("[data-node-search]").focus();
             const more = picker.locator("[data-node-more]");
             await more.waitFor();
             const target = picker.locator('[data-node-choice="fixture-node-'+side+'"]');

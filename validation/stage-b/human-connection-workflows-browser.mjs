@@ -65,9 +65,9 @@ export async function validateHumanConnectionReuseBrowser(page, base) {
     await page.goto(base+path+"/new?workflow_id=browser-human-reuse&lang=en");
     const choose=page.locator('form[action="/human/connections/new"]');
     { const picker=choose.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
-      await picker.locator("summary").click(); await picker.locator("[data-node-search]").fill("fixture-node-a"); await picker.locator("[data-node-manual]").click(); }
+      await picker.locator("[data-node-search]").click(); await picker.locator("[data-node-search]").fill("fixture-node-a"); await picker.locator("[data-node-manual]").click(); }
     { const picker=choose.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_b]')});
-      await picker.locator("summary").click(); await picker.locator("[data-node-search]").fill("fixture-node-b"); await picker.locator("[data-node-manual]").click(); }
+      await picker.locator("[data-node-search]").click(); await picker.locator("[data-node-search]").fill("fixture-node-b"); await picker.locator("[data-node-manual]").click(); }
     await choose.locator('[data-link-goal="existing"]').click();
     await choose.locator('select[name=transfer]').selectOption("none");
     await choose.getByRole("button",{name:"Configure",exact:true}).click();

@@ -35,33 +35,32 @@ export async function validateReadNavigationBrowser(page, base) {
 
         await page.goto(base+"/connectivity/connections/new?lang="+lang);
         const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
-        const disclosure=picker.locator("[data-node-disclosure]");
-        const summary=picker.locator("summary"), search=picker.locator("[data-node-search]");
+        const search=picker.locator("[data-node-search]");
         await toggle.click();
-        await summary.click();
+        await search.click();
         await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
         await search.evaluate(el=>el.addEventListener("keydown",event=>{
             if(event.key==="Escape") event.preventDefault();
         },{once:true}));
         await page.keyboard.press("Escape");
-        assert(await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
+        assert(await search.evaluate(el=>el.getAttribute("aria-expanded")==="true") && await nav.isVisible() &&
             await search.evaluate(el=>el===document.activeElement),"prevented Escape dismissed picker or navigation");
         await page.keyboard.press("Escape");
-        assert(!await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
+        assert(!await search.evaluate(el=>el.getAttribute("aria-expanded")==="true") && await nav.isVisible() &&
             await toggle.getAttribute("aria-expanded")==="true" &&
-            await summary.evaluate(el=>el===document.activeElement),"Escape did not dismiss picker first");
+            await search.evaluate(el=>el===document.activeElement),"Escape did not dismiss picker first");
         await page.keyboard.press("Escape");
         assert(!await nav.isVisible() && await toggle.evaluate(el=>el===document.activeElement),
             "second Escape did not close navigation");
 
         // An open picker still takes precedence when focus has moved outside it.
         await toggle.click();
-        await summary.click();
+        await search.click();
         await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
         await toggle.focus();
         await page.keyboard.press("Escape");
-        assert(!await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
-            await summary.evaluate(el=>el===document.activeElement),"outside Escape did not dismiss picker first");
+        assert(!await search.evaluate(el=>el.getAttribute("aria-expanded")==="true") && await nav.isVisible() &&
+            await search.evaluate(el=>el===document.activeElement),"outside Escape did not dismiss picker first");
         await toggle.focus();
         await toggle.evaluate(el=>el.addEventListener("keydown",event=>{
             if(event.key==="Escape") event.preventDefault();
@@ -136,7 +135,7 @@ export async function validateReadNavigationBrowser(page, base) {
     await page.locator('select[name=connectivity]').selectOption("direct");
     assert(requests.length===beforeLocal,"local display selection read the server");
     const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
-    await picker.locator("summary").click();
+    await picker.locator("[data-node-search]").click();
     await picker.locator("[data-node-search]").fill("unsaved-fixture");
     await picker.locator("[data-node-manual]").click();
     let dialogSeen=false;

@@ -183,8 +183,8 @@ var panelConnectionMessages = map[string][2]string{
 	"connection_retirement_mode_detach":           {"Association detached; native removal was not requested.", "ارتباط منطقی جدا شد؛ حذف منابع بومی درخواست نشده است."},
 	"connection_retirement_history":               {"Original plans, operations and receipts remain available.", "برنامه‌ها، عملیات و رسیدهای اصلی در دسترس باقی مانده‌اند."},
 
-	"connection_pick_node":                {"Choose node", "انتخاب نود"},
 	"connection_use_exact_node":           {"Use entered Node ID", "استفاده از شناسه واردشده نود"},
+	"connection_node_pending":             {"Select a result, confirm the exact ID or press Escape to restore the selection.", "یک نتیجه را انتخاب کنید، شناسهٔ دقیق را تأیید کنید یا با Escape به انتخاب قبلی برگردید."},
 	"connection_find_node":                {"Search ID, labels or groups", "جستجوی شناسه، برچسب یا گروه"},
 	"connection_more_nodes":               {"More nodes", "نودهای بیشتر"},
 	"connection_node_suggestions":         {"Search the available nodes or use an exact known Node ID.", "نودهای موجود را جستجو کنید یا از شناسه دقیق نود استفاده کنید."},

@@ -581,16 +581,15 @@ meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
 .connection-pair-summary > bdi { padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--radius-small); background: var(--sub); overflow-wrap: anywhere; min-width: 0; }
 
 /* One primary searchable Node selection, matching the approved control. */
-[data-single-node-picker] > details > summary {
-  display:flex; align-items:center; justify-content:space-between; gap:var(--s2);
-  border:1px solid var(--control-line); background:var(--surface);
-  border-radius:var(--radius-small); min-height:var(--control-height);
-  padding:var(--s3); box-shadow:var(--control-shadow); font-weight:400;
+[data-single-node-picker] { position: relative; }
+[data-single-node-picker] .node-picker-panel {
+  position: absolute; inset-inline: 0; inset-block-start: 100%; z-index: 5;
+  border: 1px solid var(--line); border-radius: var(--radius-small);
+  padding: var(--s2); background: var(--surface); box-shadow: var(--control-shadow);
 }
-[data-single-node-picker] > details > summary bdi { min-width:0; overflow-wrap:anywhere; }
-[data-single-node-picker] > details > summary > .panel-icon { flex:none; margin:0; transform:none; color:var(--muted); }
-[data-single-node-picker] > details[open] > summary > .panel-icon { transform:rotate(180deg); }
-[data-single-node-picker] .node-picker-panel { border:1px solid var(--line); border-radius:var(--radius-small); padding:var(--s3); background:var(--surface); }
+[data-single-node-picker] [data-node-status]:empty { display: none; }
+[data-single-node-picker] .node-picker-results { max-height: min(16rem, 32vh); }
+[data-single-node-picker] [role=option][aria-selected=true] { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .profile-summary { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); border:1px solid var(--line); background:var(--sub); border-radius:var(--radius-small); padding:var(--s3); }
 .fingerprint-command { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); margin-block:var(--s2); }

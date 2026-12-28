@@ -261,7 +261,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const suggestions = await page.locator("[data-node-picker] input[name]").evaluateAll(es=>es.map(el=>({
             name:el.name,
             editable:!el.readOnly&&!el.disabled, single:el.closest("[data-node-picker]").hasAttribute("data-single-node-picker"), hidden:el.hidden,
-            disclosure:!!el.closest("[data-node-picker]").querySelector("details:not([hidden]) summary"),
+            disclosure:!!el.closest("[data-node-picker]").querySelector("details:not([hidden]) summary, [role=combobox]:not([hidden])"),
             described:!!document.getElementById(el.getAttribute("aria-describedby")),
             labelled:!!el.labels?.length
         })));
@@ -273,8 +273,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const search = picker.locator("[data-node-search]");
         const choices = picker.locator("[data-node-choice]");
         const previousNode = await selected.inputValue();
-        await picker.locator("summary").focus();
-        await page.keyboard.press("Enter");
+        await search.focus();
         await choices.first().waitFor();
         if (await choices.count()!==25 || !await search.evaluate(el=>document.activeElement===el))
             failures.push({lang,issue:"node picker initial page/focus"});
@@ -289,21 +288,25 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if (await choices.count()!==1 || await selected.inputValue()!==previousNode)
             failures.push({lang,issue:"node search changed selection or kept stale results"});
         await search.press("Escape");
-        if (await search.isVisible() || !await picker.locator("summary").evaluate(el=>document.activeElement===el))
+        if (await search.getAttribute("aria-expanded")!=="false" || !await search.evaluate(el=>document.activeElement===el))
             failures.push({lang,issue:"node picker Escape/focus"});
-        await picker.locator("summary").click();
+        await search.click();
         await choices.first().waitFor();
         await search.fill("fixture-no-match");
         await page.waitForFunction(()=>{const s=document.querySelector("[data-node-status]");return s.textContent===s.closest("[data-node-picker]").dataset.empty;});
         await search.fill("fixture-error");
         await page.waitForFunction(()=>{const s=document.querySelector("[data-node-status]");return s.textContent===s.closest("[data-node-picker]").dataset.failed;});
         await search.fill("fixture-picker-060");
-        await picker.locator('[data-node-choice="fixture-picker-060"]').click();
-        if (await selected.inputValue()!=="fixture-picker-060" || await search.isVisible() ||
-            !await picker.locator("summary").evaluate(el=>document.activeElement===el) ||
+        await picker.locator('[data-node-choice="fixture-picker-060"]').waitFor();
+        await search.press("ArrowDown");
+        if (!await search.evaluate(e=>document.getElementById(e.getAttribute("aria-activedescendant"))?.dataset.nodeChoice==="fixture-picker-060"))
+            failures.push({lang,issue:"keyboard did not highlight filtered node"});
+        await search.press("Enter");
+        if (await selected.inputValue()!=="fixture-picker-060" || await search.getAttribute("aria-expanded")!=="false" ||
+            !await search.evaluate(el=>document.activeElement===el) ||
             await page.locator("[data-connection-configuration]").isVisible())
             failures.push({lang,issue:"node choice did not update draft/focus"});
-        await picker.locator("summary").click();
+        await search.click();
         await search.fill(previousNode);
         await picker.locator("[data-node-manual]").click();
         if (!await page.locator("[data-connection-configuration]").isVisible())
@@ -842,13 +845,13 @@ export async function validateNativeEngineFormsBrowser(page, base) {
             const group = help?.closest(".field,.field-group");
             const picker = group?.querySelector("[data-single-node-picker]");
             const input = picker?.querySelector('input[name="node"]');
-            const summary = picker?.querySelector("[data-node-disclosure] > summary");
+            const search = picker?.querySelector("[data-node-search]");
             return {
                 group: !!group && help.parentElement === group && picker?.parentElement === group,
-                description: !!help?.textContent.trim() && [input, summary].every(el =>
+                description: !!help?.textContent.trim() && [input, search].every(el =>
                     (el?.getAttribute("aria-describedby") || "").split(/\s+/).includes(help.id)),
                 gap: help && picker ? help.getBoundingClientRect().top - picker.getBoundingClientRect().bottom : -1,
-                enhanced: !!input?.hidden && !!summary?.getClientRects().length,
+                enhanced: !!input?.hidden && !!search?.getClientRects().length,
                 fallback: !!input && !input.hidden && input.required && !!input.getClientRects().length,
                 value: input?.value,
                 nodeControls: document.querySelectorAll('form[action="/operations/preview"] input[name="node"]').length
