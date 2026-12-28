@@ -48,10 +48,12 @@ func (s *Store) fillOptionalConnectionListTraffic(ctx context.Context, tx pgx.Tx
 		if ctx.Err() != nil {
 			return diagnostic.Wrap("connection.list.traffic.canceled", ctx.Err())
 		}
+		// 57014 also covers PostgreSQL's statement_timeout. With a live
+		// request and a restored savepoint, it is an optional read failure.
 		var pgErr *pgconn.PgError
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrDenied) ||
 			errors.Is(err, pgx.ErrTxClosed) || errors.Is(err, pgx.ErrTxCommitRollback) ||
-			(errors.As(err, &pgErr) && (pgErr.Code == "57014" || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "25") || strings.HasPrefix(pgErr.Code, "28") || strings.HasPrefix(pgErr.Code, "40") || strings.HasPrefix(pgErr.Code, "57P"))) {
+			(errors.As(err, &pgErr) && (pgErr.Code == "42501" || strings.HasPrefix(pgErr.Code, "08") || strings.HasPrefix(pgErr.Code, "25") || strings.HasPrefix(pgErr.Code, "28") || strings.HasPrefix(pgErr.Code, "40") || strings.HasPrefix(pgErr.Code, "57P"))) {
 			return diagnostic.Wrap("connection.list.traffic", err)
 		}
 		for i := range trafficRows {

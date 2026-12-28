@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"html"
 	"net/url"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // This fixture owns an empty private database. A selectively failing history
@@ -111,6 +113,23 @@ func TestOwnerExistingOnlyPreviewWithoutConnectionHistoryPostgres(t *testing.T) 
 	_, err = store.AcceptTelemetry(ctx, unrelated.Node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: unrelated.Node, Epoch: epoch, Stream: "fixture-history", Sequence: 1, LastSequence: 1, PayloadSHA256: protocol.Digest(payload)}, Observation: payload})
 	must(err)
 
+	// Only this private Store's sessions have a statement timeout. The guard
+	// below delays only the optional history statement, not the catalog reads.
+	timeoutDSN := storeDSN
+	if strings.HasPrefix(storeDSN, "postgres://") || strings.HasPrefix(storeDSN, "postgresql://") {
+		u, e := url.Parse(storeDSN)
+		must(e)
+		q := u.Query()
+		q.Set("statement_timeout", "3s")
+		u.RawQuery = q.Encode()
+		timeoutDSN = u.String()
+	} else {
+		timeoutDSN += " statement_timeout=3s"
+	}
+	timeoutStore, err := controller.Open(ctx, timeoutDSN, epoch)
+	must(err)
+	defer timeoutStore.Close()
+
 	// The view fails only the traffic enrichment query, not the native
 	// evidence query. Session advisory locks survive savepoint rollback and
 	// are allowed in read-only transactions. Each attempt takes a distinct key
@@ -118,7 +137,7 @@ func TestOwnerExistingOnlyPreviewWithoutConnectionHistoryPostgres(t *testing.T) 
 	_, err = conn.Exec(ctx, `ALTER TABLE telemetry_observations RENAME TO fixture_history_observations;
 CREATE FUNCTION fixture_history_guard() RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
 DECLARE attempt integer;
-BEGIN
+ BEGIN
  IF position('CROSS JOIN LATERAL (SELECT stream,sequence,observed_at' in current_query()) > 0 THEN
   LOOP
    SELECT coalesce(max(objid::bigint),0)::integer + 1 INTO attempt FROM pg_locks
@@ -226,15 +245,114 @@ CREATE VIEW telemetry_observations AS SELECT * FROM fixture_history_observations
 	if attempts() != beforePreview {
 		t.Fatal("unrelated connection traffic was queried by metadata preview")
 	}
+
+	// Keep the ordinary failure assertions above, then switch the same
+	// history-only fault to a bounded delay longer than the private session
+	// timeout. Session advisory locks survive the timeout and prove entry.
+	_, err = conn.Exec(ctx, `CREATE OR REPLACE FUNCTION fixture_history_guard() RETURNS boolean LANGUAGE plpgsql VOLATILE AS $$
+DECLARE attempt integer;
+BEGIN
+ IF position('CROSS JOIN LATERAL (SELECT stream,sequence,observed_at' in current_query()) > 0 THEN
+  SELECT coalesce(max(objid::bigint),0)::integer + 1 INTO attempt FROM pg_locks
+  WHERE locktype='advisory' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+   AND classid=1313813576 AND objsubid=2;
+  IF NOT pg_try_advisory_lock(1313813576, attempt) THEN
+   RAISE EXCEPTION 'fixture advisory lock contention';
+  END IF;
+  PERFORM pg_sleep(5);
+ END IF;
+ RETURN true;
+END $$`)
+	must(err)
+
+	// Independently prove this is PostgreSQL's real statement timeout, rather
+	// than a synthetic 57014 or a request deadline. The probe owns its locks.
+	probe, err := pgx.ConnectConfig(ctx, cfg)
+	must(err)
+	defer probe.Close(context.Background())
+	probeTx, err := probe.Begin(ctx)
+	must(err)
+	_, err = probeTx.Exec(ctx, "SET LOCAL statement_timeout = '3s'")
+	must(err)
+	var guard bool
+	err = probeTx.QueryRow(ctx, `SELECT fixture_history_guard() /* CROSS JOIN LATERAL (SELECT stream,sequence,observed_at */`).Scan(&guard)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "57014" || ctx.Err() != nil {
+		t.Fatalf("history timeout probe = %v, context = %v", err, ctx.Err())
+	}
+	must(probeTx.Rollback(ctx))
+	_, err = probe.Exec(ctx, "SELECT pg_advisory_unlock_all()")
+	must(err)
+	must(probe.Close(ctx))
+	if got := attempts(); got != beforePreview {
+		t.Fatalf("probe left fixture advisory locks: got=%d expected=%d", got, beforePreview)
+	}
+
+	timeoutFirstAttempts := attempts()
+	timeoutFirst, err := timeoutStore.ListConnections(ctx, controller.BrowseQuery{Limit: 1})
+	must(err)
+	if len(timeoutFirst.Items) != 1 || timeoutFirst.Items[0].ID != "a-unrelated" || timeoutFirst.NextCursor == "" ||
+		!timeoutFirst.Items[0].ManageAllowed || len(timeoutFirst.Items[0].Traffic) != 1 ||
+		timeoutFirst.Items[0].Traffic[0].State != "unavailable" || timeoutFirst.Items[0].Traffic[0].Ingress != nil ||
+		timeoutFirst.Items[0].Traffic[0].Egress != nil || !timeoutFirst.Items[0].Traffic[0].ReceivedAt.IsZero() || attempts() <= timeoutFirstAttempts {
+		t.Fatalf("timed-out history affected first list page: %+v", timeoutFirst)
+	}
+	timeoutSecondAttempts := attempts()
+	timeoutSecond, err := timeoutStore.ListConnections(ctx, controller.BrowseQuery{Limit: 1, Cursor: timeoutFirst.NextCursor})
+	must(err)
+	if len(timeoutSecond.Items) != 1 || timeoutSecond.Items[0].ID != "b-unrelated" || timeoutSecond.NextCursor == "" ||
+		!timeoutSecond.Items[0].ManageAllowed || len(timeoutSecond.Items[0].Traffic) != 1 ||
+		timeoutSecond.Items[0].Traffic[0].State != "unavailable" || timeoutSecond.Items[0].Traffic[0].Ingress != nil ||
+		timeoutSecond.Items[0].Traffic[0].Egress != nil || !timeoutSecond.Items[0].Traffic[0].ReceivedAt.IsZero() || attempts() <= timeoutSecondAttempts {
+		t.Fatalf("timed-out history affected second list page: %+v", timeoutSecond)
+	}
+	timeoutClient := openPanelTestClient(t, ctx, panelCfg, &backupManager{store: timeoutStore, requestTimeout: 8 * time.Second}, "")
+	timeoutScoped := panelClientAt(t, timeoutClient.server)
+	timeoutScoped.post("/login", url.Values{"owner": {"history-reader"}, "password": {panelTestPassword}}, 303)
+	trafficCell := func(body []byte, lang string) {
+		t.Helper()
+		pattern := `(?s)<td data-label="` + regexp.QuoteMeta(html.EscapeString(panelText(lang, "connection_list_traffic"))) + `">(.*?)</td>`
+		m := regexp.MustCompile(pattern).FindSubmatch(body)
+		if len(m) != 2 {
+			t.Fatal("missing traffic cell")
+		}
+		requirePanelText(t, m[1], panelText(lang, "connection_list_traffic_unavailable"))
+		excludeConnectionText(t, m[1], "bit/s", panelText(lang, "received_at"))
+	}
+	for _, lang := range []string{"en", "fa"} {
+		before := attempts()
+		body := timeoutScoped.get("/human/connections?lang="+lang+"&limit=1", 200)
+		requirePanelText(t, body, "Unrelated STL")
+		requirePanelText(t, body, `href="/human/connections/group/a-unrelated"`)
+		excludeConnectionText(t, body, "Second STL", "Hidden association", "selected-node")
+		trafficCell(body, lang)
+		m := regexp.MustCompile(`href="(\?[^"]*cursor=[^"]*)"`).FindSubmatch(body)
+		if len(m) != 2 || attempts() <= before {
+			t.Fatal("missing scoped continuation or timed-out history attempt")
+		}
+		before = attempts()
+		next := timeoutScoped.get("/human/connections"+html.UnescapeString(string(m[1])), 200)
+		requirePanelText(t, next, "Second STL")
+		requirePanelText(t, next, `href="/human/connections/group/b-unrelated"`)
+		excludeConnectionText(t, next, "Unrelated STL", "Hidden association", "selected-node")
+		trafficCell(next, lang)
+		if attempts() <= before {
+			t.Fatal("second scoped page did not reach timed-out history")
+		}
+	}
+	// Both Stores use storeApp. Count and verify their locks before closing
+	// either pool, since backend session shutdown can finish asynchronously.
+	lastAttempts := attempts()
 	var locks, foreignLocks int64
 	must(conn.QueryRow(ctx, `SELECT count(*), count(*) FILTER (
  WHERE a.pid IS NULL OR a.pid=pg_backend_pid() OR a.application_name IS DISTINCT FROM $1)
  FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid=l.pid
  WHERE l.locktype='advisory' AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
   AND l.classid=1313813576 AND l.objsubid=2 AND l.granted`, storeApp).Scan(&locks, &foreignLocks))
-	if locks != beforePreview || locks == 0 || foreignLocks != 0 {
-		t.Fatalf("fixture locks not exclusively held by Store sessions: total=%d foreign=%d expected=%d", locks, foreignLocks, beforePreview)
+	if locks != lastAttempts || locks == 0 || foreignLocks != 0 {
+		t.Fatalf("fixture locks not exclusively held by Store sessions: total=%d foreign=%d expected=%d", locks, foreignLocks, lastAttempts)
 	}
+	timeoutStore.Close()
 	store.Close()
 	waitCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()

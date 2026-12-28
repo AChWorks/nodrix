@@ -21,6 +21,7 @@ type optionalTrafficTx struct {
 	child                               *optionalTrafficTx
 	beginErr, queryErr, rollbackErr     error
 	commitErr                           error
+	onQuery                             func()
 	begins, queries, rollbacks, commits int
 }
 
@@ -34,6 +35,9 @@ func (tx *optionalTrafficTx) Begin(context.Context) (pgx.Tx, error) {
 
 func (tx *optionalTrafficTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	tx.queries++
+	if tx.onQuery != nil {
+		tx.onQuery()
+	}
 	if tx.queryErr != nil {
 		return nil, tx.queryErr
 	}
@@ -60,28 +64,38 @@ func TestOptionalConnectionListTrafficFailureBoundaries(t *testing.T) {
 	readFailure := errors.New("traffic read failed")
 	transactionFailure := errors.New("transaction failed")
 	for _, tc := range []struct {
-		name                             string
-		begin, read, rollback, commit    error
-		denyHistory, canceled, wantError bool
+		name                                       string
+		begin, read, rollback, commit              error
+		denyHistory, canceled, deadline, wantError bool
 	}{
 		{name: "read failure", read: readFailure},
 		{name: "denied history", denyHistory: true},
 		{name: "begin failure", begin: transactionFailure, wantError: true},
 		{name: "rollback failure", read: readFailure, rollback: transactionFailure, wantError: true},
+		{name: "timeout rollback failure", read: &pgconn.PgError{Code: "57014"}, rollback: transactionFailure, wantError: true},
 		{name: "release failure", commit: transactionFailure, wantError: true},
-		{name: "canceled context", read: readFailure, canceled: true, wantError: true},
-		{name: "canceled query", read: &pgconn.PgError{Code: "57014"}, wantError: true},
+		{name: "canceled context with server cancellation", read: &pgconn.PgError{Code: "57014"}, canceled: true, wantError: true},
+		{name: "deadline context with server cancellation", read: &pgconn.PgError{Code: "57014"}, deadline: true, wantError: true},
+		{name: "server-only cancellation", read: &pgconn.PgError{Code: "57014"}},
+		{name: "context canceled error", read: context.Canceled, wantError: true},
+		{name: "context deadline error", read: context.DeadlineExceeded, wantError: true},
 		{name: "authorization failure", read: ErrDenied, wantError: true},
+		{name: "SQL authorization failure", read: &pgconn.PgError{Code: "42501"}, wantError: true},
 		{name: "transaction SQL failure", read: &pgconn.PgError{Code: "25P02"}, wantError: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
+			var cancelOnQuery context.CancelFunc
 			if tc.canceled {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithCancel(ctx)
-				cancel()
+				ctx, cancelOnQuery = context.WithCancel(ctx)
+				defer cancelOnQuery()
 			}
-			sp := &optionalTrafficTx{queryErr: tc.read, rollbackErr: tc.rollback, commitErr: tc.commit}
+			if tc.deadline {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, time.Now().Add(-time.Second))
+				defer cancel()
+			}
+			sp := &optionalTrafficTx{queryErr: tc.read, rollbackErr: tc.rollback, commitErr: tc.commit, onQuery: cancelOnQuery}
 			tx := &optionalTrafficTx{child: sp, beginErr: tc.begin}
 			store := &Store{epoch: "epoch", writerGeneration: "writer"}
 			rows := make([]ConnectionSummary, 1)
@@ -94,10 +108,22 @@ func TestOptionalConnectionListTrafficFailureBoundaries(t *testing.T) {
 			if (err != nil) != tc.wantError {
 				t.Fatalf("error = %v, wantError = %t", err, tc.wantError)
 			}
+			if tc.canceled && !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled context not propagated: %v", err)
+			}
+			if tc.deadline && !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("deadline not propagated: %v", err)
+			}
+			if (tc.begin != nil || tc.rollback != nil || tc.commit != nil) && !errors.Is(err, transactionFailure) {
+				t.Fatalf("transaction failure not propagated: %v", err)
+			}
+			if (errors.Is(tc.read, context.Canceled) || errors.Is(tc.read, context.DeadlineExceeded)) && !errors.Is(err, tc.read) {
+				t.Fatalf("context error not propagated: %v", err)
+			}
 			if !tc.denyHistory && tx.begins != 1 {
 				t.Fatalf("eligible traffic savepoints = %d, want 1", tx.begins)
 			}
-			if tc.name == "read failure" && (sp.queries != 1 || sp.rollbacks == 0) {
+			if (tc.name == "read failure" || tc.name == "server-only cancellation") && (sp.queries != 1 || sp.rollbacks == 0) {
 				t.Fatalf("failed traffic was not isolated: queries=%d rollbacks=%d", sp.queries, sp.rollbacks)
 			}
 			if !tc.wantError {
@@ -108,7 +134,7 @@ func TestOptionalConnectionListTrafficFailureBoundaries(t *testing.T) {
 						t.Fatal("unauthorized history opened a savepoint or queried")
 					}
 				}
-				if len(rows[0].Traffic) != 1 || rows[0].Traffic[0].State != want || rows[0].Traffic[0].Ingress != nil || rows[0].Traffic[0].Egress != nil {
+				if len(rows[0].Traffic) != 1 || rows[0].Traffic[0].State != want || rows[0].Traffic[0].Ingress != nil || rows[0].Traffic[0].Egress != nil || !rows[0].Traffic[0].ReceivedAt.IsZero() {
 					t.Fatalf("unexpected traffic: %+v", rows[0].Traffic)
 				}
 			}
