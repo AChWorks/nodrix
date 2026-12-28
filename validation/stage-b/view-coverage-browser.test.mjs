@@ -79,6 +79,9 @@ test("live snapshots distinguish overview evidence, closed disclosures and opera
                 await links.first().waitFor({state:"visible",timeout:3000});
                 const targets = loc => loc.evaluateAll(items => items.map(item => item.href));
                 assert.deepEqual(await targets(links), await targets(page.locator("[data-monitoring-row] td:first-child a")));
+                const stale = (await targets(links)).map(href => new URL(href))
+                    .find(url => url.searchParams.get("node") === "fixture-stale");
+                assert.equal(stale?.searchParams.get("resource"), "node:resources");
                 if (kind === "human_monitoring_fleet") {
                     assert.equal(await scope.getByText("fixture-unknown").count(), 0);
                     assert.ok((await targets(links)).every(href => new URL(href).pathname === "/human/monitoring"));
