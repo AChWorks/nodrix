@@ -132,7 +132,7 @@ export function compareFacets(spec, reference, native) {
 // Keep the raw HTML attribute in the report, but compare browser-effective
 // types so <input> and <input type="text"> are not falsely different.
 export function controlDifference(a, b) {
-    const controls = ["input","select","textarea","button","a"];
+    const controls = ["input","select","textarea","button","a","summary"];
     if (!controls.includes(a.tag) || !controls.includes(b.tag)) return false;
     return a.tag !== b.tag || a.effectiveType !== b.effectiveType;
 }

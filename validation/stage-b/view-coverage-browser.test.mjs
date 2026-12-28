@@ -23,6 +23,7 @@ test("control semantics compare effective types without losing raw attributes", 
     assert.equal(controlDifference(implicit, explicit), false);
     assert.equal(controlDifference(implicit, {tag:"input", type:"search", effectiveType:"search"}), true);
     assert.equal(controlDifference(implicit, {tag:"select", type:"", effectiveType:""}), true);
+    assert.equal(controlDifference({tag:"select"}, {tag:"summary"}), true);
     assert.equal(controlDifference(implicit, {tag:"div", type:"", effectiveType:""}), false);
 });
 
