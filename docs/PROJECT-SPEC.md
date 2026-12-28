@@ -79,10 +79,10 @@ Provide an independent provider layer for [Cloudflare](https://www.cloudflare.co
 
 ### Approved panel reference
 
-On 2026-12-28 the Owner approved **NODRIX-Panel.html** as the single visual
+On 2026-12-29 the Owner approved **NODRIX-Panel-Sidebar.html** as the single visual
 and interaction reference for implementing the 35 views. Retrieve the private
-Library item `libfile_914833a70dbc8191baebb6738a41406c` (147572 bytes,
-SHA-256 `44c589cf892329a0d388469b89a0330585f1a54370990df2e3d152f84f3fec26`).
+Library item `libfile_d0cf953f4ec48191b54c280cd2cac7c5` (150052 bytes,
+SHA-256 `9e553c99ff1a19e0def411cbd4dfe02129e067ce058d9931d317a494e24b4a5d`).
 Keep it outside the repository, runtime assets and release archives. Earlier
 33-view and Overview studies retain historical evidence only. Preserve accepted
 workflow corrections and all supported operations, including nested, restricted
@@ -91,7 +91,7 @@ and no-script paths absent from the mockup.
 Follow the [view map](../validation/stage-b/view-coverage.md) and
 [implementation boundaries](ARCHITECTURE.md#operator-views-and-evidence).
 Use the accepted layout, interaction and responsive direction. The
-[Owner's navigation exception](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7801430148)
+[Owner's sidebar decision](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7801430148)
 retains side navigation on the inline-start edge and a menu toggle in the
 mobile header. Keep no-script navigation reachable.
 Sample data, labels suggesting capabilities, demo actions and default values

@@ -565,29 +565,35 @@ function bindPanelView() {
   });
   const toggle = document.getElementById("nav-toggle");
   const nav = document.getElementById("navigation");
-  listen(toggle,"click", event => {
-    const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
-    nav.dataset.open = String(open);
-    event.currentTarget.setAttribute("aria-expanded", String(open));
-  });
-  listen(document,"keydown", event => {
-    if (event.defaultPrevented || event.key !== "Escape" || !nav || nav.dataset.open !== "true" ||
-        !matchMedia("(max-width: 800px)").matches) return;
-    const picker = document.querySelector("[data-node-disclosure][open]");
-    if (picker) {
-      event.preventDefault();
-      picker.open = false;
-      picker.querySelector("summary")?.focus();
-      return;
+  const drawer = document.getElementById("nav-drawer");
+  // Move the same authorized links into the modal. With no dialog support
+  // (or no script) the ordinary inline navigation stays available.
+  if (nav && toggle && drawer && typeof drawer.showModal === "function") {
+    const mobile = matchMedia("(max-width: 800px)");
+    function dismiss() {
+      if (drawer.open) drawer.close();
+      if (nav.parentElement === drawer) drawer.after(nav);
+      nav.dataset.open = "false";
+      toggle.setAttribute("aria-expanded","false");
     }
-    event.preventDefault();
-    nav.dataset.open = "false";
-    toggle.setAttribute("aria-expanded", "false");
-    toggle.focus();
-  });
-  // Navigation remains visible when scripts are unavailable or fail before
-  // binding. Only collapse it after the toggle is operational.
-  if (toggle && nav) {
+    listen(toggle,"click", () => {
+      if (!mobile.matches || drawer.open) return;
+      drawer.append(nav);
+      nav.dataset.open = "true";
+      toggle.setAttribute("aria-expanded","true");
+      drawer.showModal();
+    });
+    listen(drawer,"close", () => { if (!drawer.open) dismiss(); });
+    listen(drawer,"click", event => {
+      if (event.target.closest("[data-close-nav],a[href]")) dismiss();
+      if (event.target !== drawer) return;
+      const rect = drawer.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right) dismiss();
+    });
+    listen(mobile,"change",dismiss);
+    viewBindings.signal.addEventListener("abort",dismiss,{once:true});
+    toggle.setAttribute("aria-haspopup","dialog");
+    toggle.setAttribute("aria-controls","nav-drawer");
     toggle.hidden = false;
     nav.dataset.navEnhanced = "true";
   }
@@ -1377,7 +1383,8 @@ function enableReadNavigation() {
       if (live.innerHTML!==incoming.innerHTML)
         live.replaceChildren(...[...incoming.childNodes].map(node=>document.importNode(node,true)));
     };
-    for (const selector of [".topbar","#navigation","#nav-toggle",".skip"]) sync(selector);
+    for (const selector of [".topbar","#navigation","#nav-toggle","#nav-drawer",".skip"]) sync(selector);
+    document.getElementById("nav-drawer").setAttribute("aria-label",next.getElementById("nav-drawer").getAttribute("aria-label"));
     document.getElementById("navigation").dataset.open="false";
     document.getElementById("nav-toggle").setAttribute("aria-expanded","false");
     currentMain().replaceWith(document.importNode(next.getElementById("main"),true));
@@ -1482,7 +1489,7 @@ function enableReadNavigation() {
       if (finalURL.origin!==location.origin || !type.includes("text/html") || ![200,422].includes(response.status)) throw Error("unconfirmed");
       const next=new DOMParser().parseFromString(await response.text(),"text/html");
       if (installation!==job) return;
-      const required=[".topbar","#navigation","#nav-toggle",".skip","#main"];
+      const required=[".topbar","#navigation","#nav-toggle","#nav-drawer",".skip","#main"];
       if (required.some(selector=>!next.querySelector(selector)) ||
         next.querySelector(".owner-label bdi")?.textContent!==document.querySelector(".owner-label bdi")?.textContent ||
         next.documentElement.lang!==document.documentElement.lang) throw Error("unconfirmed");
@@ -1534,7 +1541,7 @@ function enableReadNavigation() {
       }
       const next=new DOMParser().parseFromString(await response.text(),"text/html");
       if(pending!==job) return;
-      const required=[".topbar","#navigation","#nav-toggle",".skip","#main"];
+      const required=[".topbar","#navigation","#nav-toggle","#nav-drawer",".skip","#main"];
       if(next.body.dataset.panelView!==document.body.dataset.panelView ||
         required.some(selector=>!next.querySelector(selector)) ||
         next.querySelector(".owner-label bdi")?.textContent!==document.querySelector(".owner-label bdi")?.textContent) {

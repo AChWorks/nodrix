@@ -36,41 +36,47 @@ export async function validateReadNavigationBrowser(page, base) {
         await page.goto(base+"/connectivity/connections/new?lang="+lang);
         const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
         const search=picker.locator("[data-node-search]");
+        const drawer = page.locator("#nav-drawer");
+        const close = drawer.locator("[data-close-nav]");
+        const mainTop = await page.locator("main").evaluate(el=>el.getBoundingClientRect().top);
         await toggle.click();
+        const bounds = await drawer.boundingBox();
+        const width = page.viewportSize().width;
+        assert(bounds && bounds.width < width && Math.abs(lang==="fa" ? bounds.x+ bounds.width-width : bounds.x)<1,
+            "drawer not anchored to inline start");
+        assert(await close.evaluate(el=>el===document.activeElement) &&
+            await page.locator("main").evaluate(el=>el.getBoundingClientRect().top)===mainTop,"drawer moved content or failed to focus");
+        await search.focus();
+        assert(!await search.evaluate(el=>el===document.activeElement),"background field focused inside modal");
+        await close.evaluate(el=>el.addEventListener("keydown",event=>{
+            if(event.key==="Escape") event.preventDefault();
+        },{once:true}));
+        await page.keyboard.press("Escape");
+        assert(await nav.isVisible(),"prevented Escape closed navigation");
+        await close.click();
+        assert(!await nav.isVisible(),"close button did not dismiss drawer");
+        await toggle.click();
+        await page.mouse.click(lang==="fa"?2:width-2,100);
+        assert(!await nav.isVisible(),"backdrop did not dismiss drawer");
+        await toggle.click();
+        await page.setViewportSize({width:1024,height:800});
+        await drawer.waitFor({state:"hidden"});
+        assert(await nav.isVisible(),"desktop sidebar missing after resize");
+        await page.setViewportSize({width,height:844});
         await search.click();
-        await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
         await search.evaluate(el=>el.addEventListener("keydown",event=>{
             if(event.key==="Escape") event.preventDefault();
         },{once:true}));
         await page.keyboard.press("Escape");
-        assert(await search.evaluate(el=>el.getAttribute("aria-expanded")==="true") && await nav.isVisible() &&
-            await search.evaluate(el=>el===document.activeElement),"prevented Escape dismissed picker or navigation");
+        assert(await search.getAttribute("aria-expanded")==="true","prevented Escape dismissed picker");
         await page.keyboard.press("Escape");
-        assert(!await search.evaluate(el=>el.getAttribute("aria-expanded")==="true") && await nav.isVisible() &&
-            await toggle.getAttribute("aria-expanded")==="true" &&
-            await search.evaluate(el=>el===document.activeElement),"Escape did not dismiss picker first");
-        await page.keyboard.press("Escape");
-        assert(!await nav.isVisible() && await toggle.evaluate(el=>el===document.activeElement),
-            "second Escape did not close navigation");
-
-        // An open picker still takes precedence when focus has moved outside it.
-        await toggle.click();
+        assert(await search.getAttribute("aria-expanded")!=="true" &&
+            await search.evaluate(el=>el===document.activeElement),"picker dismissal lost focus");
         await search.click();
-        await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
         await toggle.focus();
         await page.keyboard.press("Escape");
-        assert(!await search.evaluate(el=>el.getAttribute("aria-expanded")==="true") && await nav.isVisible() &&
-            await search.evaluate(el=>el===document.activeElement),"outside Escape did not dismiss picker first");
-        await toggle.focus();
-        await toggle.evaluate(el=>el.addEventListener("keydown",event=>{
-            if(event.key==="Escape") event.preventDefault();
-        },{once:true}));
-        await page.keyboard.press("Escape");
-        assert(await nav.isVisible() && await toggle.getAttribute("aria-expanded")==="true" &&
-            await toggle.evaluate(el=>el===document.activeElement),"prevented Escape closed navigation");
-        await page.keyboard.press("Escape");
-        assert(!await nav.isVisible() && await toggle.evaluate(el=>el===document.activeElement),
-            "Escape did not close navigation after picker dismissal");
+        assert(await search.getAttribute("aria-expanded")!=="true" &&
+            await search.evaluate(el=>el===document.activeElement),"outside Escape did not dismiss picker");
     }
     await page.setViewportSize({width:1440,height:900});
     const desktopRequestStart=requests.length;

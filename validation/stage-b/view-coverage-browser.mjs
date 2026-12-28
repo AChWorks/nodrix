@@ -101,11 +101,11 @@ export const views = {
         gaps:"No terminal presentation is served by the SSR fixture; CLI/TUI requires separate executable evidence."},
 };
 
-export const referenceDigest = "44c589cf892329a0d388469b89a0330585f1a54370990df2e3d152f84f3fec26";
+export const referenceDigest = "9e553c99ff1a19e0def411cbd4dfe02129e067ce058d9931d317a494e24b4a5d";
 
 export function verifyReference(bytes) {
     if (createHash("sha256").update(bytes).digest("hex") !== referenceDigest)
-        throw Error("Expected the approved NODRIX-Panel.html. Verify the Library copy against PROJECT-SPEC.");
+        throw Error("Expected the approved NODRIX-Panel-Sidebar.html. Verify the Library copy against PROJECT-SPEC.");
 }
 
 // Read the rendered registry. Inline renderer functions contain commas and braces.
@@ -300,8 +300,8 @@ export async function compareViews(browser, base, referencePath) {
 }
 
 async function main() {
-    const [base, reference = process.env.PANEL_REFERENCE || "NODRIX-Panel.html"] = process.argv.slice(2);
-    if (!base) throw Error("usage: node validation/stage-b/view-coverage-browser.mjs http://127.0.0.1:PORT [NODRIX-Panel.html]");
+    const [base, reference = process.env.PANEL_REFERENCE || "NODRIX-Panel-Sidebar.html"] = process.argv.slice(2);
+    if (!base) throw Error("usage: node validation/stage-b/view-coverage-browser.mjs http://127.0.0.1:PORT [NODRIX-Panel-Sidebar.html]");
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
     const browser = await chromium.launch({headless:true});

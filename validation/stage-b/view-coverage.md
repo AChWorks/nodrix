@@ -94,7 +94,7 @@ from the checkout. In another terminal:
 
 ```sh
 node --test validation/stage-b/view-coverage-browser.test.mjs
-export PANEL_REFERENCE=/absolute/private/path/NODRIX-Panel.html
+export PANEL_REFERENCE=/absolute/private/path/NODRIX-Panel-Sidebar.html
 PANEL_URL=http://127.0.0.1:PORT
 PANEL_URL="$PANEL_URL" NODRIX_PLAYWRIGHT_MODULE=/absolute/path/to/installed/playwright node --test validation/stage-b/view-coverage-browser.test.mjs
 NODRIX_PLAYWRIGHT_MODULE=/absolute/path/to/installed/playwright node validation/stage-b/view-coverage-browser.mjs "$PANEL_URL" "$PANEL_REFERENCE"

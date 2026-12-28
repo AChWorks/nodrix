@@ -445,7 +445,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await nav.press("Enter");
         if (await nav.getAttribute("aria-expanded") !== "true" || !await page.locator("#navigation a").first().isVisible())
             failures.push({lang,issue:"keyboard navigation opening"});
-        await nav.press("Enter");
+        await page.locator("#nav-drawer [data-close-nav]").press("Enter");
         if (await nav.getAttribute("aria-expanded") !== "false")
             failures.push({lang,issue:"keyboard navigation closing"});
         const heading = await page.locator("main h2").first().innerText();

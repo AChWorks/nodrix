@@ -56,7 +56,7 @@ test("live snapshots distinguish overview evidence, closed disclosures and opera
     const base = allowedFixtureURL(process.env.PANEL_URL);
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
-    const file = resolve(process.env.PANEL_REFERENCE || "NODRIX-Panel.html");
+    const file = resolve(process.env.PANEL_REFERENCE || "NODRIX-Panel-Sidebar.html");
     verifyReference(await readFile(file));
     const browser = await chromium.launch({headless:true});
     const context = await browser.newContext({serviceWorkers:"block"});

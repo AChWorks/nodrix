@@ -177,6 +177,7 @@ var panelMessages = map[string][2]string{
 	"online":                     {"Controller management", "مدیریت کنترلر"},
 	"language":                   {"Language", "زبان"},
 	"theme":                      {"Change theme", "تغییر پوسته"},
+	"close_navigation":           {"Close", "بستن"},
 	"menu":                       {"Navigation", "منو"},
 	"reference":                  {"Request reference", "شناسه درخواست"},
 	"nav_loading":                {"Loading…", "در حال بارگذاری…"},
