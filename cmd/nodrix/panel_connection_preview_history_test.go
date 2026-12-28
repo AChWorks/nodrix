@@ -309,12 +309,12 @@ END $$`)
 	timeoutClient := openPanelTestClient(t, ctx, panelCfg, &backupManager{store: timeoutStore, requestTimeout: 8 * time.Second}, "")
 	timeoutScoped := panelClientAt(t, timeoutClient.server)
 	timeoutScoped.post("/login", url.Values{"owner": {"history-reader"}, "password": {panelTestPassword}}, 303)
-	trafficCell := func(body []byte, lang string) {
+	trafficDisclosure := func(body []byte, lang string) {
 		t.Helper()
-		pattern := `(?s)<td data-label="` + regexp.QuoteMeta(html.EscapeString(panelText(lang, "connection_list_traffic"))) + `">(.*?)</td>`
+		pattern := `(?s)<h4>` + regexp.QuoteMeta(html.EscapeString(panelText(lang, "connection_list_traffic"))) + `</h4>(.*?)</details>`
 		m := regexp.MustCompile(pattern).FindSubmatch(body)
 		if len(m) != 2 {
-			t.Fatal("missing traffic cell")
+			t.Fatal("missing traffic disclosure")
 		}
 		requirePanelText(t, m[1], panelText(lang, "connection_list_traffic_unavailable"))
 		excludeConnectionText(t, m[1], "bit/s", panelText(lang, "received_at"))
@@ -325,7 +325,7 @@ END $$`)
 		requirePanelText(t, body, "Unrelated STL")
 		requirePanelText(t, body, `href="/human/connections/group/a-unrelated"`)
 		excludeConnectionText(t, body, "Second STL", "Hidden association", "selected-node")
-		trafficCell(body, lang)
+		trafficDisclosure(body, lang)
 		m := regexp.MustCompile(`href="(\?[^"]*cursor=[^"]*)"`).FindSubmatch(body)
 		if len(m) != 2 || attempts() <= before {
 			t.Fatal("missing scoped continuation or timed-out history attempt")
@@ -335,7 +335,7 @@ END $$`)
 		requirePanelText(t, next, "Second STL")
 		requirePanelText(t, next, `href="/human/connections/group/b-unrelated"`)
 		excludeConnectionText(t, next, "Unrelated STL", "Hidden association", "selected-node")
-		trafficCell(next, lang)
+		trafficDisclosure(next, lang)
 		if attempts() <= before {
 			t.Fatal("second scoped page did not reach timed-out history")
 		}
