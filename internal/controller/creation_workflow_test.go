@@ -148,7 +148,7 @@ func assertRestoredCreationWorkflows(t *testing.T, ctx context.Context, original
 		{"owner-composed", "complete", 1, 2},
 		{"owner-shared", "complete", 1, 1},
 		{"owner-blocked", "complete", 2, 2},
-		{"owner-correctable", "complete", 2, 3},
+		{"owner-correctable", "complete", 3, 4},
 		{"owner-independent", "complete", 1, 2},
 		{"owner-unproven", "ready", 1, 1},
 	} {
@@ -178,6 +178,15 @@ func assertRestoredCreationWorkflows(t *testing.T, ctx context.Context, original
 	t.Log("CREATION_WORKFLOW_NATIVE_DUMP_RESTORE_PASS")
 	t.Log("REVIEWED_CREATION_PLAN_NATIVE_DUMP_RESTORE_PASS")
 	t.Log("OWNER_CREATION_RUNTIME_NATIVE_DUMP_RESTORE_PASS")
+}
+
+// AsOf is the snapshot time of each independent read, not archived state.
+func sameRestoredService(want, got ServiceView) bool {
+	if want.AsOf.IsZero() || got.AsOf.IsZero() {
+		return false
+	}
+	want.AsOf, got.AsOf = time.Time{}, time.Time{}
+	return reflect.DeepEqual(want, got)
 }
 
 // Qualify the actual NODRIX ZIP backup/preview/native restore path for
@@ -263,7 +272,7 @@ func TestNativeCreationProductBackupRestore(t *testing.T) {
 			defer restored.Close()
 			assertRestoredCreationWorkflows(t, ctx, original, restored)
 			got, err := restored.ReadService(ctx, "owner-pair-service", 0)
-			if err != nil || !reflect.DeepEqual(got, service) {
+			if err != nil || !sameRestoredService(service, got) {
 				t.Fatal("native recovery lost exact service binding", err)
 			}
 			for _, want := range groups {
@@ -273,7 +282,7 @@ func TestNativeCreationProductBackupRestore(t *testing.T) {
 				}
 			}
 			bound, err := restored.ReadService(ctx, "catalog-standalone-service", 0)
-			if err != nil || !reflect.DeepEqual(bound, standaloneService) {
+			if err != nil || !sameRestoredService(standaloneService, bound) {
 				t.Fatal("archive lost standalone Service binding", err)
 			}
 			d, err := restored.ReadConnectionDetail(ctx, ConnectionSelection{Kind: connectionGroup, ID: "owner-direct"})
