@@ -1,5 +1,6 @@
 // Offline comparison of the Owner's design study with production SSR fixtures.
 // Presence is evidence for a named facet, never a claim of workflow equivalence.
+import {createHash} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import {createRequire} from "node:module";
 import {resolve} from "node:path";
@@ -9,97 +10,118 @@ const facet = (name, reference, native) => ({name, reference, native});
 const table = facet("inventory table", "main table", "main table");
 const search = facet("search/filter control", "main input[type=search]", "main input[name=q]");
 const tabs = facet("subview navigation", "main .tabs", "main nav.tabs");
-const review = facet("review action", 'main button[data-act="simulate-create"]', "main .preview-card form button");
-const records = facet("record details", "main .keyvals", "main dl");
+const review = facet("review action", 'main .actions button.primary', "main .preview-card form button");
+const records = facet("record details", "main .line", "main dl");
 
 // Each entry selects the closest actual SSR fixture, not a fabricated route.
 // Different data and authorization mean these are deliberately facet comparisons.
 export const views = {
     overview: {case:"overview", variants:["overview_empty"], workflow:"/overview", facets:[
-        facet("add node", 'main a[href="#add"]', 'main a[href="/node-onboarding"]'),
-        facet("new connection", 'main a[href="#newConnection"]', 'main a[href="/connectivity/connections/new"]'),
-        facet("traffic card", "main .chart-area", "main [data-overview-traffic]"),
-        facet("traffic plot", "main .chart-area svg", "main [data-overview-traffic] [data-link-rate-chart] svg"),
-        facet("node capacity", 'main .table-card:has(.card-head a[href="#nodes"]) table', "main [data-overview-node-capacity]"),
-        facet("all recent operations", 'main .grid.split a[href="#operations"]', 'main [data-overview-recent-operations] a[href="/operations"]')],
-        layout:{name:"traffic and adjacent summary", reference:["main .grid.split > :first-child","main .grid.split > :nth-child(2)"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}},
-    nodes: {case:"nodes", workflow:"/nodes", facets:[search,table,facet("add node",'main a[href="#add"]','main a[href="/node-onboarding"]')]},
+        facet("traffic card", "main .chart", "main [data-overview-traffic]"),
+        facet("traffic plot", "main #chart svg", "main [data-overview-traffic] [data-link-rate-chart] svg"),
+        facet("node status preview", 'main .grid article:first-child .tiles', "main [data-overview-node-capacity]"),
+        facet("operations entry", 'main .pulse button:last-child', 'main [data-overview-recent-operations] a[href="/operations"]')],
+        gaps:"Fleet tiles show node status. Selected native link rates and capacity rows cannot prove fleet-level totals.",
+        layout:{name:"traffic and adjacent summary", reference:["main .grid .chart","main .grid article:first-child"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}},
+    nodes: {case:"nodes", workflow:"/nodes", facets:[search,table,facet("add node",'main .title button.primary','main a[href="/node-onboarding"]')]},
     node: {case:"node", workflow:"/nodes/:node", facets:[
         facet("detail sections", "main .tabs", "main [data-detail-navigation]"),
-        facet("identity and management evidence", "main .keyvals", "main #node-view-overview dl")]},
+        facet("identity and management evidence", "main .split article:nth-child(2) .line", "main #node-view-overview dl")]},
     add: {case:"node_add", workflow:"/node-onboarding", facets:[
-        {...facet("four onboarding choices", "main .option-card", "main .option-card"), compareCount:true}],
-        layout:{name:"first two onboarding choices",reference:["main .option-card:nth-child(1)","main .option-card:nth-child(2)"],native:["main .option-card:nth-child(1)","main .option-card:nth-child(2)"]}},
+        {...facet("four onboarding choices", "main .choice", "main .option-card"), compareCount:true}],
+        layout:{name:"first two onboarding choices",reference:["main .choice:nth-of-type(1)","main .choice:nth-of-type(2)"],native:["main .option-card:nth-child(1)","main .option-card:nth-child(2)"]}},
     enroll: {case:"onboarding_command_form", workflow:"/node-onboarding/command", facets:[
-        facet("node name","main #enroll-name",'main input[name=node]')],
+        facet("node name","main #hostname",'main input[name=node]')],
         gaps:"Command form only; SSH trust/progress, existing-Agent and offline paths require their own fixtures."},
     connections: {case:"connections_populated", variants:["connections"], workflow:"/connectivity/connections", facets:[tabs,search,table]},
     newConnection: {case:"connection_new", workflow:"/connectivity/connections/new", facets:[
         facet("configure/review/result steps","main .steps","main .connection-steps"),
-        facet("connection name",'main input[data-draft=name]','main input[name=name]'),
-        facet("endpoint selection",'main [data-picker]','main [data-node-picker]'),
-        facet("composition",'main input[name=composition]','main select[name=connectivity]')]},
+        facet("connection name",'main #linkname','main input[name=name]'),
+        facet("endpoint selection",'main .combo input','main [data-node-picker]'),
+        facet("composition",'main .choice.chosen','main select[name=connectivity]')]},
     reviewConnection: {case:"connection_initial_review", variants:["connection_review"], workflow:"connection preview/review", facets:[
         facet("steps","main .steps","main .connection-steps"), review]},
     connection: {case:"connection_detail", workflow:"/connectivity/connections/group/:id", facets:[
         facet("detail sections","main .tabs","main [data-detail-navigation]"),records]},
     engines: {case:"connectivity", workflow:"/connectivity", facets:[tabs,table]},
+    tunnel: {case:"operation_tuning", workflow:"/operations/:id (native inspection)", facets:[records],
+        gaps:"An inspected STL member is only a partial match for a tunnel with service delivery history."},
+    editTunnel: {case:"native_edit", workflow:"native configuration preview", facets:[
+        facet("review configuration","main .actions button.primary","main #native-configuration-edit button.primary")],
+        gaps:"Backhaul server editor only. Fields depend on the selected engine, role and native capabilities."},
     services: {case:"services", workflow:"/connectivity/services", facets:[tabs,search,table]},
     serviceEdit: {case:"service_edit", workflow:"/connectivity/services/edit", facets:[
-        facet("service name","main #svc-name","main input[name=service_name]"),
-        facet("endpoint","main #svc-host","main input[name=endpoint_address]"),
-        facet("binding preview","main .topology","main [data-preview-dependencies] .service-dependency-group")]},
+        facet("service name","main #svcName","main input[name=service_name]"),
+        facet("endpoint","main #svcHost","main input[name=endpoint_address]"),
+        facet("binding preview","main .flow","main [data-preview-dependencies] .service-dependency-group")]},
     tests: {case:"path_runs_populated", variants:["path_runs"], workflow:"/connectivity/path-qualification", facets:[tabs,table],
-        gaps:"The reference combines illustrative test summaries and schedules; the fixture is path history, not an equivalent aggregate."},
+        gaps:"The reference shows sample history. Scheduling and receiver receipts require separate evidence."},
     newTest: {case:"path_new", workflow:"/connectivity/path-qualification/new", facets:[
-        facet("source","main #test-a","main [data-single-node-picker]:has(input[name=node_a]) summary"),
-        facet("destination","main #test-b","main [data-single-node-picker]:has(input[name=node_b]) summary"),
-        facet("direction","main #test-dir","main select[name=mode]")]},
+        facet("source","main #src","main [data-single-node-picker]:has(input[name=node_a]) summary"),
+        facet("destination","main #dst","main [data-single-node-picker]:has(input[name=node_b]) summary"),
+        facet("direction","main #direction","main select[name=mode]")]},
     testDetail: {case:"path_detail_retained", variants:["path_detail"], workflow:"/connectivity/path-qualification/:id", facets:[records],
         gaps:"Retained synthetic run is unmeasured; the empty fixture and reference bidirectional observations are not equivalent."},
     monitoring: {case:"monitoring_fleet", variants:["monitoring"], workflow:"/monitoring", facets:[
-        facet("node scope","main #monitor-node",'main [data-fleet-scope] summary'),
-        facet("observed data","main .chart-area","main [data-monitoring-fleet]")],
+        facet("node scope","main #board input[type=search]",'main [data-fleet-scope] summary'),
+        facet("fleet data","main #board table","main [data-monitoring-fleet]")],
         gaps:"Reference telemetry is illustrative; native charts and missing/stale states depend on selected evidence."},
     doctor: {case:"diagnosis_selected", variants:["diagnosis"], workflow:"/connectivity/diagnosis", facets:[records],
         gaps:"Reference fleet findings and a selected issue are not the same as a selected native diagnosis."},
     probes: {case:"probe_definitions", workflow:"/monitoring/reachability/definitions", facets:[table],
-        gaps:"Reference combines history and editor; definitions, detail and editor are separate native views."},
+        gaps:"R2 external observations are illustrative. Native internal definitions are a different scope."},
     operations: {case:"operations", variants:["operations_empty"], workflow:"/operations", facets:[search,table]},
     job: {case:"job", workflow:"/operations/:id", facets:[
-        facet("progress evidence","main .timeline","main [data-job-evidence]"),records]},
+        facet("progress evidence","main article .line","main [data-job-evidence]"),records]},
     newOperation: {case:"operation_stl", workflow:"/operations/new", facets:[
-        facet("engine selection","main #op-engine",'main select[name=engine]')]},
+        facet("engine selection","main #opEngine",'main select[name=engine]')]},
     backups: {case:"backups", workflow:"/backups", facets:[tabs,table]},
     backupDetail: {case:"backup", workflow:"/backups/:id", facets:[records]},
     schedules: {case:"schedules", workflow:"/schedules", facets:[tabs,
-        facet("schedule interval","main #schedule-interval",'main form[action="/schedules"] input[name=interval]')],
+        facet("schedule interval","main #cadence",'main form[action="/schedules"] input[name=interval]')],
         gaps:"Native schedule editor may be inside a closed disclosure; fixture does not establish configured delivery or profile-management behavior."},
     restore: {case:"restore", workflow:"/restore", facets:[tabs,
         facet("archive upload","main input[type=file]","main input[type=file]")],
-        layout:{name:"upload and local archive",reference:["main .options > :first-child","main .options > :nth-child(2)"],native:["main .restore-options > :first-child","main .restore-options > :nth-child(2)"]}},
+        layout:{name:"upload and local archive",reference:["main #archive","main details summary"],native:["main .restore-options > :first-child","main .restore-options > :nth-child(2)"]}},
     restorePlan: {case:"plan", workflow:"restore plan review", facets:[records,
-        facet("restore review action",'main button[data-act="apply-restore"]','main form[action*="/apply"] button')],
-        gaps:"Synthetic plan does not execute or verify a restore."},
-    storage: {case:"storage", variants:["storage_empty","storage_zero"], workflow:"/storage", facets:[table],
+        facet("restore next action",'main .actions button:first-child','main form[action*="/apply"] button')],
+        gaps:"Reference switches to a simulated ready state. Native apply is a distinct effect."},
+    storage: {case:"storage", variants:["storage_empty","storage_zero"], workflow:"/storage", facets:[facet("storage categories","main .line","main table")],
         gaps:"Illustrative historical categories and cleanup amounts are not evidence of actual observations; retention configuration is separate."},
-    settings: {case:"settings", workflow:"/settings", facets:[tabs,records]},
-    management: {case:"settings_management", variants:["node_management"], workflow:"/settings/management; /nodes/:node/management", facets:[table],
+    settings: {case:"settings", workflow:"/settings", facets:[tabs,facet("panel settings","main #origin","main dl")]},
+    management: {case:"settings_management", variants:["node_management"], workflow:"/settings/management; /nodes/:node/management", facets:[facet("management routes","main .line","main table")],
         gaps:"Global inventory and per-node management are separate native views; proposed global defaults and relay management are not implied."},
     users: {case:"owner_users", workflow:"/settings/users", facets:[tabs,table]},
     access: {case:"settings_access", workflow:"/settings/access", facets:[tabs,table]},
     login: {case:"login", workflow:"/login", facets:[
-        facet("username","main #login-user","main input[name=owner]"),
-        facet("password","main #login-pass","main input[name=password]")],
-        gaps:"The reference login is a shell-embedded preview; the native login is standalone."},
+        facet("username","main .login label:first-of-type input","main input[name=owner]"),
+        facet("password","main .login label:nth-of-type(2) input","main input[name=password]")],
+        gaps:"Reference sign-in uses read-only sample fields. Native authentication needs separate evidence."},
     terminal: {case:null, workflow:"nodrix CLI / TUI", facets:[],
         gaps:"No terminal presentation is served by the SSR fixture; CLI/TUI requires separate executable evidence."},
 };
 
-export function referenceKeys(html) {
-    const match = html.match(/const views\s*=\s*\{([^}]*)\}/);
-    if (!match) throw Error("reference const views not found");
-    return match[1].split(",").map(item => item.trim().split(":")[0].trim());
+export const referenceDigest = "44c589cf892329a0d388469b89a0330585f1a54370990df2e3d152f84f3fec26";
+
+export function verifyReference(bytes) {
+    if (createHash("sha256").update(bytes).digest("hex") !== referenceDigest)
+        throw Error("Expected the approved NODRIX-Panel.html. Verify the Library copy against PROJECT-SPEC.");
+}
+
+// Read the rendered registry. Inline renderer functions contain commas and braces.
+export async function referenceKeys(page) {
+    return page.evaluate(() => Object.keys(views));
+}
+
+export async function prepareReference(page, key, lang) {
+    if (await page.evaluate(() => route) !== key) throw Error("reference route mismatch: " + key);
+    if (await page.evaluate(() => document.documentElement.lang) !== lang)
+        await page.getByRole("button", {name:lang === "en" ? "EN" : "فا", exact:true}).click({timeout:3000});
+    if (key === "enroll") await page.evaluate(() => { mode = "command"; render(); });
+    await page.evaluate(() => document.fonts.ready);
+    const locale = await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir]);
+    if (locale[0] !== lang || locale[1] !== (lang === "fa" ? "rtl" : "ltr"))
+        throw Error("reference locale mismatch: " + key);
 }
 
 export function validateMapping(keys, cases) {
@@ -193,7 +215,7 @@ async function layout(page, selectors) {
 export async function compareViews(browser, base, referencePath) {
     base = allowedFixtureURL(base);
     const referenceURL = pathToFileURL(resolve(referencePath)).href;
-    const keys = referenceKeys(await readFile(referencePath, "utf8"));
+    verifyReference(await readFile(referencePath));
     const refContext = await browser.newContext({serviceWorkers:"block"});
     const nativeContext = await browser.newContext({serviceWorkers:"block"});
     const blocked = [];
@@ -212,6 +234,8 @@ export async function compareViews(browser, base, referencePath) {
     try {
         const response = await native.goto(base + "/cases");
         if (!response?.ok()) throw Error("fixture /cases failed");
+        await ref.goto(referenceURL);
+        const keys = await referenceKeys(ref);
         validateMapping(keys, await response.json());
         const matrix = [];
         for (const key of keys) for (const fixture of [views[key].case, ...(views[key].variants || [])])
@@ -222,11 +246,10 @@ export async function compareViews(browser, base, referencePath) {
             // A different query forces a new document even when only viewport
             // or language changes, so prototype state cannot leak between cases.
             await ref.goto(`${referenceURL}?audit=${encodeURIComponent(key)}-${encodeURIComponent(fixture || "none")}-${lang}-${width}#${key}`, {waitUntil:"load"});
-            // The prototype's direction control is hidden on mobile. Its own
-            // event handler still provides its intended RTL rendering.
-            if (lang === "fa") await ref.evaluate(() => document.getElementById("direction").click());
+            await prepareReference(ref, key, lang);
             const a = await snapshot(ref, v.facets.map(f=>f.reference));
             let b = null, facets = [], deviations = [], layoutComparison = null;
+            if (a.scroll > a.viewport) deviations.push({facet:"reference overflow", actual:{scroll:a.scroll,viewport:a.viewport}});
             if (fixture) {
                 const r = await native.goto(`${base}/?case=${encodeURIComponent(fixture)}&lang=${lang}`, {waitUntil:"load"});
                 if (!r?.ok()) throw Error(`fixture ${fixture}: HTTP ${r?.status()}`);
@@ -267,7 +290,7 @@ export async function compareViews(browser, base, referencePath) {
             matrix.push({key,workflow:v.workflow,fixture,lang,width,reference:a,native:b,facets,layout:layoutComparison,deviations,gaps:v.gaps || null});
         }
         return {reference:referenceURL, fixture:base,
-            note:"Reference FA is RTL-only, not a translated page; sample values and screenshots are not parity evidence.",
+            note:"Approved bilingual sample. Presence and layout do not prove operational parity.",
             unrepresented:"Only listed fixture states are compared. Other tabs, errors, empty/partial/stale states, authorization, submissions and installed workflows need separate evidence.",
             matrix, blocked, errors};
     } finally {
@@ -277,8 +300,8 @@ export async function compareViews(browser, base, referencePath) {
 }
 
 async function main() {
-    const [base, reference = ".reference.html"] = process.argv.slice(2);
-    if (!base) throw Error("usage: node validation/stage-b/view-coverage-browser.mjs http://127.0.0.1:PORT [.reference.html]");
+    const [base, reference = process.env.PANEL_REFERENCE || "NODRIX-Panel.html"] = process.argv.slice(2);
+    if (!base) throw Error("usage: node validation/stage-b/view-coverage-browser.mjs http://127.0.0.1:PORT [NODRIX-Panel.html]");
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
     const browser = await chromium.launch({headless:true});
