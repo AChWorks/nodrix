@@ -177,6 +177,24 @@ export async function validateHumanPanelBrowser(page, base) {
     await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one","/connectivity/connections","/connectivity/connections/group/fixture-conn-b-one"]);
     await page.goto(base+"/connectivity?lang=en");
     assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
+    for (const path of ["/settings/management","/connectivity/services"]) {
+        await page.goto(base+path+"?lang=en");
+        for (const width of [801,1049]) {
+            await page.setViewportSize({width,height:900});
+            const fits=await page.locator("main table[data-adaptive]").evaluate(table=>{
+                const wrap=table.closest(".table-wrap");
+                const rows=[...table.tBodies[0].rows];
+                return rows.length>0 && wrap.scrollWidth<=wrap.clientWidth+1 && rows.every(row=>{
+                    const cells=[...row.cells].filter(td=>td.hasAttribute("data-label"));
+                    const values=cells.map(td=>td.firstElementChild).filter(el=>el?.offsetWidth)
+                        .map(el=>el.getBoundingClientRect().left);
+                    return values.length>=2 && Math.max(...values)-Math.min(...values)<=1 &&
+                        cells.every(td=>td.scrollWidth<=td.clientWidth+1);
+                });
+            });
+            assert(fits,"tablet table alignment "+path+" "+width);
+        }
+    }
     await page.goto(base+"/settings/users?lang=en");
     await page.locator('a[href="#add-user"]').click();
     await page.locator("#add-user [data-repeat-add]").click();
