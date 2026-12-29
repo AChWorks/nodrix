@@ -19,6 +19,7 @@ type humanCatalogFailure struct {
 	Status                           int
 	RequestID, Stage, Class, Outcome string
 	SelectionMessage                 string
+	EntryRow                         missingBackhaulEntry `json:",omitempty"`
 }
 
 func humanCatalogCall[T any](p *panel, ctx context.Context, s panelSession, operation string, input any) (T, *humanCatalogFailure) {
@@ -46,7 +47,7 @@ func humanCatalogCall[T any](p *panel, ctx context.Context, s panelSession, oper
 
 func localCatalogFailure(err error) *humanCatalogFailure {
 	d := diagnostic.Describe(err)
-	return &humanCatalogFailure{Status: http.StatusUnprocessableEntity, Stage: d.Stage, Class: "validation", Outcome: "request_rejected"}
+	return &humanCatalogFailure{Status: http.StatusUnprocessableEntity, EntryRow: backhaulEntryRow(err), Stage: d.Stage, Class: "validation", Outcome: "request_rejected"}
 }
 
 func setHumanCatalogFailure(v *panelPage, f *humanCatalogFailure) {
@@ -71,6 +72,9 @@ func setHumanCatalogFailure(v *panelPage, f *humanCatalogFailure) {
 	if connectionExistingEndpointMissing(f.Stage, f.Class) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
 		v.ErrorGuidance = panelText(v.Lang, "connection_endpoint_help_existing")
+	}
+	if f.EntryRow > 0 {
+		v.Error = f.EntryRow.message(v.Lang)
 	}
 	if f.SelectionMessage != "" {
 		if controller.IsCreationCleanupConflictDiagnostic(f.SelectionMessage) {

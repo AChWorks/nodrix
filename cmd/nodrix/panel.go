@@ -613,6 +613,9 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	if key := serviceValidationKey(d.Stage, d.Class); key != "" {
 		v.Error = panelText(v.Lang, key)
 	}
+	if row := backhaulEntryRow(err); row > 0 {
+		v.Error = row.message(v.Lang)
+	}
 	if connectionExistingEndpointMissing(d.Stage, d.Class) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
 	}

@@ -432,5 +432,6 @@ var panelConnectionMessages = map[string][2]string{
 
 	"server_host_existing":                 {"Server host for the existing path", "آدرس Server در مسیر موجود"},
 	"connection_endpoint_help_existing":    {"Select or enter a reachable server host and control port, or set both bind and dial endpoints in Details. Selecting existing resources does not derive a host automatically.", "آدرس قابل‌دسترسی Server و پورت کنترل را انتخاب یا وارد کنید، یا هر دو مقصد Bind و Dial را در جزئیات تعیین کنید. انتخاب منابع موجود به‌تنهایی آدرس Host را تعیین نمی‌کند."},
+	"backhaul_missing_entry":               {"Backhaul mapping row %d needs an Entry address and port or a port number.", "در ردیف %d نگاشت Backhaul، برای Entry آدرس و پورت یا فقط شمارهٔ پورت را وارد کنید."},
 	"connection_existing_endpoint_missing": {"The existing path needs a server endpoint.", "مسیر موجود به تعیین مقصد Server نیاز دارد."},
 }

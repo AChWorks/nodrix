@@ -228,6 +228,16 @@ func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
 		if err := c.connectionFields(row, keys...); err != nil {
 			return err
 		}
+		if needsBackhaulEntry(row.Get("entry"), row.Get("end_port"), row.Get("backend")) {
+			index := missingBackhaulEntry(len(v["entry"]) + 1)
+			c.line(index.message("en"), index.message("fa"))
+			label := connectionFieldLabelKey(row, "entry")
+			entry, err := c.required(panelText("en", label), panelText("fa", label), "")
+			if err != nil {
+				return err
+			}
+			row.Set("entry", entry)
+		}
 		for _, key := range keys {
 			v.Add(key, row.Get(key))
 		}
