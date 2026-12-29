@@ -23,13 +23,40 @@ func relatedPathAlerts(a, b AlertMessage) bool {
 		(x.Connection == y.Connection && a.Node == b.Node && a.Resource == b.Resource && x.MeasuredAt.Equal(y.MeasuredAt))
 }
 
+const telegramTextBudget = 4096
+
+// Bound only the outgoing rendering, never the policy or retained IDs.
+// Keep the incident and delivery identifiers even for unusually long IDs.
+func telegramText(m AlertMessage) string {
+	text := alertText(m)
+	if m.Path == nil || len(text) <= telegramTextBudget {
+		return text
+	}
+	p := *m.Path
+	m.Path = &p
+	fields := []*string{&p.Connection.ID, &m.Severity, &m.Node, &m.Resource}
+	// Reserve space for every fixed field and split the remainder among
+	// the four variable fields, including their UTF-8 truncation marks.
+	remaining := telegramTextBudget - len(text)
+	for _, s := range fields {
+		remaining += len(*s)
+	}
+	budget := remaining / len(fields)
+	for _, s := range fields {
+		if len(*s) > budget {
+			*s = strings.ToValidUTF8((*s)[:max(0, budget-len("…"))], "") + "…"
+		}
+	}
+	return alertText(m)
+}
+
 func telegramPathText(messages []AlertMessage) string {
 	var b strings.Builder
 	for i, m := range messages {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
-		b.WriteString(alertText(m))
+		b.WriteString(telegramText(m))
 	}
 	return b.String()
 }
@@ -50,7 +77,7 @@ func matchingPathDeliveries(ctx context.Context, tx pgx.Tx, r AlertRouting, chan
 		return nil, err
 	}
 	defer rows.Close()
-	size := len(alertText(first.Message))
+	size := len(telegramText(first.Message))
 	for rows.Next() {
 		v, err := scanAlertDelivery(rows)
 		if err != nil {
@@ -65,7 +92,7 @@ func matchingPathDeliveries(ctx context.Context, tx pgx.Tx, r AlertRouting, chan
 		// Conservative UTF-8 byte budget for Telegram's 4096-character
 		// sendMessage payload. Overflow stays eligible for its own send.
 		next := size + 2 + len(alertText(v.Message))
-		if next > 4096 {
+		if next > telegramTextBudget {
 			break
 		}
 		size = next

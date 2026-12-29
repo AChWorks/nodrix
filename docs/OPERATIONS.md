@@ -6063,7 +6063,8 @@ or the same path measurement. A service reference is correlated by
 digest. Each affected path retains its own attempt and status. The
 shared message makes no root-cause claim. Staggered confirmations,
 already claimed rows, delayed eligibility or message size can require
-separate sends. Check each receipt before retrying an uncertain group.
+separate sends. Very long labels in a Telegram message can be shortened.
+Use the exact delivery or incident ID for lookup. Check each receipt before retrying an uncertain group.
 No raw URL, probe configuration or provider response body is included.
 
 ### Optional alerting and delivery operations

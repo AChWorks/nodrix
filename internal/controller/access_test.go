@@ -414,6 +414,32 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if historyView.Domain.Definition.ProbeHealth == nil || historyView.Domain.Definition.ProbeHealth.Connection == nil || *historyView.Domain.Definition.ProbeHealth.Connection != *rule.Connection {
 		t.Fatal("missing incident path")
 	}
+	// Read back the typed policy through the recovery consumer. A
+	// deserialized connection scope must compare by value.
+	tx, _, err := beginBrowse(ctx, s)
+	must(err)
+	defer tx.Rollback(ctx)
+	binding := RecoveryHealthBinding{Policy: ProbeHealthPolicy{ID: "timeline", Revision: "v1", Rule: rule}}
+	proof, err := s.readRecoveryHealthProof(ctx, tx, binding, decision.Member)
+	must(err)
+	if proof.Reason != "current_health_unqualified" {
+		t.Fatal("unchanged path misclassified", proof.Reason)
+	}
+	changedPath := *rule.Connection
+	changedPath.Revision++
+	binding.Policy.Rule.Connection = &changedPath
+	proof, err = s.readRecoveryHealthProof(ctx, tx, binding, decision.Member)
+	must(err)
+	if proof.Reason != "policy_revision_scope_changed" {
+		t.Fatal("changed path accepted", proof.Reason)
+	}
+	binding.Policy.Rule.Connection = nil
+	proof, err = s.readRecoveryHealthProof(ctx, tx, binding, decision.Member)
+	must(err)
+	if proof.Reason != "policy_revision_scope_changed" {
+		t.Fatal("removed path accepted", proof.Reason)
+	}
+	must(tx.Rollback(ctx))
 	// Actual SDK client over TLS, including discovery and structured result.
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "fixture-client", Version: "1"}, nil)
 	timelineClient := &http.Client{Transport: accessTestTransport{client.Transport, tokenB}}

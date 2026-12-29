@@ -117,7 +117,7 @@ func NewTelegramAlertChannel(id string, c TelegramAlertConfig, client *http.Clie
 }
 func (c *telegramAlertChannel) Destination() AlertDestination { return c.destination }
 func (c *telegramAlertChannel) Send(ctx context.Context, m AlertMessage) AlertSendResult {
-	return c.sendText(ctx, alertText(m))
+	return c.sendText(ctx, telegramText(m))
 }
 func (c *telegramAlertChannel) sendText(ctx context.Context, text string) AlertSendResult {
 	before := func(stage string, retry bool) AlertSendResult {

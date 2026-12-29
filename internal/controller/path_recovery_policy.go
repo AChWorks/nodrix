@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"time"
@@ -273,7 +274,7 @@ func (s *Store) readRecoveryHealthProof(ctx context.Context, tx pgx.Tx, h Recove
 	if err != nil {
 		return out, err
 	}
-	if v.Definition.ProbeHealth == nil || *v.Definition.ProbeHealth != p.Rule || v.Definition.Epoch != s.epoch {
+	if v.Definition.ProbeHealth == nil || !reflect.DeepEqual(*v.Definition.ProbeHealth, p.Rule) || v.Definition.Epoch != s.epoch {
 		out.Reason = "policy_revision_scope_changed"
 		return out, nil
 	}

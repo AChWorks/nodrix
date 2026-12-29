@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
@@ -78,5 +80,14 @@ func TestPathIncidentRejectsEndpointOnlyAndMissingDelivery(t *testing.T) {
 	c.qualify(&m)
 	if m.State != "unknown" || m.Reason != "measurement_unavailable" {
 		t.Fatal("missing measurement accepted", m.Reason)
+	}
+}
+
+func TestLongTelegramPathAlert(t *testing.T) {
+	id := strings.Repeat("receiver", 700)
+	m := AlertMessage{ID: "exact-delivery", Incident: "exact-incident", Event: "open", Node: id, Severity: strings.Repeat("هشدار", 800), Resource: "probe:" + id, Path: &PathIncidentEvidence{Connection: PathIncidentScope{Kind: "group", ID: id, Revision: 2}}}
+	text := telegramText(m)
+	if !utf8.ValidString(text) || len(text) > telegramTextBudget || !strings.Contains(text, m.Incident) || !strings.Contains(text, m.ID) || m.Path.Connection.ID != id {
+		t.Fatal("oversized or lossy Telegram rendering")
 	}
 }
