@@ -111,27 +111,39 @@ type iperfSummary struct {
 	LostPackets *uint64  `json:"lost_packets"`
 	JitterMS    *float64 `json:"jitter_ms"`
 }
+type iperfStart struct {
+	Version            string        `json:"version"`
+	Cookie             string        `json:"cookie"`
+	Workload           IPerfWorkload `json:"test_start"`
+	AcceptedConnection *struct {
+		Host string `json:"host"`
+	} `json:"accepted_connection"`
+	ConnectingTo *struct {
+		Host string `json:"host"`
+	} `json:"connecting_to"`
+	Connected     []iperfConnection `json:"connected"`
+	SocketBuffer  *uint64           `json:"sock_bufsize"`
+	TCPMSS        json.RawMessage   `json:"tcp_mss"`
+	TCPMSSDefault json.RawMessage   `json:"tcp_mss_default"`
+}
+
 type iperfReport struct {
-	Error string `json:"error"`
-	Start struct {
-		Version            string        `json:"version"`
-		Cookie             string        `json:"cookie"`
-		Workload           IPerfWorkload `json:"test_start"`
-		AcceptedConnection *struct {
-			Host string `json:"host"`
-		} `json:"accepted_connection"`
-		ConnectingTo *struct {
-			Host string `json:"host"`
-		} `json:"connecting_to"`
-		Connected     []iperfConnection `json:"connected"`
-		SocketBuffer  *uint64           `json:"sock_bufsize"`
-		TCPMSS        json.RawMessage   `json:"tcp_mss"`
-		TCPMSSDefault json.RawMessage   `json:"tcp_mss_default"`
-	} `json:"start"`
-	End struct {
+	Error string     `json:"error"`
+	Start iperfStart `json:"start"`
+	End   struct {
 		Received *iperfSummary `json:"sum_received"`
 		Sent     *iperfSummary `json:"sum_sent"`
 	} `json:"end"`
+}
+
+func (start iperfStart) workload() IPerfWorkload {
+	w := start.Workload
+	w.Version, w.SocketBuffer = start.Version, start.SocketBuffer
+	configured, configuredMalformed := reportedMSS(start.TCPMSS)
+	controlDefault, defaultMalformed := reportedMSS(start.TCPMSSDefault)
+	w.TCPMSS, w.TCPMSSDefault = configured, controlDefault
+	w.MSSMalformed = configuredMalformed || defaultMalformed
+	return w
 }
 
 // Decode each optional MSS field independently so malformed comparison
@@ -192,12 +204,7 @@ func (i DirectedReceiverIntent) DecodeIPerf3Receiver(capture ReceiverCapture) (R
 		return ReceiverMeasurement{}, errors.New("invalid or failed iperf3 report")
 	}
 	start := report.Start
-	w := start.Workload
-	w.Version, w.SocketBuffer = start.Version, start.SocketBuffer
-	configured, configuredMalformed := reportedMSS(start.TCPMSS)
-	controlDefault, defaultMalformed := reportedMSS(start.TCPMSSDefault)
-	w.TCPMSS, w.TCPMSSDefault = configured, controlDefault
-	w.MSSMalformed = configuredMalformed || defaultMalformed
+	w := start.workload()
 	if (w.Protocol != "TCP" && w.Protocol != "UDP") || w.Reverse == nil || *w.Reverse > 1 ||
 		w.Bidir == nil || *w.Bidir != 0 || w.Streams == nil || *w.Streams == 0 {
 		return ReceiverMeasurement{}, errors.New("report is not a qualified one-direction TCP/UDP workload")

@@ -106,6 +106,10 @@ func TestRepeatReverseWorkloadKeepsScopeAndNewIdentity(t *testing.T) {
 func TestPathTrendDirectionAndGaps(t *testing.T) {
 	m := controller.PathRunDirectionSummary{Sender: "edge", Receiver: "origin", Direction: "a_to_b", Workload: "tcp"}
 	var runs []controller.PathRunSummary
+	one, zero, mss := uint64(1), uint64(0), uint64(1460)
+	var z8 uint8
+	var zf float64
+	w := evidence.IPerfWorkload{Version: "iperf 3.18", Protocol: "TCP", Streams: &one, BlockSize: &one, OmitSeconds: &zf, DurationSeconds: &zf, TargetBytes: &zero, TargetBlocks: &zero, Reverse: &z8, Bidir: &z8, TOS: &z8, TargetBitrate: &zero, FQRate: &zero, SocketBuffer: &zero, TCPMSSDefault: &mss}
 	results := map[string][]controller.PathDirectionResult{}
 	for _, id := range []string{"new", "unrelated", "middle", "old"} {
 		runs = append(runs, controller.PathRunSummary{ID: id, Matches: []controller.PathRunDirectionSummary{m}})
@@ -114,7 +118,7 @@ func TestPathTrendDirectionAndGaps(t *testing.T) {
 			group = "other"
 		}
 		results[id] = []controller.PathDirectionResult{
-			{Direction: "a_to_b", State: "observed", Receiver: &evidence.ReceiverMeasurement{}, SenderMeanRTTUS: 700, RTTGroup: group},
+			{Direction: "a_to_b", State: "observed", Receiver: &evidence.ReceiverMeasurement{RunID: id, ReportSHA256: id, Workload: w}, SenderMeanRTTUS: 700, RTTGroup: group},
 			{Direction: "b_to_a", State: "observed", Receiver: &evidence.ReceiverMeasurement{}, SenderMeanRTTUS: 800, RTTGroup: "reverse"},
 		}
 	}
@@ -125,6 +129,26 @@ func TestPathTrendDirectionAndGaps(t *testing.T) {
 	points := trends[0].Samples
 	if points[0].ID != "old" || !points[0].Join || points[1].Join || points[2].ID != "new" {
 		t.Fatal(points)
+	}
+	other := uint64(1360)
+	old := results["old"][0].Receiver
+	old.Workload.TCPMSSDefault = &other
+	if got := pathLatencyHistory(runs, results)[0].Samples; len(got) != 2 || got[0].Join {
+		t.Fatal("changed receiver MSS", got)
+	}
+	old.Workload = w
+	old.Workload.Version = "iperf 3.19"
+	if got := pathLatencyHistory(runs, results)[0].Samples; len(got) != 2 {
+		t.Fatal("changed receiver version", got)
+	}
+	old.Workload = w
+	results["middle"][0].Receiver.Workload.TCPMSSDefault = &zero
+	if got := pathLatencyHistory(runs, results)[0].Samples; len(got) != 3 || got[0].Join {
+		t.Fatal("unknown receiver MSS", got)
+	}
+	jitter := 0.4265260220935513
+	if pathJitter(&jitter) != "0.4265 ms" || pathJitter(nil) != "—" {
+		t.Fatal("jitter precision")
 	}
 	packets, lost := uint64(200), uint64(0)
 	reading := &evidence.ReceiverMeasurement{Packets: &packets, LostPackets: &lost}

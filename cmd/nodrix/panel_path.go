@@ -80,6 +80,13 @@ func pathRTT(us uint64) string {
 	return fmt.Sprintf("%.3f ms", float64(us)/1000)
 }
 
+func pathJitter(ms *float64) string {
+	if ms == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%.4g ms", *ms)
+}
+
 func pathLoss(m *evidence.ReceiverMeasurement) string {
 	if m == nil || m.Packets == nil || *m.Packets == 0 || m.LostPackets == nil || *m.LostPackets > *m.Packets {
 		return "—"
@@ -106,7 +113,9 @@ func pathLatencyHistory(runs []controller.PathRunSummary, results map[string][]c
 	for _, direction := range []string{"a_to_b", "b_to_a"} {
 		var trend pathTrend
 		var group string
+		var reference *evidence.ReceiverMeasurement
 		var prior int
+		var priorComparable bool
 		for i, run := range runs {
 			if len(trend.Samples) == 16 {
 				break
@@ -121,16 +130,24 @@ func pathLatencyHistory(runs []controller.PathRunSummary, results map[string][]c
 				}
 				if group == "" {
 					group = r.RTTGroup
+					reference = r.Receiver
 					trend.PathRunDirectionSummary = m
 					trend.Low = r.SenderMeanRTTUS
 				}
 				if r.RTTGroup != group || m != trend.PathRunDirectionSummary {
 					continue
 				}
+				// Plot an incomplete receiver comparison as a standalone
+				// point only. Do not infer sameness from two missing settings.
+				comparison := evidence.ReceiverParameterComparison(*reference, *r.Receiver)
+				if len(trend.Samples) > 0 && comparison != "matching_parameters" && comparison != "unknown_parameters" {
+					continue
+				}
 				trend.Low = min(trend.Low, r.SenderMeanRTTUS)
 				trend.High = max(trend.High, r.SenderMeanRTTUS)
-				trend.Samples = append(trend.Samples, pathTrendPoint{ID: run.ID, US: r.SenderMeanRTTUS, Join: len(trend.Samples) > 0 && i == prior+1})
+				trend.Samples = append(trend.Samples, pathTrendPoint{ID: run.ID, US: r.SenderMeanRTTUS, Join: comparison == "matching_parameters" && i == prior+1 && priorComparable})
 				prior = i
+				priorComparable = len(trend.Samples) == 1 || comparison == "matching_parameters"
 			}
 		}
 		if len(trend.Samples) == 0 {

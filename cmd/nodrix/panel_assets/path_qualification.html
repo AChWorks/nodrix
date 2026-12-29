@@ -25,7 +25,7 @@
 {{template "path_field" (dict "page" .page "name" (printf "%s_receiver_address" .prefix) "label" "path_destination_address")}}
 {{template "path_field" (dict "page" .page "name" (printf "%s_duration" .prefix) "label" "path_duration")}}
 {{template "path_field" (dict "page" .page "name" (printf "%s_port" .prefix) "label" "path_port")}}
-</div><details {{if or .page.Error (index .page.Ops.Form (printf "%s_sender_deps" .prefix)) (index .page.Ops.Form (printf "%s_receiver_deps" .prefix))}}open{{end}}><summary>{{t .page.Lang "path_direction_settings"}} · {{t .page.Lang .title}}</summary><div class="two-col">{{template "path_field" (dict "page" .page "name" (printf "%s_sender_interface" .prefix) "label" "path_source_interface")}}
+</div><details {{if or .page.Error (index .page.Ops.Form (printf "%s_sender_deps" .prefix)) (index .page.Ops.Form (printf "%s_receiver_deps" .prefix))}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .page.Lang "path_direction_settings"}} · {{t .page.Lang .title}}</summary><div class="two-col">{{template "path_field" (dict "page" .page "name" (printf "%s_sender_interface" .prefix) "label" "path_source_interface")}}
 {{template "path_field" (dict "page" .page "name" (printf "%s_receiver_interface" .prefix) "label" "path_destination_interface")}}
 {{template "path_field" (dict "page" .page "name" (printf "%s_sender_deps" .prefix) "label" "path_source_dependencies")}}
 {{template "path_field" (dict "page" .page "name" (printf "%s_receiver_deps" .prefix) "label" "path_destination_dependencies")}}
@@ -51,7 +51,7 @@
 <label>{{t .Lang "path_directions"}}<span class="select-control"><select name="mode"><option value="both" {{if eq (index .Ops.Form "mode") "both"}}selected{{end}}>{{t .Lang "path_both"}}</option><option value="forward" {{if eq (index .Ops.Form "mode") "forward"}}selected{{end}}>{{t .Lang "a_to_b"}}</option><option value="reverse" {{if eq (index .Ops.Form "mode") "reverse"}}selected{{end}}>{{t .Lang "b_to_a"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label></div>{{template "path_direction_form" (dict "page" . "prefix" "f" "title" "a_to_b")}}{{template "path_direction_form" (dict "page" . "prefix" "r" "title" "b_to_a")}}<details {{if .Error}}open{{end}}><summary>{{t .Lang "path_plan_settings"}}</summary><div class="two-col">{{template "path_field" (dict "page" . "name" "plan_id" "label" "path_plan" "required" true)}}{{template "path_field" (dict "page" . "name" "revision" "label" "path_revision" "required" true)}}{{template "path_field" (dict "page" . "name" "window_seconds" "label" "path_window" "required" true)}}</div></details><div class="context-actions"><button class="primary">{{t .Lang "nt_review"}}</button><a class="button" href="/connectivity/path-qualification">{{t .Lang "cancel"}}</a></div>
 </form></section><aside class="card nt-scope"><h2>{{t .Lang "net_scope"}}</h2>
 <p class="nt-info">{{t .Lang "nt_notice"}}</p>
-<div hidden data-nt-summary data-direct="{{t .Lang "nt_direct"}}" data-service="{{t .Lang "nt_service"}}" data-seconds="{{t .Lang "nt_seconds"}}">
+<div hidden data-nt-summary data-native="{{t .Lang "path_native_default"}}" data-unlimited="{{t .Lang "nt_unlimited"}}" data-direct="{{t .Lang "nt_direct"}}" data-service="{{t .Lang "nt_service"}}" data-seconds="{{t .Lang "nt_seconds"}}">
 {{range $key:=connectionOptions "f" "r"}}<div data-nt-side="{{$key}}" class="record">
 <strong>{{if eq $key "f"}}{{t $.Lang "a_to_b"}}{{else}}{{t $.Lang "b_to_a"}}{{end}}</strong>
 <p><bdi dir="ltr" data-nt-endpoints></bdi></p><p class="sub"><bdi data-nt-work></bdi></p></div>{{end}}</div><p class="sub">{{t .Lang "ui_measurement_note"}}</p><p class="sub">{{t .Lang "path_endpoint_help"}}</p></aside></div>{{end}}{{end}}
@@ -121,7 +121,7 @@
 {{define "nt_metrics"}}
 {{with .result}}{{if and (eq .State "observed") .Receiver}}
 <td data-label="{{t $.lang "nt_rtt"}}"><bdi>{{pathRTT .SenderMeanRTTUS}}</bdi></td>
-<td data-label="{{t $.lang "path_jitter"}}"><bdi>{{if ne .Receiver.JitterMS nil}}{{.Receiver.JitterMS}} ms{{else}}—{{end}}</bdi></td>
+<td data-label="{{t $.lang "path_jitter"}}"><bdi>{{pathJitter .Receiver.JitterMS}}</bdi></td>
 <td data-label="{{t $.lang "nt_loss"}}"><bdi>{{pathLoss .Receiver}}</bdi></td>
 <td data-label="{{t $.lang "nt_rate"}}"><bdi>{{pathBitrate .Receiver.GoodputBPS}}</bdi></td>
 {{else}}
@@ -188,7 +188,7 @@
 {{if and (eq $r.State "observed") $r.Receiver}}{{with $r.Receiver}}
 <dl class="nt-values">
 <dt>{{t $.lang "nt_rtt"}}</dt><dd><bdi>{{pathRTT $r.SenderMeanRTTUS}}</bdi></dd>
-<dt>{{t $.lang "path_jitter"}}</dt><dd><bdi>{{if ne .JitterMS nil}}{{.JitterMS}} ms{{else}}—{{end}}</bdi></dd>
+<dt>{{t $.lang "path_jitter"}}</dt><dd><bdi>{{pathJitter .JitterMS}}</bdi></dd>
 <dt>{{t $.lang "nt_loss"}}</dt><dd><bdi>{{pathLoss .}}</bdi></dd>
 <dt>{{t $.lang "nt_rate"}}</dt><dd><strong><bdi>{{pathBitrate .GoodputBPS}}</bdi></strong></dd>
 <dt>{{t $.lang "nt_mtu"}}</dt><dd>—</dd>

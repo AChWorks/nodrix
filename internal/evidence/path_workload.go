@@ -117,3 +117,32 @@ func CorrelatePathReports(sender, receiver protocol.Command, sa, ra protocol.Pat
 	}
 	return *r.Receiver, nil
 }
+
+// SingleStreamSenderRTT extracts optional TCP timing after path correlation.
+// A standalone reading can remain valid with incomplete comparison settings.
+func SingleStreamSenderRTT(report []byte) (uint64, IPerfWorkload) {
+	var raw struct {
+		Start iperfStart `json:"start"`
+		End   struct {
+			Streams []struct {
+				Sender struct {
+					Sender bool   `json:"sender"`
+					Mean   uint64 `json:"mean_rtt"`
+				} `json:"sender"`
+			} `json:"streams"`
+		} `json:"end"`
+	}
+	if json.Unmarshal(report, &raw) != nil || len(raw.End.Streams) != 1 {
+		return 0, IPerfWorkload{}
+	}
+	sample := raw.End.Streams[0].Sender
+	if !sample.Sender || sample.Mean == 0 {
+		return 0, IPerfWorkload{}
+	}
+
+	return sample.Mean, raw.Start.workload()
+}
+
+func (w IPerfWorkload) ComparableSingleTCP() bool {
+	return w.Protocol == "TCP" && w.comparable() && *w.Streams == 1 && *w.BlockSize > 0
+}

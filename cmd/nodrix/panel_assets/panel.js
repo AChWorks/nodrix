@@ -871,8 +871,11 @@ function bindPanelView() {
         if (reverse) nodes.reverse();
         side.querySelector("[data-nt-endpoints]").textContent = nodes.map(n => n || "—").join(" → ");
         const path = value(prefix + "service_entry") ? summary.dataset.service : summary.dataset.direct;
+        const rate = value(prefix + "rate");
+        const offered = !rate ? summary.dataset.native : /^0+$/.test(rate) ? summary.dataset.unlimited : rate + " bit/s";
         side.querySelector("[data-nt-work]").textContent = [path, value(prefix + "protocol").toUpperCase(),
-          (value(prefix + "duration") || "—") + " " + summary.dataset.seconds].join(" · ");
+          (value(prefix + "duration") || "—") + " " + summary.dataset.seconds,
+          (value(prefix + "streams") || "—") + " × " + offered].join(" · ");
       }
       summary.hidden = false;
     };

@@ -148,6 +148,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"sshEndpointView":              sshEndpointView,
 		"pathOfferedBytes":             pathOfferedBytes,
 		"pathResult":                   pathDirectionResult,
+		"pathJitter":                   pathJitter,
 		"pathRTT":                      pathRTT,
 		"pathLoss":                     pathLoss,
 		"pathComparisons":              pathComparisons,

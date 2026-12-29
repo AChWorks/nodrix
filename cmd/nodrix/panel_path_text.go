@@ -6,7 +6,7 @@ var panelPathMessages = map[string][2]string{
 	"nt_loss":        {"Loss", "اتلاف بسته"},
 	"nt_rate":        {"Goodput", "نرخ دریافت مفید"},
 	"nt_trend":       {"Latency history", "تاریخچهٔ تأخیر"},
-	"nt_samples":     {"Mean TCP RTT by run, oldest first. Up to 16 samples for the latest matching workload in each direction on this page.", "میانگین RTT در TCP به ترتیب اجرا، از قدیمی به جدید. حداکثر ۱۶ نمونه برای آخرین بار کاری همسان در هر جهت در این صفحه."},
+	"nt_samples":     {"Mean TCP RTT by run, oldest first. Up to 16 samples for the latest matching workload in each direction on this page. Lines join adjacent runs only when both sides have matching settings.", "میانگین RTT در TCP به ترتیب اجرا، از قدیمی به جدید. حداکثر ۱۶ نمونه برای آخرین بار کاری همسان در هر جهت در این صفحه. فقط اجراهای پیاپی با تنظیمات همسان در هر دو سمت به هم وصل می‌شوند."},
 	"nt_missing":     {"A dash means no usable measurement. Only the receiver confirms delivery.", "خط تیره یعنی اندازه‌گیری معتبری موجود نیست. فقط گیرنده تحویل داده را تأیید می‌کند."},
 	"nt_receiver":    {"Receiver", "گیرنده"},
 	"nt_verified":    {"Verified", "تأییدشده"},
@@ -22,6 +22,7 @@ var panelPathMessages = map[string][2]string{
 	"nt_direct":      {"Direct", "مستقیم"},
 	"nt_service":     {"TCP service", "سرویس TCP"},
 	"nt_iperf":       {"Install iperf3 on the participating nodes before repeating this direct test.", "پیش از تکرار آزمون مستقیم، iperf3 را روی نودهای شرکت‌کننده نصب کنید."},
+	"nt_unlimited":   {"Unlimited", "نامحدود"},
 	"nt_seconds":     {"s", "ثانیه"},
 	"nt_observed":    {"Measured", "اندازه‌گیری شد"},
 

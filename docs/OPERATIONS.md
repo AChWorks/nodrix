@@ -4967,9 +4967,15 @@ keeps matched directions separate. Receiver goodput and UDP packet loss
 and jitter require correlated reports. A dash means unavailable. Sender
 RTT is the single-stream direct TCP mean from iperf3 (microseconds
 displayed as milliseconds). The chart uses run order on the filtered page
-and separates declared workloads and sender settings. It is not a continuous
+and separates declared workloads and sender settings. Lines require adjacent
+runs with matching observed settings at both ends. Incomplete receiver
+metadata leaves standalone points. The chart is not a continuous
 latency monitor or a ranking of equivalent network conditions. Interface
 MTU observations do not measure path MTU.
+
+For overlapping runs on the same pair, a waiting connector takes priority
+over a later queued listener. This keeps single-slot Agents from waiting
+on opposite tests. The original coordination deadlines still apply.
 
 The direct coordinated executor uses installed iperf3 and ss, one-off
 foreground processes, numeric endpoint and optional device binding. It

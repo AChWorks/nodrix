@@ -172,7 +172,7 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
  AND coalesce(command->>'writer_generation','')=$2 AND NOT cancel_requested AND `+pathWindowSQL+`<=clock_timestamp()`, node, s.writerGeneration); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT j.command,j.cancel_requested,
+	rows, err := tx.Query(ctx, `SELECT j.command,j.cancel_requested,j.state,
  GREATEST(0,FLOOR(EXTRACT(EPOCH FROM(j.created_at+((j.command->'path_workload'->>'window_seconds')::double precision*interval '1 second')-clock_timestamp()))*1000))::bigint,
  COALESCE(r.path_ready_process,''),COALESCE(r.state,''),COALESCE(r.cancel_requested,false),
  COALESCE(GREATEST(0,FLOOR(EXTRACT(EPOCH FROM(r.path_ready_until-clock_timestamp()))*1000))::bigint,0)
@@ -190,21 +190,32 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
 		return err
 	}
 	defer rows.Close()
+	// Opposite runs on one pair can otherwise occupy the last slot at
+	// both Agents with different listeners. Offer the earlier connector
+	// first in seq order. The same run shares one Agent slot.
+	waiting := make(map[string]string)
 	for rows.Next() {
 		var c protocol.Command
 		var canceled, peerCanceled bool
 		var remaining, peerRemaining int64
-		var process, peerState string
-		if err = rows.Scan(&c, &canceled, &remaining, &process, &peerState, &peerCanceled, &peerRemaining); err != nil {
+		var process, peerState, state string
+		if err = rows.Scan(&c, &canceled, &state, &remaining, &process, &peerState, &peerCanceled, &peerRemaining); err != nil {
 			return err
 		}
 		if c.Validate() != nil || c.Path == nil {
 			return errors.New("retained coordinated workload identity invalid")
 		}
 		dispatch := protocol.PathDispatch{RemainingMS: remaining, StartAllowed: !canceled && remaining > 0}
+		peer := c.Path.Direction.Sender.Node
+		if peer == node {
+			peer = c.Path.Direction.Receiver.Node
+		}
 		if c.Path.IsConnector() {
 			terminalPeer := peerState == "verified" || peerState == "rejected" || peerState == "uncertain"
 			if !canceled && remaining > 0 && !terminalPeer && !peerCanceled && (peerState != "dispatched" || peerRemaining <= 0 || !protocol.ValidDigest(process)) {
+				if waiting[peer] == "" {
+					waiting[peer] = c.Path.RunID
+				}
 				continue // leave pending until an actual listener preparation
 			}
 			dispatch.StartAllowed = dispatch.StartAllowed && peerState == "dispatched" && !peerCanceled && peerRemaining > 0 && protocol.ValidDigest(process)
@@ -212,6 +223,10 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
 				dispatch.RemainingMS = min(remaining, peerRemaining)
 				dispatch.ReceiverProcess = process
 			}
+		} else if dispatch.StartAllowed && state == "queued" && waiting[peer] != "" && waiting[peer] != c.Path.RunID {
+			// Keep the original deadline. Never hold cancellation, replay
+			// of dispatched work, or an unrelated node pair.
+			continue
 		}
 		if result.PathDispatch == nil {
 			result.PathDispatch = map[string]protocol.PathDispatch{}
@@ -379,37 +394,17 @@ func pathSenderRTT(d protocol.PathDirection, epoch string, report []byte) (uint6
 	if d.Protocol != "tcp" || d.Service != nil || d.Streams != 1 {
 		return 0, ""
 	}
-	var raw struct {
-		Start struct {
-			Version    string          `json:"version"`
-			Workload   json.RawMessage `json:"test_start"`
-			Buffer     *uint64         `json:"sock_bufsize"`
-			DefaultMSS *uint64         `json:"tcp_mss_default"`
-			MSS        *uint64         `json:"tcp_mss"`
-		} `json:"start"`
-		End struct {
-			Streams []struct {
-				Sender struct {
-					Sender bool   `json:"sender"`
-					Mean   uint64 `json:"mean_rtt"`
-				} `json:"sender"`
-			} `json:"streams"`
-		} `json:"end"`
-	}
-	if json.Unmarshal(report, &raw) != nil || len(raw.End.Streams) != 1 {
-		return 0, ""
-	}
-	sample := raw.End.Streams[0].Sender
-	if !sample.Sender || sample.Mean == 0 {
-		return 0, ""
+	mean, workload := evidence.SingleStreamSenderRTT(report)
+	if mean == 0 || !workload.ComparableSingleTCP() {
+		return mean, ""
 	}
 	// Same selected endpoints, interfaces, dependencies and workload.
 	// This history does not assert equivalent external conditions.
-	key, err := json.Marshal([]any{epoch, d, raw.Start})
-	if err != nil || raw.Start.Version == "" || len(raw.Start.Workload) == 0 {
-		return sample.Mean, ""
+	key, err := json.Marshal([]any{epoch, d, workload})
+	if err != nil {
+		return mean, ""
 	}
-	return sample.Mean, protocol.Digest(key)
+	return mean, protocol.Digest(key)
 }
 
 // Cancel an entire run through its existing child job intent, preserving
