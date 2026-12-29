@@ -33,6 +33,7 @@ type panelHumanView struct {
 	Base, Back           string
 	Accounts             []controller.HumanAccount
 	Selected             *controller.HumanAccount
+	AccountDraft         *controller.HumanAccount
 	Connections          []controller.LinkedConnection
 	Next, ConnectionNext string
 	Search               string
@@ -374,6 +375,25 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 			return
 		}
 	}
+	// Keep only the editable account fields for correction. A draft is
+	// neither a stored account nor evidence of an observed inventory.
+	var account controller.HumanAccount
+	if f.Get("kind") == "account" {
+		if s.Human != nil {
+			http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
+			return
+		}
+		draft, err := parsePanelAccessDraft(r)
+		if err != nil {
+			p.humanFailure(w, r, v, err)
+			return
+		}
+		account = controller.HumanAccount{ID: id, Grants: draft.Grants, Enabled: f.Get("enabled") == "yes", APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes"}
+		if f.Get("expected_revision") == "" {
+			h.AccountDraft = &account
+			h.Operations, h.Catalogs = p.accessNames, p.catalogs()
+		}
+	}
 	if !protocol.ValidID(id) {
 		p.humanFailure(w, r, v, errors.New("invalid account"))
 		return
@@ -393,16 +413,8 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 	}
 	switch f.Get("kind") {
 	case "account":
-		if s.Human != nil {
-			http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
-			return
-		}
-		var draft panelAccessDraft
-		draft, err = parsePanelAccessDraft(r)
-		if err != nil {
-			break
-		}
-		change := controller.HumanAccountChange{HumanAccount: controller.HumanAccount{ID: id, Revision: rev, Grants: draft.Grants, Enabled: f.Get("enabled") == "yes", APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes"}, ExpectedRevision: expected}
+		change := controller.HumanAccountChange{HumanAccount: account, ExpectedRevision: expected}
+		change.Revision = rev
 		old, e := p.backup.store.ReadHumanAccount(ctx, id)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			err = e

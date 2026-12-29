@@ -4,6 +4,7 @@ var panelManagementMessages = map[string][2]string{
 	"management_finished":                           {"Finished", "پایان عملیات"},
 	"node_management":                               {"Management routes", "مسیرهای مدیریت"},
 	"management_intro":                              {"Choose how this Agent reaches its Controller. Node identity, TLS trust and native workloads are unchanged.", "مسیر دسترسی این Agent به کنترلر را انتخاب کنید. هویت نود، اعتماد TLS و سرویس‌های بومی تغییر نمی‌کنند."},
+	"management_cert_help":                          {"Check certificate expiry and renewal on the TLS host. Node route reports do not include them.", "انقضا و تمدید گواهی را روی میزبان TLS بررسی کنید. گزارش مسیر گره شامل این اطلاعات نیست."},
 	"management_authority":                          {"Controller HTTPS authority", "نشانی HTTPS کنترلر"},
 	"management_tls_name":                           {"TLS server name", "نام سرور TLS"},
 	"management_reported":                           {"Last authenticated route observation", "آخرین مشاهدهٔ احرازشدهٔ مسیر"},

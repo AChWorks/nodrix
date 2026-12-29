@@ -454,6 +454,16 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
    room, and a new subsection gets a stronger break. The same rule covers
    a direct CTA and a wrapped action group. Hidden elements are not spacers.
    Metrics, summary cards, form grids and action rows own independent gaps. */
+/* Standalone links and diagnostic values follow the same rhythm as help text. */
+.card > :where(p,form,h2,h3) + :where(a[href]:not(.button),strong) {
+  display:block;
+  inline-size:fit-content;
+  max-inline-size:100%;
+  margin-block-start:var(--related-gap);
+}
+.settings-grid { align-items:stretch; }
+.account-fields > .field { gap:var(--label-gap); }
+.account-fields > .field > label:has(+ input) { margin-block-end:0; }
 :is(.card:not(.metric,.summary-card),.record:not([data-repeat-row],.section-head),details)
   > :where(h1,h2,h3,p,div,nav,section,article,form,fieldset,details,dl,pre,ul,ol,small.sub,.button,button) {
   margin-block: 0;
@@ -589,7 +599,7 @@ meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
 
 /* Group independent resource tasks without rebuilding or duplicating data. */
 .detail-views,.detail-view { display: flex; flex-direction: column; gap: var(--s5); min-width: 0; }
-.detail-view { scroll-margin-block-start: calc(var(--header-height) + var(--s4)); }
+#add-user, #add-client, #sessions, .detail-view { scroll-margin-block-start: calc(var(--header-height) + var(--s4)); }
 .detail-view [id] { scroll-margin-block-start: calc(var(--header-height) + var(--s4)); }
 .detail-navigation { gap: var(--s2); }
 .connection-pair-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
@@ -973,6 +983,7 @@ main.focused-page > .enrollment-layout:has(> section:only-child) { max-inline-si
   #node-metadata [data-repeat-row] { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; }
 }
 @media (scripting:none) {
+  form:has(#access-operations) :is([data-repeat-add],[data-repeat-remove]),
   #node-metadata :is([data-repeat-add],[data-repeat-remove]) { display:none; }
   #node-metadata [data-repeat-row] { grid-template-columns:minmax(0,1fr); }
 }

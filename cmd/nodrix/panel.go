@@ -73,7 +73,7 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
-	SessionDuration                                        string
+	SessionDuration, SessionInput                          string
 	TelemetryRetention                                     *panelTelemetryRetentionView
 	NodeFleet                                              *controller.NodeFleetSnapshot
 	NodeFleetFailed                                        bool
@@ -375,7 +375,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/settings.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -1195,6 +1195,8 @@ func (p *panel) showSettings(w http.ResponseWriter, r *http.Request, s panelSess
 	p.takeFlash(r, &v)
 	status := 200
 	if invalid {
+		v.SessionInput = r.PostForm.Get("custom_lifetime")
+		v.LanguageEN, v.LanguageFA = "/settings?lang=en#sessions", "/settings?lang=fa#sessions"
 		v.Error = panelText(v.Lang, "sessions_invalid")
 		status = 422
 	}

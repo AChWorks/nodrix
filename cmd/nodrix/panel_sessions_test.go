@@ -36,6 +36,10 @@ func TestPanelBrowserRestart(t *testing.T) {
 		t.Fatal("unexpected session material", err)
 	}
 	a.post("/settings/sessions", url.Values{"lifetime": {"0h"}}, 422)
+	invalid, _ := a.post("/settings/sessions", url.Values{"lifetime": {"custom"}, "custom_lifetime": {"-2h"}}, 422)
+	for _, want := range []string{`value="custom" selected`, `value="-2h" aria-invalid="true"`, `/settings?lang=en#sessions`, `href="/restore"`} {
+		requirePanelText(t, invalid, want)
+	}
 	a.post("/settings/sessions", url.Values{"lifetime": {"8h"}}, 303)
 	a.server.Close()
 	b := open()

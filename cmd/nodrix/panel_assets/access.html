@@ -1,6 +1,7 @@
 {{define "access_management"}}
-<div class="page-head"><h1>{{t .Lang "settings_access"}}</h1><p>{{t .Lang "access_desc"}}</p></div>
-{{template "settings_tabs" .}}<div class="context-actions">{{if and .Access.Draft (not .Access.Prepared) (not .Access.Draft.ExpectedRevision)}}<a class="button primary" href="#add-client">{{t .Lang "access_add"}}</a>{{else}}<a class="button" href="/settings/access">{{t .Lang "access_clients"}}</a>{{end}}</div>
+<div class="page-head section-head"><div><h1>{{t .Lang "settings_access"}}</h1><p>{{t .Lang "access_desc"}}</p></div>
+{{if and .Access.Draft (not .Access.Prepared) (not .Access.Draft.ExpectedRevision)}}<a class="button primary" href="#add-client">{{template "panel_icon" "add"}}{{t .Lang "access_add"}}</a>{{else}}<a class="button" href="/settings/access">{{t .Lang "access_clients"}}</a>{{end}}</div>
+{{template "settings_tabs" .}}
 <section class="card">
 <h2>{{t .Lang "access_listener"}}</h2>
 <p>{{if .Access.Enabled}}{{t .Lang "access_configured"}} <bdi class="mono">{{.Access.Listener}}</bdi>{{else}}{{t .Lang "access_disabled"}}{{end}}</p>
@@ -46,7 +47,7 @@
 </section>
 {{end}}
 {{with .Draft}}
-<section class="card"{{if not .ExpectedRevision}} id="add-client"{{end}}><h2>{{if .ExpectedRevision}}{{t $.Lang "access_change"}}{{else}}{{t $.Lang "access_add"}}{{end}}</h2>
+<section class="card"{{if not .ExpectedRevision}} id="add-client" tabindex="-1"{{end}}><h2>{{if .ExpectedRevision}}{{t $.Lang "access_change"}}{{else}}{{t $.Lang "access_add"}}{{end}}</h2>
 <form method="post" action="/settings/access/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="expected_revision" value="{{.ExpectedRevision}}">
 <label>{{t $.Lang "id"}}<input name="id" dir="ltr" value="{{.ID}}" required {{if .ExpectedRevision}}readonly{{end}}></label>
@@ -58,7 +59,7 @@
 <template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template>
 <button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t $.Lang "access_add_grant"}}</button>
 </fieldset>
-<datalist id="access-operations"><option value="*"></option>{{range $.Access.Operations}}<option value="{{.}}"></option>{{end}}</datalist>
+<datalist id="access-operations"><option value="*"></option>{{range $.Access.Operations}}<option value="{{.}}">{{accessOperationLabel $.Lang .}}</option>{{end}}</datalist><datalist id="access-nodes"><option value="*"></option></datalist>
 <datalist id="access-resources"><option value="*"></option>{{range $.Access.Catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}</datalist>
 <p class="sub">{{t $.Lang "access_before_issue"}}</p>
 <button class="primary" type="submit">{{t $.Lang "access_prepare"}}</button>
@@ -80,7 +81,7 @@
 {{define "access_grant_row"}}
 <fieldset data-repeat-row><legend>{{t .lang "access_grant"}}</legend><div class="two-col">
 <label>{{t .lang "access_operation"}}<span class="suggestion-control" dir="ltr"><input list="access-operations" name="grant_operation" dir="ltr" value="{{with .grant}}{{.Operation}}{{end}}">{{template "panel_icon" "search"}}</span></label>
-<label>{{t .lang "access_node"}}<input name="grant_node" dir="ltr" value="{{with .grant}}{{.Node}}{{end}}"></label>
+<label>{{t .lang "access_node"}}<span class="suggestion-control" dir="ltr"><input list="access-nodes" name="grant_node" dir="ltr" value="{{with .grant}}{{.Node}}{{end}}">{{template "panel_icon" "search"}}</span></label>
 <label>{{t .lang "access_resource"}}<span class="suggestion-control" dir="ltr"><input list="access-resources" name="grant_resource" dir="ltr" value="{{with .grant}}{{.Resource}}{{end}}">{{template "panel_icon" "search"}}</span></label>
 <label>{{t .lang "access_native_action"}}<input name="grant_action" dir="ltr" value="{{with .grant}}{{.Action}}{{end}}"></label>
 </div><small class="sub">{{t .lang "access_wildcard"}}</small><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "access_remove_grant"}}</button></fieldset>

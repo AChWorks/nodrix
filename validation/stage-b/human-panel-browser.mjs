@@ -177,6 +177,13 @@ export async function validateHumanPanelBrowser(page, base) {
     await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one","/connectivity/connections","/connectivity/connections/group/fixture-conn-b-one"]);
     await page.goto(base+"/connectivity?lang=en");
     assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
+    await page.goto(base+"/settings/users?lang=en");
+    await page.locator('a[href="#add-user"]').click();
+    await page.locator("#add-user [data-repeat-add]").click();
+    const scope = page.locator("#add-user input[name=grant_node]").last();
+    await scope.fill("fixture-node-b");
+    await page.locator('#access-nodes option[value="fixture-node-b"]').waitFor({state:"attached"});
+    assert(await scope.inputValue()==="fixture-node-b","node suggestion changed a grant");
     await page.goto(base+"/settings/users/operator-b?lang=fa");
     const rows = page.locator("[data-repeat-list] [data-repeat-row]");
     const initial = await rows.count();
@@ -242,10 +249,10 @@ export async function validateHumanPanelBrowser(page, base) {
         const table=page.locator("main table");
         const revealJobID=async()=>{
             if(path!=="/human/jobs")return;
-            const disclosure=table.locator("tbody tr td:first-child details");
+            const disclosure=table.locator("tbody tr[data-operation-row] td details");
             assert(await disclosure.count()===1 && !await disclosure.evaluate(d=>d.open),"job ID not folded");
             await disclosure.locator("summary").click();
-            assert(await disclosure.locator("bdi").isVisible(),"job ID inaccessible");
+            assert(await disclosure.locator(":scope > bdi").isVisible(),"job ID inaccessible");
         };
         await revealJobID();
         assert((await table.innerText()).includes(first)&&!(await table.innerText()).includes(second),"wrong first scoped row");

@@ -631,12 +631,18 @@ function bindPanelView() {
     listen(options,"input",update);
     update();
   }
-  listen(document.getElementById("theme"),"click", () => {
+  const changeTheme = () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
     root.dataset.theme = dark ? "light" : "dark";
     try { localStorage.setItem("nodrix-theme", root.dataset.theme); } catch (_) {}
-  });
+  };
+  listen(document.getElementById("theme"), "click", changeTheme);
+  const localTheme = document.querySelector("[data-settings-theme]");
+  if (localTheme) {
+    localTheme.hidden = false;
+    listen(localTheme, "click", changeTheme);
+  }
   const toggle = document.getElementById("nav-toggle");
   const nav = document.getElementById("navigation");
   const drawer = document.getElementById("nav-drawer");
@@ -741,6 +747,36 @@ function bindPanelView() {
   }
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
+
+  // The owner grant editor also accepts exact node IDs outside the first
+  // result page. Suggestions never set a value or change the submitted grant.
+  const nodeHints = document.getElementById("access-nodes");
+  if (nodeHints) {
+    let timer, request;
+    const updateHints = event => {
+      const field = event.target;
+      if (!field.matches('input[list="access-nodes"]')) return;
+      clearTimeout(timer);
+      request?.abort();
+      nodeHints.replaceChildren(new Option("*", "*"));
+      const q = field.value.trim();
+      if (q === "*") return;
+      timer = setTimeout(async () => {
+        const scope = request = new AbortController();
+        try {
+          const url = new URL("/connectivity/connections/node-options", location.origin);
+          if (q) url.searchParams.set("q", q);
+          const response = await fetch(url, {signal:scope.signal, redirect:"error"});
+          if (!response.ok) return;
+          const {items} = await response.json();
+          if (!scope.signal.aborted) for (const id of items) nodeHints.append(new Option(id, id));
+        } catch { /* Manual scope entry remains available. */ }
+      }, 180);
+    };
+    listen(nodeHints.closest("form"), "focusin", updateHints);
+    listen(nodeHints.closest("form"), "input", updateHints);
+    viewBindings.signal.addEventListener("abort", () => { clearTimeout(timer); request?.abort(); }, {once:true});
+  }
 
   // Keep the precise RFC3339 value as the sole submitted field. The picker
   // edits UTC directly, independent of the browser's timezone or DST rules.

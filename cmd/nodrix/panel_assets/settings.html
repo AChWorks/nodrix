@@ -1,0 +1,25 @@
+{{define "settings_general"}}
+<div class="page-head"><h1>{{t .Lang "settings"}}</h1>{{if not .Offline}}<p>{{t .Lang "settings_sections_help"}}</p>{{end}}</div>{{template "settings_tabs" .}}
+<div class="workspace-grid two-col settings-grid">
+<section class="card"><h2>{{t .Lang "endpoint"}}</h2><p class="sub">{{t .Lang "server_only"}}</p><dl><dt>{{t .Lang "listen"}}</dt><dd><bdi class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "public_url"}}</dt><dd><bdi>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl>
+<details class="technical-details" {{if .Offline}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "endpoint_guide"}}</summary><p>{{t .Lang "endpoint_help"}}</p><p>{{t .Lang "recovery_mode_help"}}</p></details>
+<button type="button" data-settings-theme hidden>{{template "panel_icon" "theme"}}{{t .Lang "theme"}}</button></section>
+<section class="card" id="sessions"><h2>{{t .Lang "sessions_title"}}</h2>
+<p class="sub">{{t .Lang "sessions_help"}}</p>
+<form method="post" action="/settings/sessions" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>{{t .Lang "sessions_lifetime"}}<span class="select-control"><select name="lifetime">
+{{$life := .SessionDuration}}{{if .Error}}{{$life = ""}}{{end}}{{$custom := true}}
+<option value="1h" {{if eq $life "1h0m0s"}}selected{{$custom = false}}{{end}}>{{t .Lang "session_1_hour"}}</option>
+<option value="8h" {{if eq $life "8h0m0s"}}selected{{$custom = false}}{{end}}>{{t .Lang "session_8_hours"}}</option>
+<option value="24h" {{if eq $life "24h0m0s"}}selected{{$custom = false}}{{end}}>{{t .Lang "session_24_hours"}}</option>
+<option value="168h" {{if eq $life "168h0m0s"}}selected{{$custom = false}}{{end}}>{{t .Lang "session_7_days"}}</option>
+<option value="720h" {{if eq $life "720h0m0s"}}selected{{$custom = false}}{{end}}>{{t .Lang "session_30_days"}}</option>
+<option value="custom" {{if $custom}}selected{{end}}>{{t .Lang "sessions_custom"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset class="date-fields" data-auth-when="lifetime:custom"><label>{{t .Lang "sessions_custom"}} (30m, 12h, 72h)<input dir="ltr" name="custom_lifetime" value="{{if .Error}}{{.SessionInput}}{{else}}{{$life}}{{end}}" {{if .Error}}aria-invalid="true"{{end}} data-required-when-active></label></fieldset>
+<div class="context-actions"><button class="primary">{{t .Lang "save"}}</button></div></form></section>
+</div>
+{{if not .Offline}}<section class="card"><h2>{{t .Lang "settings_data"}}</h2><p>{{t .Lang "settings_data_help"}}</p><div class="context-actions"><a class="button" href="/nodes">{{t .Lang "settings_collection"}}</a><a class="button" href="/monitoring/retention">{{t .Lang "monitoring_retention"}}</a></div></section>{{end}}
+{{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
+{{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/restore">{{t .Lang "restore"}}</a></section>{{end}}
+{{end}}

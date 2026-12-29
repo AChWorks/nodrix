@@ -119,6 +119,16 @@ func TestNativeHumanPanel(t *testing.T) {
 		appendHumanConnectionGrants(f, node)
 		return f
 	}
+	invalid := form("invalid account", "fixture-node-a", "", pass, false)
+	retry, _ := owner.post("/settings/users/preview", invalid, 422)
+	for _, want := range []string{`name="account" dir="ltr" value="invalid account"`, `name="grant_node" dir="ltr" value="fixture-node-a"`, panelText("en", "account_retry")} {
+		requirePanelText(t, retry, want)
+	}
+	for _, bad := range []string{pass, "$argon2id$", `name="prepared"`, `name="enabled" value="yes" checked`, panelText("en", "human_no_accounts")} {
+		if strings.Contains(string(retry), bad) {
+			t.Fatal("failed account draft returned secret, changed scope or implied stored state")
+		}
+	}
 	submit := func(p *panelTestClient, base, rev string, want int) {
 		t.Helper()
 		p.post(base+"/submit", url.Values{"prepared": {rev}, "confirm": {"yes"}}, want)
