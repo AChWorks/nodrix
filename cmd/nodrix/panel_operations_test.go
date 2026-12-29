@@ -547,13 +547,13 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	}
 	doctorHTML := p.get(docURL+"&lang=en", 200)
 	requirePanelText(t, doctorHTML, "A required local component was observed not ready.")
-	if !strings.Contains(doctorHTML, `data-doctor-finding="doctor_local_fault"`) || !strings.Contains(doctorHTML, `id="doctor-runtime"`) {
+	if !bytes.Contains(doctorHTML, []byte(`data-doctor-finding="doctor_local_fault"`)) || !bytes.Contains(doctorHTML, []byte(`id="doctor-runtime"`)) {
 		t.Fatal("missing scoped native finding or evidence")
 	}
-	if strings.Contains(doctorHTML, `data-doctor-finding="doctor_verification_required"`) {
+	if bytes.Contains(doctorHTML, []byte(`data-doctor-finding="doctor_verification_required"`)) {
 		t.Fatal("post-change guidance counted as a fault")
 	}
-	requirePanelText(t, p.get(docURL+"&lang=en", 200), "Exact declared dependency")
+	requirePanelText(t, doctorHTML, "Exact declared dependency")
 	requirePanelText(t, p.get(docURL+"&lang=fa", 200), "عیب‌یابی و بازیابی")
 	docValues.Set("writer_generation", "stale-writer")
 	p.get("/connectivity/diagnosis?"+docValues.Encode(), 422)
