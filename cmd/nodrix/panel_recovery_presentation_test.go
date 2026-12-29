@@ -101,6 +101,14 @@ func TestPanelRecoveryPresentationEvidence(t *testing.T) {
 				t.Error("missing empty schedule state")
 			}
 
+			v = panelReviewFixture(lang, "import")
+			v.Import = nil
+			v.Error = "Import unavailable"
+			raw = render(v)
+			if !strings.Contains(raw, v.Error) || strings.Contains(raw, "network-columns bk-detail") || strings.Contains(raw, `name="target"`) {
+				t.Error("unavailable import must show the error without a detail grid or plan controls")
+			}
+
 			v = panelReviewFixture(lang, "restore")
 			v.Offline = true
 			raw = render(v)
