@@ -76,24 +76,31 @@ export async function validateAccessBrowser(page, base) {
     if(await node.inputValue()!=="*"||await resource.inputValue()!=="backup_catalog:"+"a".repeat(64))
         throw Error("explicit wildcard escaped its field");
     // A late reply for another row must never populate the current list.
-    const endpoint="**/connectivity/connections/node-options*";
-    let release;
-    const pending=new Promise(resolve=>{ release=resolve; });
-    const slow=async route=>{
-        await pending;
-        await route.fulfill({json:{items:["stale-node"]}});
-    };
-    await page.route(endpoint,slow);
-    try {
-        const requested=page.waitForRequest(endpoint);
-        await node.click();
-        await requested;
-        await rows.first().locator("[name=grant_operation]").click();
-    } finally {
-        release();
-        await page.unroute(endpoint,slow);
-    }
+    // Hold one synthetic read past cancellation, even if the transport
+    // normally discards aborted responses. Wait for its microtasks to run.
+    await page.evaluate(()=>{
+        const original=window.fetch;
+        window.fetch=(url,init)=>{
+            window.fetch=original;
+            if(new URL(url,location.href).pathname!=="/connectivity/connections/node-options")
+                throw Error("unexpected grant read");
+            return new Promise(resolve=>{
+                window.finishNodeRead=()=>{
+                    if(!init.signal.aborted) throw Error("old grant read not cancelled");
+                    resolve(Response.json({items:["stale-node"]}));
+                };
+            });
+        };
+    });
+    await node.click();
+    await page.waitForFunction(()=>typeof window.finishNodeRead==="function");
+    await rows.first().locator("[name=grant_operation]").click();
     await options.locator('[data-value="nodes"]').waitFor();
+    await page.evaluate(async()=>{
+        window.finishNodeRead();
+        delete window.finishNodeRead;
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+    });
     if(await options.locator('[data-value="stale-node"]').count()||await node.inputValue()!=="*")
         throw Error("stale suggestion crossed grant rows");
     await rows.first().locator("[name=grant_operation]").press("Escape");
