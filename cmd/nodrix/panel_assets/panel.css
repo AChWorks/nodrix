@@ -1275,7 +1275,7 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
 /* Native inventory and the exact inspected edit target. */
 .engine-inventory td > div > small { display:block; }
 .engine-inventory td > div { overflow-wrap:anywhere; min-inline-size:0; }
-.engine-inventory .resource-actions form { flex-wrap:wrap; }
+.engine-inventory .resource-actions form { display:flex; flex-wrap:wrap; gap:var(--action-gap); }
 .native-edit { display:grid; gap:var(--section-gap); scroll-margin-block-start:6rem; }
 .native-edit > * { min-inline-size:0; overflow-wrap:anywhere; }
 .native-edit .native-retained { background:var(--sub); border-radius:var(--radius-small); padding:var(--s4); align-self:start; }

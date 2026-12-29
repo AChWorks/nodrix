@@ -324,6 +324,8 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 			requirePanelText(t, body, `aria-invalid="true" aria-describedby="native-tunnel-error"`)
 			requirePanelText(t, body, panelText(lang, "edit_tunnel_server"))
 			requirePanelText(t, body, "<h1>"+panelText(lang, "configuration_apply")+"</h1>")
+			requirePanelText(t, body, "<title>NODRIX · "+panelText(lang, "configuration_apply")+"</title>")
+			requirePanelText(t, body, panelText(lang, "configuration_inspected"))
 			requirePanelText(t, body, `name="backend" value="127.0.0.1:29876"`)
 			requirePanelText(t, body, inspection.ID+"/configuration-preview")
 			excludeConnectionText(t, body, "submitted-secret-must-not-render", `name="prepared"`)

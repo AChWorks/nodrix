@@ -327,6 +327,7 @@ var panelOperationMessages = map[string][2]string{
 	"stl_tune":                   {"STL tuning", "تنظیم STL"},
 	"configuration_apply":        {"Edit native configuration", "ویرایش پیکربندی بومی"},
 	"configuration_mappings":     {"Port mappings", "نگاشت‌های پورت"},
+	"configuration_inspected":    {"Inspected configuration", "پیکربندی هنگام بازرسی"},
 	"configuration_before":       {"Current retained configuration", "پیکربندی فعلی ثبت‌شده"},
 	"configuration_after":        {"Proposed configuration", "پیکربندی پیشنهادی"},
 	"configuration_edit_notice":  {"Retain the instance identity, role, material references and activation. Applying changes may restart this instance and interrupt its traffic. Other role, material and storage-layout transitions need their own native workflow. Peer traffic is not measured by this operation.", "شناسه نمونه، نقش، مراجع مواد و وضعیت فعال‌سازی حفظ می‌شوند. اعمال تغییر ممکن است همین نمونه را راه‌اندازی مجدد و ترافیک آن را قطع کند. تغییر نقش، مواد یا چیدمان ذخیره‌سازی نیازمند گردش کار بومی مربوط است. ترافیک طرف مقابل با این عملیات اندازه‌گیری نمی‌شود."},

@@ -443,9 +443,11 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	v.Ops.DraftID = r.PathValue("id")
-	j, err := p.backup.store.Job(ctx, v.Ops.DraftID)
+	// Only failed lookups need the requested ID for retry. A successful
+	// inspection must mint a distinct operation ID for an edit.
+	j, err := p.backup.store.Job(ctx, r.PathValue("id"))
 	if err != nil {
+		v.Ops.DraftID = r.PathValue("id")
 		p.fail(w, r, v, "job", err)
 		return
 	}

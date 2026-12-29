@@ -502,6 +502,8 @@ func panelPageTitle(lang, page string) string {
 		page = "backup_detail"
 	case "import":
 		page = "import_detail"
+	case "native_configuration_draft":
+		page = "configuration_apply"
 	case "job":
 		page = "human_job"
 	case "path_runs":

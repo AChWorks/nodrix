@@ -1254,7 +1254,12 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		requirePanelText(t, body, "Instance lifecycle")
 		requirePanelText(t, body, "web-life-inspect/lifecycle-preview")
 		requirePanelText(t, body, "web-life-inspect/configuration-preview")
-		edit, _ := p.post(loc+"/configuration-preview?lang=en", url.Values{"id": {"web-config-review"}, "tunnel": {"127.0.0.1:19002"}}, 200)
+		values := nativeConfigurationFormValues(t, body, loc+"/configuration-preview")
+		if id := values.Get("id"); !protocol.ValidID(id) || id == inspection.ID {
+			t.Fatal("edit must use a fresh operation identity", id)
+		}
+		values.Set("tunnel", "127.0.0.1:19002")
+		edit, _ := p.post(loc+"/configuration-preview?lang=en", values, 200)
 		var reviewed protocol.Command
 		must(json.Unmarshal([]byte(opsValue(t, edit, "prepared")), &reviewed))
 		if reviewed.Action != protocol.NativeConfigurationAction || reviewed.ConfigurationApplication == nil || reviewed.ConfigurationApplication.Target.Backhaul.Tunnel != "127.0.0.1:19002" || reviewed.ConfigurationApplication.Target.Backhaul.Credential != instance.Backhaul.Credential {
