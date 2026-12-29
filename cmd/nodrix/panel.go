@@ -68,8 +68,8 @@ type panelPage struct {
 	EngineDiscovery                                        *controller.BrowsePage[controller.MonitoringInstanceDiscovery]
 	EngineDiscoveryNext                                    string
 	EngineDiscoveryFailed                                  bool
-	EngineModes                                            map[engineModeKey]*controller.EngineInstanceMode
-	EngineModesFailed                                      bool
+	InventoryInstances                                     map[inventoryKey]*controller.MonitoringInstance
+	InventoryInstancesFailed                               bool
 	Human                                                  bool
 	ReadNavigation                                         bool
 	HumanView                                              *panelHumanView

@@ -47,7 +47,7 @@ func monitoringInstanceMemberPosition(member InspectSelection, positions map[acc
 	return i, ok && retained && samePairSelection(current, member)
 }
 
-func (s *Store) supplementMonitoringInstances(ctx context.Context, tx pgx.Tx, at time.Time, out *MonitoringInstancePage, p *accessPrincipal, positions map[accessPair]int, selections map[accessPair]InspectSelection) error {
+func (s *Store) supplementInstanceDiscovery(ctx context.Context, tx pgx.Tx, at time.Time, out *MonitoringInstancePage, p *accessPrincipal) error {
 	var nodes []string
 	for _, row := range out.Items {
 		nodes = append(nodes, row.Node)
@@ -72,6 +72,10 @@ func (s *Store) supplementMonitoringInstances(ctx context.Context, tx pgx.Tx, at
 		}
 	}
 
+	return nil
+}
+
+func (s *Store) supplementInstanceConnections(ctx context.Context, tx pgx.Tx, out *MonitoringInstancePage, p *accessPrincipal, positions map[accessPair]int, selections map[accessPair]InspectSelection) error {
 	var allow connectionAuthorize
 	if p != nil {
 		_, err := p.browse("connections", BrowseQuery{}, false)

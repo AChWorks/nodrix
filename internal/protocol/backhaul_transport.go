@@ -133,6 +133,16 @@ type BackhaulTLS struct {
 	Key         string `json:"key"`
 }
 
+// ValidTunnelEndpoint checks only the selected role's control endpoint.
+// Listener overlap and other settings still require full validation.
+func (b Backhaul) ValidTunnelEndpoint() bool {
+	if b.Role == BackhaulServer {
+		_, err := ParseBindEndpoint(b.Tunnel)
+		return err == nil
+	}
+	return b.Role == BackhaulClient && dialEndpoint(b.Tunnel)
+}
+
 func (b Backhaul) Validate() error {
 	p, ok := BackhaulProfile(b.Transport)
 	if !ok {
@@ -158,7 +168,7 @@ func (b Backhaul) Validate() error {
 	}
 	switch b.Role {
 	case BackhaulClient:
-		if !dialEndpoint(b.Tunnel) {
+		if !b.ValidTunnelEndpoint() {
 			return errors.New("client tunnel requires a valid remote host:port")
 		}
 		if b.Entry != "" || b.Backend != "" || b.UDP || b.Native != nil && len(b.Native.Mappings) != 0 {

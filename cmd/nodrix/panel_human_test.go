@@ -102,7 +102,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	owner.csrf = opsValue(t, owner.get("/settings/users?lang=en", 200), "csrf")
 	ownerResources := owner.get("/connectivity?lang=en", 200)
 	requirePanelText(t, ownerResources, ">Present</span>")
-	requirePanelText(t, ownerResources, "Not observed")
+	requirePanelText(t, ownerResources, "No handback recorded")
 	requirePanelText(t, ownerResources, `action="/connectivity/inspect"`)
 	// Reuse the existing Owner-native catalog regression because both
 	// Owner and human now consume the same metadata/form components.
@@ -299,7 +299,7 @@ func TestNativeHumanPanel(t *testing.T) {
 			requirePanelText(t, resources, "Controller verified intent")
 			requirePanelText(t, resources, "Returned local state")
 			requirePanelText(t, resources, ">Present</span>")
-			requirePanelText(t, resources, "Not observed")
+			requirePanelText(t, resources, "No handback recorded")
 			exclude(resources, "/connectivity/inspect", "/connectivity/diagnosis", "/connectivity/services")
 		}
 		jobs := a.get("/human/jobs?lang="+lang, 200)

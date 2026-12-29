@@ -1271,3 +1271,17 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
   .mt-sample > summary,.mt-history .mt-sample > summary { grid-template-columns:auto minmax(0,1fr); }
   .mt-sample > summary bdi ~ bdi { grid-column:2; }
 }
+
+/* Native inventory and the exact inspected edit target. */
+.engine-inventory td > div > small { display:block; }
+.engine-inventory td > div { overflow-wrap:anywhere; min-inline-size:0; }
+.engine-inventory .resource-actions form { flex-wrap:wrap; }
+.native-edit { display:grid; gap:var(--section-gap); scroll-margin-block-start:6rem; }
+.native-edit > * { min-inline-size:0; overflow-wrap:anywhere; }
+.native-edit .native-retained { background:var(--sub); border-radius:var(--radius-small); padding:var(--s4); align-self:start; }
+.native-edit .native-retained dl { grid-template-columns:auto minmax(0,1fr); }
+.native-edit #native-tunnel-error { color:var(--danger); }
+.native-edit [aria-invalid=true] { border-color:var(--danger); }
+@media (min-width:1160px) {
+  .native-edit { grid-template-columns:minmax(0, 2fr) minmax(20rem, 1fr); }
+}

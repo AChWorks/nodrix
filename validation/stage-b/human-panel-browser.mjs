@@ -265,7 +265,7 @@ export async function validateHumanPanelBrowser(page, base) {
     const verifiedRow=page.locator("main tbody tr").filter({hasText:"address:visible-one"});
     const pendingRow=page.locator("main tbody tr").filter({hasText:"address:visible-two"});
     assert((await verifiedRow.locator('td[data-label="Controller verified intent"] .status').innerText())==="Present","verified retained intent missing");
-    assert((await verifiedRow.locator('td[data-label="Returned local state"]').innerText()).includes("Not observed"),"native observation inferred from Controller intent");
+    assert((await verifiedRow.locator('td[data-label="Returned local state"]').innerText()).includes("No handback recorded"),"authority handback inferred from Controller intent");
     assert((await pendingRow.locator('td[data-label="Controller verified intent"]').innerText()).includes("Not observed"),"pending admission presented as verified intent");
     assert(await page.locator('main form[method="post"],main a[href^="/connectivity/"]').count()===0,"Owner action exposed in human state display");
     await page.goto(base+"/human/jobs?lang=en");

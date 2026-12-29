@@ -4749,7 +4749,12 @@ additional delegated API/MCP or new human-facing layout.
 
 ## Independent engine instance lifecycle (R1)
 
-In **Connectivity**, use **Inspect lifecycle** on the exact retained resource, then open its verified operation record. Review the independent management intent and native activation. Choose Start, Stop, Restart, Detach or explicit Adopt where applicable, review the exact prepared selection and confirm. Refresh the observation if its ownership or native revision has changed. The Controller queues the selected operation; the Agent independently verifies it before execution. An inspection or prepared preview does not change the instance.
+Open **Connectivity → Tunnels & Engines** and match the node, resource and role.
+**Native runtime** uses the same scoped evidence as Monitoring. Expand **View evidence** for freshness and local components. A named connection opens its path and checks when detail access permits. **Returned local state** records an explicit return of local authority. A missing handback says nothing about current traffic or process state.
+
+Expand **Details** for the intended record and choose **Inspect lifecycle**. Open the verified operation and use **Edit native configuration** for an eligible Backhaul or FRP instance. Compare the retained settings with the proposed values before queueing. **Back to configuration** reopens the draft. **Inspect saved configuration** alone does not select a lifecycle revision for editing.
+
+Review the independent management intent and native activation. Choose Start, Stop, Restart, Detach or explicit Adopt where applicable, review the exact prepared selection and confirm. Refresh the observation if its ownership or native revision has changed. The Controller queues the selected operation; the Agent independently verifies it before execution. An inspection or prepared preview does not change the instance.
 
 | Operation | Effect |
 | --- | --- |

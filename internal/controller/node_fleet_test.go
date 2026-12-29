@@ -551,7 +551,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 	}
 	presentOnly, e := s.ListResources(ctx, BrowseQuery{Node: n, Search: "frp:present"})
 	must(e)
-	unreadModes, e := h.ReadEngineInstanceModes(ctx, session, presentOnly.Items)
+	unreadModes, e := h.ReadInventoryInstances(ctx, session, presentOnly)
 	must(e)
 	if len(unreadModes) != 0 {
 		t.Fatal("resource grant implied recorded mode/role access", unreadModes)
@@ -570,6 +570,18 @@ func TestNodeFleetPostgres(t *testing.T) {
 	row := limitedInstances.Items[0]
 	if row.Role != "server" || !row.ConnectionsRead || len(row.Connections) != 2 || row.Connections[0].CanDetail || len(limitedInstances.Discovery) != 0 {
 		t.Fatal("independent instance grants not respected", limitedInstances)
+	}
+	inventory, e := h.ReadInventoryInstances(ctx, session, presentOnly)
+	must(e)
+	if len(inventory) != 1 || len(inventory[0].Connections) != 2 || inventory[0].Connections[0].CanDetail || inventory[0].LocalState != row.LocalState {
+		t.Fatal("inventory evidence diverged from granted runtime or associations", inventory)
+	}
+	stale := presentOnly
+	stale.WriterGeneration = "prior-writer"
+	inventory, e = h.ReadInventoryInstances(ctx, session, stale)
+	must(e)
+	if len(inventory) != 0 {
+		t.Fatal("cross-writer runtime attached")
 	}
 	updated = account
 	updated.Revision = diagnostic.NewRequestID()
@@ -640,25 +652,25 @@ func TestNodeFleetPostgres(t *testing.T) {
 	}
 	clientInventory, e := s.ListResources(ctx, BrowseQuery{Node: n, Search: client.Key()})
 	must(e)
-	modes, e := s.ReadEngineInstanceModes(ctx, clientInventory.Items)
+	modes, e := s.ReadInventoryInstances(ctx, clientInventory)
 	must(e)
 	if len(modes) != 1 || modes[0].Mode != "tcp, udp" || modes[0].Role != "client" {
 		t.Fatal("resource page mode projection missing", modes)
 	}
-	modes, e = h.ReadEngineInstanceModes(ctx, session, clientInventory.Items)
+	modes, e = h.ReadInventoryInstances(ctx, session, clientInventory)
 	must(e)
 	if len(modes) != 0 {
 		t.Fatal("resource and diagnosis scope bypassed", modes)
 	}
 	presentInventory, e := s.ListResources(ctx, BrowseQuery{Node: n, Search: "frp:present"})
 	must(e)
-	modes, e = h.ReadEngineInstanceModes(ctx, session, presentInventory.Items)
+	modes, e = h.ReadInventoryInstances(ctx, session, presentInventory)
 	must(e)
 	if len(modes) != 1 || modes[0].Role != "server" {
 		t.Fatal("independently granted resource and diagnosis missing", modes)
 	}
 	presentInventory.Items[0].Fence++
-	modes, e = h.ReadEngineInstanceModes(ctx, session, presentInventory.Items)
+	modes, e = h.ReadInventoryInstances(ctx, session, presentInventory)
 	must(e)
 	if len(modes) != 0 {
 		t.Fatal("mode attached to a different inventory fence", modes)

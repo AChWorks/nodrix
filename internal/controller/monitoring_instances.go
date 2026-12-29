@@ -78,6 +78,13 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 	if err != nil {
 		return out, err
 	}
+	return s.nativeInstanceEvidence(ctx, tx, at, page, p, true)
+}
+
+// Monitoring supplies a same-transaction page. The resource catalog passes
+// an earlier page and already loads independently paginated discovery.
+func (s *Store) nativeInstanceEvidence(ctx context.Context, tx pgx.Tx, at time.Time, page BrowsePage[ResourceInventory], p *accessPrincipal, sameSnapshot bool) (MonitoringInstancePage, error) {
+	var out MonitoringInstancePage
 	out.BrowsePage = BrowsePage[MonitoringInstance]{Epoch: page.Epoch, WriterGeneration: page.WriterGeneration, AsOf: page.AsOf, NextCursor: page.NextCursor, Items: []MonitoringInstance{}}
 	if len(page.Items) == 0 {
 		return out, nil
@@ -98,7 +105,7 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 	// Reuse exactly the repair/connection current-fence precedence. A
 	// bounded second read supplies current writer and selected spec for
 	// the entire authorized page; no per-instance SQL or history scan.
-	rows, err := tx.Query(ctx, "SELECT a.node,a.resource,n.writer_generation,"+currentResourceRecordFields+currentResourceRecordTables+
+	rows, err := tx.Query(ctx, "SELECT a.node,a.resource,a.fence,n.writer_generation,"+currentResourceRecordFields+currentResourceRecordTables+
 		`JOIN nodes n ON n.id=a.node JOIN jsonb_to_recordset($1::jsonb) AS k(node text,resource text) ON k.node=a.node AND k.resource=a.resource`, keys)
 	if err != nil {
 		return out, diagnostic.Wrap("monitoring.instances.records", err)
@@ -109,9 +116,10 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 	seen := map[accessPair]bool{}
 	for rows.Next() {
 		var k accessPair
+		var fence int64
 		var writer string
 		var r currentResourceRecord
-		if err = rows.Scan(&k.Node, &k.Resource, &writer, &r.spec, &r.present, &r.source, &r.operation, &r.localAuthority); err != nil {
+		if err = rows.Scan(&k.Node, &k.Resource, &fence, &writer, &r.spec, &r.present, &r.source, &r.operation, &r.localAuthority); err != nil {
 			return out, err
 		}
 		i, ok := positions[k]
@@ -129,7 +137,10 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 			if r.source == "returned" {
 				snapshot = page.Items[i].ReturnedState
 			}
-			if snapshot == nil || snapshot.Fence != row.Fence || snapshot.OperationID != r.operation || snapshot.Present != *r.present {
+			if fence != row.Fence || r.localAuthority != row.LocalAuthority || snapshot == nil || snapshot.Fence != row.Fence || snapshot.OperationID != r.operation || snapshot.Present != *r.present {
+				if !sameSnapshot {
+					continue
+				}
 				return out, fmt.Errorf("inconsistent current native record")
 			}
 			sel := InspectSelection{Node: k.Node, Resource: k.Resource, Source: r.source, OperationID: r.operation, Fence: row.Fence, Epoch: page.Epoch, WriterGeneration: page.WriterGeneration}
@@ -172,7 +183,7 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 	if err = rows.Err(); err != nil {
 		return out, err
 	}
-	if len(seen) != len(keys) {
+	if sameSnapshot && len(seen) != len(keys) {
 		return out, fmt.Errorf("incomplete native inventory snapshot")
 	}
 	runtime, err := s.readNativeRuntimeBatch(ctx, tx, at, DefaultDiscoveryPolicy(), expectations)
@@ -184,7 +195,12 @@ func (s *Store) readMonitoringInstancesFrom(ctx context.Context, tx pgx.Tx, at t
 		row.Runtime = &v
 		row.LocalState, row.LocalReason = selectedLocalRuntime(v)
 	}
-	if err = s.supplementMonitoringInstances(ctx, tx, at, &out, p, positions, selections); err != nil {
+	if sameSnapshot {
+		if err = s.supplementInstanceDiscovery(ctx, tx, at, &out, p); err != nil {
+			return MonitoringInstancePage{}, err
+		}
+	}
+	if err = s.supplementInstanceConnections(ctx, tx, &out, p, positions, selections); err != nil {
 		return MonitoringInstancePage{}, err
 	}
 	return out, nil

@@ -1,16 +1,28 @@
+{{define "configuration_shortcut"}}
+{{if and .Ops .Ops.NativeEdit}}<a class="button primary" href="#native-configuration-edit">{{t .Lang "configuration_apply"}}</a>{{end}}
+{{end}}
 {{define "native_configuration_edit"}}
 {{if .page.Ops}}{{with .page.Ops.NativeEdit}}
-<section class="card" id="native-configuration-edit"><h2>{{t $.page.Lang "configuration_apply"}}</h2><p>{{t $.page.Lang "configuration_edit_notice"}}</p>
+<section class="card native-edit" id="native-configuration-edit" tabindex="-1" {{if and $.page.Ops.DraftID (not $.page.Error)}}autofocus{{end}}>
+<div><h2>{{if eq $.page.Page "native_configuration_draft"}}{{t $.page.Lang "resource_config"}}{{else}}{{t $.page.Lang "configuration_apply"}}{{end}}</h2>
 <form method="post" action="{{if $.page.Human}}/human/jobs{{else}}/operations{{end}}/{{$.job.Command.ID}}/configuration-preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.page.CSRF}}"><input type="hidden" name="id" value="{{if $.page.Ops.DraftID}}{{$.page.Ops.DraftID}}{{else}}{{opID}}{{end}}">
 {{if .Resource.FRP}}{{template "frp_fields" $.page}}
 {{else}}{{with .Resource.Backhaul}}
 <p><bdi>{{nativeEngineModeLabel "backhaul" .Transport}} · {{.Role}} · {{.Credential}}</bdi></p>
-{{template "connection_field" (dict "lang" $.page.Lang "key" "tunnel" "values" $.page.Ops.NativeEdit.Values "required" true)}}
+<label>{{t $.page.Lang (connectionFieldLabelKey $.page.Ops.NativeEdit.Values "tunnel")}}
+<input name="tunnel" value="{{$.page.Ops.NativeEdit.Values.Get "tunnel"}}" dir="ltr" required {{if $.page.Ops.NativeEdit.TunnelError}}aria-invalid="true" aria-describedby="native-tunnel-error"{{end}}>
+{{with $.page.Ops.NativeEdit.TunnelError}}<small id="native-tunnel-error">{{.}}</small>{{end}}</label>
 {{if eq .Role "server"}}{{if connectionAcceptUDP (printf "backhaul:%s" .Transport)}}<label class="check"><input type="checkbox" name="accept_udp" value="yes" {{if eq ($.page.Ops.NativeEdit.Values.Get "accept_udp") "yes"}}checked{{end}}>{{t $.page.Lang "connection_enable_udp_forwarding"}}</label>{{end}}
 {{if .Native}}{{template "backhaul_mappings" (dict "lang" $.page.Lang "rows" $.page.Ops.NativeEdit.Mappings)}}
 {{else}}{{template "connection_field" (dict "lang" $.page.Lang "key" "entry" "values" $.page.Ops.NativeEdit.Values "required" true)}}{{template "connection_field" (dict "lang" $.page.Lang "key" "backend_endpoint" "values" $.page.Ops.NativeEdit.Values "required" true)}}{{end}}{{end}}
 {{if .Native}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.page.Lang "advanced"}}</summary>{{template "backhaul_native_options" (dict "lang" $.page.Lang "values" $.page.Ops.NativeEdit.Values "fields" (connectionBackhaulFields (printf "backhaul:%s" .Transport) .Role))}}</details>{{end}}
 {{end}}{{end}}<button class="primary">{{t $.page.Lang "review_operation"}}</button>
-</form></section>{{end}}{{end}}
+</form></div>
+<div class="native-retained"><h3>{{t $.page.Lang "configuration_before"}}</h3>
+<dl><dt>{{t $.page.Lang "node"}}</dt><dd><bdi>{{$.job.Command.Node}}</bdi></dd>
+<dt>{{t $.page.Lang "resource"}}</dt><dd><bdi>{{$.job.Command.Resource.Key}}</bdi></dd>
+{{with $.job.Command.Resource.Backhaul}}<dt>{{t $.page.Lang (connectionFieldLabelKey $.page.Ops.NativeEdit.Values "tunnel")}}</dt><dd><bdi dir="ltr">{{.Tunnel}}</bdi></dd>{{end}}
+{{with $.job.Receipt}}{{if .DesiredLifecycle}}<dt>{{t $.page.Lang "lifecycle_management"}}</dt><dd>{{t $.page.Lang (printf "lifecycle_%s" .DesiredLifecycle)}}</dd>{{end}}{{end}}</dl>
+<p class="sub">{{t $.page.Lang "configuration_edit_notice"}}</p></div></section>{{end}}{{end}}
 {{end}}

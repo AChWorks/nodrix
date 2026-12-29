@@ -630,7 +630,7 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
 		p.loadEngineDiscovery(ctx, r, &v, s, q)
-		p.loadEngineModes(ctx, &v, s, x.Items)
+		p.loadInventoryInstances(ctx, &v, s, x)
 	case controller.BrowsePage[controller.OperationSummary]:
 		h.Jobs, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 	default:

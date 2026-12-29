@@ -407,7 +407,7 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.loadEngineDiscovery(ctx, r, &v, s, q)
-	p.loadEngineModes(ctx, &v, s, x.Items)
+	p.loadInventoryInstances(ctx, &v, s, x)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelSession) {
