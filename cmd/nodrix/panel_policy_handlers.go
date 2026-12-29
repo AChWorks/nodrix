@@ -27,8 +27,8 @@ type panelPolicyAttempt struct {
 
 func policyAttempt(r *http.Request, section string, current string) *panelPolicyAttempt {
 	fields := map[string][]string{
-		"backup_schedules":        {"catalog_path", "interval", "scope", "paused", "timeout"},
-		"backup_deliveries":       {"schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
+		"backup_schedules":        {"name", "frequency", "at_utc", "weekday", "catalog_path", "interval", "scope", "paused", "timeout"},
+		"backup_deliveries":       {"name", "schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
 		"backup_retention":        {"catalog_path", "interval", "timeout", "age", "count", "paused"},
 		telemetryRetentionSection: {"mode", "max_age", "sweep_interval", "batch_rows"},
 	}
@@ -87,6 +87,13 @@ func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSessio
 	var savedID string
 	err := p.backup.apply(p.ctx, r.PostForm.Get("revision"), func(fields map[string]json.RawMessage) error {
 		return updatePolicyRow(fields, section, r.PostForm.Get("id"), func(row map[string]json.RawMessage) error {
+			if (section == "backup_schedules" || section == "backup_deliveries") && r.PostForm.Has("name") {
+				if name := strings.TrimSpace(r.PostForm.Get("name")); name != "" {
+					setPolicy(row, "name", name)
+				} else {
+					delete(row, "name")
+				}
+			}
 			if err := change(row); err != nil {
 				return err
 			}
@@ -117,7 +124,7 @@ func (p *panel) saveSchedule(w http.ResponseWriter, r *http.Request, s panelSess
 			return err
 		}
 		setPolicy(row, "catalog", catalog)
-		if err := setPolicyDuration(row, "interval", "interval", r.PostForm.Get("interval"), false); err != nil {
+		if err := setBackupFrequency(row, r.PostForm); err != nil {
 			return err
 		}
 		setPolicy(row, "history_scope", r.PostForm.Get("scope"))
@@ -380,4 +387,32 @@ func (p *panel) retentionApply(w http.ResponseWriter, r *http.Request, s panelSe
 		return
 	}
 	p.redirect(w, r, "/storage?catalog="+url.QueryEscape(v.Catalog))
+}
+
+func setBackupFrequency(row map[string]json.RawMessage, form url.Values) error {
+	delete(row, "at_utc")
+	delete(row, "weekday")
+	switch form.Get("frequency") {
+	case "", "interval":
+		return setPolicyDuration(row, "interval", "interval", form.Get("interval"), false)
+	case "daily", "weekly":
+		at := form.Get("at_utc")
+		if t, err := time.Parse("15:04", at); err != nil || t.Format("15:04") != at {
+			return panelError("at_utc", "Select the UTC time as HH:MM.")
+		}
+		setPolicy(row, "at_utc", at)
+		interval := "24h"
+		if form.Get("frequency") == "weekly" {
+			d, err := strconv.Atoi(form.Get("weekday"))
+			if err != nil || d < 0 || d > 6 {
+				return panelError("weekday", "Select a weekday.")
+			}
+			setPolicy(row, "weekday", d)
+			interval = "168h"
+		}
+		setPolicy(row, "interval", interval)
+		return nil
+	default:
+		return panelError("frequency", "Choose daily, weekly or a custom interval.")
+	}
 }

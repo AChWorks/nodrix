@@ -382,3 +382,42 @@ func TestPanelRestorePlanShowsSelectedSource(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelRecoveryScheduleControls(t *testing.T) {
+	fields := map[string]json.RawMessage{}
+	form := url.Values{"frequency": {"weekly"}, "at_utc": {"03:15"}, "weekday": {"6"}, "interval": {"wrong"}}
+	if err := setBackupFrequency(fields, form); err != nil {
+		t.Fatal(err)
+	}
+	setPolicy(fields, "name", "Night <east>")
+	setPolicy(fields, "catalog", "/private")
+	setPolicy(fields, "id", "retained")
+	raw, _ := json.Marshal([]any{fields})
+	sched, err := parseBackupSchedules(raw)
+	if err != nil || len(sched) != 1 || sched[0].AtUTC != "03:15" || sched[0].Weekday == nil || *sched[0].Weekday != time.Saturday || sched[0].Name != "Night <east>" {
+		t.Fatal(err)
+	}
+	v := panelReviewFixture("en", "schedules")
+	v.ConfigWritable = true
+	v.Schedules = []panelScheduleView{{ID: "retained", Name: sched[0].Name, Clock: sched[0], Frequency: "weekly", AtUTC: "03:15", Weekday: "6"}}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"Night &lt;east&gt;", "Saturday", `value="6" selected`, `value="03:15"`} {
+		requirePanelText(t, b.Bytes(), expected)
+	}
+	form.Set("weekday", "7")
+	if setBackupFrequency(fields, form) == nil {
+		t.Fatal("bad day accepted")
+	}
+	form.Set("frequency", "interval")
+	form.Set("interval", "3h")
+	if err := setBackupFrequency(fields, form); err != nil || fields["weekday"] != nil || fields["at_utc"] != nil {
+		t.Fatal("stale calendar", err)
+	}
+}

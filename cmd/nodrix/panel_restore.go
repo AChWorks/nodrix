@@ -78,6 +78,14 @@ func (p *panel) readImport(id string) (panelImport, error) {
 }
 func (p *panel) restoreHome(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v := p.page(r, s, "restore")
+	// Local selection is optional. Offline imports must still work when
+	// the source catalog is unavailable.
+	if path, err := p.catalog(&v, r.URL.Query().Get("catalog")); err == nil {
+		if c, err := controller.ListBackupCatalog(r.Context(), path); err == nil {
+			v.Overview.Catalog = c
+			v.CatalogObserved = true
+		}
+	}
 	var e error
 	v.Imports, v.IncompleteImports, e = p.listImports(r.Context())
 	if e != nil {
@@ -101,6 +109,9 @@ func (p *panel) importCatalogBackup(w http.ResponseWriter, r *http.Request, s pa
 		return
 	}
 	backupID := r.PathValue("id")
+	if backupID == "" && r.URL.Path == "/restore/catalog" {
+		backupID = r.PostForm.Get("backup_id")
+	}
 	if !diagnostic.ValidRequestID(backupID) {
 		http.NotFound(w, r)
 		return

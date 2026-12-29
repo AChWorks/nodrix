@@ -72,6 +72,19 @@ policy edits check the current revision and drain admitted work rather than
 restarting the Controller. Pause stops new admissions, not already-admitted
 native work. Confirm enabled scheduled delivery or cleanup deliberately. For manual cleanup, inspect the exact archive selection and remaining count, then confirm it. Changed file identities or selections require a fresh preview. Existing operation history remains available; removal is not a physical-space reclamation guarantee.
 
+Backups shows observed local file sizes independently of delivery. The
+verification timestamp links to a catalog import receipt. Opening a local
+archive for import or download checks it again. Choose a catalog, local ZIP
+or uploaded ZIP set on Restore, then review the target and writer evidence.
+An import does not switch writers.
+
+Schedules and destinations can have editable display names. Their stable
+IDs still identify the policy and delivery history. Daily and weekly times
+are UTC. A new timed schedule waits for its next slot. Missed slots do not
+accumulate. A custom interval starts immediately for a new active schedule
+and waits the specified duration after each attempt. Use Paused to save a
+draft without scheduling work.
+
 On a prepared recovery destination, the panel can instead start independently:
 
 ```sh

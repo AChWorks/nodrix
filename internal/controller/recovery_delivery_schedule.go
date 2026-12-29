@@ -56,6 +56,7 @@ func validDeliverySelections(selections []BackupDeliverySelection) bool {
 // interval retries only observed not-started or definitive rate-limited
 // attempts. Uncertain remote effects remain available for explicit resend.
 type BackupDeliveryPolicy struct {
+	Name                                  string
 	ID, ScheduleID, Catalog               string
 	Destination                           TelegramBackupDestination `json:"-"`
 	CheckInterval, RetryInterval, Timeout time.Duration

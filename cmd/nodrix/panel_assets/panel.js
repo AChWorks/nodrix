@@ -1075,6 +1075,22 @@ function bindPanelView() {
 
   // Presentation only: the server still receives and validates the same values.
   // Hidden optional controls keep their values when a user switches back.
+  for (const review of document.querySelectorAll(".bk-review")) {
+    const form = review.closest("form"), output = review.querySelector("output");
+    const describe = () => {
+      if (!review.open) return;
+      const fields = [...form.elements].filter(el => el.name && !el.disabled &&
+        el.type !== "hidden" && el.type !== "submit" && el.labels?.length);
+      output.textContent = fields.map(el => {
+        if (el.type === "checkbox") return el.checked ? el.labels[0].textContent.trim() : "";
+        const value = el.selectedOptions?.[0]?.textContent || el.value;
+        return value ? el.labels[0].firstChild.textContent.trim() + " · " + value : "";
+      }).filter(Boolean).join("\n");
+    };
+    listen(review, "toggle", describe);
+    listen(form, "change", describe);
+    listen(form, "input", describe);
+  }
   for (const section of document.querySelectorAll("[data-display-when]")) {
     const [name, values] = section.dataset.displayWhen.split(":");
     const control = section.closest("form")?.elements.namedItem(name);

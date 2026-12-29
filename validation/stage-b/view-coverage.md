@@ -50,11 +50,11 @@ are complementary checks, not claims that they have run.
 | operations | `/operations` / `operations`, `operations_empty` | Current-page counts, node, state and ID/resource filters, scoped links and retained outcomes. Check cursor and empty results. |
 | job | `/operations/:id` / `job` | Show persisted request, pending dispatch or receipt evidence and scoped trace. Never infer execution from submission. Path children open their run. Only eligible measurements expose cancellation here. |
 | newOperation | `/operations/new` / `operation_stl` | The advanced draft and prepared review are separate from the installed target picker. GET selects records or opens a typed draft. A requested start, stop or restart only preselects a supported action. Inspect submits a read-only request. Lifecycle changes use the verified inspection and signed confirmation. |
-| backups | `/backups` / `backups` | Catalog and native recovery tabs replace illustrative history; actual verified backup, chart and create effects unverified. |
-| backupDetail | `/backups/:id` / `backup` | Native retained record, not proof of archive integrity or successful download/delivery. |
-| schedules | `/schedules` / `schedules` | Interval selectors are specific; native editor is in a disclosure and may be hidden by default. Configured delivery and named-profile lifecycle are not established; no profile functionality is added. |
-| restore | `/restore` / `restore` | Upload and local choices with desktop/mobile relationship compared. Import, verification, offline recovery and handover are not exercised. |
-| restorePlan | restore plan / `plan` | Reference has an action, not editable fields; compare it with native apply control without suggesting equivalent effects. Integrity, conflicts, writer gate and actual restore remain unverified. |
+| backups | `/backups` / `backups` | Check catalog, observed size bars, verified import time, filtering and independent delivery receipts. Verify Full and Compact ZIPs separately. |
+| backupDetail | `/backups/:id` / `backup` | Local archive and delivery evidence are separate. Check download and local import revalidation. |
+| schedules | `/schedules` / `schedules` | Named schedule and destination profiles, UTC slots or custom delay, pause and stale edits. Delivery requires separate evidence. |
+| restore | `/restore` / `restore` | Local selection, device and manual ZIP sets, verification failures and offline recovery are separate cases. |
+| restorePlan | restore plan / `plan` | Review destination, identity, conflicts, dependencies and writer status. Apply, reconcile and handover require independent recovery targets. |
 | storage | `/storage` / `storage`, `storage_empty`, `storage_zero` | Compare real category tables, not nonexistent reference definition lists. Empty/zero/partial data are separate; retention is elsewhere and history or cleanup preview is not established. |
 | settings | `/settings` / `settings` | Native settings navigation and retained records, not evidence that proposed defaults exist or that settings can be changed. |
 | management | `/settings/management`, `/nodes/:node/management` / `settings_management`, `node_management` | Global reported-route inventory and per-node route detail are separate; their tables have different scopes. Relay dependencies, renewal and proposed default settings are not established. |

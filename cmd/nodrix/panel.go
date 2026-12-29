@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,11 +44,14 @@ type panelSession struct {
 type panelCatalogChoice = controller.RecoveryCatalogSelection
 
 type panelScheduleView struct {
+	Name, Frequency, AtUTC, Weekday       string
+	Clock                                 controller.BackupSchedule
 	ID, Catalog, Interval, Timeout, Scope string
 	Paused                                bool
 	NextDue                               time.Time
 }
 type panelDestinationView struct {
+	Name                                                               string
 	ID, Schedule, Chat, Server, Check, Retry, Timeout, CaptionLanguage string
 	Evidence                                                           controller.TelegramDestinationEvidence
 	PartBytes, MaxBytes                                                uint64
@@ -93,6 +97,7 @@ type panelPage struct {
 	Catalog                                                string
 	BackupQuery                                            string
 	CatalogObserved                                        bool
+	RecoveryList                                           panelRecoveryList
 	Overview                                               controller.BackupCatalogOverview
 	LastBackup                                             *controller.BackupEntry
 	Backup                                                 *controller.BackupEntry
@@ -337,12 +342,17 @@ func newPanelTemplate() (*template.Template, error) {
 			}
 			return t.UTC().Format("2006-01-02 15:04:05 UTC")
 		},
-		"scope":          panelHistoryScope,
-		"reportSections": panelReportSections,
-		"backupFailures": panelBackupFailures,
-		"stateGuide":     panelStateGuidance,
-		"failureGuide":   panelFailureGuidance,
-		"findingAction":  panelFindingAction,
+		"scope":            panelHistoryScope,
+		"archiveName":      panelArchiveName,
+		"archiveAvailable": panelArchiveAvailable,
+		"scheduleDays":     func() []string { return []string{"bk_sun", "bk_mon", "bk_tue", "bk_wed", "bk_thu", "bk_fri", "bk_sat"} },
+		"weekdayNumber":    strconv.Atoi,
+		"dayIndex":         func(i int) string { return strconv.Itoa(i) },
+		"reportSections":   panelReportSections,
+		"backupFailures":   panelBackupFailures,
+		"stateGuide":       panelStateGuidance,
+		"failureGuide":     panelFailureGuidance,
+		"findingAction":    panelFindingAction,
 
 		"accessExpiry": panelAccessExpiry,
 		"partCount": func(a controller.BackupDeliveryEntry) uint64 {
@@ -352,7 +362,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -431,6 +441,7 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("GET /settings/access/{id}", p.withOwner(p.accessDetail))
 	p.mux.HandleFunc("POST /settings/access/preview", p.withOwner(p.accessPreview))
 	p.mux.HandleFunc("POST /settings/access/submit", p.withOwner(p.accessSubmit))
+	p.mux.HandleFunc("POST /restore/catalog", p.withOwner(p.importCatalogBackup))
 	p.mux.HandleFunc("GET /restore", p.withOwner(p.restoreHome))
 	p.mux.HandleFunc("POST /restore/import", p.withOwner(p.importBackup))
 	p.mux.HandleFunc("GET /restore/{id}", p.withOwner(p.restoreImport))
@@ -811,6 +822,9 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 		return
 	}
 	v.CatalogObserved = true
+	imports, incomplete, importErr := p.listImports(r.Context())
+	v.RecoveryList = panelCatalogSummary(v.Overview, v.Catalog, imports)
+	v.RecoveryList.Partial = importErr != nil || len(incomplete) > 0
 	for i := range v.Overview.Catalog.Entries {
 		if v.Overview.Catalog.Entries[i].ID == v.Overview.Catalog.LastCompletedID {
 			v.LastBackup = &v.Overview.Catalog.Entries[i]
@@ -821,7 +835,10 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 	if q := strings.ToLower(strings.TrimSpace(v.BackupQuery)); q != "" {
 		var filtered []controller.BackupEntry
 		for _, e := range v.Overview.Catalog.Entries {
-			hay := e.ID + " " + e.State + " " + e.ArtifactState
+			hay := e.ID + " " + e.State + " " + e.ArtifactState + " " + panelArchiveName(v.Lang, e) + " " + panelStatus(v.Lang, e.ArtifactState)
+			if e.Start != nil {
+				hay += " " + e.Start.CreatedAt.Format(time.RFC3339)
+			}
 			if e.Completion != nil && e.Completion.Artifact != nil {
 				hay += " " + e.Completion.Artifact.DatabaseScope + " " + e.Completion.At.Format(time.RFC3339)
 			}
@@ -1016,7 +1033,7 @@ func (p *panel) deliver(w http.ResponseWriter, r *http.Request, s panelSession) 
 func (p *panel) fillPolicies(v *panelPage) {
 	v.Schedules, v.Destinations, v.Retention = nil, nil, nil
 	v.ConfigWritable, v.ConfigError = false, ""
-	v.NewSchedule = panelScheduleView{Catalog: p.cfg.Catalog, Scope: string(recovery.FullDatabase)}
+	v.NewSchedule = panelScheduleView{Frequency: "daily", AtUTC: "03:00", Weekday: "1", Catalog: p.cfg.Catalog, Scope: string(recovery.FullDatabase)}
 	v.NewDestination = panelDestinationView{Paused: true, CaptionLanguage: v.Lang}
 	v.NewRetention = panelRetentionView{Catalog: p.cfg.Catalog, Paused: true}
 
@@ -1034,14 +1051,24 @@ func (p *panel) fillPolicies(v *panelPage) {
 		v.ConfigError = diagnostic.Describe(e).String()
 	}
 	for _, s := range g.schedules {
-		v.Schedules = append(v.Schedules, panelScheduleView{ID: s.ID, Catalog: s.Catalog, Interval: s.Interval.String(), Timeout: optionalDuration(s.Timeout), Scope: string(s.HistoryScope), Paused: s.Paused})
+		row := panelScheduleView{Name: s.Name, Frequency: "interval", AtUTC: "03:00", Weekday: "1", ID: s.ID, Catalog: s.Catalog, Interval: s.Interval.String(), Timeout: optionalDuration(s.Timeout), Scope: string(s.HistoryScope), Paused: s.Paused}
+		if s.AtUTC != "" {
+			row.Clock = controller.BackupSchedule{AtUTC: s.AtUTC, Weekday: s.Weekday, Interval: s.Interval}
+			row.AtUTC = s.AtUTC
+			row.Frequency = "daily"
+			if s.Weekday != nil {
+				row.Frequency = "weekly"
+				row.Weekday = strconv.Itoa(int(*s.Weekday))
+			}
+		}
+		v.Schedules = append(v.Schedules, row)
 	}
 	for _, d := range g.deliveries {
 		sel, e := d.Selection()
 		if e != nil {
 			continue
 		}
-		v.Destinations = append(v.Destinations, panelDestinationView{ID: d.ID, CaptionLanguage: d.Destination.CaptionLanguage, Evidence: sel.Destination, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
+		v.Destinations = append(v.Destinations, panelDestinationView{Name: d.Name, ID: d.ID, CaptionLanguage: d.Destination.CaptionLanguage, Evidence: sel.Destination, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
 	}
 	for _, x := range g.retention {
 		age := ""
@@ -1128,9 +1155,13 @@ func (p *panel) schedules(w http.ResponseWriter, r *http.Request, s panelSession
 					completed = &candidate
 				}
 			}
-			if !uncertain && completed != nil && completed.Completion != nil {
-				interval, _ := time.ParseDuration(x.Interval)
-				x.NextDue = completed.Completion.At.Add(interval)
+			if !uncertain {
+				if x.Clock.AtUTC != "" {
+					x.NextDue = x.Clock.NextScheduledTime(cat.Entries, time.Now())
+				} else if completed != nil {
+					interval, _ := time.ParseDuration(x.Interval)
+					x.NextDue = latest.Add(interval)
+				}
 			}
 		}
 	}

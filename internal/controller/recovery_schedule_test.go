@@ -353,3 +353,34 @@ func TestBackupScheduleDeliveryPlanInvalidEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestCalendarBackupSlots(t *testing.T) {
+	monday := time.Monday
+	now := time.Date(2026, 12, 28, 5, 30, 0, 0, time.FixedZone("local", 12600))
+	p := BackupSchedule{ID: "test", Catalog: "local", Interval: 24 * time.Hour, AtUTC: "03:00"}
+	if p.Validate() != nil || p.nextDelay(now) != time.Hour || p.nextDelay(now.Add(time.Hour)) != 24*time.Hour || p.nextDelay(now.Add(2*time.Hour)) != 23*time.Hour {
+		t.Fatal("daily UTC boundary")
+	}
+	p.Weekday = &monday
+	if p.Validate() == nil {
+		t.Fatal("inconsistent weekly interval")
+	}
+	p.Interval = 7 * 24 * time.Hour
+	if p.Validate() != nil || p.nextDelay(now) != time.Hour || p.nextDelay(now.Add(2*time.Hour)) != 167*time.Hour {
+		t.Fatal("weekly rollover")
+	}
+	entries := []BackupEntry{{Schedule: &BackupScheduleAttempt{ScheduleID: p.ID, At: now.Add(time.Hour)}}}
+	if d, regressed := backupScheduleDelay(entries, p, now); !regressed || d != 169*time.Hour {
+		t.Fatal("duplicate slot after clock regression", d)
+	}
+	entries[0].Schedule.At = now.Add(-40 * 24 * time.Hour)
+	if !p.NextScheduledTime(entries, now).Equal(now.Add(time.Hour)) {
+		t.Fatal("unexpected catch-up")
+	}
+	for _, bad := range []string{"", "3:00", "24:00", "12:60", "12:30:01"} {
+		p.AtUTC = bad
+		if p.Validate() == nil {
+			t.Fatal("bad schedule accepted", bad)
+		}
+	}
+}

@@ -1399,3 +1399,34 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
  .op-history th:nth-child(3) { width:18%; }
  .op-history th:nth-child(6) { width:14%; }
 }
+
+/* Backup and recovery */
+.bk-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--content-gap); }
+.bk-metrics .metric { min-width:0; align-content:start; overflow-wrap:anywhere; gap:var(--s2); }
+.bk-metrics .metric strong { font-size:1.35rem; }
+.bk-list :is(td,small.sub),.bk-detail dd { overflow-wrap:anywhere; }
+.bk-list td:first-child a { font-weight:600; }
+.bk-list small.sub,.bk-list meter { display:block; }
+.bk-list meter { width:100%; min-width:5rem; height:.85rem; accent-color:var(--accent); }
+.bk-list meter::-webkit-meter-optimum-value { background:var(--accent); }
+.bk-list .toolbar form { width:100%; }
+.bk-list .toolbar label { min-width:0; flex:1 1 16rem; }
+.bk-list .toolbar { padding:0; }
+.bk-list .context-actions { margin:0; }
+.bk-list td:last-child { white-space:normal; }
+.bk-schedules select,.bk-detail select,.bk-restore select,#create-backup select { min-width:0; max-width:100%; white-space:normal; }
+.bk-schedules .record > summary { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); }
+.bk-schedules .record > summary span { margin-inline-start:auto; }
+.bk-review output:not(:empty) { display:block; white-space:pre-line; overflow-wrap:anywhere; margin-block-start:var(--s3); }
+.bk-review output:empty { display:none; }
+.bk-review summary.button,#create-backup .primary { width:fit-content; }
+.bk-detail :is(form,dl,dd),.bk-restore form,.bk-schedules .fields { min-width:0; }
+#create-backup,#backup-list { scroll-margin-block-start:6rem; }
+#create-backup:not(:target) { display:none; }
+.bk-restore .op-progress li::before { background:var(--muted); }
+@media (max-width:900px) { .bk-metrics { grid-template-columns:minmax(0,1fr); } }
+@media (min-width:1000px) {
+ .bk-schedules { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ #create-backup .fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ #create-backup .context-actions { grid-column:1/-1; }
+}
