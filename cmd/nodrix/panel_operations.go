@@ -22,6 +22,7 @@ import (
 )
 
 type panelOperations struct {
+	PickerIntent                                       string
 	ManagementPaths                                    *panelManagementPaths
 	TelemetryConfiguration                             *panelTelemetryConfiguration
 	NativeEdit                                         *nativeEditDraft
@@ -224,6 +225,9 @@ func (p *panel) livePage(w http.ResponseWriter, r *http.Request, s panelSession,
 }
 func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
+	return parseOperationQuery(values, err, kind)
+}
+func parseOperationQuery(values url.Values, err error, kind string) (controller.BrowseQuery, error) {
 	if err == nil && kind == "path_runs" && values.Has("history_window") {
 		err = applyPathWindow(values)
 	}
@@ -455,6 +459,9 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		return
 	}
 	v.Ops.Job = &j
+	if j.Command.Action == "inspect" {
+		v.Ops.PickerIntent = lifecycleSuggestion(r.URL.Query().Get("intent"))
+	}
 	if !v.Human && s.Human == nil {
 		if id := p.backup.store.PanelJobConnection(ctx, j.Command, p.cfg.Owner); id != "" {
 			v.Ops.JobWorkflowURL = connectionURL("workflow", id) + "#connection-view-history"
@@ -811,22 +818,56 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 		return
 	}
 	p.flash(r, "job", "operation_queued", sel.ID)
-	p.redirect(w, r, "/operations/"+url.PathEscape(sel.ID))
+	dest := "/operations/" + url.PathEscape(sel.ID)
+	if suggestion := lifecycleSuggestion(r.PostForm.Get("intent")); sel.Lifecycle && suggestion != "" {
+		dest += "?intent=" + suggestion
+	}
+	p.redirect(w, r, dest)
 }
 
-// The picker reviews retained targets only. Each inspection goes through
-// the existing exact-record handler, and lifecycle changes still require
-// a verified inspection and a separately confirmed preview.
+// A suggestion can preselect an option already offered by the verified
+// inspection. It never authorizes or submits an action.
+func lifecycleSuggestion(value string) string {
+	switch value {
+	case "start", "stop", "restart":
+		return value
+	}
+	return ""
+}
+
+// GET prepares a typed draft or lists exact records. An inspection still
+// uses the normal fenced POST and a change requires signed review.
 func (p *panel) operationTargets(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "operation_new")
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "resources")
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	intent := values.Get("intent")
+	if len(values["intent"]) > 1 {
+		err = controller.ErrBrowseQuery
+	}
+	values.Del("intent")
+	q, err := parseOperationQuery(values, err, "resources")
 	v.Ops.Query, v.Ops.Form["node"] = q, q.Node
 	if err != nil || !protocol.ValidID(q.Node) || (q.Engine != "stl" && q.Engine != "frp" && q.Engine != "backhaul") {
 		p.fail(w, r, v, "operations.targets", controller.ErrBrowseQuery)
 		return
+	}
+	switch intent {
+	case "ensure", "remove":
+		initOperationDraft(v.Ops, q.Engine, q.Node)
+		v.Ops.Form["action"] = intent
+		v.Ops.Form["instance"] = strings.TrimPrefix(q.Search, q.Engine+":")
+		p.render(w, r, v, http.StatusOK)
+		return
+	case "", "inspect":
+	default:
+		v.Ops.PickerIntent = lifecycleSuggestion(intent)
+		if v.Ops.PickerIntent == "" {
+			p.fail(w, r, v, "operations.targets", controller.ErrBrowseQuery)
+			return
+		}
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
@@ -836,6 +877,9 @@ func (p *panel) operationTargets(w http.ResponseWriter, r *http.Request, s panel
 		return
 	}
 	v.Ops.setResourcePage(x)
+	if v.Ops.Next != "" && v.Ops.PickerIntent != "" {
+		v.Ops.Next += "&intent=" + v.Ops.PickerIntent
+	}
 	p.render(w, r, v, http.StatusOK)
 }
 
@@ -845,19 +889,23 @@ func (o *panelOperations) setResourcePage(x controller.BrowsePage[controller.Res
 	o.Next = nextBrowse(o.Query, x.NextCursor)
 }
 
+func initOperationDraft(o *panelOperations, engine, node string) {
+	o.DraftID = diagnostic.NewRequestID()
+	o.Engine = engine
+	o.Form["node"] = node
+	o.Form["action"] = "ensure"
+	o.Form["transport"] = "tcp"
+	o.Form["backend"] = "gre"
+	o.Form["role"] = "server"
+	o.Form["attachment_kind"] = "stl-link"
+}
+
 func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "operation_new")
 	if !ok {
 		return
 	}
-	v.Ops.DraftID = diagnostic.NewRequestID()
-	v.Ops.Engine = r.URL.Query().Get("engine")
-	v.Ops.Form["node"] = r.URL.Query().Get("node")
-	v.Ops.Form["action"] = "ensure"
-	v.Ops.Form["transport"] = "tcp"
-	v.Ops.Form["backend"] = "gre"
-	v.Ops.Form["role"] = "server"
-	v.Ops.Form["attachment_kind"] = "stl-link"
+	initOperationDraft(v.Ops, r.URL.Query().Get("engine"), r.URL.Query().Get("node"))
 	if job := r.URL.Query().Get("job"); job != "" {
 		ctx, cancel := p.operationContext(r)
 		defer cancel()

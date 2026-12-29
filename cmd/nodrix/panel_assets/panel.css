@@ -1390,7 +1390,9 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
 .op-trace pre { white-space:pre-wrap; overflow-wrap:anywhere; }
 .op-target,.op-record,.op-targets { display:grid; gap:var(--s2); min-width:0; }
 .op-target { padding-block:var(--s3); border-top:1px solid var(--line); }
-.op-picker .fields > button { justify-self:end; }
+.op-record .compact-form { display:flex; flex-wrap:wrap; gap:var(--s2); }
+.op-record .compact-form .sub { flex-basis:100%; }
+main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-inline-size:none; }
 #native-operation-editor[open] > summary { margin-block-end:var(--s4); }
 @media (min-width:1000px) {
  .op-history th:nth-child(2) { width:24%; }

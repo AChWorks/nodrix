@@ -635,6 +635,19 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	for _, want := range []string{link.Key(), `action="/connectivity/inspect"`, `name="operation" value="` + doctorOp + `"`, `name="lifecycle" value="yes"`} {
 		requirePanelText(t, targets, want)
 	}
+	pick := "/operations/new/inspect?node=" + node + "&engine=stl&q=" + link.Instance + "&intent="
+	p.get(pick+"unknown", 422)
+	p.get(pick+"start&intent=stop", 422)
+	restart := p.get(pick+"restart", 200)
+	requirePanelText(t, restart, `name="intent" value="restart"`)
+	for _, action := range []string{"ensure", "remove"} {
+		draft := p.get(pick+action, 200)
+		requirePanelText(t, draft, `name="instance" value="`+link.Instance+`"`)
+		requirePanelText(t, draft, `value="`+action+`" selected`)
+		if bytes.Contains(draft, []byte(`action="/operations/submit"`)) {
+			t.Fatal("draft skipped review")
+		}
+	}
 	noTargets := p.get("/operations/new/inspect?node="+node+"&engine=backhaul&q="+link.Instance+"&lang=en", 200)
 	if bytes.Contains(noTargets, []byte(`action="/connectivity/inspect"`)) {
 		t.Fatal("wrong engine yielded an action")

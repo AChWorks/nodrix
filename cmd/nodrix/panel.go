@@ -216,6 +216,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"policyOpen":                   panelPolicyOpen,
 		"engines":                      nativeOperationEngines,
 		"jobStates":                    func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
+		"pickerActions":                func() []string { return []string{"inspect", "ensure", "start", "stop", "restart", "remove"} },
 		"opActions":                    nativeOperationActions,
 		"telemetryKind":                protocol.TelemetryKind,
 		"nativeRecordForm":             nativeRecordForm,
