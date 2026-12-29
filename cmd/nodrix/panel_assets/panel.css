@@ -1027,7 +1027,7 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 @media (min-width:801px) and (max-width:1049px) {
   [data-overview-recent-operations] :is(th,td), .engine-inventory :is(th,td) { padding-inline:var(--s2); }
   [data-overview-recent-operations] :is(th,td:first-child a,summary,.status),
-  .bk-list td:first-child small.sub, .bk-list td:nth-last-child(2),
+  .bk-list td:first-child small.sub, .bk-list tr > td:nth-last-child(2),
   .engine-inventory :is(th,.status) { overflow-wrap:break-word; }
   table[data-adaptive], table[data-adaptive] :is(tbody,tr) { display:block; }
   table[data-adaptive] thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
