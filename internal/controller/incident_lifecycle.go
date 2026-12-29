@@ -77,7 +77,8 @@ func (r IncidentRun) same(other IncidentRun) bool {
 // lock and committed atomically with state, not a global commit cursor.
 // Opened/resolved carry the exact confirmation proof.
 type IncidentTransition struct {
-	Sequence                  int64 `json:"-"`
+	Path                      *PathIncidentEvidence `json:",omitempty"`
+	Sequence                  int64                 `json:"-"`
 	IncidentID, State, Reason string
 	EvidenceMode              string
 	SnapshotAt                time.Time

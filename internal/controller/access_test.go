@@ -401,8 +401,32 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	history(tokenA, "node-b-two", "not_retained")
 	history(tokenA, "missing-doctor-history", "not_retained")
 	history(tokenB, "node-b-two", "scope_unqualified")
+	// A list grant alone cannot read a retained timeline. Verify the
+	// same connection identity through both authenticated transports.
+	rule := sampledFixtureRule()
+	rule.Connection = &PathIncidentScope{Kind: "workflow", ID: "absent-path", Revision: 3}
+	decision, e := s.EvaluateProbeHealthPolicy(ctx, ProbeHealthPolicy{ID: "timeline", Revision: "v1", Rule: rule})
+	must(e)
+	timeline := accessQuery{Query: "policy=timeline&revision=v1&domain=" + decision.DomainKey + "&limit=5"}
+	call(tokenA, "incident_transitions", timeline, 403)
+	var historyView IncidentTimeline
+	must(json.Unmarshal(call(tokenB, "incident_transitions", timeline, 200), &historyView))
+	if historyView.Domain.Definition.ProbeHealth == nil || historyView.Domain.Definition.ProbeHealth.Connection == nil || *historyView.Domain.Definition.ProbeHealth.Connection != *rule.Connection {
+		t.Fatal("missing incident path")
+	}
 	// Actual SDK client over TLS, including discovery and structured result.
 	mcpClient := mcp.NewClient(&mcp.Implementation{Name: "fixture-client", Version: "1"}, nil)
+	timelineClient := &http.Client{Transport: accessTestTransport{client.Transport, tokenB}}
+	timelineSession, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: tlsServer.URL + "/mcp", HTTPClient: timelineClient, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	must(err)
+	defer timelineSession.Close()
+	mr, err := timelineSession.CallTool(ctx, &mcp.CallToolParams{Name: "incident_transitions", Arguments: timeline})
+	must(err)
+	content, err := json.Marshal(mr.StructuredContent)
+	must(err)
+	if mr.IsError || !bytes.Contains(content, []byte(decision.DomainKey)) || !bytes.Contains(content, []byte("absent-path")) {
+		t.Fatal("MCP incident evidence mismatch")
+	}
 	mc := &http.Client{Transport: accessTestTransport{client.Transport, tokenA}}
 	session, err := mcpClient.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: tlsServer.URL + "/mcp", HTTPClient: mc, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
 	must(err)

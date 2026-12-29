@@ -353,9 +353,11 @@ a trusted local issuer explicitly before expecting automated [Agent client
 renewal](AGENT-RENEWAL.md). Preserve each Agent’s protected credential state
 with its journal and keep the original identity material available.
 
-Controller schema 35/36 and Agent Journal 28/29 encode the ordinary/recovered
+Controller schema 37/38 and Agent Journal 28/29 encode the ordinary/recovered
 writer distinction, with complete current layouts. Telemetry uses schema 5.
-Ordinary operations do not modify the schema marker. Current-format backup
+Path incident scope and pending Telegram evidence belong to this
+Controller generation. Keep earlier Preview binaries with their matching
+databases for rollback. Ordinary operations do not modify the schema marker. Current-format backup
 and independent staging preserve identity, exact pending operations, claims,
 receipts, stream frontiers and delivery evidence. Explicit recovered-writer
 binding is not a historical schema migration. Never reset a marker or reuse

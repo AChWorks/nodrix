@@ -60,6 +60,18 @@ func alertText(m AlertMessage) string {
 	if m.Event == "test" {
 		return fmt.Sprintf("NODRIX notification test\nEpoch: %s\nAt: %s\nDelivery: %s", m.Epoch, m.ObservedAt.UTC().Format(time.RFC3339Nano), m.ID)
 	}
+	if m.Path != nil {
+		p := m.Path
+		detail := ""
+		if p.Samples > 0 {
+			detail = fmt.Sprintf("\n%s %s", p.Method, p.Outcome)
+			if p.HTTPStatus != 0 {
+				detail += fmt.Sprintf(" HTTP %d", p.HTTPStatus)
+			}
+			detail += fmt.Sprintf(" · %d samples · last %s", p.Samples, p.MeasuredAt.UTC().Format(time.RFC3339Nano))
+		}
+		return fmt.Sprintf("NODRIX path response: %s [%s]\n%s %s @%d\nFrom: %s / %s%s\nReason: %s\nEvaluated: %s\nIncident: %s · event %d\nDelivery: %s", m.Event, m.Severity, p.Connection.Kind, p.Connection.ID, p.Connection.Revision, m.Node, m.Resource, detail, m.Reason, m.ObservedAt.UTC().Format(time.RFC3339Nano), m.Incident, m.Sequence, m.ID)
+	}
 	return fmt.Sprintf("NODRIX scoped probe: %s [%s]\nNode: %s\nResource: %s\nPolicy: %s / %s\nReason: %s\nObserved: %s\nIncident: %s\nEvent: %d\nDelivery: %s", m.Event, m.Severity, m.Node, m.Resource, m.Policy, m.Revision, m.Reason, m.ObservedAt.UTC().Format(time.RFC3339Nano), m.Incident, m.Sequence, m.ID)
 }
 
@@ -105,6 +117,9 @@ func NewTelegramAlertChannel(id string, c TelegramAlertConfig, client *http.Clie
 }
 func (c *telegramAlertChannel) Destination() AlertDestination { return c.destination }
 func (c *telegramAlertChannel) Send(ctx context.Context, m AlertMessage) AlertSendResult {
+	return c.sendText(ctx, alertText(m))
+}
+func (c *telegramAlertChannel) sendText(ctx context.Context, text string) AlertSendResult {
 	before := func(stage string, retry bool) AlertSendResult {
 		return AlertSendResult{State: DeliveryNotStarted, Stage: stage, Retryable: retry}
 	}
@@ -121,7 +136,7 @@ func (c *telegramAlertChannel) Send(ctx context.Context, m AlertMessage) AlertSe
 		Text   string `json:"text"`
 		Thread *int64 `json:"message_thread_id,omitempty"`
 		Topic  *int64 `json:"direct_messages_topic_id,omitempty"`
-	}{c.config.ChatID, alertText(m), c.config.MessageThreadID, c.config.DirectMessagesTopicID}
+	}{c.config.ChatID, text, c.config.MessageThreadID, c.config.DirectMessagesTopicID}
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		return before("telegram.encode", false)

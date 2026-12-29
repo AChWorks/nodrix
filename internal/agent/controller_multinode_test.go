@@ -494,6 +494,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("configured_probe_health_set", func(t *testing.T) {
 		testConfiguredProbeHealthSet(t, ctx, s, newNode("health-node-a", "192.0.2.51", 20, true), newNode("health-node-b", "192.0.2.52", 21, true))
 	})
+	t.Run("path_incidents", func(t *testing.T) {
+		testPathIncidents(t, ctx, s, newNode("incident-a", "192.0.2.211", 281, true), newNode("incident-b", "192.0.2.212", 282, true))
+	})
 	t.Run("sampled_probe_health_policy", func(t *testing.T) {
 		testSampledProbePolicyMTLS(t, ctx, s, newNode("sampled-health-node", "192.0.2.53", 22, true), serverCert, pool)
 	})

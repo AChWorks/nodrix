@@ -219,6 +219,13 @@ func (s *Store) recoveryHealthMembers(ctx context.Context, tx pgx.Tx, at time.Ti
 			q := recoveryProbeScope(p, v.c, v.h)
 			h := health[positions[configuredProbeKey{sel.Node, sel.ID}]]
 			m := assessProbeHealthMember(q, sel, h)
+			if path := v.h.Policy.Rule.Connection; path != nil && m.State != "unknown" {
+				current, err := s.incidentConnection(ctx, tx, *path)
+				if err != nil {
+					return nil, err
+				}
+				current.qualify(&m)
+			}
 			if !recoveryProbeEndpointMatches(recoveryDirection(v.c.Path.Expected, v.h.Direction), sel, h.Configuration) {
 				m.State = "unknown"
 				m.Reason = "directed_endpoint_scope_unqualified"

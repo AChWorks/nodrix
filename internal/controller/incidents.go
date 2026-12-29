@@ -406,6 +406,11 @@ func (s *Store) commitIncidents(ctx context.Context, scope incidentScope, key, f
 	if writer != s.writerGeneration {
 		return diagnostic.Known("incident.writer", "conflict", ErrConflict)
 	}
+	if rule := scope.definition.ProbeHealth; rule != nil && rule.Connection != nil && advanced.Checkpoint.Probe.State != "unknown" {
+		if err = s.fenceIncidentPath(ctx, tx, *rule.Connection); err != nil {
+			return err
+		}
+	}
 	id, rev := scope.policy.ID, scope.policy.Revision
 	if !loaded.exists {
 		if _, err = tx.Exec(ctx, `INSERT INTO incident_policy_revisions(policy_id,revision,definition,fingerprint) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, id, rev, definition, fingerprint); err != nil {

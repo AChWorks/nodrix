@@ -156,7 +156,7 @@ func scanAlertDelivery(row interface{ Scan(...any) error }) (AlertDelivery, erro
 		return v, diagnostic.Known("alert.read_attempt_state", "integrity", errors.New("effect state has no durable attempt"))
 	}
 	if v.Message.Event == "test" {
-		if v.Message.Policy != "" || v.Message.Sequence != 0 || v.Message.AdmittedAfterSequence != 0 || !incidentText(v.Message.TestRequest) || v.ID != alertDigest(struct{ Epoch, Writer, Activation, Channel, Destination, Request string }{v.Message.Epoch, v.WriterGeneration, v.Activation, v.Channel, v.DestinationKey, v.Message.TestRequest}) || policy != nil || revision != nil || domain != nil || sequence != nil {
+		if v.Message.Path != nil || v.Message.Policy != "" || v.Message.Sequence != 0 || v.Message.AdmittedAfterSequence != 0 || !incidentText(v.Message.TestRequest) || v.ID != alertDigest(struct{ Epoch, Writer, Activation, Channel, Destination, Request string }{v.Message.Epoch, v.WriterGeneration, v.Activation, v.Channel, v.DestinationKey, v.Message.TestRequest}) || policy != nil || revision != nil || domain != nil || sequence != nil {
 			return v, diagnostic.Known("alert.read_test", "integrity", errors.New("test alert has incident identity"))
 		}
 	} else {
@@ -223,7 +223,8 @@ type claimedAlert struct {
 
 // Commit an attempt intent before doing any provider IO. Concurrent
 // workers skip locked rows; never automatically reclaim a sending row.
-func (s *Store) claimAlert(ctx context.Context, conn *pgxpool.Conn, r AlertRouting, d AlertDestination, targetID string) (v AlertDelivery, claim *claimedAlert, err error) {
+func (s *Store) claimAlert(ctx context.Context, conn *pgxpool.Conn, r AlertRouting, channel AlertChannel, targetID string) (v AlertDelivery, claim []claimedAlert, err error) {
+	d := channel.Destination()
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return v, nil, diagnostic.Wrap("alert.claim.begin", err)
@@ -283,30 +284,45 @@ ORDER BY next_at,id FOR UPDATE SKIP LOCKED LIMIT 1`, s.writerGeneration, r.Activ
 		v.State, v.Reason, v.NextAt, v.UpdatedAt = state, reason, next, at
 		return v, nil, diagnostic.Wrap("alert.claim.defer", tx.Commit(ctx))
 	}
-	if v.Attempts == math.MaxInt64 {
-		return v, nil, diagnostic.Known("alert.claim.attempt", "capacity", errors.New("attempt sequence exhausted"))
-	}
-	token := diagnostic.NewRequestID()
-	v.Attempts++
-	if _, err = tx.Exec(ctx, "INSERT INTO alert_delivery_attempts(delivery_id,attempt,token,started_at) VALUES($1,$2,$3,$4)", v.ID, v.Attempts, token, at); err != nil {
-		return v, nil, diagnostic.Wrap("alert.claim.intent", err)
-	}
-	if _, err = tx.Exec(ctx, "UPDATE alert_deliveries SET state='sending',reason='attempt_committed',attempts=$2,updated_at=$3 WHERE id=$1", v.ID, v.Attempts, at); err != nil {
+	batch, err := matchingPathDeliveries(ctx, tx, r, channel, v, at)
+	if err != nil {
 		return v, nil, err
 	}
-	v.State, v.Reason, v.UpdatedAt = AlertSending, "attempt_committed", at
+	for _, item := range batch {
+		a, e := recordAlertIntent(ctx, tx, item, at)
+		if e != nil {
+			return v, nil, e
+		}
+		claim = append(claim, a)
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return v, nil, diagnostic.Wrap("alert.claim.commit", err)
 	}
-	return v, &claimedAlert{Delivery: v, Token: token}, nil
+	return claim[0].Delivery, claim, nil
+}
+func recordAlertIntent(ctx context.Context, tx pgx.Tx, v AlertDelivery, at time.Time) (claimedAlert, error) {
+	if v.Attempts == math.MaxInt64 {
+		return claimedAlert{}, diagnostic.Known("alert.claim.attempt", "capacity", errors.New("attempt sequence exhausted"))
+	}
+	var err error
+	token := diagnostic.NewRequestID()
+	v.Attempts++
+	if _, err = tx.Exec(ctx, "INSERT INTO alert_delivery_attempts(delivery_id,attempt,token,started_at) VALUES($1,$2,$3,$4)", v.ID, v.Attempts, token, at); err != nil {
+		return claimedAlert{}, diagnostic.Wrap("alert.claim.intent", err)
+	}
+	if _, err = tx.Exec(ctx, "UPDATE alert_deliveries SET state='sending',reason='attempt_committed',attempts=$2,updated_at=$3 WHERE id=$1", v.ID, v.Attempts, at); err != nil {
+		return claimedAlert{}, err
+	}
+	v.State, v.Reason, v.UpdatedAt = AlertSending, "attempt_committed", at
+	return claimedAlert{Delivery: v, Token: token}, nil
 }
 
 // Hold the exact row and current writer fence while the bounded provider
 // invocation is active. A deliberate manual reconciliation cannot race a
 // running attempt; if it wins before invocation, the token check prevents
 // the old worker from sending. The prior committed intent survives crash.
-func (s *Store) sendClaimedAlert(ctx context.Context, conn *pgxpool.Conn, r AlertRouting, c claimedAlert, channel AlertChannel, backoff AlertBackoff, completionTimeout time.Duration) (v AlertDelivery, err error) {
-	v = c.Delivery
+func (s *Store) sendClaimedAlert(ctx context.Context, conn *pgxpool.Conn, r AlertRouting, claims []claimedAlert, channel AlertChannel, backoff AlertBackoff, completionTimeout time.Duration) (v AlertDelivery, err error) {
+	v = claims[0].Delivery
 	// A canceled generation can still record that invocation did not
 	// start, within the existing completion budget.
 	setup, stopSetup := context.WithTimeout(context.WithoutCancel(ctx), completionTimeout)
@@ -326,40 +342,21 @@ func (s *Store) sendClaimedAlert(ctx context.Context, conn *pgxpool.Conn, r Aler
 	if err = tx.QueryRow(setup, "SELECT pg_try_advisory_xact_lock(hashtextextended('nodrix-alert:'||$1,0))", v.DestinationKey).Scan(&available); err != nil {
 		return v, diagnostic.Wrap("alert.send.destination_lock", err)
 	}
-	actual, err := scanAlertDelivery(tx.QueryRow(setup, "SELECT "+alertFields+" FROM alert_deliveries WHERE id=$1 FOR UPDATE", v.ID))
-	if err != nil {
-		return v, err
-	}
-	if actual.State != AlertSending || actual.Attempts != v.Attempts || actual.WriterGeneration != s.writerGeneration || actual.Activation != v.Activation || actual.Activation != r.Activation || actual.DestinationKey != channel.Destination().Key || actual.Channel != channel.Destination().ID {
-		return actual, diagnostic.Known("alert.send.intent", "conflict", ErrConflict)
-	}
-	var token string
-	var unfinished bool
-	if err = tx.QueryRow(setup, "SELECT token,finished_at IS NULL FROM alert_delivery_attempts WHERE delivery_id=$1 AND attempt=$2", v.ID, v.Attempts).Scan(&token, &unfinished); err != nil {
-		return v, err
-	}
-	if token != c.Token || !unfinished {
-		return v, diagnostic.Known("alert.send.attempt", "conflict", ErrConflict)
-	}
-	if actual.Message.Event != "test" {
-		var definition incidentDefinition
-		var event IncidentTransition
-		var eventRaw []byte
-		m := actual.Message
-		err = tx.QueryRow(setup, `SELECT p.definition,t.event FROM incident_transitions t JOIN incident_policy_revisions p USING(policy_id,revision)
-WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m.Policy, m.Revision, m.Domain, m.Sequence).Scan(&definition, &eventRaw)
-		if err != nil {
-			return actual, diagnostic.Wrap("alert.send.ledger", err)
+	batch := make([]AlertDelivery, 0, len(claims))
+	for _, c := range claims {
+		actual, e := s.verifyAlertIntent(setup, tx, r, c, channel)
+		if e != nil {
+			// An operator may already have reconciled one intent. Never
+			// invoke it or strand the independent remaining intents.
+			if errors.Is(e, ErrConflict) {
+				continue
+			}
+			return v, e
 		}
-		if err = json.Unmarshal(eventRaw, &event); err != nil {
-			return actual, diagnostic.Wrap("alert.send.ledger_decode", err)
-		}
-		event.Sequence = m.Sequence
-		if definition.ProbeHealth == nil || definition.ProbeHealth.Validate() != nil || !validSampledTransition(event, *definition.ProbeHealth) ||
-			definition.Epoch != m.Epoch || definition.Node != m.Node || definition.Resource != m.Resource || definition.ProbeHealth.Severity != m.Severity ||
-			alertEvent(event) != m.Event || event.IncidentID != m.Incident || event.Reason != m.Reason || !event.SnapshotAt.Equal(m.ObservedAt) {
-			return actual, diagnostic.Known("alert.send.ledger", "integrity", errors.New("notification differs from committed sampled transition"))
-		}
+		batch = append(batch, actual)
+	}
+	if len(batch) == 0 {
+		return v, diagnostic.Known("alert.send.intent", "conflict", ErrConflict)
 	}
 	// Recheck using the database clock after all potentially blocking
 	// acquisition and ledger checks. A committed intent is not permission
@@ -369,21 +366,35 @@ WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m
 	if err = tx.QueryRow(setup, "SELECT max(provider_retry_until),clock_timestamp() FROM alert_deliveries WHERE destination_key=$1 AND provider_retry_until>clock_timestamp()", v.DestinationKey).Scan(&providerGate, &invocationAt); err != nil {
 		return v, diagnostic.Wrap("alert.send.provider_delay", err)
 	}
-	disposition, deferredUntil := r.window(actual.Channel, actual.Message, invocationAt)
-	reason := alertWindowReason(disposition)
-	if !r.matches(actual.Channel, actual.Message) {
-		disposition, reason = AlertHeld, "routing_selection_changed"
+	type decision struct {
+		state, reason string
+		until         time.Time
+	}
+	decisions := make([]decision, len(batch))
+	var eligible []AlertMessage
+	for i, item := range batch {
+		state, until := r.window(item.Channel, item.Message, invocationAt)
+		reason := alertWindowReason(state)
+		if !r.matches(item.Channel, item.Message) {
+			state, reason = AlertHeld, "routing_selection_changed"
+		}
+		decisions[i] = decision{state, reason, until}
+		if state == AlertQueued {
+			eligible = append(eligible, item.Message)
+		}
 	}
 	result := AlertSendResult{State: DeliveryNotStarted, Stage: "canceled_before_invocation", Retryable: true}
 	switch {
-	case disposition != AlertQueued:
-		result.Stage, result.Retryable = reason, disposition == AlertRetryWait
 	case !available:
 		result.Stage = "recipient_busy_before_invocation"
 	case providerGate != nil:
 		result.Stage = "provider_delay_observed_before_invocation"
-	case ctx.Err() == nil:
-		result = channel.Send(ctx, actual.Message)
+	case ctx.Err() == nil && len(eligible) > 0:
+		if len(eligible) == 1 {
+			result = channel.Send(ctx, eligible[0])
+		} else {
+			result = channel.(*telegramAlertChannel).sendText(ctx, telegramPathText(eligible))
+		}
 	}
 	if !validAlertResult(result) {
 		result = AlertSendResult{State: DeliveryOutcomeUnknown, Stage: "invalid_adapter_evidence"}
@@ -397,6 +408,67 @@ WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m
 	if err = tx.QueryRow(finish, "SELECT clock_timestamp()").Scan(&at); err != nil {
 		return v, diagnostic.Wrap("alert.send.completion_clock", err)
 	}
+	for i, item := range batch {
+		d := decisions[i]
+		evidence := result
+		if d.state != AlertQueued {
+			evidence = AlertSendResult{State: DeliveryNotStarted, Stage: d.reason, Retryable: d.state == AlertRetryWait}
+		}
+		recorded, e := recordAlertResult(finish, tx, item, evidence, at, d.state, d.until, providerGate, backoff)
+		if e != nil {
+			return v, e
+		}
+		if i == 0 {
+			v = recorded
+		}
+	}
+	if err = tx.Commit(finish); err != nil {
+		return v, diagnostic.Wrap("alert.send.commit", err)
+	}
+	return v, nil
+}
+
+func (s *Store) verifyAlertIntent(ctx context.Context, tx pgx.Tx, r AlertRouting, c claimedAlert, channel AlertChannel) (AlertDelivery, error) {
+	v := c.Delivery
+	actual, err := scanAlertDelivery(tx.QueryRow(ctx, "SELECT "+alertFields+" FROM alert_deliveries WHERE id=$1 FOR UPDATE", v.ID))
+	if err != nil {
+		return v, err
+	}
+	if actual.State != AlertSending || actual.Attempts != v.Attempts || actual.WriterGeneration != s.writerGeneration || actual.Activation != v.Activation || actual.Activation != r.Activation || actual.DestinationKey != channel.Destination().Key || actual.Channel != channel.Destination().ID {
+		return actual, diagnostic.Known("alert.send.intent", "conflict", ErrConflict)
+	}
+	var token string
+	var unfinished bool
+	if err = tx.QueryRow(ctx, "SELECT token,finished_at IS NULL FROM alert_delivery_attempts WHERE delivery_id=$1 AND attempt=$2", v.ID, v.Attempts).Scan(&token, &unfinished); err != nil {
+		return v, err
+	}
+	if token != c.Token || !unfinished {
+		return v, diagnostic.Known("alert.send.attempt", "conflict", ErrConflict)
+	}
+	if actual.Message.Event != "test" {
+		var definition incidentDefinition
+		var event IncidentTransition
+		var eventRaw []byte
+		m := actual.Message
+		err = tx.QueryRow(ctx, `SELECT p.definition,t.event FROM incident_transitions t JOIN incident_policy_revisions p USING(policy_id,revision)
+WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m.Policy, m.Revision, m.Domain, m.Sequence).Scan(&definition, &eventRaw)
+		if err != nil {
+			return actual, diagnostic.Wrap("alert.send.ledger", err)
+		}
+		if err = json.Unmarshal(eventRaw, &event); err != nil {
+			return actual, diagnostic.Wrap("alert.send.ledger_decode", err)
+		}
+		event.Sequence = m.Sequence
+		if definition.ProbeHealth == nil || definition.ProbeHealth.Validate() != nil || !validSampledTransition(event, *definition.ProbeHealth) ||
+			definition.Epoch != m.Epoch || definition.Node != m.Node || definition.Resource != m.Resource || definition.ProbeHealth.Severity != m.Severity ||
+			!samePathEvidence(event.Path, m.Path) || alertEvent(event) != m.Event || event.IncidentID != m.Incident || event.Reason != m.Reason || !event.SnapshotAt.Equal(m.ObservedAt) {
+			return actual, diagnostic.Known("alert.send.ledger", "integrity", errors.New("notification differs from committed sampled transition"))
+		}
+	}
+	return actual, nil
+}
+
+func recordAlertResult(finish context.Context, tx pgx.Tx, v AlertDelivery, result AlertSendResult, at time.Time, disposition string, deferredUntil time.Time, providerGate *time.Time, backoff AlertBackoff) (AlertDelivery, error) {
 	next, state := at, result.State
 	if disposition != AlertQueued {
 		state = disposition
@@ -435,9 +507,6 @@ WHERE t.policy_id=$1 AND t.revision=$2 AND t.domain_key=$3 AND t.sequence=$4`, m
 		return v, diagnostic.Wrap("alert.send.record_delivery", err)
 	}
 	v.State, v.Reason, v.NextAt, v.UpdatedAt, v.ProviderRetryUntil = state, result.Stage, next, at, providerUntil
-	if err = tx.Commit(finish); err != nil {
-		return actual, diagnostic.Wrap("alert.send.commit", err)
-	}
 	return v, nil
 }
 
@@ -495,11 +564,11 @@ func (s *Store) runAlertDeliveryOnce(ctx context.Context, r AlertRouting, channe
 		return AlertDelivery{}, diagnostic.Wrap("alert.capacity.acquire", err)
 	}
 	defer conn.Release()
-	v, c, err := s.claimAlert(ctx, conn, r, d, targetID)
+	v, c, err := s.claimAlert(ctx, conn, r, channel, targetID)
 	if err != nil || c == nil {
 		return v, err
 	}
-	return s.sendClaimedAlert(ctx, conn, r, *c, channel, backoff, completionTimeout)
+	return s.sendClaimedAlert(ctx, conn, r, c, channel, backoff, completionTimeout)
 }
 
 // Explicit operator reconciliation of uncertainty, never an automatic
