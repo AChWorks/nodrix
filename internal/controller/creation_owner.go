@@ -316,7 +316,12 @@ func (s *Store) creationStatusFrom(ctx context.Context, tx pgx.Tx, plans []retai
 	if err != nil {
 		return out, err
 	}
-	out.CreationPlanView = v
+	return s.creationStatusForView(ctx, tx, plans, v, owner, panelOwner)
+}
+
+func (s *Store) creationStatusForView(ctx context.Context, tx pgx.Tx, plans []retainedCreationPlan, v CreationPlanView, owner func(uint32) bool, panelOwner string) (CreationOwnerStatus, error) {
+	history := v.History
+	out := CreationOwnerStatus{CreationPlanView: v}
 	if v.Plan.Pair != nil {
 		details, err := s.creationPairDetails(ctx, tx, plans, history)
 		if err != nil {

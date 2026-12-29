@@ -91,6 +91,14 @@ func TestWorkflowConnectionNamesPostgres(t *testing.T) {
 			t.Fatalf("wrong detail: %+v", d.ConnectionSummary)
 		}
 	}
+	detail, combined, err := s.ReadPanelConnectionDetail(ctx, selection, owner)
+	must(err)
+	if combined == nil || !reflect.DeepEqual(*combined, status) || detail.CurrentRevision != combined.Plan.Revision || !reflect.DeepEqual(detail.Progress, &combined.Progress) {
+		t.Fatal("owner detail diverged from admitted workflow")
+	}
+	if _, v, err := s.ReadPanelConnectionDetail(ctx, selection, ""); !errors.Is(err, ErrDenied) || v != nil {
+		t.Fatal("empty owner received status", err)
+	}
 	checkName(draft.Name, 0)
 	checkSearch := func(name string, expected int) {
 		t.Helper()

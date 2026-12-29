@@ -261,41 +261,51 @@ func summarizeConnection(kind, id, name string, revision int64, retired bool, me
 // Read the existing immutable workflow membership or an explicit group,
 // never a duplicate projection stored as another native authority.
 func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSelection) (ConnectionDetail, []CreationPairMember, error) {
+	out, members, _, err := s.loadConnection(ctx, tx, sel)
+	return out, members, err
+}
+
+type connectionPlanSnapshot struct {
+	plans []retainedCreationPlan
+	view  CreationPlanView
+}
+
+func (s *Store) loadConnection(ctx context.Context, tx pgx.Tx, sel ConnectionSelection) (ConnectionDetail, []CreationPairMember, *connectionPlanSnapshot, error) {
 	var out ConnectionDetail
 	if !protocol.ValidID(sel.ID) || !validConnectionKind(sel.Kind) || sel.Revision < 0 {
-		return out, nil, catalogInvalid("connection")
+		return out, nil, nil, catalogInvalid("connection")
 	}
 	switch sel.Kind {
 	case connectionGroup:
 		r, err := readConnectionRecord(ctx, tx, sel.ID, sel.Revision)
 		if err != nil {
-			return out, nil, err
+			return out, nil, nil, err
 		}
 		members, err := explicitConnectionMembers(r.Members)
 		if err != nil {
-			return out, nil, err
+			return out, nil, nil, err
 		}
 		out.Group = &r
 		out.Evidence.Pair = r.Pair
 		if err = tx.QueryRow(ctx, "SELECT max(revision) FROM connection_revisions WHERE id=$1", sel.ID).Scan(&out.CurrentRevision); err != nil {
-			return out, nil, err
+			return out, nil, nil, err
 		}
 		out.ConnectionSummary = summarizeConnection(sel.Kind, r.ID, r.Name, r.Revision, r.Retired, members, r.Pair, nil)
-		return out, members, nil
+		return out, members, nil, nil
 	case connectionWorkflow:
 		if sel.Revision != 0 {
-			return out, nil, catalogInvalid("connection")
+			return out, nil, nil, catalogInvalid("connection")
 		}
 		plans, history, err := s.readCreationPlansFrom(ctx, tx, sel.ID)
 		if err != nil {
-			return out, nil, err
+			return out, nil, nil, err
 		}
 		v, err := s.creationPlanView(plans, history)
 		if err != nil {
-			return out, nil, err
+			return out, nil, nil, err
 		}
 		if v.Plan.Pair == nil {
-			return out, nil, pgx.ErrNoRows
+			return out, nil, nil, pgx.ErrNoRows
 		}
 		members := creationPairMembers(plans, history)
 		out.CurrentRevision = v.Plan.Revision
@@ -307,52 +317,70 @@ func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 		if err == nil {
 			name, out.NameRevision = named.Name, named.Revision
 		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return out, nil, err
+			return out, nil, nil, err
 		}
 		out.ConnectionSummary = summarizeConnection(sel.Kind, sel.ID, name, v.Plan.Revision, history.Retirement != nil || history.Deletion == nil && v.Progress.Failure != nil, members, v.Plan.Pair, &v.Progress)
 		out.Evidence.WorkflowID, out.Evidence.Pair, out.Evidence.Progress = sel.ID, v.Plan.Pair, &v.Progress
-		return out, members, nil
+		return out, members, &connectionPlanSnapshot{plans, v}, nil
 	}
-	return out, nil, catalogInvalid("connection")
+	return out, nil, nil, catalogInvalid("connection")
 }
 
 func (s *Store) ReadConnectionDetail(ctx context.Context, sel ConnectionSelection) (ConnectionDetail, error) {
-	return s.readConnectionDetail(ctx, sel, nil, nil)
+	out, _, err := s.readConnectionDetail(ctx, sel, nil, nil, "")
+	return out, err
 }
-func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, allow connectionAuthorize, allowJob func(protocol.Command) bool) (ConnectionDetail, error) {
+
+// ReadPanelConnectionDetail resolves the owner status and membership from
+// one snapshot. Scoped readers retain separate grants for these projections.
+func (s *Store) ReadPanelConnectionDetail(ctx context.Context, sel ConnectionSelection, owner string) (ConnectionDetail, *CreationOwnerStatus, error) {
+	if owner == "" {
+		return ConnectionDetail{}, nil, accessDenied()
+	}
+	return s.readConnectionDetail(ctx, sel, nil, nil, owner)
+}
+func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, allow connectionAuthorize, allowJob func(protocol.Command) bool, panelOwner string) (ConnectionDetail, *CreationOwnerStatus, error) {
 	p := DefaultDiscoveryPolicy()
 	if sel.Policy != nil {
 		p = *sel.Policy
 	}
 	if !validDiscoveryPolicy(p) {
-		return ConnectionDetail{}, catalogInvalid("connection")
+		return ConnectionDetail{}, nil, catalogInvalid("connection")
 	}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
-		return ConnectionDetail{}, err
+		return ConnectionDetail{}, nil, err
 	}
 	defer tx.Rollback(ctx)
-	out, members, err := s.connectionFrom(ctx, tx, sel)
+	out, members, workflow, err := s.loadConnection(ctx, tx, sel)
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	if allow != nil {
 		if err = allow(connectionReadScope(out, members)); err != nil {
-			return ConnectionDetail{}, err
+			return ConnectionDetail{}, nil, err
 		}
 	}
 	out, err = s.qualifyConnectionDetail(ctx, tx, at, p, out, members, allowJob)
 	if err != nil {
-		return ConnectionDetail{}, err
+		return ConnectionDetail{}, nil, err
 	}
 	if allow == nil {
 		rows := []ConnectionSummary{out.ConnectionSummary}
 		if err = s.fillConnectionChecks(ctx, tx, at, p, rows, [][]CreationPairMember{members}); err != nil {
-			return ConnectionDetail{}, err
+			return ConnectionDetail{}, nil, err
 		}
 		out.Checks = rows[0].Checks
 	}
-	return out, diagnostic.Wrap("connection.detail.commit", tx.Commit(ctx))
+	var status *CreationOwnerStatus
+	if panelOwner != "" && workflow != nil {
+		current, e := s.creationStatusForView(ctx, tx, workflow.plans, workflow.view, nil, panelOwner)
+		if e != nil {
+			return ConnectionDetail{}, nil, e
+		}
+		status = &current
+	}
+	return out, status, diagnostic.Wrap("connection.detail.commit", tx.Commit(ctx))
 }
 
 func (s *Store) qualifyConnectionDetail(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, out ConnectionDetail, members []CreationPairMember, allowJob func(protocol.Command) bool) (ConnectionDetail, error) {

@@ -181,18 +181,14 @@ func (p *panel) operationalConnections(w http.ResponseWriter, r *http.Request, s
 	p.render(w, r, v, 200)
 }
 func (p *panel) connectionDetail(ctx context.Context, v *panelPage, kind, id string, revision int64) error {
-	x, err := p.backup.store.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: kind, ID: id, Revision: revision})
+	x, status, err := p.backup.store.ReadPanelConnectionDetail(ctx, controller.ConnectionSelection{Kind: kind, ID: id, Revision: revision}, p.cfg.Owner)
 	if err != nil {
 		return err
 	}
 	v.Ops.Connection = &x
 	v.Ops.ReadComplete = true
-	if kind == "workflow" {
-		status, err := p.backup.store.ReadPanelCreation(ctx, id, p.cfg.Owner)
-		if err != nil {
-			return err
-		}
-		v.Ops.ConnectionStatus = &status
+	v.Ops.ConnectionStatus = status
+	if status != nil {
 		v.Ops.ConnectionOwner = p.cfg.Owner
 	}
 	return nil
