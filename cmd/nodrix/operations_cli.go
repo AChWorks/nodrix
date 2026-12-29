@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,125 +31,212 @@ type opsOptions struct {
 	timeout                                                                                    time.Duration
 }
 
+// The route and its input and outcome contract also drive ops -help.
+// A POST may be a read-only query, and a mutation need not consume stdin.
+type opsKind struct {
+	method              string
+	jsonInput, mutating bool
+}
+
+var (
+	opsGet     = opsKind{method: http.MethodGet}
+	opsQuery   = opsKind{method: http.MethodPost, jsonInput: true}
+	opsSubmit  = opsKind{method: http.MethodPost, jsonInput: true, mutating: true}
+	opsCancel  = opsKind{method: http.MethodPost, mutating: true}
+	opsMeasure = opsKind{method: http.MethodPost}
+)
+
+type opsCommand struct {
+	kind opsKind
+	path string
+}
+
+var opsCommands = map[string]opsCommand{
+	"access-list":                      {opsGet, "/v1/access/clients"},
+	"human-accounts":                   {opsGet, "/v1/access/accounts"},
+	"human-connections":                {opsGet, "/v1/access/accounts/{id}/connections"},
+	"human-account":                    {opsGet, "/v1/access/accounts/{id}"},
+	"human-account-save":               {opsSubmit, "/v1/access/accounts/save"},
+	"human-connection-save":            {opsSubmit, "/v1/access/connections/save"},
+	"access-client":                    {opsGet, "/v1/access/clients/{id}"},
+	"access-save":                      {opsSubmit, "/v1/access/save"},
+	"access-revoke":                    {opsSubmit, "/v1/access/revoke"},
+	"overview":                         {opsGet, "/v1/overview"},
+	"nodes":                            {opsGet, "/v1/nodes"},
+	"node":                             {opsGet, "/v1/nodes/{node}/inventory"},
+	"address-review":                   {opsGet, "/v1/nodes/{node}/address-review"},
+	"node-metadata-save":               {opsSubmit, "/v1/nodes/metadata"},
+	"services":                         {opsGet, "/v1/services"},
+	"service":                          {opsGet, "/v1/services/{id}"},
+	"service-save":                     {opsSubmit, "/v1/services/save"},
+	"resources":                        {opsGet, "/v1/resources"},
+	"connection-credential-references": {opsGet, "/v1/connection-credential-references"},
+	"jobs":                             {opsGet, "/v1/jobs"},
+	"cancel-measurement":               {opsCancel, "/v1/jobs/{id}/cancel-measurement"},
+	"job":                              {opsGet, "/v1/jobs/{id}"},
+	"authority":                        {opsGet, "/v1/authority"},
+	"probe-definitions":                {opsGet, "/v1/monitoring/probe-definitions"},
+	"probe-definition":                 {opsGet, "/v1/nodes/{node}/probe-definitions/{id}"},
+	"probes":                           {opsGet, "/v1/monitoring/probes"},
+	"probe":                            {opsGet, "/v1/nodes/{node}/probes/{id}"},
+	"probe-health":                     {opsGet, "/v1/nodes/{node}/probes/{id}/health"},
+	"path-runs":                        {opsGet, "/v1/path-runs"},
+	"path-run":                         {opsGet, "/v1/path-runs/{id}"},
+	"route-plan":                       {opsGet, "/v1/route-plans/{id}"},
+	"route-plan-prepare":               {opsSubmit, "/v1/route-plans"},
+	"route-plan-cancel":                {opsCancel, "/v1/route-plans/{id}/cancel"},
+	"route-plan-submit":                {opsSubmit, "/v1/route-plans/submit"},
+	"path-rank":                        {opsQuery, "/v1/path-rank"},
+	"path-submit":                      {opsSubmit, "/v1/path-runs"},
+	"path-preview":                     {opsQuery, "/v1/path-runs/preview"},
+	"path-submit-prepared":             {opsSubmit, "/v1/path-runs/submit"},
+	"path-dependency":                  {opsGet, "/v1/path-dependency"},
+	"path-cancel":                      {opsCancel, "/v1/path-runs/{id}/cancel"},
+	"incidents":                        {opsGet, "/v1/monitoring/incidents"},
+	"incident-transitions":             {opsGet, "/v1/monitoring/incident-transitions"},
+	"alert-configuration":              {opsGet, "/v1/monitoring/alert-configuration"},
+	"alert-deliveries":                 {opsGet, "/v1/monitoring/alert-deliveries"},
+	"alert-delivery":                   {opsGet, "/v1/monitoring/alert-deliveries/{id}"},
+	"alert-resolve":                    {opsSubmit, "/v1/monitoring/alert-deliveries/{id}/resolve"},
+	"alert-test":                       {opsSubmit, "/v1/monitoring/alert-test"},
+	"probe-health-set":                 {opsQuery, "/v1/monitoring/probe-health-set"},
+	"probe-health-evaluate":            {opsSubmit, "/v1/monitoring/probe-health/evaluate"},
+	"incident-reconcile":               {opsSubmit, "/v1/monitoring/incidents/reconcile"},
+	"frp-registration":                 {opsQuery, "/v1/monitoring/frp-registration"},
+	"diagnosis":                        {opsQuery, "/v1/monitoring/diagnosis"},
+	"capabilities":                     {opsGet, "/v1/nodes/{node}/capabilities"},
+	"local-probe-definition":           {opsGet, "/v1/probes/{id}/definition"},
+	"local-probe":                      {opsMeasure, "/v1/probes/{id}/measure"},
+	"local-capabilities":               {opsGet, "/v1/capabilities"},
+	"streams":                          {opsGet, "/v1/nodes/{node}/telemetry/streams"},
+	"history":                          {opsGet, "/v1/nodes/{node}/telemetry/history"},
+	"capacity":                         {opsGet, "/v1/nodes/{node}/telemetry/capacity"},
+	"handoff-prepare":                  {opsSubmit, "/v1/protected-handoffs"},
+	"handoff-status":                   {opsGet, "/v1/protected-handoffs/{id}"},
+	"handoff-cancel":                   {opsCancel, "/v1/protected-handoffs/{id}/cancel"},
+	"handoff-source":                   {opsSubmit, "/v1/protected-handoffs/source"},
+	"handoff-local-status":             {opsGet, "/v1/protected-handoffs/local/{id}"},
+	"agent-update":                     {opsSubmit, "/v1/agent-updates"},
+	"agent-update-status":              {opsGet, "/v1/agent-updates/{id}"},
+	"register":                         {opsSubmit, "/v1/nodes/register"},
+	"revoke":                           {opsCancel, "/v1/nodes/{node}/revoke"},
+	"creation-preview":                 {opsQuery, "/v1/creation-plans/preview"},
+	"creation-confirm":                 {opsSubmit, "/v1/creation-plans/confirm"},
+	"creation-pair-preview":            {opsQuery, "/v1/creation-plans/pair-preview"},
+	"creation-correction-preview":      {opsQuery, "/v1/creation-plans/correction-preview"},
+	"creation-evidence":                {opsQuery, "/v1/creation-plans/evidence"},
+	"connections":                      {opsGet, "/v1/connections"},
+	"connection-save":                  {opsSubmit, "/v1/connections/save"},
+	"connection-detail":                {opsQuery, "/v1/connections/detail"},
+	"connection-suggest":               {opsQuery, "/v1/connections/suggest"},
+	"connection-retirement-preview":    {opsQuery, "/v1/connections/retirement-preview"},
+	"connection-retirement-confirm":    {opsSubmit, "/v1/connections/retirement-confirm"},
+	"connection-delete-preview":        {opsQuery, "/v1/connections/delete-preview"},
+	"connection-delete-confirm":        {opsSubmit, "/v1/connections/delete-confirm"},
+	"configuration-preview":            {opsQuery, "/v1/configuration/preview"},
+	"instance-lifecycle-preview":       {opsQuery, "/v1/instance-lifecycle/preview"},
+	"creation-pairs":                   {opsGet, "/v1/creation-plans"},
+	"creation-status":                  {opsGet, "/v1/creation-plans/{id}"},
+	"preview":                          {opsQuery, "/v1/operations/preview"},
+	"submit":                           {opsSubmit, "/v1/operations/submit"},
+	"enqueue":                          {opsSubmit, "/v1/jobs"},
+	"inspect":                          {opsSubmit, "/v1/resources/inspect"},
+	"local-operation":                  {opsSubmit, "/v1/operations"},
+	"local-operation-selected":         {opsSubmit, "/v1/operations/selected"},
+	"local-resource":                   {opsGet, "/v1/resources"},
+}
+
+func printOpsUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: nodrix ops -socket /absolute/socket [options] ACTION")
+	var reads, inputs, measures, cancels, revokes []string
+	for action, cmd := range opsCommands {
+		switch {
+		case cmd.kind.jsonInput:
+			inputs = append(inputs, action)
+		case cmd.kind.method == http.MethodGet:
+			reads = append(reads, action)
+		case !cmd.kind.mutating:
+			measures = append(measures, action)
+		case strings.Contains(cmd.path, "{node}"):
+			revokes = append(revokes, action)
+		default:
+			cancels = append(cancels, action)
+		}
+	}
+	names := func(actions []string) string {
+		slices.Sort(actions)
+		return strings.Join(actions, " ")
+	}
+	fmt.Fprintln(w, "Read:", names(reads))
+	fmt.Fprintln(w, "JSON on stdin:", names(inputs))
+	fmt.Fprintln(w, "Active local measurement:", names(measures), "- use -id before action")
+	fmt.Fprintln(w, "Cancel requested central transfer/measurement/run:", names(cancels), "- use -id before action")
+	fmt.Fprintln(w, "Revoke selected node:", names(revokes), "- use -node before action")
+}
+
 func (o opsOptions) request(action string) (string, string, error) {
+	cmd, ok := opsCommands[action]
+	invalid := errors.New("unknown operation or required identity missing; see nodrix ops -help")
+	path := cmd.path
+	if !ok || (strings.Contains(path, "{node}") && o.node == "") || (strings.Contains(path, "{id}") && o.id == "") {
+		return "", "", invalid
+	}
+	path = strings.ReplaceAll(path, "{node}", url.PathEscape(o.node))
+	path = strings.ReplaceAll(path, "{id}", url.PathEscape(o.id))
 	q := url.Values{}
 	add := func(k, v string) {
 		if v != "" {
 			q.Set(k, v)
 		}
 	}
-	get := func(path string) (string, string, error) {
-		if len(q) > 0 {
-			path += "?" + q.Encode()
+	pageSize := func() {
+		if o.limit > 0 {
+			q.Set("limit", fmt.Sprint(o.limit))
 		}
-		return http.MethodGet, path, nil
+	}
+	page := func() {
+		add("cursor", o.cursor)
+		pageSize()
 	}
 	list := func() {
 		add("q", o.search)
-		add("cursor", o.cursor)
-		if o.limit > 0 {
-			q.Set("limit", fmt.Sprint(o.limit))
-		}
+		page()
 	}
-	node := url.PathEscape(o.node)
-	required := func(v string) bool { return v != "" }
 	switch action {
-	case "access-list":
-		if o.limit > 0 {
-			q.Set("limit", fmt.Sprint(o.limit))
-		}
-		add("cursor", o.cursor)
-		return get("/v1/access/clients")
-	case "human-accounts", "human-connections":
-		if o.limit > 0 {
-			q.Set("limit", fmt.Sprint(o.limit))
-		}
-		add("cursor", o.cursor)
-		if action == "human-accounts" {
-			return get("/v1/access/accounts")
-		}
-		if required(o.id) {
-			return get("/v1/access/accounts/" + url.PathEscape(o.id) + "/connections")
-		}
-	case "human-account":
-		if required(o.id) {
-			return get("/v1/access/accounts/" + url.PathEscape(o.id))
-		}
-	case "human-account-save":
-		return http.MethodPost, "/v1/access/accounts/save", nil
-	case "human-connection-save":
-		return http.MethodPost, "/v1/access/connections/save", nil
-	case "access-client":
-		if required(o.id) {
-			return get("/v1/access/clients/" + url.PathEscape(o.id))
-		}
-	case "access-save", "access-revoke":
-		return http.MethodPost, "/v1/access/" + strings.TrimPrefix(action, "access-"), nil
-	case "overview":
-		return get("/v1/overview")
+	case "access-list", "human-accounts", "human-connections":
+		page()
 	case "nodes":
 		list()
 		add("group", o.group)
-		return get("/v1/nodes")
-	case "node":
-		if required(o.node) {
-			return get("/v1/nodes/" + node + "/inventory")
-		}
 	case "address-review":
-		if required(o.node) && required(o.address) {
-			add("address", o.address)
-			add("replacement", o.replacement)
-			add("cursor", o.cursor)
-			if o.limit > 0 {
-				q.Set("limit", fmt.Sprint(o.limit))
-			}
-			return get("/v1/nodes/" + node + "/address-review")
+		if o.address == "" {
+			return "", "", invalid
 		}
-	case "node-metadata-save":
-		return http.MethodPost, "/v1/nodes/metadata", nil
+		add("address", o.address)
+		add("replacement", o.replacement)
+		page()
 	case "services":
 		list()
-		return get("/v1/services")
 	case "service":
-		if required(o.id) {
-			add("revision", o.serviceRevision)
-			return get("/v1/services/" + url.PathEscape(o.id))
-		}
-	case "service-save":
-		return http.MethodPost, "/v1/services/save", nil
+		add("revision", o.serviceRevision)
 	case "resources", "connection-credential-references":
 		list()
 		add("node", o.node)
 		add("engine", o.engine)
-		return get("/v1/" + action)
-	case "jobs":
+	case "jobs", "connections":
 		list()
 		add("node", o.node)
 		add("state", o.state)
-		return get("/v1/jobs")
-	case "cancel-measurement":
-		if required(o.id) {
-			return http.MethodPost, "/v1/jobs/" + url.PathEscape(o.id) + "/cancel-measurement", nil
+	case "authority", "path-dependency":
+		if o.node == "" || o.resource == "" {
+			return "", "", invalid
 		}
-	case "job":
-		if required(o.id) {
-			return get("/v1/jobs/" + url.PathEscape(o.id))
-		}
-	case "authority":
-		if required(o.node) && required(o.resource) {
-			add("node", o.node)
-			add("resource", o.resource)
-			return get("/v1/authority")
-		}
-	case "probe-definitions":
+		add("node", o.node)
+		add("resource", o.resource)
+	case "probe-definitions", "path-runs", "creation-pairs":
 		list()
 		add("node", o.node)
-		return get("/v1/monitoring/probe-definitions")
-	case "probe-definition":
-		if required(o.node) && required(o.id) {
-			return get("/v1/nodes/" + node + "/probe-definitions/" + url.PathEscape(o.id))
-		}
-	case "probes", "probe", "probe-health":
+	case "probes", "probe", "probe-health", "capabilities":
 		add("source_age", o.sourceAge)
 		add("receipt_age", o.receiptAge)
 		add("contact_age", o.contactAge)
@@ -160,214 +248,58 @@ func (o opsOptions) request(action string) (string, string, error) {
 			add("target_network", o.targetNetwork)
 			add("node", o.node)
 			add("id", o.id)
-			add("cursor", o.cursor)
-			if o.limit > 0 {
-				q.Set("limit", fmt.Sprint(o.limit))
-			}
-			return get("/v1/monitoring/probes")
-		}
-		if required(o.node) && required(o.id) {
-			path := "/v1/nodes/" + node + "/probes/" + url.PathEscape(o.id)
-			if action == "probe-health" {
-				path += "/health"
-			}
-			return get(path)
-		}
-	case "path-runs":
-		list()
-		add("node", o.node)
-		return get("/v1/path-runs")
-	case "path-run":
-		if required(o.id) {
-			return get("/v1/path-runs/" + url.PathEscape(o.id))
+			page()
 		}
 	case "route-plan":
-		if required(o.id) {
-			add("run_id", o.runID)
-			return get("/v1/route-plans/" + url.PathEscape(o.id))
-		}
-	case "route-plan-prepare":
-		return http.MethodPost, "/v1/route-plans", nil
-	case "route-plan-cancel":
-		if required(o.id) {
-			return http.MethodPost, "/v1/route-plans/" + url.PathEscape(o.id) + "/cancel", nil
-		}
-	case "route-plan-submit":
-		return http.MethodPost, "/v1/route-plans/submit", nil
-	case "path-rank":
-		return http.MethodPost, "/v1/path-rank", nil
-	case "path-submit":
-		return http.MethodPost, "/v1/path-runs", nil
-	case "path-preview":
-		return http.MethodPost, "/v1/path-runs/preview", nil
-	case "path-submit-prepared":
-		return http.MethodPost, "/v1/path-runs/submit", nil
-	case "path-dependency":
-		if required(o.node) && required(o.resource) {
-			add("node", o.node)
-			add("resource", o.resource)
-			return get("/v1/path-dependency")
-		}
-	case "path-cancel":
-		if required(o.id) {
-			return http.MethodPost, "/v1/path-runs/" + url.PathEscape(o.id) + "/cancel", nil
-		}
+		add("run_id", o.runID)
 	case "incidents", "incident-transitions":
 		add("policy", o.policyID)
 		add("revision", o.policyRevision)
-		if o.limit > 0 {
-			q.Set("limit", fmt.Sprint(o.limit))
-		}
 		if action == "incidents" {
 			add("node", o.node)
 			add("resource", o.resource)
-			add("cursor", o.cursor)
-			return get("/v1/monitoring/incidents")
-		}
-		if required(o.policyID) && required(o.policyRevision) && required(o.incidentDomain) {
+			page()
+		} else {
+			if o.policyID == "" || o.policyRevision == "" || o.incidentDomain == "" {
+				return "", "", invalid
+			}
 			add("domain", o.incidentDomain)
 			add("after_sequence", o.afterSequence)
-			return get("/v1/monitoring/incident-transitions")
+			pageSize()
 		}
-	case "alert-configuration":
-		return get("/v1/monitoring/alert-configuration")
 	case "alert-deliveries":
 		add("channel", o.channel)
 		add("incident", o.incidentID)
 		add("policy", o.policyID)
 		add("revision", o.policyRevision)
 		add("state", o.state)
-		add("cursor", o.cursor)
-		if o.limit > 0 {
-			q.Set("limit", fmt.Sprint(o.limit))
-		}
-		return get("/v1/monitoring/alert-deliveries")
+		page()
 	case "alert-delivery":
-		if required(o.id) {
-			add("after_attempt", o.afterAttempt)
-			if o.limit > 0 {
-				q.Set("limit", fmt.Sprint(o.limit))
-			}
-			return get("/v1/monitoring/alert-deliveries/" + url.PathEscape(o.id))
-		}
-	case "alert-resolve":
-		if required(o.id) {
-			return http.MethodPost, "/v1/monitoring/alert-deliveries/" + url.PathEscape(o.id) + "/resolve", nil
-		}
-	case "alert-test":
-		return http.MethodPost, "/v1/monitoring/alert-test", nil
-	case "probe-health-set":
-		return http.MethodPost, "/v1/monitoring/probe-health-set", nil
-	case "probe-health-evaluate":
-		return http.MethodPost, "/v1/monitoring/probe-health/evaluate", nil
-	case "incident-reconcile":
-		return http.MethodPost, "/v1/monitoring/incidents/reconcile", nil
-	case "frp-registration":
-		return http.MethodPost, "/v1/monitoring/frp-registration", nil
-	case "diagnosis":
-		return http.MethodPost, "/v1/monitoring/diagnosis", nil
-	case "capabilities":
-		if required(o.node) {
-			add("source_age", o.sourceAge)
-			add("receipt_age", o.receiptAge)
-			add("contact_age", o.contactAge)
-			return get("/v1/nodes/" + node + "/capabilities")
-		}
-	case "local-probe-definition":
-		if required(o.id) {
-			return get("/v1/probes/" + url.PathEscape(o.id) + "/definition")
-		}
-	case "local-probe":
-		if required(o.id) {
-			return http.MethodPost, "/v1/probes/" + url.PathEscape(o.id) + "/measure", nil
-		}
-	case "local-capabilities":
-		return get("/v1/capabilities")
+		add("after_attempt", o.afterAttempt)
+		pageSize()
 	case "streams", "history", "capacity":
-		if required(o.node) {
-			add("cursor", o.cursor)
-			if o.limit > 0 {
-				q.Set("limit", fmt.Sprint(o.limit))
-			}
-			if action != "streams" {
-				add("from", o.from)
-				add("until", o.until)
-			}
-			if action == "history" {
-				add("resource", o.resource)
-				add("stream", o.stream)
-				add("basis", o.basis)
-				add("rollup", o.rollup)
-				add("max_gap", o.maxGap)
-			}
-			return get("/v1/nodes/" + node + "/telemetry/" + action)
+		page()
+		if action != "streams" {
+			add("from", o.from)
+			add("until", o.until)
 		}
-	case "handoff-prepare":
-		return http.MethodPost, "/v1/protected-handoffs", nil
-	case "handoff-status":
-		if required(o.id) {
-			return get("/v1/protected-handoffs/" + url.PathEscape(o.id))
+		if action == "history" {
+			add("resource", o.resource)
+			add("stream", o.stream)
+			add("basis", o.basis)
+			add("rollup", o.rollup)
+			add("max_gap", o.maxGap)
 		}
-	case "handoff-cancel":
-		if required(o.id) {
-			return http.MethodPost, "/v1/protected-handoffs/" + url.PathEscape(o.id) + "/cancel", nil
-		}
-	case "handoff-source":
-		return http.MethodPost, "/v1/protected-handoffs/source", nil
-	case "handoff-local-status":
-		if required(o.id) {
-			return get("/v1/protected-handoffs/local/" + url.PathEscape(o.id))
-		}
-	case "agent-update":
-		return http.MethodPost, "/v1/agent-updates", nil
-	case "agent-update-status":
-		if required(o.id) {
-			return get("/v1/agent-updates/" + url.PathEscape(o.id))
-		}
-	case "register":
-		return http.MethodPost, "/v1/nodes/register", nil
-	case "revoke":
-		if required(o.node) {
-			return http.MethodPost, "/v1/nodes/" + node + "/revoke", nil
-		}
-	case "creation-preview", "creation-confirm", "creation-pair-preview", "creation-correction-preview", "creation-evidence":
-		return http.MethodPost, "/v1/creation-plans/" + strings.TrimPrefix(action, "creation-"), nil
-	case "connections":
-		list()
-		add("node", o.node)
-		add("state", o.state)
-		return get("/v1/connections")
-	case "connection-save", "connection-detail", "connection-suggest", "connection-retirement-preview", "connection-retirement-confirm", "connection-delete-preview", "connection-delete-confirm":
-		return http.MethodPost, "/v1/connections/" + strings.TrimPrefix(action, "connection-"), nil
-	case "configuration-preview":
-		return http.MethodPost, "/v1/configuration/preview", nil
-	case "instance-lifecycle-preview":
-		return http.MethodPost, "/v1/instance-lifecycle/preview", nil
-	case "creation-pairs":
-		list()
-		add("node", o.node)
-		return get("/v1/creation-plans")
-	case "creation-status":
-		if required(o.id) {
-			return get("/v1/creation-plans/" + url.PathEscape(o.id))
-		}
-	case "preview", "submit":
-		return http.MethodPost, "/v1/operations/" + action, nil
-	case "enqueue":
-		return http.MethodPost, "/v1/jobs", nil
-	case "inspect":
-		return http.MethodPost, "/v1/resources/inspect", nil
-	case "local-operation":
-		return http.MethodPost, "/v1/operations", nil
-	case "local-operation-selected":
-		return http.MethodPost, "/v1/operations/selected", nil
 	case "local-resource":
-		if required(o.resource) {
-			add("key", o.resource)
-			return get("/v1/resources")
+		if o.resource == "" {
+			return "", "", invalid
 		}
+		add("key", o.resource)
 	}
-	return "", "", errors.New("unknown operation or required identity missing; see nodrix ops -help")
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return cmd.kind.method, path, nil
 }
 
 func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) error {
@@ -413,7 +345,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.Usage = func() {
 		f.SetOutput(stderr)
 		defer f.SetOutput(io.Discard)
-		fmt.Fprintln(stderr, "Usage: nodrix ops -socket /absolute/socket [options] ACTION\nRead: handoff-status handoff-local-status connections creation-pairs creation-status access-list access-client human-accounts human-account human-connections agent-update-status overview nodes node address-review services service resources connection-credential-references jobs job authority streams history capacity capabilities probes probe probe-health incidents incident-transitions alert-configuration alert-deliveries alert-delivery probe-definitions probe-definition path-runs path-run path-dependency route-plan local-capabilities local-resource local-probe-definition\nJSON on stdin: handoff-prepare handoff-source connection-suggest connection-detail connection-save connection-retirement-preview connection-retirement-confirm connection-delete-preview connection-delete-confirm instance-lifecycle-preview configuration-preview creation-correction-preview creation-evidence creation-pair-preview creation-preview creation-confirm node-metadata-save service-save access-save access-revoke human-account-save human-connection-save agent-update register preview submit enqueue inspect diagnosis frp-registration probe-health-set probe-health-evaluate incident-reconcile alert-test alert-resolve path-submit path-preview path-submit-prepared path-rank route-plan-prepare route-plan-submit local-operation local-operation-selected\nActive local measurement: local-probe - use -id before action\nCancel requested central transfer/measurement/run: handoff-cancel cancel-measurement, path-cancel or route-plan-cancel - use -id before action\nRevoke selected node: revoke - use -node before action")
+		printOpsUsage(stderr)
 		f.PrintDefaults()
 	}
 	if err := f.Parse(args); err != nil {
@@ -432,7 +364,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		return diagnostic.Known("ops.arguments", "validation", err)
 	}
 	var body io.Reader
-	if method == http.MethodPost && action != "revoke" && action != "local-probe" && action != "cancel-measurement" && action != "path-cancel" && action != "route-plan-cancel" {
+	if opsCommands[action].kind.jsonInput {
 		// Validate framing before contacting the local service. Native typed
 		// validation, authority, receipt and peer UID checks remain server-side.
 		var raw json.RawMessage
@@ -476,7 +408,7 @@ func runOpsRequest(ctx context.Context, socket, action, method, path string, bod
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	mutating := method == http.MethodPost && action != "preview" && action != "creation-preview" && action != "creation-pair-preview" && action != "creation-correction-preview" && action != "creation-evidence" && action != "connection-detail" && action != "connection-suggest" && action != "instance-lifecycle-preview" && action != "configuration-preview" && action != "local-probe" && action != "diagnosis" && action != "frp-registration" && action != "probe-health-set" && action != "path-rank" && action != "path-preview"
+	mutating := opsCommands[action].kind.mutating
 	resp, err := client.Do(req)
 	if err != nil {
 		return newOpsFailure("ops.transport", err, 0, "", mutating, "")

@@ -159,3 +159,33 @@ func TestCreationBindFailurePreservesOnlyTypedSelectionDiagnostic(t *testing.T) 
 		}
 	}
 }
+
+func TestOpsLostResponse(t *testing.T) {
+	for _, tc := range []struct{ action, path, input, outcome string }{
+		{"handoff-cancel", "/v1/protected-handoffs/a%2Fb/cancel", "", "submission_unknown"},
+		{"connection-delete-preview", "/v1/connections/delete-preview", "{}", "read_failed"},
+		{"connection-retirement-preview", "/v1/connections/retirement-preview", "{}", "read_failed"},
+		{"connection-delete-confirm", "/v1/connections/delete-confirm", "{}", "submission_unknown"},
+		{"connection-retirement-confirm", "/v1/connections/retirement-confirm", "{}", "submission_unknown"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			var calls atomic.Int64
+			socket := operatorTestSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				data, err := io.ReadAll(r.Body)
+				if err != nil || r.Method != http.MethodPost || r.RequestURI != tc.path || string(data) != tc.input {
+					t.Errorf("unexpected request %s %s %q: %v", r.Method, r.RequestURI, data, err)
+				}
+				if got := r.Header.Get("Content-Type"); (tc.input == "" && got != "") || (tc.input != "" && got != "application/json") {
+					t.Errorf("unexpected Content-Type %q", got)
+				}
+				panic(http.ErrAbortHandler) // Request arrived, but no reply reached the client.
+			})
+			err := runOpsCommand(t.Context(), []string{"-socket", socket, "-id", "a/b", tc.action}, strings.NewReader(tc.input), io.Discard, io.Discard)
+			var failure *opsFailure
+			if !errors.As(err, &failure) || failure.outcome != tc.outcome || calls.Load() != 1 {
+				t.Fatalf("got %v (%+v), calls=%d, want one request and %s", err, failure, calls.Load(), tc.outcome)
+			}
+		})
+	}
+}
