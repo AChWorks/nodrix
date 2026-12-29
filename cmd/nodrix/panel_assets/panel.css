@@ -1326,6 +1326,16 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 .check-panel .delivery-check strong { display:flex; gap:var(--related-gap); align-items:center }
 .check-panel .delivery-check strong::before { display:block; content:""; width:8px; height:8px; background:currentColor; border-radius:50%; flex:none }
 .monitor_tcp_ok,.monitor_tls_ok,.monitor_ping_ok { color:var(--accent) }
+.path-summary { display:flex; flex-wrap:wrap; gap:var(--s1) var(--row-gap); color:var(--muted); font-size:.875rem; overflow-wrap:anywhere }
+.path-summary > span { min-width:0; max-width:100% }
+.path-summary [data-state=observed] strong { color:var(--success) }
+.path-summary [data-state=issue] strong { color:var(--danger) }
+.check-panel .path-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); gap:var(--s2); margin-block-end:var(--s3) }
+.check-panel .path-summary > span { padding:var(--s2) var(--s3); border-radius:var(--radius-small); background:var(--sub) }
+.check-panel .path-summary strong { display:block; font-weight:600 }
+.check-panel,.check-panel .check-result,.check-panel .path-target { min-width:0; overflow-wrap:anywhere }
+.check-panel .path-target { font-variant-numeric:tabular-nums }
+.check-panel .context-actions { flex-wrap:wrap }
 .check-origin { font-size:.94rem; color:var(--muted) }
 .check-result .context-actions { margin-block-start:var(--s1) }
 .connection-evidence .table-wrap { margin-block:var(--s3) }
