@@ -331,9 +331,7 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 	if selected {
 		v.Ops.OverviewLink = node + "/" + resource
 		v.Ops.Query.Node, v.Ops.Resource = node, resource
-		values := url.Values{"resource": {resource}, "limit": {"25"}}
-		monitoringTimeValues(values, times)
-		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, values.Encode(), "")
+		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, recentLinkRatesQuery(resource, times), "")
 		if e != nil {
 			v.Ops.OverviewLinkUnavailable = true
 			f := monitoringReadFailure(w, e)

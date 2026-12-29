@@ -122,7 +122,7 @@ func (p *panel) fillConnectionTraffic(ctx context.Context, r *http.Request, s pa
 		v.Ops.ConnectionTrafficUnavailable = true
 		return
 	}
-	query := url.Values{"resource": {resource}, "limit": {"25"}}.Encode()
+	query := recentLinkRatesQuery(resource, nil)
 	var rates controller.MonitoringRates
 	var err error
 	if v.Human {

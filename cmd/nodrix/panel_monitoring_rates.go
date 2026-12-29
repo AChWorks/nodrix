@@ -12,6 +12,14 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+// Overview and connection detail show the newest receipt page. Scope the
+// window before limiting, leaving the public history default unchanged.
+func recentLinkRatesQuery(resource string, window url.Values) string {
+	q := url.Values{"resource": {resource}, "limit": {"25"}, "order": {"desc"}}
+	monitoringTimeValues(q, window)
+	return q.Encode()
+}
+
 func monitoringRateResource(resource string) bool {
 	kind := protocol.TelemetryKind(resource)
 	return kind == protocol.TelemetryNode || kind == protocol.TelemetrySTL

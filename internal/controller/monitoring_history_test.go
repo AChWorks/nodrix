@@ -266,6 +266,20 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 			raw += "&cursor=" + page.NextCursor
 		}
 	}
+
+	// A refreshed summary must advance beyond the first full page. Keep
+	// the earlier receipt tie to exercise the page boundary as well.
+	for seq := int64(5); seq <= 31; seq++ {
+		publish(seq, "restarted")
+		if seq < 30 {
+			continue
+		}
+		page, err := s.historyPage(ctx, node, "limit=25&order=desc")
+		must(err)
+		if len(page.Observations) != 25 || page.Observations[0].Sequence != seq || page.Observations[24].Sequence != seq-24 || page.NextCursor == "" {
+			t.Fatalf("recent page did not advance to %d", seq)
+		}
+	}
 }
 
 func TestMonitoringHistoryGaugeAndEcho(t *testing.T) {
