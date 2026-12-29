@@ -660,8 +660,18 @@ affected layer, direction and last valid timestamp. A reachable target and
 failed transfer narrow the investigation but do not establish a root cause.
 A chart gap remains a gap. Use retained counter identity and compatible
 intervals for local rates. Label goodput only from receiver evidence.
-Overview and Nodes share interval qualification and non-loopback interface
-sums. Only Overview retains minute buckets for its chart. Inventory projects
+Overview, Monitoring and Nodes share interval qualification and non-loopback
+interface sums. Overview and Monitoring use receipt-minute buckets. Monitoring
+uses the visible filtered page for its charts and the complete filtered set
+for registered-node coverage and byte-weighted memory. Page means weight
+each eligible node once per metric. Disk compares the exact root path only.
+Keep individual filesystems, retained samples and collection status in
+details. CPU and network require history. Capacity-only readers get independent
+RAM and disk gauges without counters. Reuse the selected frontier in the same
+snapshot. Restricting the input to an hour is safe only for independent gauges.
+Charts retain the last usable value per metric, node and receipt minute over
+fresh selected nodes. Do not substitute a historical point for a current value.
+Inventory projects
 the current interval from the existing authorized history batch. Capacity
 access alone grants no rate visibility. Each node keeps its own source and
 receipt freshness, independent of Agent contact and catalog membership.

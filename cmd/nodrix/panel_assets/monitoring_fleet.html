@@ -10,7 +10,7 @@
 {{if .OutsideScope}}<div class="summary-row"><span>{{t $lang "monitoring_page_outside_scope"}}</span><bdi>{{.OutsideScope}}</bdi></div>{{end}}
 </div>
 <div class="summary-row" data-fleet-memory><span>{{t $lang "fleet_memory"}} · <bdi>{{.MemoryNodes}} / {{.Total}}</bdi></span><strong>{{if .MemoryNodes}}<bdi>{{percent .MemoryFraction}}</bdi>{{else}}{{t $lang "unknown"}}{{end}}</strong></div>
-{{if .MemoryNodes}}<small class="sub">{{t $lang "fleet_memory_detail"}} · <bdi>{{date .OldestMemory}}</bdi>{{if not (.OldestMemory.Equal .LatestMemory)}} – <bdi>{{date .LatestMemory}}</bdi>{{end}}</small>{{end}}
+{{if .MemoryNodes}}<details class="fleet-memory-info"><summary>{{template "panel_icon" "chevron-right"}}{{t $lang "fleet_sample_details"}}</summary><small class="sub">{{t $lang "fleet_memory_detail"}} · <bdi>{{date .OldestMemory}}</bdi>{{if not (.OldestMemory.Equal .LatestMemory)}} – <bdi>{{date .LatestMemory}}</bdi>{{end}}</small></details>{{end}}
 </div>
 {{end}}{{end}}{{end}}
 {{define "fleet_tiles"}}
@@ -33,34 +33,69 @@
 {{define "fleet_node_link"}}<a href="{{.base}}?node={{.node.Node}}{{if .link.Resource}}&amp;resource={{.link.Resource}}{{end}}">{{template "node_name" .node}}</a>{{end}}
 {{define "monitoring_fleet"}}
 {{$p := .}}{{$f := .Ops.MonitoringFleet}}{{$base := "/monitoring"}}{{if .Human}}{{$base = "/human/monitoring"}}{{end}}
-<section class="card" id="monitoring-fleet">
-<div class="section-head"><h2>{{t .Lang "monitoring_fleet"}}</h2>{{template "ops_asof" .}}</div>
+{{$total:=len $f.Nodes.Items}}
+{{if $total}}
+{{if or .Ops.Query.Search .Ops.Query.Group .Ops.Query.Contact}}<div class="context-actions"><strong>{{t .Lang "fleet_scope_filters"}}</strong>{{with .Ops.Query.Search}}<bdi>{{.}}</bdi>{{end}}{{with .Ops.Query.Group}}<bdi>{{.}}</bdi>{{end}}{{with .Ops.Query.Contact}}<bdi>{{if eq . "exceptions"}}{{t $p.Lang "node_exceptions"}}{{else}}{{t $p.Lang (printf "monitoring_contact_%s" .)}}{{end}}</bdi>{{end}}<a href="{{$base}}">{{t .Lang "monitoring_clear_filters"}}</a></div>{{end}}
+<div class="fleet-dashboard">
+{{template "traffic_card" (dict "Lang" .Lang "traffic" $f.Traffic "at" $f.Nodes.AsOf "total" $total "preview" $total)}}
+<section class="card fleet-coverage"><h2>{{t .Lang "fleet_coverage_title"}}</h2>
+{{template "fleet_summary" (dict "lang" .Lang "summary" $f.Summary)}}
+{{if not $f.Summary.Total}}<p class="sub">{{t .Lang "fleet_summary"}} · 0</p>{{end}}
+</section></div>
+<div class="fleet-metrics" aria-label="{{t .Lang "fleet_mean_scope"}} · {{t .Lang "ov_hour"}}" role="group">
+{{range $f.Metrics}}
+<section class="card" data-fleet-metric>
+<div class="section-head"><h2>{{t $p.Lang .Label}}</h2><small class="sub"><bdi>{{.Count}} / {{$total}}</bdi> · {{t $p.Lang "ov_hour"}}</small></div>
+<strong class="fleet-value"><bdi dir="ltr">{{percent .Mean}}</bdi></strong>
+<div class="ov-plot" data-percent aria-label="{{t $p.Lang .Label}} · {{t $p.Lang "ov_hour"}} · UTC" data-no-samples="{{t $p.Lang "ov_gap"}}" dir="ltr" data-end="{{$f.Nodes.AsOf.Unix}}" data-points="{{range .Points}}{{.Minute}},{{.Mean}},{{.Count}};{{end}}">{{if .Points}}<noscript><details><summary>{{t $p.Lang "fleet_sample_details"}}</summary>{{range .Points}}<div><bdi>{{date .Time}}</bdi> · {{percent .Mean}} · {{.Count}}</div>{{end}}</details></noscript>{{else}}<span>{{t $p.Lang "ov_gap"}}</span>{{end}}</div>
+</section>{{end}}
+</div>
+{{end}}
+<section class="card network-list" id="monitoring-fleet">
+<div class="section-head"><h2>{{t .Lang "monitoring_fleet"}}</h2>
 {{if $f.Links}}<details class="technical-details" data-fleet-scope>
 <summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "monitoring_select_node"}}</summary>
 <ul class="plain-list">{{range $f.Nodes.Items}}{{$link := index $f.Links .Node}}{{if $link}}
 <li>{{template "fleet_node_link" (dict "base" $base "node" . "link" $link)}}{{if ne (nodeName .) .Node}} · <bdi>{{.Node}}</bdi>{{end}}</li>
 {{end}}{{end}}</ul></details>{{end}}
-<form method="get" action="{{$base}}" class="inline-form"><label>{{t .Lang "ui_search_nodes"}}{{template "catalog_search" .Ops.Query.Search}}</label><details {{if or .Ops.Query.Group .Ops.Query.Contact .Error}}open{{end}}><summary>{{t .Lang "ops_more_filters"}}</summary><label>{{t .Lang "group_id"}}<input name="group" value="{{.Ops.Query.Group}}" dir="ltr"></label>{{template "monitoring_contact_filter" (dict "lang" .Lang "value" .Ops.Query.Contact)}}</details><button>{{t .Lang "ui_filter"}}</button>{{if or .Ops.Query.Search .Ops.Query.Group .Ops.Query.Contact .Ops.Query.Cursor}}<a href="{{$base}}">{{t .Lang "monitoring_clear_filters"}}</a>{{end}}</form>
-{{template "fleet_summary" (dict "lang" .Lang "summary" $f.Summary)}}
+</div>
+<form method="get" action="{{$base}}" class="inline-form network-filters">
+<label><span class="net-label">{{t .Lang "ui_search_nodes"}}</span><span class="catalog-search"><input type="search" name="q" value="{{.Ops.Query.Search}}" placeholder="{{t .Lang "ov_search"}}" title="{{t .Lang "ui_search_nodes"}}" dir="auto">{{template "panel_icon" "search"}}</span></label>
+{{template "monitoring_contact_filter" (dict "lang" .Lang "value" .Ops.Query.Contact "inventory" true)}}
+<label><span class="net-label">{{t .Lang "group_id"}}</span><input name="group" placeholder="{{t .Lang "group_id"}}" value="{{.Ops.Query.Group}}" dir="ltr"></label>
+<button>{{t .Lang "ui_filter"}}</button>{{if or .Ops.Query.Search .Ops.Query.Group .Ops.Query.Contact .Ops.Query.Cursor}}<a href="{{$base}}">{{t .Lang "monitoring_clear_filters"}}</a>{{end}}</form>
+{{if $total}}
+<details class="technical-details fleet-scope-notes"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_mean_scope"}} · <bdi>{{$total}}</bdi> · {{t .Lang "ov_hour"}}</summary>
+<p class="sub">{{t .Lang "fleet_mean_help"}}</p>
 {{template "fleet_tiles" (dict "lang" .Lang "fleet" $f "nodes" $f.Nodes.Items "base" $base "label" "fleet_page_contact" "preview" false)}}
 <details class="technical-details"><summary>{{t .Lang "monitoring_page_coverage"}} · {{t .Lang "monitoring_page_recent"}} <bdi>{{$f.Coverage.Recent}} / {{$f.Coverage.Total}}</bdi></summary>{{template "monitoring_page_coverage" (dict "lang" .Lang "coverage" .Ops.MonitoringFleet.Coverage)}}<p class="sub">{{t .Lang "monitoring_fleet_notice"}} {{t .Lang "monitoring_management_route_notice"}}</p></details>
-{{if $f.Nodes.Items}}
-<div class="table-wrap"><table data-monitoring-fleet><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "telemetry_runtime_title"}}</th><th>{{t .Lang "memory_unavailable"}}</th><th>{{t .Lang "swap_used"}}</th><th>{{t .Lang "monitoring_observation"}}</th></tr></thead><tbody>
-{{range $f.Nodes.Items}}{{$resources := index $f.Resources .Node}}{{$link := index $f.Links .Node}}
+</details>
+<div class="table-wrap"><table data-monitoring-fleet><thead><tr>
+<th>{{t .Lang "node"}}</th><th>{{t .Lang "last_contact"}}</th><th>CPU</th><th>RAM</th><th>{{t .Lang "fleet_root"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th><th>{{t .Lang "ov_sample"}}</th></tr></thead><tbody>
+{{range $i,$n:=$f.Nodes.Items}}{{$resources := index $f.Resources .Node}}{{$link := index $f.Links .Node}}
 <tr data-monitoring-row>
-<td data-label="{{t $p.Lang "node"}}">{{if $link}}{{template "fleet_node_link" (dict "base" $base "node" . "link" $link)}}{{else}}{{template "node_name" .}}{{end}}{{if ne (nodeName .) .Node}}<small class="sub"><bdi>{{.Node}}</bdi></small>{{end}}{{with nodeLocation .}}<small class="sub"><bdi dir="auto">{{.}}</bdi></small>{{end}}<small class="sub">{{t $p.Lang (nodeState .)}}</small></td>
+<td data-label="{{t $p.Lang "node"}}"><div class="inventory-name"><button type="button" hidden data-node-toggle aria-label="{{t $p.Lang "details"}} · {{nodeName .}}" aria-controls="monitor-evidence-{{$i}}" aria-expanded="false">{{template "panel_icon" "chevron-right"}}</button>{{if $link}}{{template "fleet_node_link" (dict "base" $base "node" . "link" $link)}}{{else}}{{template "node_name" .}}{{end}}</div>{{if ne (nodeName .) .Node}}<small class="sub"><bdi>{{.Node}}</bdi></small>{{end}}{{with nodeLocation .}}<small class="sub"><bdi dir="auto">{{.}}</bdi></small>{{end}}<small class="sub">{{t $p.Lang (nodeState .)}}</small></td>
 <td data-label="{{t $p.Lang "last_contact"}}">{{with nodeContact . $f.Nodes.Epoch $f.Nodes.AsOf}}<span class="status s-{{.}}">{{t $p.Lang (printf "node_contact_%s" .)}}</span>{{else}}—{{end}}{{with .LastSeen}}<small class="sub"><bdi>{{date .}}</bdi></small>{{end}}</td>
-<td data-label="{{t $p.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $p "node" .)}}{{if not $p.Human}}<small class="sub"><a class="context-link" href="/nodes/{{.Node}}/management">{{t $p.Lang "node_management"}}</a></small>{{end}}</td>
-<td data-label="{{t $p.Lang "telemetry_runtime_title"}}">{{template "monitoring_runtime_summary" (dict "lang" $p.Lang "node" . "at" $f.Nodes.AsOf)}}</td>
-{{with $resources}}{{with .Capacity}}
-<td data-label="{{t $p.Lang "memory_unavailable"}}">{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}</td>
-<td data-label="{{t $p.Lang "swap_used"}}">{{template "ops_capacity" (dict "lang" $p.Lang "title" "swap_used" "value" .Capacity.SwapUsed)}}</td>
-{{else}}<td data-label="{{t $p.Lang "memory_unavailable"}}">—</td><td data-label="{{t $p.Lang "swap_used"}}">—</td>{{end}}
-<td data-label="{{t $p.Lang "monitoring_observation"}}">{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if not .ObservedAt.IsZero}}<small class="sub">{{t $p.Lang "observed_at"}} <bdi>{{date .ObservedAt}}</bdi></small>{{end}}{{with .Capacity}}{{if .Filesystems}}{{$c := .}}<details><summary>{{t $p.Lang "filesystem_used"}}</summary>{{range $i,$fs := .Capacity.Filesystems}}<div><span class="sub"><bdi>{{index $c.Filesystems $i}}</bdi></span>{{template "ops_capacity" (dict "lang" $p.Lang "title" "filesystem_used" "value" $fs.Used)}}</div>{{end}}</details>{{end}}{{end}}</td>
-{{else}}<td data-label="{{t $p.Lang "memory_unavailable"}}">—</td><td data-label="{{t $p.Lang "swap_used"}}">—</td><td data-label="{{t $p.Lang "monitoring_observation"}}">{{t $p.Lang "monitoring_outside_scope"}}</td>{{end}}
+{{$rate:=index $f.NodeRates .Node}}
+<td data-label="CPU"><bdi>{{with $rate}}{{percent .CPU}}{{else}}—{{end}}</bdi></td>
+<td data-label="RAM"><bdi>{{if and $resources $resources.Capacity $resources.Fresh}}{{percent $resources.Capacity.Capacity.MemoryUnavailable.UsedFraction}}{{else}}—{{end}}</bdi></td>
+<td data-label="{{t $p.Lang "fleet_root"}}"><bdi>{{if and $resources $resources.Capacity $resources.Fresh}}{{percent $resources.Capacity.RootUsage}}{{else}}—{{end}}</bdi></td>
+{{template "fleet_rates" $rate}}
+<td data-label="{{t $p.Lang "ov_sample"}}">{{with $resources}}{{template "node_sample_summary" (dict "page" $p "ob" .)}}{{if not .ObservedAt.IsZero}}<small class="sub"><bdi>{{date .ObservedAt}}</bdi></small>{{end}}{{else}}{{t $p.Lang "monitoring_outside_scope"}}{{end}}</td>
+</tr>
+<tr class="node-evidence" id="monitor-evidence-{{$i}}"><td colspan="8">
+<details class="fleet-record"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "details"}} · <bdi>{{nodeName .}}</bdi></summary>
+<div class="node-evidence-grid"><div>
+<h3>{{t $p.Lang "management_reported"}}</h3>{{template "node_reported_route" (dict "page" $p "node" .)}}{{if not $p.Human}}<small class="sub"><a class="context-link" href="/nodes/{{.Node}}/management">{{t $p.Lang "node_management"}}</a></small>{{end}}
+</div><div><h3>{{t $p.Lang "telemetry_runtime_title"}}</h3>{{template "monitoring_runtime_summary" (dict "lang" $p.Lang "node" . "at" $f.Nodes.AsOf)}}
+</div>{{with $resources}}{{with .Capacity}}
+<div><h3>{{t $p.Lang "monitoring_observation"}} · <bdi>{{date .ObservedAt}}</bdi></h3>
+{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}
+{{template "ops_capacity" (dict "lang" $p.Lang "title" "swap_used" "value" .Capacity.SwapUsed)}}
+</div>{{end}}{{with .Capacity}}{{if .Filesystems}}{{$c := .}}<div><h3>{{t $p.Lang "filesystem_used"}}</h3>{{range $i,$fs := .Capacity.Filesystems}}<div><span class="sub"><bdi>{{index $c.Filesystems $i}}</bdi></span>{{template "ops_capacity" (dict "lang" $p.Lang "title" "filesystem_used" "value" $fs.Used)}}</div>{{end}}</div>{{end}}{{end}}{{end}}</div></details></td>
 </tr>
 {{end}}</tbody></table></div>
-{{else}}<p class="empty">{{t .Lang "monitoring_no_nodes"}}</p>{{if and (not .Human) (not .Ops.Query.Search) (not .Ops.Query.Group) (not .Ops.Query.Cursor)}}<a class="button" href="/node-onboarding">{{t .Lang "node_add"}}</a>{{end}}{{end}}{{template "ops_pagination" .}}
+{{else}}<p class="empty">{{t .Lang "monitoring_no_nodes"}}</p>{{if and (not .Human) (not .Ops.Query.Search) (not .Ops.Query.Group) (not .Ops.Query.Contact) (not .Ops.Query.Cursor)}}<a class="button" href="/node-onboarding">{{t .Lang "node_add"}}</a>{{end}}{{end}}{{template "ops_pagination" .}}
 </section>
 {{end}}
 

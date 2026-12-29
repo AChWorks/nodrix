@@ -15,6 +15,8 @@ import (
 // gauge selection in one snapshot. Summary covers all matching registered
 // nodes, while Coverage and individual gauges describe only this page.
 type MonitoringFleetPage struct {
+	trends    map[string]fleetTrend
+	NodeRates map[string]*NodeIntervalRates
 	Nodes     BrowsePage[protocol.NodeInventory]
 	Resources map[string]*NodeFleetResources
 	Links     map[string]*MonitoringFleetLink
@@ -141,6 +143,10 @@ func (s *Store) readMonitoringFleet(ctx context.Context, q BrowseQuery, session 
 		}
 	}
 	out, err = s.readMonitoringFleetFrom(ctx, tx, at, q, principal)
+	if err != nil {
+		return MonitoringFleetPage{}, err
+	}
+	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Nodes.Items, principal, &out)
 	if err != nil {
 		return MonitoringFleetPage{}, err
 	}

@@ -160,21 +160,9 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.NodeRates = make(map[string]*NodeIntervalRates)
-	entries := make(map[string]*NodeFleetEntry)
-	var nodes []string
-	for _, n := range out.Fleet.Summary.Preview {
-		if !n.Enrolled || n.Revoked {
-			continue
-		}
-		entries[n.Node] = &NodeFleetEntry{}
-		nodes = append(nodes, n.Node)
-	}
-	if err = s.readFleetIntervals(ctx, tx, at, nodes, nil, entries, out.NodeRates); err != nil {
+	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Fleet.Summary.Preview, nil, nil)
+	if err != nil {
 		return MonitoringOverview{}, err
-	}
-	for id, r := range out.NodeRates {
-		r.CPU = entries[id].CPU.Fraction
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.commit", err)

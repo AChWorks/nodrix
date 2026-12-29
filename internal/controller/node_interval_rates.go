@@ -9,6 +9,7 @@ import (
 // Keep only the last complete interface reading per node and receipt minute.
 // These are local interface counters, never proof of tunnel delivery.
 type NodeIntervalRates struct {
+	trend         fleetTrend
 	At            time.Time
 	CPU, Down, Up *float64
 	History       map[int64]OverviewMinute
@@ -36,7 +37,7 @@ func sumInterfaces(rows []evidence.NodeInterfaceRates) (float64, float64, bool) 
 	return rx, tx, found
 }
 func (r *NodeIntervalRates) collect(src evidence.RetainedSnapshot[evidence.NodeResourceEvidence], head int, intervals []evidence.NodeCounterInterval[[]evidence.NodeInterfaceRates]) {
-	// Only the Overview opts into a minute series. Inventory needs the head only.
+	// Overview and Monitoring opt into a minute series. Inventory needs the head only.
 	for _, v := range intervals {
 		if (r.History == nil && v.To != head) || v.Exclusion != "" || v.Reading == nil || v.WallClockRegressed {
 			continue

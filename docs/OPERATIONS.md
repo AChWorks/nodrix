@@ -54,12 +54,23 @@ A failed read keeps the previous snapshot and displays a warning. Without
 JavaScript both lists remain available together.
 
 Monitoring opens a searchable, group-filtered and paginated fleet view
-with retained memory/swap gauges, filesystem detail, and independent
-authenticated-contact and observation freshness. Select a node to open
-its observations or disclose the exact Node/resource form. A single
-read-only snapshot uses the existing scoped Node catalog and retained
-resource frontier for the displayed page, not a new collector or
-per-Node history request. The collection report is independent of retained
+with independent authenticated contact and observation freshness.
+**Node coverage** summarizes matching registered nodes across pages. Its
+memory share weights each reading by the node’s total memory. The other
+charts cover only the current page and exclude stale or unauthorized
+inputs. CPU, unavailable RAM and root filesystem percentages are means
+across reporting nodes, with one vote per node. Expand the row beside
+a node name for management, collection, swap and per-filesystem details.
+Select the name to open its observations or use the exact resource form.
+
+Use the traffic selector for 15 minutes, one hour or 24 hours. Resource
+charts show one hour. Hover, tap or focus a chart and use the arrow keys
+to inspect UTC receipt minutes and reporting counts. A partial minute
+can have fewer contributors than the current summary. A gap or change
+in contributor count breaks the line. Local non-loopback interface rates
+cannot establish tunnel delivery. A single read-only snapshot reuses the
+scoped catalog, retained frontier and batched history. No new polling or
+collector is required. The collection report is independent of retained
 observations. Supporting Agents negotiate and return redacted loaded source
 settings and process-local collector and delivery states on existing
 authenticated management polls. The latest accepted report shows its receipt
@@ -71,7 +82,7 @@ requirement does not stop management. The selected Node report uses the
 Node inventory grant, not history or capacity authority. Reported settings
 do not imply that a later file change has been loaded.
 
-Use the **Connections**, **Services** and **Path history** Monitoring tabs
+Use the **Connections**, **Services** and **Monitor path results** Monitoring tabs
 to browse the existing catalogs, filter by node or search, and select exact
 evidence. Connection detail separates membership and admission from
 current-fence records, retained local runtime, authenticated management,

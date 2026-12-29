@@ -385,7 +385,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 	monitorQ.Cursor = monitor.Nodes.NextCursor
 	monitor, e = h.ReadMonitoringFleet(ctx, session, monitorQ)
 	must(e)
-	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != n || monitor.Summary.MonitoringFleetCoverage != firstCoverage || monitor.Resources[n] == nil || monitor.Resources[n].Capacity == nil || monitor.Links[n] == nil || monitor.Nodes.NextCursor != "" {
+	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != n || monitor.NodeRates[n] != nil || len(monitor.Metrics()[0].Points) != 0 || monitor.Summary.MonitoringFleetCoverage != firstCoverage || monitor.Resources[n] == nil || monitor.Resources[n].Capacity == nil || monitor.Links[n] == nil || monitor.Nodes.NextCursor != "" {
 		t.Fatal("monitoring scoped page mismatch", monitor)
 	}
 	// Re-read current grants without requiring a new login.
@@ -1131,6 +1131,11 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if cpuHuman.Nodes[b].CPU != nil {
 		t.Fatal("CPU history exposed without grant", cpuHuman.Nodes[b].CPU)
 	}
+	denied, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Search: b})
+	must(e)
+	if denied.NodeRates[b] != nil {
+		t.Fatal("ungranted monitoring intervals")
+	}
 	updated = account
 	updated.Revision = diagnostic.NewRequestID()
 	updated.Grants = append(append([]AccessGrant{}, account.Grants...), AccessGrant{Operation: "history", Node: b, Resource: protocol.TelemetryNodeResource})
@@ -1140,6 +1145,14 @@ func TestNodeFleetPostgres(t *testing.T) {
 	must(e)
 	if cpuHuman.Nodes[b].CPU == nil || cpuHuman.Nodes[b].CPU.Fraction == nil || *cpuHuman.Nodes[b].CPU.Fraction != .625 {
 		t.Fatal("authorized retained CPU interval missing", cpuHuman.Nodes[b].CPU)
+	}
+	authorized, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Search: b})
+	must(e)
+	if authorized.Resources[b] != nil || len(authorized.Metrics()[1].Points) != 0 || len(authorized.Metrics()[2].Points) != 0 {
+		t.Fatal("history grant exposed capacity series")
+	}
+	if authorized.NodeRates[b] == nil || authorized.Metrics()[0].Count != 1 || *authorized.Metrics()[0].Mean != .625 || len(authorized.Metrics()[0].Points) != 1 {
+		t.Fatal("missing monitoring interval")
 	}
 	// Populate two independent node histories through the real publication
 	// path. A previously received competing acquisition must still arbitrate

@@ -1,11 +1,21 @@
 package main
 
 var panelMonitoringMessages = map[string][2]string{
-	"fleet_summary":       {"Matching registered nodes · all pages", "نودهای ثبت‌شدهٔ مطابق فیلترها در همهٔ صفحه‌ها"},
-	"fleet_memory":        {"Unavailable memory · measured nodes", "حافظهٔ غیرقابل‌دسترس · نودهای اندازه‌گیری‌شده"},
-	"fleet_memory_detail": {"Share of total memory unavailable across nodes with a recent, usable reading. Sample times", "سهم حافظهٔ غیرقابل‌دسترس از مجموع حافظهٔ نودهای دارای سنجهٔ معتبر و تازه. زمان نمونه‌ها"},
-	"fleet_preview":       {"Authenticated contact · first nodes in inventory order", "تماس احرازشدهٔ نودهای نخست به ترتیب موجودی"},
-	"fleet_page_contact":  {"Authenticated contact on this page", "تماس احرازشده در این صفحه"},
+	"fleet_root":           {"Root disk", "دیسک ریشه"},
+	"fleet_rate_note":      {"nodes on this page reporting · excludes loopback", "نودهای گزارش‌دهنده در این صفحه، بدون loopback"},
+	"fleet_cpu_mean":       {"Mean CPU", "میانگین پردازنده"},
+	"fleet_ram_mean":       {"Mean RAM usage", "میانگین حافظهٔ غیرقابل‌دسترس"},
+	"fleet_disk_mean":      {"Mean root disk", "میانگین مصرف دیسک ریشه"},
+	"fleet_mean_scope":     {"Nodes on this page", "نودهای این صفحه"},
+	"fleet_mean_help":      {"Each node counts once per metric. RAM is total minus available memory. Charts group readings from nodes with recent samples by receipt minute over the last hour. CPU requires a qualified interval. Coverage can change. Missing values are excluded. Disk covers / only.", "در هر سنجه هر نود یک بار شمرده می‌شود. نمودارها به تفکیک دقیقه دریافت در ساعت اخیر هستند. پوشش متغیر است و مقادیر نامعلوم حساب نمی‌شوند. فقط دیسک ریشه محاسبه می‌شود."},
+	"fleet_coverage_title": {"Node coverage", "پوشش نودها"},
+	"fleet_sample_details": {"Sample details", "جزئیات نمونه"},
+	"fleet_scope_filters":  {"Filtered results", "نتایج فیلترشده"},
+	"fleet_summary":        {"Matching registered nodes · all pages", "نودهای ثبت‌شدهٔ مطابق فیلترها در همهٔ صفحه‌ها"},
+	"fleet_memory":         {"Unavailable memory · measured nodes", "حافظهٔ غیرقابل‌دسترس · نودهای اندازه‌گیری‌شده"},
+	"fleet_memory_detail":  {"Share of total memory unavailable across nodes with a recent, usable reading. Sample times", "سهم حافظهٔ غیرقابل‌دسترس از مجموع حافظهٔ نودهای دارای سنجهٔ معتبر و تازه. زمان نمونه‌ها"},
+	"fleet_preview":        {"Authenticated contact · first nodes in inventory order", "تماس احرازشدهٔ نودهای نخست به ترتیب موجودی"},
+	"fleet_page_contact":   {"Authenticated contact on this page", "تماس احرازشده در این صفحه"},
 
 	"overview_management_connected":            {"Management connected / registered", "اتصال مدیریت / ثبت‌شده"},
 	"overview_management_connected_notice":     {"Recent authenticated contact / registered nodes. Management contact does not establish workload health.", "تماس احرازشده اخیر / نودهای ثبت‌شده. تماس مدیریت سلامت بار کاری را تأیید نمی‌کند."},

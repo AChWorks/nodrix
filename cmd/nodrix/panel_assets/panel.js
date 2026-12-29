@@ -568,6 +568,8 @@ function bindPanelView() {
   bindFieldDescriptions(document);
   bindConnectionUpdates(viewBindings.signal);
   waitForMonitorTargets(viewBindings.signal);
+  for (const card of document.querySelectorAll("[data-fleet-traffic],[data-fleet-metric]"))
+    bindRateChart(card, viewBindings.signal)();
   bindOverview(document.querySelector("[data-network-overview]"), viewBindings.signal);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
@@ -1801,9 +1803,10 @@ function overviewPlot(plot, period) {
     svg.append(el);
     return el;
   }
-  const max = Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
+  const percent = plot.hasAttribute("data-percent");
+  const max = percent ? 100 : Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
   const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
-  const unit = ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
+  const unit = percent ? "%" : ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
   const span = Math.max(1, plot.clientWidth - 54);
   const x = t => 48+span*(t-start)/(period-1);
   const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
@@ -1821,18 +1824,24 @@ function overviewPlot(plot, period) {
     const t = start + Math.round((period-1)*i/ticks);
     label(x(t),114,time(t),i===ticks?"end":"middle");
   }
-  for(const col of [1,2]) {
+  // A change in sample coverage can masquerade as a sudden rate change.
+  const contiguous = (a,b) => a && b && b[0]===a[0]+1 && a.at(-1)===b.at(-1);
+  for(const col of (percent ? [1] : [1,2])) {
     const color = col===1 ? "var(--series-ingress)" : "var(--series-egress)";
     let d="";
     rows.forEach((r,i)=>{
-      const cx=x(r[0]), cy=94-72*r[col]*8/max;
-      d+=(i && r[0]-rows[i-1][0]===1?"L":"M")+cx+" "+cy;
-      if(rows[i-1]?.[0]!==r[0]-1 && rows[i+1]?.[0]!==r[0]+1)
+      const cx=x(r[0]), cy=94-72*r[col]*(percent ? 100 : 8)/max;
+      d+=(contiguous(rows[i-1],r)?"L":"M")+cx+" "+cy;
+      if(!contiguous(rows[i-1],r) && !contiguous(r,rows[i+1]))
         add("circle",{cx,cy,r:2,fill:color});
     });
     add("path",{d,fill:"none",stroke:color,"stroke-width":1.8});
   }
   const show = r => {
+    if (percent) {
+      output.textContent=time(r[0])+" UTC · "+(r[1]*100).toFixed(1)+"% · "+r[2]+(r[2]===1?" node":" nodes");
+      return;
+    }
     output.textContent=time(r[0])+" UTC · ↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit+" · "+r[3]+(r[3]===1?" node":" nodes");
   };
   let index=rows.length-1;
@@ -1859,12 +1868,8 @@ function overviewPlot(plot, period) {
   show(rows[index]);
 }
 
-function bindOverview(root, signal) {
-  if (!root) return;
-  let current = "connections", paused = false, loading = false;
+function bindRateChart(root, signal) {
   let period = 60;
-  const exceptions = new Set();
-  const filters = new Map();
   let plotWidth = 0;
   const resize = new ResizeObserver(([entry])=>{
     const plot = entry.target;
@@ -1873,24 +1878,36 @@ function bindOverview(root, signal) {
     overviewPlot(plot, period);
   });
   signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
-  const setup = () => {
-    const tools = root.querySelector(".ov-tools");
-    if (!tools) return;
-    tools.hidden = false;
+  return () => {
+    resize.disconnect();
+    const plot = root.querySelector(".ov-plot");
+    if (!plot || !plot.dataset.points) return;
+    plotWidth = plot.clientWidth;
+    resize.observe(plot);
     const interval = root.querySelector("[data-period]");
     if (interval) {
-      resize.disconnect();
-      const plot = root.querySelector(".ov-plot");
-      plotWidth = plot.clientWidth;
-      resize.observe(plot);
       interval.value = String(period);
       interval.hidden = false;
       interval.onchange = () => {
         period = Number(interval.value);
         overviewPlot(plot, period);
       };
-      interval.onchange();
     }
+    overviewPlot(plot, period);
+  };
+}
+
+function bindOverview(root, signal) {
+  if (!root) return;
+  let current = "connections", paused = false, loading = false;
+  const setupChart = bindRateChart(root, signal);
+  const exceptions = new Set();
+  const filters = new Map();
+  const setup = () => {
+    setupChart();
+    const tools = root.querySelector(".ov-tools");
+    if (!tools) return;
+    tools.hidden = false;
     const except = tools.querySelector("[data-exceptions]");
     except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
     tools.querySelector("[data-clear]").onclick = () => {

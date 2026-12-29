@@ -74,6 +74,7 @@ type NodeFleetDiscovery struct {
 	Report *evidence.CapabilityEvidence
 }
 type NodeFleetResources struct {
+	head CounterObservationRef
 	NodeFleetObservation
 	Capacity                        *CapacityObservation
 	CapacityAllowed, HistoryAllowed bool
@@ -111,6 +112,7 @@ func fleetResources(r retainedResult, capacity, history bool) *NodeFleetResource
 	out.ObservedAt = sample.ObservedAt
 	if capacity {
 		ref := r.candidate.Reference
+		out.head = ref
 		v := capacityObservation(sample, evidence.ObservationRef{Stream: ref.Stream, Sequence: ref.Sequence, ReceivedAt: ref.ReceivedAt})
 		out.Capacity = &v
 	}

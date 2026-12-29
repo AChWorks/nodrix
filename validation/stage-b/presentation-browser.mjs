@@ -154,6 +154,24 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     if (!selection.part && !selection.names) await validatePanelControlInk(page,base);
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
+        for (const kind of ["monitoring_fleet","human_monitoring_fleet"]) {
+            await page.goto(url(kind,lang));
+            const form = page.locator("#monitoring-fleet form.network-filters");
+            const names = await form.evaluate(el=>Array.from(new FormData(el).keys()).sort().join(","));
+            if (names!=="contact,group,q" || await page.locator("[data-fleet-metric]").count()!==3)
+                failures.push({kind,lang,issue:"exact node and fleet filters must be separate"});
+            const continuity = await page.locator("[data-fleet-traffic] .ov-plot").evaluate(el=>{
+                const end = Math.floor(Number(el.dataset.end)/60);
+                el.dataset.points = [[end-4,0,2,2],[end-3,1,3,2],[end-1,2,4,2],[end,1,2,1]].join(";");
+                window.overviewPlot(el,15);
+                return [...el.querySelectorAll("path")].map(path=>path.getAttribute("d").replace(/[^ML]/g,"")).join(",");
+            });
+            if (continuity!=="MLMM,MLMM") failures.push({kind,lang,issue:"chart crossed a gap or changed coverage"});
+            const record = page.locator(".fleet-record").first();
+            await page.locator("[data-monitoring-row] [data-node-toggle]").first().press("Enter");
+            if (!await record.locator("h3").first().isVisible())
+                failures.push({kind,lang,issue:"collection details unavailable"});
+        }
         await checkNodePickerRetry(page, base, lang);
         if (lang==="en") await checkOverviewDensity(page, base);
         await page.setViewportSize({width:1024,height:720});
