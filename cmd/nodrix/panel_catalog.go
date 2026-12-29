@@ -525,7 +525,7 @@ func parseServiceDraft(d *serviceDraft) (controller.ServiceChange, error) {
 		return c, e
 	}
 	for _, r := range d.Endpoints {
-		if r.ID == "" && r.Address == "" && r.Protocol == "" && r.Port == "" {
+		if r.ID == "" && r.Address == "" && r.Protocol == "" && r.Port == "" && r.Role == "" {
 			continue
 		}
 		port := uint64(0)

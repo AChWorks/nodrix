@@ -16,7 +16,7 @@ func TestServiceListAndDraftPresentation(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail := &controller.ServiceSummaryDetail{
-		Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443, Role: "ingress"}, {ID: "backend", Address: "2001:db8::1", Protocol: "tcp", Port: 80, Role: "destination"}},
+		Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443, Role: "ingress"}, {ID: "backend", Address: "2001:db8::1", Protocol: "tcp", Port: 80, Role: "destination"}, {ID: "ingress", Address: "legacy.invalid", Protocol: "local"}, {ID: "origin", Role: "origin", Address: "origin.invalid", Protocol: "local"}, {ID: "client", Role: "client", Address: "client.invalid", Protocol: "local"}},
 		Bindings:  []controller.ServiceBinding{{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: controller.InspectSelection{Node: "node-a", Resource: "frp:one"}, Endpoints: []string{"entry"}}}},
 		Paths:     []controller.ServicePathEvidence{{RunID: "run-a"}},
 	}
@@ -25,18 +25,23 @@ func TestServiceListAndDraftPresentation(t *testing.T) {
 			v := panelPresentationFixture(lang, "services")
 			v.Human = true
 			v.HumanView = &panelHumanView{CanServices: true}
-			v.Ops.Services = []controller.ServiceSummary{{ID: "service-a", Name: "Service A", Revision: 1, Endpoints: 2, Bindings: 1, CanDetail: allowed, Detail: detail}}
+			v.Ops.Services = []controller.ServiceSummary{{ID: "service-a", Name: "Service A", Revision: 1, Endpoints: 5, Bindings: 1, CanDetail: allowed, Detail: detail}}
 			var out bytes.Buffer
 			if err := tpl.ExecuteTemplate(&out, "service_list", v); err != nil {
 				t.Fatal(err)
 			}
 			raw := out.String()
+			_, rest, found := strings.Cut(raw, `<td data-label="`+panelText(lang, "service_role_ingress")+`">`)
+			cell, _, _ := strings.Cut(rest, "</td>")
+			if found != allowed || allowed && (!strings.Contains(cell, "example.invalid:443") || strings.Count(cell, ".invalid") != 1 || strings.Contains(cell, "2001:db8")) {
+				t.Fatalf("%s: misclassified endpoints in ingress column %q", lang, cell)
+			}
 			for _, value := range []string{"Service A", panelText(lang, "service_health_unknown")} {
 				if !strings.Contains(raw, value) {
 					t.Fatalf("%s: missing %q", lang, value)
 				}
 			}
-			for _, value := range []string{"example.invalid", "[2001:db8::1]:80", "frp:one", "run-a", panelText(lang, "link_service_details")} {
+			for _, value := range []string{"example.invalid", "legacy.invalid", "origin.invalid", "client.invalid", "[2001:db8::1]:80", "frp:one", "run-a", panelText(lang, "link_service_details")} {
 				if strings.Contains(raw, value) != allowed {
 					t.Fatalf("%s: detail grant %v, value %q", lang, allowed, value)
 				}

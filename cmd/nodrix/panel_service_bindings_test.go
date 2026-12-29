@@ -280,6 +280,12 @@ func TestServicePickerRequiresResourceNavigation(t *testing.T) {
 }
 
 func TestServiceEndpointRoleRows(t *testing.T) {
+	draft := &serviceDraft{Revision: "0", Endpoints: []serviceEndpointRow{{}, {Role: "destination"}}}
+	change, err := parseServiceDraft(draft)
+	if err != nil || len(change.Endpoints) != 1 || change.Endpoints[0].Role != "destination" || change.Endpoints[0].ID != "" {
+		t.Fatalf("pass partial rows to validation and skip only empty ones: %+v, %v", change.Endpoints, err)
+	}
+
 	form := url.Values{"endpoint_id": {"destination"}, "endpoint_address": {"::1"}, "endpoint_protocol": {"tcp"}, "endpoint_port": {"443"}}
 	d, err := readServiceForm(form)
 	if err != nil || d.Endpoints[0].Role != "" {

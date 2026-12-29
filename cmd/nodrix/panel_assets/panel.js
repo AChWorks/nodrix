@@ -894,7 +894,7 @@ function bindPanelView() {
       }
       show("[data-preview-endpoints]", endpoints.map(row => {
         const id = field(row, "endpoint_id"), address = socket(row), protocol = field(row, "endpoint_protocol");
-        if (!id && !address && !protocol) return "";
+        if (!id && !address && !protocol && !field(row, "endpoint_role")) return "";
         const role = row.querySelector('[name="endpoint_role"]').selectedOptions[0]?.textContent;
         return [role, id, address, protocol].filter(Boolean).join(" · ");
       }).filter(Boolean));

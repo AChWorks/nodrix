@@ -17,7 +17,7 @@
 <button class="primary">{{t .page.Lang "save"}}</button></form></details>{{end}}
 {{define "service_endpoint_row"}}
 <div data-repeat-row class="record service-endpoint">
-<div class="two-col">
+<div class="two-col service-address">
 <label>{{t .lang "endpoint_id"}}<input name="endpoint_id" value="{{.row.ID}}" dir="ltr"></label>
 <label>{{t .lang "service_role"}}<select name="endpoint_role">
 <option value="">{{t .lang "service_role_unspecified"}}</option>
@@ -46,16 +46,20 @@
 <th>{{t .Lang "service_protocol"}}</th><th>{{t .Lang "service_role_destination"}}</th><th>{{t .Lang "state"}}</th><th></th>
 </tr></thead><tbody>
 {{range .Ops.Services}}
-<tr><td data-label="{{t $.Lang "service_title"}}"><strong><bdi>{{.Name}}</bdi></strong><small class="sub"><bdi>{{.ID}}</bdi> · {{t $.Lang "record_revision"}} {{.Revision}}</small></td>
+<tr><td data-label="{{t $.Lang "service_title"}}"><strong><bdi>{{.Name}}</bdi></strong><small class="sub"><bdi>{{.ID}}</bdi></small>
+{{if and .CanDetail .Detail}}{{range .Detail.Endpoints}}
+{{if and (ne .Role "ingress") (ne .Role "destination")}}
+<small class="sub">{{t $.Lang (serviceRoleKey .Role)}} · <bdi>{{.ID}}</bdi> · <bdi dir="ltr">{{serviceSocket .Address .Port}}</bdi></small>
+{{end}}{{end}}{{end}}</td>
 {{if and .CanDetail .Detail}}
 {{with .Detail}}
 <td data-label="{{t $.Lang "service_binding_column"}}"><div>
-{{range .Bindings}}<details><summary><bdi>{{.Selection.Node}} · {{.Selection.Resource}}</bdi></summary>
+{{range .Bindings}}<details><summary><bdi>{{.Selection.Node}} · {{engine .Selection.Resource}}</bdi></summary><div><bdi>{{.Selection.Resource}}</bdi></div>
 {{if .Endpoints}}{{t $.Lang "logical_endpoints"}} · <bdi>{{range .Endpoints}}{{.}} {{end}}</bdi>{{else}}{{t $.Lang "service_dependency_all"}}{{end}}</details>{{else}}—{{end}}
 {{range .Paths}}<small class="sub">{{t $.Lang "service_path_run"}} · <bdi>{{.RunID}}</bdi></small>{{end}}
 </div></td>
-<td data-label="{{t $.Lang "service_role_ingress"}}"><div>{{range .Endpoints}}{{if ne .Role "destination"}}
-<div><bdi dir="ltr">{{serviceSocket .Address .Port}}</bdi><small class="sub">{{t $.Lang (serviceRoleKey .Role)}} · <bdi>{{.ID}}</bdi></small></div>
+<td data-label="{{t $.Lang "service_role_ingress"}}"><div>{{range .Endpoints}}{{if eq .Role "ingress"}}
+<div><bdi dir="ltr">{{serviceSocket .Address .Port}}</bdi><small class="sub"><bdi>{{.ID}}</bdi></small></div>
 {{end}}{{end}}</div></td>
 <td data-label="{{t $.Lang "service_protocol"}}"><div>{{range .Endpoints}}<div><bdi>{{.ID}} · {{.Protocol}}</bdi></div>{{else}}—{{end}}</div></td>
 <td data-label="{{t $.Lang "service_role_destination"}}"><div>{{range .Endpoints}}{{if eq .Role "destination"}}
@@ -66,8 +70,10 @@
 <td data-label="{{t $.Lang "service_bindings"}}">{{.Bindings}}</td><td data-label="{{t $.Lang "logical_endpoints"}}">{{t $.Lang "logical_endpoints"}} · {{.Endpoints}}</td>
 <td data-label="{{t $.Lang "service_protocol"}}">—</td><td data-label="{{t $.Lang "service_role_destination"}}">—</td>
 {{end}}
-<td data-label="{{t $.Lang "state"}}"><div>{{if .Retired}}<strong>{{t $.Lang "service_retired"}}</strong>{{end}}<span class="service-status">{{t $.Lang "service_health_unknown"}}</span></div></td>
-<td>{{if or (not $.Human) .CanDetail}}<a href="{{serviceEditLink $.Human .ID $.Ops.ServiceAttach}}" aria-label="{{t $.Lang "link_service_details"}} · {{.Name}}">{{if or (not $.Human) ($.HumanView.CanEditServiceID .ID)}}{{t $.Lang "service_action_edit"}}{{else}}{{t $.Lang "link_service_details"}}{{end}}</a>{{end}}</td></tr>
+<td data-label="{{t $.Lang "state"}}"><div>{{if .Retired}}<strong>{{t $.Lang "service_retired"}}</strong>{{end}}<span class="service-status">{{t $.Lang "service_health_unknown"}}</span><small class="sub">{{t $.Lang "record_revision"}} {{.Revision}}</small></div></td>
+<td>{{if or (not $.Human) .CanDetail}}
+{{$action := t $.Lang "link_service_details"}}{{if or (not $.Human) ($.HumanView.CanEditServiceID .ID)}}{{$action = t $.Lang "service_action_edit"}}{{end}}
+<a href="{{serviceEditLink $.Human .ID $.Ops.ServiceAttach}}" aria-label="{{$action}} · {{.Name}}">{{$action}}</a>{{end}}</td></tr>
 {{end}}</tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{if or .Human .Ops.Query.Node .Ops.Query.Search .Ops.Query.Cursor .Ops.ServiceAttach}}{{t .Lang "no_operational_records"}}{{else}}{{t .Lang "net_no_service"}}{{end}}</p>{{else}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{template "ops_pagination" .}}</section>
 {{end}}
 {{define "service_edit"}}
@@ -86,8 +92,8 @@
 {{with .Ops.ServiceDraft}}<section class="service-editor">
 {{if $.Error}}{{if and $.Human (not $.Ops.Service) (or .Existing (ne .Revision "0"))}}<p>{{t $.Lang "catalog_expected_revision"}}: <bdi>{{.Revision}}</bdi></p>{{else}}<p>{{t $.Lang "catalog_draft_help"}}</p>{{end}}{{end}}<form method="post" action="{{serviceBase $.Human}}/save" class="service-layout busy-form" data-service-draft data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="writer_generation" value="{{.Writer}}"><input type="hidden" name="expected_revision" value="{{.Revision}}"><input type="hidden" name="existing" value="{{if .Existing}}yes{{end}}"><input type="hidden" name="service_ui" value="1"><button type="submit" name="draft_action" value="{{if or (not $.Human) $.HumanView.CanResources}}browse{{else}}preview{{end}}" formnovalidate hidden tabindex="-1" aria-hidden="true"></button>
 <div class="card fields service-fields">
-<h2>{{t $.Lang "service_editor"}}</h2>
-{{if .Existing}}<small class="sub">{{t $.Lang "link_service_revision"}} · <bdi>{{.Revision}}</bdi></small>{{end}}
+<div class="section-head"><h2>{{t $.Lang "service_editor"}}</h2>
+{{if .Existing}}<small class="sub">{{t $.Lang "link_service_revision"}} · <bdi>{{.Revision}}</bdi></small>{{end}}</div>
 <div class="two-col">
 <label>{{t $.Lang "service_title_name"}}<input name="service_name" value="{{.Name}}" dir="auto" required></label>
 <label>{{t $.Lang "service_id"}}<input name="service_id" value="{{.ID}}" dir="ltr" required {{if .Existing}}readonly{{end}}></label>

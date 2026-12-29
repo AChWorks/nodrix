@@ -1008,7 +1008,19 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 .test-window { grid-column:1/-1; }
 /* Logical services. The diagram summarizes roles, exact associations stay available below it. */
 .service-table td, .service-editor, .service-history { overflow-wrap:anywhere; }
-.service-table summary { font-weight:400; padding:0; }
+.service-table summary { font-weight:400; padding:0; color:var(--accent); }
+.service-table summary::after { content:" +"; }
+.service-table details[open] summary::after { content:" −"; }
+.service-fields { --form-gap:var(--s3); container-type:inline-size; }
+.service-fields > * { margin-block:0; }
+.service-fields [data-binding-results] .record { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); }
+.service-fields [data-binding-results] bdi { flex:1 1 15rem; min-width:0; }
+@container (min-width:620px) {
+  .service-address { grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1.65fr) minmax(0,2.2fr); align-items:end; gap:var(--s2); }
+  .service-address .service-transport { gap:var(--s2); }
+  .service-address :is(input,select) { padding-inline:8px; }
+  .service-fields .service-endpoint > [data-repeat-remove] { margin-block-start:var(--s2); }
+}
 .service-status { display:inline-block; padding:4px 8px; border-radius:6px; background:var(--sub); color:var(--muted); font-size:.85rem; }
 .service-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--content-gap); align-items:start; }
 .service-layout > .card { margin:0; min-inline-size:0; }
