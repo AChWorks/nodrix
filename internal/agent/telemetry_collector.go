@@ -287,6 +287,14 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 	}
 	cancel()
 	stats, lost, err = c.appendObservation(ctx, key, evidence.WithRuntimeCapture(sample, anchor, order), observeErr)
+	// A long native inventory must not delay a due application check until
+	// cursor wrap. Use the existing asynchronous slot after releasing the
+	// native read, preserving the managed cursor and one append per step.
+	if err == nil {
+		if due := c.probes.due("", time.Now()); due != "" {
+			c.startProbe(ctx, due)
+		}
+	}
 	return key, stats, lost, err
 }
 

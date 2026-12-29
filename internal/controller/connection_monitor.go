@@ -1,0 +1,218 @@
+package controller
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+// A configured application response is scoped to its initiating node and
+// endpoint. It cannot establish the route traversed or reverse initiation.
+type ConnectionCheck struct {
+	Node       string    `json:"node"`
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	State      string    `json:"state"`
+	ObservedAt time.Time `json:"observed_at"`
+}
+
+func matchesConnectionCheck(row ConnectionSummary, group []CreationPairMember, node string, spec protocol.NativeProbeSpec) bool {
+	if row.Retired || spec.PathRef == nil || spec.PathRef.ID != row.ID || spec.PathRef.Revision != strconv.FormatInt(row.Revision, 10) || spec.Layer != "application" {
+		return false
+	}
+	switch spec.Kind {
+	case "http", "https", "udp_echo", "dns":
+	default:
+		return false
+	}
+	deps := spec.NativeDependencies()
+	if len(deps) != len(group) || len(deps) < 2 {
+		return false
+	}
+	seen := map[accessPair]protocol.ProbeDependency{}
+	origin, other := false, false
+	for _, d := range deps {
+		seen[accessPair{d.Node, d.Resource}] = d
+		if d.Node == node {
+			origin = true
+		} else {
+			other = true
+		}
+	}
+	for _, m := range group {
+		s := m.Selection
+		k := accessPair{s.Node, s.Resource}
+		if d, ok := seen[k]; !ok || d.Fence != s.Fence || d.Epoch != s.Epoch {
+			return false
+		}
+		delete(seen, k)
+	}
+	return origin && other
+}
+
+func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) ConnectionCheck {
+	c := ConnectionCheck{Node: v.Node, ID: v.ID, State: "delivery_unknown"}
+	if v.Configuration == nil || v.Configuration.Effective == nil {
+		return c
+	}
+	def := v.Configuration.Effective
+	c.Kind = def.Spec.Kind
+	p := v.RetainedProbe
+	if v.ConfigurationState != "scheduled" || v.Composition == nil || v.Composition.State != "exact_records" || p == nil || p.Observation == nil || p.Source == nil {
+		return c
+	}
+	for _, r := range v.Composition.Components {
+		matched := false
+		for _, m := range group {
+			a := m.Selection
+			if a.Node == r.Dependency.Node && a.Resource == r.Dependency.Resource && a.OperationID == r.OperationID && a.Source == r.Source {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return c
+		}
+	}
+	if p.Source.State == "stale" {
+		c.State = "delivery_stale"
+		return c
+	}
+	// A connected socket with no HTTP response is distinct from a
+	// collector failure. Only classify it after configuration qualification.
+	noHTTP := v.Reason == "measurement_acquisition_unavailable" && p.Qualified && p.Observation.Reason == "http_response_unavailable" && p.Observation.Connected
+	if v.State == "unknown" && !noHTTP {
+		return c
+	}
+	interval, err := time.ParseDuration(def.Interval)
+	// Suppress a positive snapshot after three missed check intervals,
+	// even when the general retained history policy has a wider window.
+	if err != nil || p.Source.UpperAge == nil || *p.Source.UpperAge/3 > interval {
+		c.State = "delivery_stale"
+		return c
+	}
+	c.ObservedAt = p.Observation.ObservedAt
+	if noHTTP {
+		c.State = "delivery_http_absent"
+		return c
+	}
+	switch v.State {
+	case "response_observed":
+		c.State = "delivery_reply"
+	case "response_issue_observed":
+		c.State = "delivery_issue"
+	case "response_unconfirmed":
+		c.State = "delivery_no_reply"
+	}
+	return c
+}
+
+// Owner read only. Never infer probe access from a scoped connection grant.
+// Search just the visible nodes' current catalogs, then qualify matching
+// observations in one batch using the existing causal and authority checks.
+func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember) error {
+	byID := map[string][]int{}
+	var ids, nodes []string
+	for i, r := range rows {
+		if r.Retired || len(groups[i]) < 2 {
+			continue
+		}
+		ok := true
+		for _, m := range groups[i] {
+			if m.Selection.Epoch != s.epoch || m.Selection.WriterGeneration != s.writerGeneration {
+				ok = false
+			}
+		}
+		if !ok {
+			continue
+		}
+		byID[r.ID] = append(byID[r.ID], i)
+		ids = append(ids, r.ID)
+		nodes = append(nodes, r.Nodes...)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	result, err := tx.Query(ctx, `SELECT n.id,d->>'id',d->'effective'->'spec'->'path'->>'id' FROM nodes n
+ CROSS JOIN LATERAL jsonb_array_elements(n.probe_catalog->'definitions') d
+ WHERE n.id=ANY($1::text[]) AND n.writer_generation=$2 AND coalesce(n.probe_catalog->>'writer_generation','')=$2
+ AND d->'effective'->'spec'->'path'->>'id'=ANY($3::text[]) ORDER BY 1,2`, nodes, s.writerGeneration, ids)
+	if err != nil {
+		return err
+	}
+	var keys []configuredProbeKey
+	var paths []string
+	for result.Next() {
+		var k configuredProbeKey
+		var path string
+		if err = result.Scan(&k.Node, &k.ID, &path); err != nil {
+			result.Close()
+			return err
+		}
+		keys = append(keys, k)
+		paths = append(paths, path)
+	}
+	result.Close()
+	if err = result.Err(); err != nil {
+		return err
+	}
+	reports, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(j int, c *protocol.ProbeConfiguration) bool {
+		for _, i := range byID[paths[j]] {
+			if matchesConnectionCheck(rows[i], groups[i], keys[j].Node, c.Effective.Spec) {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return err
+	}
+	for j, v := range reports {
+		if v.Configuration == nil || v.Configuration.Effective == nil {
+			continue
+		}
+		for _, i := range byID[paths[j]] {
+			if matchesConnectionCheck(rows[i], groups[i], v.Node, v.Configuration.Effective.Spec) {
+				rows[i].Checks = append(rows[i].Checks, projectCheck(v, groups[i]))
+			}
+		}
+	}
+	return nil
+}
+
+func assessConnectionPeers(members []CreationEvidenceMember, ends map[int]evidence.BackhaulServiceEnd) {
+	if len(ends) != 2 {
+		return
+	}
+	var intent evidence.BackhaulServiceIntent
+	intent.ID = "connection"
+	intent.Revision = 1
+	var server, client *evidence.ManagedBackhaulEvidence
+	for i, end := range ends {
+		m := members[i]
+		if m.RecordState != "retained_match" || m.Runtime == nil || !recentSelected(*m.Runtime) || m.Runtime.Candidate.Receipt.State != "recent" || m.Management == nil || m.Management.State != "recent" {
+			return
+		}
+		if end.Resource.Backhaul.Role == protocol.BackhaulServer {
+			intent.Server = end
+			server = selectedBackhaul(*m.Runtime)
+		} else {
+			intent.Client = end
+			client = selectedBackhaul(*m.Runtime)
+		}
+	}
+	a, err := intent.AssessPeers(server, client)
+	if err != nil {
+		return
+	}
+	switch a.State {
+	case "matching_tcp_observations", "no_matching_tcp_observations":
+		for i := range ends {
+			members[i].PeerState = a.State
+		}
+	}
+}

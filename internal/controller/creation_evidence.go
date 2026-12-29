@@ -97,6 +97,7 @@ func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out C
 	var err error
 	management := map[string]evidence.ManagementHealth{}
 	var expectations []evidence.RuntimeExpectation
+	ends := map[int]evidence.BackhaulServiceEnd{}
 	var indices []int
 	for _, m := range members {
 		if err = s.readPairMemberRecord(ctx, tx, &m); err != nil {
@@ -142,6 +143,9 @@ func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out C
 					if err != nil {
 						return out, err
 					}
+					if rec.Spec.Backhaul != nil {
+						ends[len(out.Members)] = evidence.BackhaulServiceEnd{Node: evidence.NodeRef{Node: sel.Node, Epoch: sel.Epoch}, Fence: rec.RecordedFence, Resource: rec.Spec}
+					}
 					expectations = append(expectations, e)
 					indices = append(indices, len(out.Members))
 				default:
@@ -162,6 +166,7 @@ func (s *Store) readConnectionEvidenceFrom(ctx context.Context, tx pgx.Tx, out C
 		m.Runtime = &v
 		m.RuntimeState, m.RuntimeReason = selectedLocalRuntime(v)
 	}
+	assessConnectionPeers(out.Members, ends)
 	return out, nil
 }
 

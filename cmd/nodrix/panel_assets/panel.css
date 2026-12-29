@@ -1076,3 +1076,9 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 #connection-settings, #connection-selection { scroll-margin-block-start:6rem; }
 .connection-config-settings > label:first-child { margin:0; }
 .connection-config-context { overflow-wrap:anywhere; }
+
+.delivery-check { margin-block-start: .45rem; font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; white-space: normal; }
+.delivery-check small { display: block; }
+.delivery-check bdi:first-child { font-weight: 600; }
+.delivery_reply { color: var(--accent); }
+.delivery_http_absent, .delivery_issue, .delivery_no_reply, [data-check-error] { color: var(--danger); }

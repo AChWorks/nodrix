@@ -4521,9 +4521,38 @@ positive duration values in nanoseconds). The single read-only snapshot
 shows historical admission and the current retained selection separately,
 with management contact and qualified Native runtime observations for
 applicable STL, Backhaul and FRP members. Stale, unqualified or missing
-evidence is not treated as failure or success. Peer and payload are
-unmeasured by this view; use the existing independent diagnostic and
-receiver evidence paths. The read does not enqueue probes or effects.
+evidence is not treated as failure or success. For a pair of current Backhaul records,
+recent authenticated sources can also establish reciprocal TCP control
+socket observations. Matching tuples verify neither continuity nor
+application delivery. The read does not enqueue probes or effects.
+
+### Connection application checks
+
+Enable the relevant Agent telemetry sources (`stl_links`, `backhaul_runtime`,
+`frp_runtime`) for local runtime evidence. For a safe, operator-selected
+endpoint use the existing scheduled reachability configuration above.
+Set `layer` to `application` and choose HTTP(S) with an expected status,
+DNS or UDP echo as appropriate for that endpoint. Supply `path.id` and
+`path.revision` (decimal string) from the active connection, and
+`dependencies` for every selected member with its exact node, epoch,
+resource, fence and spec SHA256. Initiate from a member node. Test the
+opposite direction separately if needed. Never send unsolicited test
+payloads to arbitrary customer services. No target is automatically created.
+
+The owner connection list and detail read the current catalogs and
+qualified measurements in the existing snapshot. Scoped connection access
+does not grant access to probe reports. The reported response identifies
+an application check at the shown time. It cannot identify every hop,
+validate unrelated mappings or prove user throughput. A successful local
+bind, TCP handshake or byte counter cannot substitute for the expected
+response. A source age upper bound over three configured intervals suppresses
+a positive display even within the longer discovery window. Contact, source,
+receipt, configuration and exact native authority checks still apply.
+Choose the interval with allowance for sample delay, publication and queue
+latency. The collector can launch one due probe after a managed observation
+without waiting for a full resource traversal, using the existing scheduler
+and parallelism. The visible panel refreshes evidence every 30 seconds
+without starting a test. Without JavaScript reload the page for a new snapshot.
 
 The runtime never automatically compensates or retries rejected native
 effects. Protected handoff delivery is a separate coordination contract;

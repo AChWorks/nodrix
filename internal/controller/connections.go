@@ -46,6 +46,7 @@ type ConnectionRecord struct {
 	changeDigest string
 }
 type ConnectionSummary struct {
+	Checks         []ConnectionCheck       `json:"checks,omitempty"`
 	Kind           string                  `json:"kind"`
 	ID             string                  `json:"id"`
 	Name           string                  `json:"name"`
@@ -344,6 +345,13 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	if err != nil {
 		return ConnectionDetail{}, err
 	}
+	if allow == nil {
+		rows := []ConnectionSummary{out.ConnectionSummary}
+		if err = s.fillConnectionChecks(ctx, tx, at, p, rows, [][]CreationPairMember{members}); err != nil {
+			return ConnectionDetail{}, err
+		}
+		out.Checks = rows[0].Checks
+	}
 	return out, diagnostic.Wrap("connection.detail.commit", tx.Commit(ctx))
 }
 
@@ -425,6 +433,11 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow, allow
 	}
 	if err = s.fillConnectionListEvidence(ctx, tx, at, out.Items, visibleMembers, canEvidence); err != nil {
 		return out, err
+	}
+	if allow == nil {
+		if err = s.fillConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), out.Items, visibleMembers); err != nil {
+			return out, err
+		}
 	}
 	if err = s.fillOptionalConnectionListTraffic(ctx, tx, out.Items, visibleMembers, canHistory); err != nil {
 		return out, err

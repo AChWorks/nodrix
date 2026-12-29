@@ -634,3 +634,32 @@ func TestReachabilityValidationDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDueProbeAlongsideNativeTraversal(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	j, _, bh, _ := typedTelemetryJournal(t, "node-a")
+	sp := openSpool(t, filepath.Join(t.TempDir(), "probe-spool"), 1<<20)
+	defer sp.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	defer server.Close()
+	spec := probeSpec("http", server.Listener.Addr())
+	c, err := NewTelemetryCollector(j, sp, time.Second, time.Second, TelemetrySources{BackhaulRuntime: true, Reachability: &ReachabilitySelection{Probes: []ProbeSchedule{{Spec: spec, Interval: "1h"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos, _, _, err := c.step(ctx, "")
+	if err != nil || pos != bh.Key() || len(c.probes.active) != 1 {
+		t.Fatal(pos, err)
+	}
+	select {
+	case result := <-c.probes.results:
+		c.probes.complete(result)
+		requireProbeOutcome(t, result.sample, "success")
+		if c.probes.due("", time.Now()) != "" {
+			t.Fatal("interval ignored")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe did not complete")
+	}
+}

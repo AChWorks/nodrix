@@ -557,6 +557,7 @@ function bindPanelView() {
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
   bindFieldDescriptions(document);
+  bindConnectionUpdates(viewBindings.signal);
   bindOverview(document.querySelector("[data-network-overview]"), viewBindings.signal);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
@@ -2041,4 +2042,49 @@ function bindNodeInventory(listen) {
     });
     sync();
   }
+}
+
+// Update read-only evidence only. No replacement of forms, navigation,
+// workflow progress, focus or an operator's expanded rows.
+function bindConnectionUpdates(signal) {
+  const notice = document.querySelector("[data-check-error]");
+  if (!notice) return;
+  const session = 'form[action="/logout"] input[name="csrf"]';
+  const selector = "[data-connection-live]";
+  let loading = false;
+  async function update() {
+    if (loading || document.hidden || signal.aborted || !notice.isConnected) return;
+    loading = true;
+    const request = new AbortController();
+    const cancel = () => request.abort();
+    signal.addEventListener("abort", cancel, {once:true});
+    const deadline = setTimeout(cancel, 15000);
+    try {
+      const response = await fetch(location.href, {signal:request.signal,cache:"no-store",redirect:"error"});
+      if (!response.ok) throw Error("read");
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (signal.aborted || !notice.isConnected) return;
+      const next = new Map([...doc.querySelectorAll(selector)].map(el=>[el.dataset.connectionLive,el]));
+      const current = [...document.querySelectorAll(selector)];
+      if (doc.querySelector("#panel-error") || !doc.querySelector(session) ||
+          doc.querySelector(session).value !== document.querySelector(session)?.value ||
+          doc.documentElement.lang !== document.documentElement.lang ||
+          current.length !== next.size || current.some(el=>!next.has(el.dataset.connectionLive)))
+        throw Error("context");
+      for (const el of current) {
+        const fresh = next.get(el.dataset.connectionLive);
+        if (!el.isEqualNode(fresh)) el.replaceChildren(...fresh.childNodes);
+      }
+      notice.hidden = true;
+    } catch (_) {
+      if (!signal.aborted) notice.hidden = false;
+    } finally {
+      clearTimeout(deadline);
+      signal.removeEventListener("abort",cancel);
+      loading = false;
+    }
+  }
+  const timer = setInterval(update,30000);
+  signal.addEventListener("abort",()=>clearInterval(timer),{once:true});
+  document.addEventListener("visibilitychange",update,{signal});
 }
