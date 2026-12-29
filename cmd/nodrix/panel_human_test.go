@@ -193,6 +193,12 @@ func TestNativeHumanPanel(t *testing.T) {
 		return p
 	}
 	a, b := login("operator-a"), login("operator-b")
+	resumed := openPanelTestClient(t, ctx, c, m, "")
+	resumed.client.Jar = a.client.Jar
+	resumed.get("/human/settings", 200)
+	resumed.get("/settings", 403)
+	resumed.csrf = opsValue(t, resumed.get("/human/settings", 200), "csrf")
+	resumed.post("/settings/sessions", url.Values{"lifetime": {"720h"}}, 403)
 	if a.csrf == b.csrf || a.csrf == owner.csrf || b.csrf == owner.csrf {
 		t.Fatal("independent sessions have identical confirmation material")
 	}
@@ -469,6 +475,9 @@ func TestNativeHumanPanel(t *testing.T) {
 	// Account disable invalidates the human session; installation owner remains independent.
 	body, _ = owner.post("/settings/users/preview", form("operator-a", "fixture-node-b", rev, "", false), 200)
 	submit(owner, "/settings/users", opsValue(t, body, "prepared"), 303)
+	afterDisable := openPanelTestClient(t, ctx, c, m, "")
+	afterDisable.client.Jar = a.client.Jar
+	afterDisable.get("/human/settings", 303)
 	a.get("/human/settings", 303)
 	owner.get("/settings/users", 200)
 	t.Log("NATIVE_HUMAN_PANEL_PASS: shared panel independent sessions, CSRF, owner isolation, account retry, live grants, scoped read and metadata, private credential, channel change and linked expiry/revoke/retry, session invalidation, EN/FA")

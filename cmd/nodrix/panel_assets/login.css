@@ -66,3 +66,13 @@ nav a{text-decoration:none}
 main:has(aside[hidden]){grid-template-columns:1fr}
 
 html[lang=fa] :is(body,input,button,nav a,label){font-family:Vazirmatn,sans-serif}
+:root{color-scheme:dark}
+[data-theme=light]{color-scheme:light}
+.field input:is(:autofill,:-webkit-autofill){
+  box-shadow:0 0 0 1000px var(--input) inset;
+  -webkit-text-fill-color:var(--fg);caret-color:var(--fg);
+}
+.remember{display:flex;align-items:center;gap:10px;min-height:44px;margin-top:10px;color:var(--fg);cursor:pointer}
+.remember input{flex:none;width:18px;height:18px;margin:0;accent-color:var(--a)}
+.remember input:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+.remember + #enter{margin-top:10px}

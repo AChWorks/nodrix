@@ -60,6 +60,7 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	SessionDuration                                        string
 	TelemetryRetention                                     *panelTelemetryRetentionView
 	NodeFleet                                              *controller.NodeFleetSnapshot
 	NodeFleetFailed                                        bool
@@ -136,6 +137,7 @@ type panel struct {
 	mu          sync.Mutex
 	sessions    map[[32]byte]panelSession
 	lifetime    time.Duration
+	nextPrune   time.Time
 	secure      bool
 }
 
@@ -366,6 +368,9 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	if origin != nil && origin.Scheme == "https" {
 		p.secure = true
 	}
+	if err = p.initSessions(); err != nil {
+		return nil, err
+	}
 	p.operationalRoutes()
 	p.mux.HandleFunc("GET /v1/node-enrollment/{id}", p.independentExchange)
 	p.mux.HandleFunc("POST /v1/node-enrollment/{id}", p.independentExchange)
@@ -394,6 +399,7 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /storage/preview", p.withOwner(p.retentionPreview))
 	p.mux.HandleFunc("POST /storage/apply", p.withOwner(p.retentionApply))
 	p.mux.HandleFunc("POST /retention", p.withOwner(p.saveRetention))
+	p.mux.HandleFunc("POST /settings/sessions", p.withOwner(p.saveSessionPolicy))
 	p.mux.HandleFunc("GET /settings", p.withOwner(p.settings))
 	p.mux.HandleFunc("GET /settings/access", p.withOwner(p.accessList))
 	p.mux.HandleFunc("GET /settings/access/{id}", p.withOwner(p.accessDetail))
@@ -604,13 +610,17 @@ func (p *panel) session(r *http.Request) (panelSession, bool) {
 	}
 	k := sha256.Sum256([]byte(c.Value))
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	s, ok := p.sessions[k]
-	if ok && !time.Now().Before(s.Expires) {
+	if ok && !s.Expires.After(time.Now()) {
 		delete(p.sessions, k)
+		p.mu.Unlock()
 		return panelSession{}, false
 	}
-	return s, ok
+	p.mu.Unlock()
+	if ok {
+		return s, true
+	}
+	return p.resumeLogin(r, c.Value, k)
 }
 func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	v := p.page(r, panelSession{}, "login")
@@ -651,20 +661,17 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	token := panelToken()
-	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().Add(p.lifetime), Human: human, HumanID: id}
-	p.mu.Lock()
-	now := time.Now()
-	for k, old := range p.sessions {
-		if !now.Before(old.Expires) {
-			delete(p.sessions, k)
-		}
+	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().UTC().Add(p.loginLifetime()), Human: human, HumanID: id}
+	if err := p.startLogin(r, token, s); err != nil {
+		http.Error(w, "Unable to save the login session.", 503)
+		return
 	}
-	if c, e := r.Cookie("nodrix-session"); e == nil {
-		delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+	cookie := &http.Cookie{Name: "nodrix-session", Value: token, Path: "/", HttpOnly: true, Secure: p.secure, SameSite: http.SameSiteLaxMode}
+	if r.PostForm.Get("remember") == "yes" {
+		cookie.Expires = s.Expires
+		cookie.MaxAge = int(time.Until(s.Expires)/time.Second) + 1
 	}
-	p.sessions[sha256.Sum256([]byte(token))] = s
-	p.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: token, Path: "/", HttpOnly: true, Secure: p.secure, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, cookie)
 	p.redirect(w, r, "/")
 }
 
@@ -714,10 +721,14 @@ func (p *panel) logout(w http.ResponseWriter, r *http.Request, s panelSession) {
 	}
 	if c, e := r.Cookie("nodrix-session"); e == nil {
 		p.mu.Lock()
-		delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+		err := p.revokeLogin(sha256.Sum256([]byte(c.Value)))
 		p.mu.Unlock()
+		if err != nil {
+			http.Error(w, "Could not complete sign out. Retry.", 503)
+			return
+		}
 	}
-	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: "", Path: "/", HttpOnly: true, Secure: p.secure, MaxAge: -1, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: "", Path: "/", HttpOnly: true, Secure: p.secure, MaxAge: -1, SameSite: http.SameSiteLaxMode})
 	p.redirect(w, r, "/login")
 }
 
@@ -1100,7 +1111,17 @@ func (p *panel) schedules(w http.ResponseWriter, r *http.Request, s panelSession
 	p.render(w, r, v, http.StatusOK)
 }
 func (p *panel) settings(w http.ResponseWriter, r *http.Request, s panelSession) {
+	p.showSettings(w, r, s, false)
+}
+func (p *panel) showSettings(w http.ResponseWriter, r *http.Request, s panelSession, invalid bool) {
 	v := p.page(r, s, "settings")
+	v.SessionDuration = p.loginLifetime().String()
+	p.takeFlash(r, &v)
+	status := 200
+	if invalid {
+		v.Error = panelText(v.Lang, "sessions_invalid")
+		status = 422
+	}
 	v.Listen = p.cfg.Listen
 	v.Endpoint = p.cfg.PublicURL
 	v.TLSMode = "local_http"
@@ -1111,7 +1132,7 @@ func (p *panel) settings(w http.ResponseWriter, r *http.Request, s panelSession)
 	} else if p.secure {
 		v.TLSMode = "https_ingress"
 	}
-	p.render(w, r, v, http.StatusOK)
+	p.render(w, r, v, status)
 }
 func (p *panel) storagePage(r *http.Request, s panelSession) panelPage {
 	v := p.page(r, s, "storage")

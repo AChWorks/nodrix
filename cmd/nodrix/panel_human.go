@@ -136,7 +136,7 @@ func (p *panel) withHuman(h ownerHandler) http.HandlerFunc {
 			if errors.Is(err, controller.ErrDenied) {
 				if c, e := r.Cookie("nodrix-session"); e == nil {
 					p.mu.Lock()
-					delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+					_ = p.revokeLogin(sha256.Sum256([]byte(c.Value)))
 					p.mu.Unlock()
 				}
 				if r.Method == http.MethodGet {
