@@ -1140,6 +1140,7 @@ function bindPanelView() {
   for (const form of document.querySelectorAll("[data-service-draft]")) {
     listen(form, "keydown", event => {
       if (event.key === "Enter" && !event.isComposing && event.target instanceof HTMLInputElement &&
+          !event.target.matches('input[data-choices][aria-expanded="true"]') &&
           !["button", "submit", "checkbox", "radio"].includes(event.target.type)) event.preventDefault();
     });
     const preview = form.querySelector("[data-service-preview]");

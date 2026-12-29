@@ -477,6 +477,28 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     failures.push({lang,width,issue:"metadata row spacing, alignment or removal"});
             }
         }
+        for (const section of ["resources","network"]) {
+            await page.locator('[data-detail-navigation] a[href="#node-view-'+section+'"]').click();
+            const panel=page.locator("#node-view-"+section);
+            const report=panel.locator(".node-report");
+            await report.locator("summary").click();
+            if (!await report.locator("p").first().isVisible()) failures.push({lang,section,issue:"missing report details"});
+            await report.locator("summary").click();
+            for (const width of [1440,390]) {
+                await page.setViewportSize({width,height:900});
+                const ok=await panel.evaluate((el,section)=>{
+                    if (document.documentElement.scrollWidth>innerWidth+1) return false;
+                    if (section==="network") {
+                        const table=el.querySelector(".node-addresses");
+                        return table?.textContent.includes("IPv4") && table.textContent.includes("IPv6");
+                    }
+                    const cards=[...el.querySelectorAll(".node-readings .capacity-reading")].map(c=>c.getBoundingClientRect());
+                    return cards.length===4 && cards.every(c=>innerWidth<500 ? c.left===cards[0].left :
+                        c.top===cards[0].top && c.height===cards[0].height);
+                },section);
+                if (!ok) failures.push({lang,width,section,issue:"node readings or address layout"});
+            }
+        }
         await page.goto(url("settings_access",lang));
         for (const width of [390,1024]) {
             await page.setViewportSize({width,height:720});
@@ -646,6 +668,21 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 parseFloat(diagram.width)<=0 || diagram.overflow ||
                 !diagram.text.includes("fixture-node") || !diagram.text.includes("entry · example.test:443 · tcp"))
                 failures.push({lang,width,issue:"service dependency diagram",diagram});
+        }
+        const protocols=serviceDraft.locator("[name=endpoint_protocol]");
+        const addEndpoint=serviceDraft.locator("fieldset:has([name=endpoint_protocol]) [data-repeat-add]").first();
+        for (const added of [false,true]) {
+            if (added) await addEndpoint.click();
+            const protocol=protocols.last();
+            await protocol.fill("u");
+            await protocol.press("ArrowDown");
+            await protocol.press("Enter");
+            if (await protocol.inputValue()!=="udp" || await protocol.getAttribute("aria-expanded")!=="false" ||
+                !(await endpointPreview.textContent()).includes("udp"))
+                failures.push({lang,added,issue:"service protocol keyboard choice"});
+            await protocol.click();
+            await page.locator('#grant-options [data-value="tcp"]').click();
+            if (added) await protocol.locator("xpath=ancestor::*[@data-repeat-row]").locator("[data-repeat-remove]").click();
         }
         await serviceDraft.locator('[name=endpoint_address]').first().fill("<img src=x>");
         await serviceDraft.locator('[name=binding_endpoints]').first().fill("entry revised");

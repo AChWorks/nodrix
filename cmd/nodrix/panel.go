@@ -159,6 +159,17 @@ type panel struct {
 	secure      bool
 }
 
+func panelPrefixFamily(prefix string) string {
+	_, network, err := net.ParseCIDR(prefix)
+	if err != nil {
+		return "—"
+	}
+	if len(network.IP) == net.IPv4len {
+		return "IPv4"
+	}
+	return "IPv6"
+}
+
 func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
 		"dateOptions":                  panelDateOptions,
@@ -257,6 +268,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"hasAdapterReport":             func(s []string) bool { return s != nil },
 		"providerFlag":                 panelProviderFlag,
 		"engineName":                   func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
+		"prefixFamily":                 panelPrefixFamily,
 		"nodeState":                    panelNodeState,
 		"nodeURL":                      panelNodeURL,
 		"sampleAge":                    panelSampleAge,

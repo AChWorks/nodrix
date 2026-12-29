@@ -989,6 +989,38 @@ main.focused-page > .card:has(form[action="/nodes/register"]) { max-inline-size:
 .method-choice:dir(rtl) > svg:last-child { transform:scaleX(-1); }
 .enrollment-layout { grid-template-columns:minmax(0,1fr); align-items:start; }
 main.focused-page > .enrollment-layout:has(> section:only-child) { max-inline-size:48rem; }
+/* Node detail uses only the readings in the authorized snapshot. */
+.node-snapshot { container-type:inline-size; }
+.node-snapshot .context-actions,.node-address-type,.node-report > summary {
+  display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); min-width:0;
+}
+.node-snapshot .context-actions { column-gap:var(--s4); margin:0; }
+.node-report > summary { font-size:var(--control-text); color:var(--ink); }
+.node-report > summary small { margin-inline-start:auto; color:var(--muted); font-weight:400; }
+.node-readings { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--s3); margin-block:var(--s4); }
+.node-readings .capacity-reading {
+  min-width:0; border:1px solid var(--line); background:var(--sub);
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.node-readings .capacity-reading > span { font-size:var(--control-text); font-weight:600; }
+.node-readings .capacity-reading > strong { font-size:1.55rem; line-height:1.2; }
+.node-readings .capacity-reading > small { margin-block-start:auto; color:var(--muted); }
+.node-snapshot .table-wrap { margin-block-start:var(--s3); }
+.node-snapshot :is(td,th) { font-variant-numeric:tabular-nums; }
+.node-address-type .status { background:var(--sub); color:var(--ink); white-space:normal; }
+@media (min-width:801px) {
+  .node-snapshot :is(td,th) { padding-block:var(--s2); }
+  .node-snapshot table:not(.node-addresses) :is(td,th):not(:first-child) { text-align:end; }
+  .node-addresses :is(td,th):first-child { width:21%; }
+  .node-addresses :is(td,th):last-child { width:32%; }
+}
+@container (max-width:820px) {
+  .node-readings { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@container (max-width:500px) {
+  .node-readings { grid-template-columns:minmax(0,1fr); }
+  .node-report > summary small { flex-basis:100%; }
+}
 #node-metadata { scroll-margin-block-start:calc(var(--header-height) + 16px); }
 #node-metadata .fields { max-inline-size:58rem; }
 #node-metadata textarea { min-height:var(--control-height); }
