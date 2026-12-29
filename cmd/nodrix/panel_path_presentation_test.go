@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
-	"github.com/AChWorks/nodrix/internal/evidence"
+	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -74,5 +76,67 @@ func TestPathReviewAndChildReceipts(t *testing.T) {
 				t.Error("receipt detail was not escaped")
 			}
 		})
+	}
+}
+
+func TestRepeatReverseWorkloadKeepsScopeAndNewIdentity(t *testing.T) {
+	rate := uint64(0)
+	d := protocol.PathDirection{Direction: "b_to_a", Protocol: "tcp", Port: 5012, DurationSeconds: 4, Streams: 2, Bitrate: &rate,
+		Sender:   protocol.PathEndpoint{Node: "two", Address: "192.0.2.2", Interface: "eth1"},
+		Receiver: protocol.PathEndpoint{Node: "one", Address: "192.0.2.1"},
+		Service:  &protocol.PathService{Entry: "192.0.2.3:1234", ConnectorRole: "receiver"}}
+	run := protocol.PathRun{ID: "old", PlanID: "old-plan", Revision: 9, WindowSeconds: 15, Directions: []protocol.PathDirection{d}}
+	fields := map[string]string{"run_id": "new", "plan_id": "new-plan", "revision": "1", "r_rate": "1000"}
+	repeatPathForm(fields, run)
+	if fields["node_a"] != "one" || fields["node_b"] != "two" || fields["mode"] != "reverse" {
+		t.Fatal(fields)
+	}
+	got, err := parseNativePathForm(context.Background(), fields, nil)
+	if err != nil || got.ID != "new" || got.PlanID != "new-plan" || got.Revision != 1 || !reflect.DeepEqual(got.Directions, run.Directions) {
+		t.Fatalf("repeat %+v %v", got, err)
+	}
+	run.Directions[0].Bitrate = nil
+	run.Directions[0].Receiver.Dependencies = []protocol.ProbeDependency{{Resource: "stl:one"}, {Resource: "address:two"}}
+	repeatPathForm(fields, run)
+	if fields["r_rate"] != "" || fields["r_receiver_deps"] != "stl:one address:two" {
+		t.Fatal(fields)
+	}
+}
+
+func TestPathTrendDirectionAndGaps(t *testing.T) {
+	m := controller.PathRunDirectionSummary{Sender: "edge", Receiver: "origin", Direction: "a_to_b", Workload: "tcp"}
+	var runs []controller.PathRunSummary
+	results := map[string][]controller.PathDirectionResult{}
+	for _, id := range []string{"new", "unrelated", "middle", "old"} {
+		runs = append(runs, controller.PathRunSummary{ID: id, Matches: []controller.PathRunDirectionSummary{m}})
+		group := "selected"
+		if id == "unrelated" {
+			group = "other"
+		}
+		results[id] = []controller.PathDirectionResult{
+			{Direction: "a_to_b", State: "observed", Receiver: &evidence.ReceiverMeasurement{}, SenderMeanRTTUS: 700, RTTGroup: group},
+			{Direction: "b_to_a", State: "observed", Receiver: &evidence.ReceiverMeasurement{}, SenderMeanRTTUS: 800, RTTGroup: "reverse"},
+		}
+	}
+	trends := pathLatencyHistory(runs, results)
+	if len(trends) != 1 || len(trends[0].Samples) != 3 || trends[0].High != 700 || pathRTT(700) != "0.700 ms" || pathRTT(0) != "—" {
+		t.Fatal(trends)
+	}
+	points := trends[0].Samples
+	if points[0].ID != "old" || !points[0].Join || points[1].Join || points[2].ID != "new" {
+		t.Fatal(points)
+	}
+	packets, lost := uint64(200), uint64(0)
+	reading := &evidence.ReceiverMeasurement{Packets: &packets, LostPackets: &lost}
+	if pathLoss(reading) != "0%" || pathLoss(nil) != "—" {
+		t.Fatal("missing or zero loss")
+	}
+	lost = 1
+	if pathLoss(reading) != "0.5%" {
+		t.Fatal(pathLoss(reading))
+	}
+	packets = 0
+	if pathLoss(reading) != "—" {
+		t.Fatal("undefined denominator")
 	}
 }

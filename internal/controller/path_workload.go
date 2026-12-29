@@ -230,10 +230,14 @@ type PathRunChild struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 type PathDirectionResult struct {
-	Direction string                        `json:"direction"`
-	State     string                        `json:"state"`
-	Reason    string                        `json:"reason,omitempty"`
-	Receiver  *evidence.ReceiverMeasurement `json:"receiver,omitempty"`
+	// Supplemental sender observation for the panel only. Never promote
+	// sender statistics to receiver evidence, path ranking or health.
+	SenderMeanRTTUS uint64                        `json:"-"`
+	RTTGroup        string                        `json:"-"`
+	Direction       string                        `json:"direction"`
+	State           string                        `json:"state"`
+	Reason          string                        `json:"reason,omitempty"`
+	Receiver        *evidence.ReceiverMeasurement `json:"receiver,omitempty"`
 }
 type PathRunView struct {
 	Intent     protocol.PathRun      `json:"intent"`
@@ -344,6 +348,7 @@ func (s *Store) scanPathRun(rows pgx.Rows, id string) (PathRunView, error) {
 				m, err := evidence.CorrelatePathReports(sender.Command, receiver.Command, *sender.Receipt.PathResult, *receiver.Receipt.PathResult)
 				if err == nil {
 					dr.State, dr.Reason, dr.Receiver = "observed", "correlated_native_receiver", &m
+					dr.SenderMeanRTTUS, dr.RTTGroup = pathSenderRTT(d, sender.Command.Epoch, sender.Receipt.PathResult.Report)
 					if d.Service != nil {
 						dr.Reason = "correlated_service_receiver"
 					}
@@ -365,6 +370,46 @@ func (s *Store) scanPathRun(rows pgx.Rows, id string) (PathRunView, error) {
 		}
 	}
 	return out, nil
+}
+
+// Read the single stream TCP mean only after the two reports correlate.
+// iperf3 expresses it in microseconds. A missing or zero sample, parallel
+// streams and translated workloads have no unambiguous single TCP mean.
+func pathSenderRTT(d protocol.PathDirection, epoch string, report []byte) (uint64, string) {
+	if d.Protocol != "tcp" || d.Service != nil || d.Streams != 1 {
+		return 0, ""
+	}
+	var raw struct {
+		Start struct {
+			Version    string          `json:"version"`
+			Workload   json.RawMessage `json:"test_start"`
+			Buffer     *uint64         `json:"sock_bufsize"`
+			DefaultMSS *uint64         `json:"tcp_mss_default"`
+			MSS        *uint64         `json:"tcp_mss"`
+		} `json:"start"`
+		End struct {
+			Streams []struct {
+				Sender struct {
+					Sender bool   `json:"sender"`
+					Mean   uint64 `json:"mean_rtt"`
+				} `json:"sender"`
+			} `json:"streams"`
+		} `json:"end"`
+	}
+	if json.Unmarshal(report, &raw) != nil || len(raw.End.Streams) != 1 {
+		return 0, ""
+	}
+	sample := raw.End.Streams[0].Sender
+	if !sample.Sender || sample.Mean == 0 {
+		return 0, ""
+	}
+	// Same selected endpoints, interfaces, dependencies and workload.
+	// This history does not assert equivalent external conditions.
+	key, err := json.Marshal([]any{epoch, d, raw.Start})
+	if err != nil || raw.Start.Version == "" || len(raw.Start.Workload) == 0 {
+		return sample.Mean, ""
+	}
+	return sample.Mean, protocol.Digest(key)
 }
 
 // Cancel an entire run through its existing child job intent, preserving

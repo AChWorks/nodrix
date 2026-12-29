@@ -145,3 +145,26 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 		t.Fatal("unfiltered run must show both actual directions", page)
 	}
 }
+
+func TestSenderMeanRTTRequiresSingleDirectTCPSender(t *testing.T) {
+	d := protocol.PathDirection{Protocol: "tcp", Streams: 1, Port: 5201}
+	raw := []byte(`{"start":{"version":"iperf 3.18","test_start":{"protocol":"TCP"}},"end":{"streams":[{"sender":{"sender":true,"mean_rtt":1234}}]}}`)
+	us, key := pathSenderRTT(d, "epoch", raw)
+	if us != 1234 || key == "" {
+		t.Fatal(us, key)
+	}
+	d.Port++
+	if _, changed := pathSenderRTT(d, "epoch", raw); changed == key {
+		t.Fatal("merged distinct listeners")
+	}
+	for _, b := range []string{"{}", `{"end":{"streams":[{"sender":{"sender":false,"mean_rtt":3}}]}}`, `{"end":{"streams":[{"sender":{"sender":true,"mean_rtt":-1}}]}}`} {
+		if n, _ := pathSenderRTT(d, "epoch", []byte(b)); n != 0 {
+			t.Fatal("invalid RTT", n)
+		}
+	}
+	for _, other := range []protocol.PathDirection{{Protocol: "udp", Streams: 1}, {Protocol: "tcp", Streams: 2}, {Protocol: "tcp", Streams: 1, Service: &protocol.PathService{}}} {
+		if n, _ := pathSenderRTT(other, "epoch", raw); n != 0 {
+			t.Fatal("not a single direct stream")
+		}
+	}
+}

@@ -52,6 +52,8 @@ type panelOperations struct {
 	ServiceAttachment                           *controller.InspectSelection
 	PathRuns                                    []controller.PathRunSummary
 	PathLatest                                  []panelPathReading
+	PathResults                                 map[string][]controller.PathDirectionResult
+	PathTrends                                  []pathTrend
 	PathSuggestions                             []controller.PathRunSummary
 	PathSchedules                               []panelPathScheduleView
 	PathScheduleUnavailable                     bool

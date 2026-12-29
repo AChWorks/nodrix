@@ -4960,6 +4960,17 @@ and exclude overhead. Review the exact scope and confirm the actual
 traffic. Reuse the run ID for an exact submission retry, not a new
 measurement. A new attempt needs a new run identity.
 
+In Network Tests, **Repeat test** opens an editable draft with fresh run
+and plan identities. Check the addresses and current dependency selections
+again. Only an explicit confirmation submits traffic. The history table
+keeps matched directions separate. Receiver goodput and UDP packet loss
+and jitter require correlated reports. A dash means unavailable. Sender
+RTT is the single-stream direct TCP mean from iperf3 (microseconds
+displayed as milliseconds). The chart uses run order on the filtered page
+and separates declared workloads and sender settings. It is not a continuous
+latency monitor or a ranking of equivalent network conditions. Interface
+MTU observations do not measure path MTU.
+
 The direct coordinated executor uses installed iperf3 and ss, one-off
 foreground processes, numeric endpoint and optional device binding. It
 does not require STL, change routes/MTU, install native tools, or start

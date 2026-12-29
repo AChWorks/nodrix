@@ -858,6 +858,30 @@ function bindPanelView() {
     });
   }
 
+  // Draft summary only. The signed server review controls actual traffic.
+  for (const form of document.querySelectorAll("[data-nt-form]")) {
+    const summary = form.closest(".nt-editor").querySelector("[data-nt-summary]");
+    const value = name => form.elements.namedItem(name)?.value.trim() || "";
+    const update = () => {
+      for (const side of summary.querySelectorAll("[data-nt-side]")) {
+        const prefix = side.dataset.ntSide + "_";
+        const reverse = prefix === "r_";
+        side.hidden = value("mode") === (reverse ? "forward" : "reverse");
+        const nodes = [value("node_a"),value("node_b")];
+        if (reverse) nodes.reverse();
+        side.querySelector("[data-nt-endpoints]").textContent = nodes.map(n => n || "—").join(" → ");
+        const path = value(prefix + "service_entry") ? summary.dataset.service : summary.dataset.direct;
+        side.querySelector("[data-nt-work]").textContent = [path, value(prefix + "protocol").toUpperCase(),
+          (value(prefix + "duration") || "—") + " " + summary.dataset.seconds].join(" · ");
+      }
+      summary.hidden = false;
+    };
+    listen(form, "change", update);
+    listen(form, "input", update);
+    listen(form, "click", () => queueMicrotask(update));
+    update();
+  }
+
   // This is an unvalidated rendering of the operator's draft, not a
   // Controller preview or a claim that a native path exists.
   for (const form of document.querySelectorAll("[data-service-draft]")) {
