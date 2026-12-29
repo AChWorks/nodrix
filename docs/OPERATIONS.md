@@ -3658,7 +3658,8 @@ older matching observation. This is declaration/record correlation only:
 no path traversal, runtime health, simultaneous acquisition or workload
 delivery is inferred.
 
-External probe providers, dedicated path/MTU/throughput qualification,
+See [public connection checks](#public-connection-checks) for optional
+external measurements. Dedicated path/MTU/throughput qualification,
 alert policy, automatic failover and PasarGuard integration remain separate
 work.
 
@@ -4714,8 +4715,8 @@ supported, and each configured test separately. The application, endpoint
 and overlay summaries cover visible checks only. Mixed results require
 inspection by initiating node, target, method and time. Source and target
 location labels come from the check definition when supplied. They do not
-verify geography or the route taken. Public reachability
-remains unmeasured here. Unverified observer contact, a paused
+verify geography or the route taken. Public observations appear separately.
+Unverified observer contact, a paused
 schedule or a changed dependency gives no current verdict about the
 target. A fresh local binding failure or missing ping utility identifies an
 observer problem even with recent authenticated contact. Timeouts and an
@@ -4759,6 +4760,72 @@ to be completed. Service bindings use the existing revisioned logical
 catalog; they do not allocate or remove network resources. Selected
 native observations and actual receiver evidence remain distinct from
 historical admission status.
+
+### Public connection checks
+
+Open a current connection in Connections or Monitoring and expand the
+Check-Host form. Select a **public IP you are authorized to test**, then
+choose Ping or TCP with the intended port. Confirm disclosure before each
+new check. [Check-Host](https://check-host.net/about/api) may publish the
+target and results. The Controller sends the numeric address, optional TCP
+port and selected observer identifiers. No path names, private probe
+definitions, login material or URLs are sent. No public check runs on
+page load, refresh or restart.
+
+Check-Host discovers available locations at submission. The adapter
+selects up to two Iranian networks and two comparison networks with
+distinct ASNs when available. Locations are provider-reported. An absent
+Iranian observation means no measurement there. Compare the same IP,
+method and port within the same run. Check the individual rows when a
+region is mixed or a result is partial. Latency is the mean for successful
+Ping replies or the TCP connection time in milliseconds. A timeout alone
+cannot establish filtering. If an observer or the provider fails, inspect
+the source and retry explicitly if appropriate.
+
+A public reply is independent of a private receiver's response. If a
+public TCP connection succeeds while the application check fails, inspect
+the selected forwarding entry, receiver and engine evidence. A shared
+public IP does not transfer health between connections. This view never
+reroutes traffic, changes an incident or sends a notification.
+
+#### Authorized operations
+
+The local owner can use `nodrix ops -socket "$CONTROLLER_SOCKET" external-check`
+or POST to `/v1/connections/external-check`. API and MCP use `external_check`.
+Read the current `kind`, `id`, `revision` and `current_writer_generation`
+from `connection_detail`. Supply those first three fields and copy the
+writer value into `writer_generation` (including an empty value for the
+ordinary writer). Add these fields to the same input document.
+
+| Field | Value |
+| --- | --- |
+| `provider` | `check_host` |
+| `address` | Public numeric IPv4 or IPv6 without a scope identifier |
+| `method` | `ping` or `tcp` |
+| `port` | TCP port 1 to 65535, omitted for Ping |
+| `confirm_public` | `true` after disclosure approval |
+| `request_id` | Fresh 32-character lowercase hexadecimal request identifier |
+
+Use the same actor and unchanged request for replay. A reservation commits
+before submission. A duplicate returns the receipt without repeating
+the external effect. Newer admissions take precedence even if an older
+measurement finishes later. After an interrupted request, inspect its
+receipt before deciding to submit a new ID. Provider IO is bounded by
+the request deadline and a ten-second adapter budget. The Controller
+reports an unfinished reservation as interrupted after fifteen seconds.
+An interrupted submission may already have reached the provider.
+
+Scoped initiation requires both `external_check` and `connection_detail`
+on all participants. Reading observations requires `external_health` in
+addition to the respective connection read permission. A submitter without
+report access receives just a receipt. API and MCP `external_health`
+take `kind`, `id`, `revision` and optionally `request_id` to read
+a particular report for the current revision. Without the identifier
+the latest submission is selected, as in the connection views. The
+Controller reports the check window using its own admission and completion
+times. The receipt freshness policy defaults to 15 minutes measured from
+admission. Stale results are historical, and an inconsistent clock gives
+no current verdict.
 
 ### Unified logical connection catalog (R1 development)
 

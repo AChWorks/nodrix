@@ -1336,6 +1336,18 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 .check-panel,.check-panel .check-result,.check-panel .path-target { min-width:0; overflow-wrap:anywhere }
 .check-panel .path-target { font-variant-numeric:tabular-nums }
 .check-panel .context-actions { flex-wrap:wrap }
+.external-check { scroll-margin-block-start:6rem; min-inline-size:0; overflow-wrap:anywhere }
+.external-check:not(:has([data-external-report],[data-external-section])) { display:none }
+.external-check [data-external-report] { display:grid; gap:var(--row-gap); min-width:0 }
+.external-check .section-head,.external-check .mt-links { flex-wrap:wrap; gap:var(--row-gap) }
+.external-check [data-external-section] { margin:0; padding:0; border:0 }
+.external-check:has([data-external-report]) [data-external-section] { margin-block-start:var(--s3); border-block-start:1px solid var(--line); padding-block-start:var(--s3) }
+.external-check form { margin-block-start:var(--s3) }
+.external-check form button { justify-self:start; max-width:100%; white-space:normal }
+.external-check .mt-fields { align-items:end }
+.external-check .external-country { text-transform:uppercase; font-weight:600 }
+.external-check [data-outcome=observed] { color:var(--success) }
+.external-check [data-outcome=issue] { color:var(--danger) }
 .check-origin { font-size:.94rem; color:var(--muted) }
 .check-result .context-actions { margin-block-start:var(--s1) }
 .connection-evidence .table-wrap { margin-block:var(--s3) }

@@ -45,7 +45,9 @@ func (h *ConnectionHealth) include(c ConnectionCheck) {
 	default:
 		return
 	}
-	signal := checkSignal(c)
+	mergeCheckSignal(layer, checkSignal(c))
+}
+func mergeCheckSignal(layer *string, signal string) {
 	if *layer == "unmeasured" {
 		*layer = signal
 	} else if *layer != signal {

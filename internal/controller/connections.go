@@ -46,21 +46,23 @@ type ConnectionRecord struct {
 	changeDigest string
 }
 type ConnectionSummary struct {
-	Health         *ConnectionHealth       `json:"health,omitempty"`
-	Checks         []ConnectionCheck       `json:"checks,omitempty"`
-	Kind           string                  `json:"kind"`
-	ID             string                  `json:"id"`
-	Name           string                  `json:"name"`
-	Revision       int64                   `json:"revision"`
-	Retired        bool                    `json:"retired"`
-	Nodes          []string                `json:"nodes"`
-	Engines        []string                `json:"engines"`
-	Members        int                     `json:"members"`
-	Progress       *CreationPlanProgress   `json:"progress,omitempty"`
-	ManageAllowed  bool                    `json:"manage_allowed,omitempty"`
-	RuntimeState   string                  `json:"runtime_state"`
-	NativeEvidence []ConnectionListMember  `json:"native_evidence,omitempty"`
-	Traffic        []ConnectionListTraffic `json:"traffic,omitempty"`
+	External         *ExternalReport         `json:"external,omitempty"`
+	CanExternalCheck bool                    `json:"can_external_check,omitempty"`
+	Health           *ConnectionHealth       `json:"health,omitempty"`
+	Checks           []ConnectionCheck       `json:"checks,omitempty"`
+	Kind             string                  `json:"kind"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Revision         int64                   `json:"revision"`
+	Retired          bool                    `json:"retired"`
+	Nodes            []string                `json:"nodes"`
+	Engines          []string                `json:"engines"`
+	Members          int                     `json:"members"`
+	Progress         *CreationPlanProgress   `json:"progress,omitempty"`
+	ManageAllowed    bool                    `json:"manage_allowed,omitempty"`
+	RuntimeState     string                  `json:"runtime_state"`
+	NativeEvidence   []ConnectionListMember  `json:"native_evidence,omitempty"`
+	Traffic          []ConnectionListTraffic `json:"traffic,omitempty"`
 }
 type ConnectionSelection struct {
 	Kind     string           `json:"kind"`
@@ -368,12 +370,21 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	if err != nil {
 		return ConnectionDetail{}, nil, err
 	}
-	if out.CurrentRevision == out.Revision && (principal == nil || principal.hasOperation("probe_health")) {
+	if out.CurrentRevision == out.Revision && !out.Retired {
+		scope := connectionReadScope(out, members)
+		out.CanExternalCheck = principal == nil || principal.requirePairs("external_check", "", scope) == nil
 		rows := []ConnectionSummary{out.ConnectionSummary}
-		if err = s.fillConnectionChecks(ctx, tx, at, p, rows, [][]CreationPairMember{members}, principal, true); err != nil {
-			return ConnectionDetail{}, nil, err
+		if principal == nil || principal.hasOperation("probe_health") {
+			if err = s.fillConnectionChecks(ctx, tx, at, p, rows, [][]CreationPairMember{members}, principal, true); err != nil {
+				return out, nil, err
+			}
 		}
-		out.Checks, out.Health = rows[0].Checks, rows[0].Health
+		if principal == nil || principal.requirePairs("external_health", "", scope) == nil {
+			if err = s.fillExternal(ctx, tx, at, p, rows, []int{0}, ""); err != nil {
+				return out, nil, err
+			}
+		}
+		out.ConnectionSummary = rows[0]
 	}
 	var status *CreationOwnerStatus
 	if panelOwner != "" && workflow != nil {
@@ -434,6 +445,7 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 		batchSize = max(batchSize, 64)
 	}
 	var visibleMembers [][]CreationPairMember
+	var visibleExternal []int
 	err = s.visitConnections(ctx, tx, pos.LastNode, pos.LastResource, nodes, q.Search, batchSize, allow, func(d ConnectionSummary, scope []accessPair, members []CreationPairMember) (bool, error) {
 		if q.State == "active" && d.Retired || q.State == "retired" && !d.Retired {
 			return true, nil
@@ -463,6 +475,9 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 				return false, e
 			}
 		}
+		if !d.Retired && (principal == nil || principal.requirePairs("external_health", "", scope) == nil) {
+			visibleExternal = append(visibleExternal, len(out.Items))
+		}
 		out.Items = append(out.Items, d)
 		visibleMembers = append(visibleMembers, members)
 		return true, nil
@@ -477,6 +492,9 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 		if err = s.fillConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), out.Items, visibleMembers, principal, false); err != nil {
 			return out, err
 		}
+	}
+	if err = s.fillExternal(ctx, tx, at, DefaultDiscoveryPolicy(), out.Items, visibleExternal, ""); err != nil {
+		return out, err
 	}
 	if err = s.fillOptionalConnectionListTraffic(ctx, tx, out.Items, visibleMembers, canHistory); err != nil {
 		return out, err
