@@ -123,6 +123,7 @@ func (c Command) UsesTypedAttachment() bool {
 }
 
 type Resource struct {
+	Relay    *ManagedRelay    `json:"relay,omitempty"`
 	Engine   string           `json:"engine"`
 	Instance string           `json:"instance"`
 	Link     *Link            `json:"link,omitempty"`
@@ -138,6 +139,9 @@ func (r Resource) Validate() error {
 	if !ValidID(r.Instance) {
 		return errors.New("invalid instance identity")
 	}
+	if r.Engine != "relay" && r.Relay != nil {
+		return errors.New("relay payload requires the relay adapter")
+	}
 	if r.Engine != "probe" && r.Probe != nil {
 		return errors.New("probe definition belongs to a monitoring resource")
 	}
@@ -145,6 +149,11 @@ func (r Resource) Validate() error {
 		return errors.New("FRP payload belongs to an FRP resource")
 	}
 	switch r.Engine {
+	case "relay":
+		if r.Relay == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
+			return errors.New("exact managed relay payload required")
+		}
+		return r.Relay.Validate()
 	case "frp":
 		if r.FRP == nil || r.Link != nil || r.Backhaul != nil || r.Route != nil || r.Address != nil {
 			return errors.New("exact FRP endpoint payload required")
@@ -367,6 +376,9 @@ func (c Command) Validate() error {
 	if c.Version != c.WireVersion() || !ValidID(c.ID) || !ValidID(c.Node) || !ValidID(c.Epoch) || c.Fence < 0 || c.Actor == "" || !ValidWriterGeneration(c.WriterGeneration) {
 		return errors.New("invalid operation envelope")
 	}
+	if c.Resource.Engine == "relay" && !slices.Contains([]string{"ensure", "remove", "reconcile", "inspect", "takeover", "release"}, c.Action) {
+		return errors.New("unsupported relay operation")
+	}
 	if err := c.validateCreationMaterial(); err != nil {
 		return err
 	}
@@ -457,6 +469,9 @@ func (c Command) Validate() error {
 func (c Command) ValidateSource(source string) error {
 	if source != "local" && source != "remote" {
 		return errors.New("invalid evidence source")
+	}
+	if source == "local" && c.Resource.Engine == "relay" && c.Action == "ensure" && c.Actor != "local-recovery:boot" {
+		return errors.New("relay endpoints require authenticated Controller selection")
 	}
 	if source == "local" && c.CreationMaterial != nil {
 		return errors.New("generated material requires authenticated central workflow admission")
@@ -710,6 +725,7 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
+	CredentialRenewal     bool     `json:"credential_renewal,omitempty"`
 	ProtectedHandoff      bool     `json:"protected_handoff,omitempty"`
 	WriterGeneration      string   `json:"writer_generation,omitempty"`
 	Version               int      `json:"version"`

@@ -1210,9 +1210,7 @@ These are transport locators for the same logical Controller, **not**
 additional Controllers or trusted TLS terminators. Keep the original
 HTTPS authority, server name (including an explicitly configured
 `tls.server_name`), CA/client certificate and selected writer key
-unchanged. A relay forwards TCP/TLS end to end; NODRIX does not provision
-it, send it plaintext credentials, change host routing or require any
-relay product. Omit the list for existing direct-only behavior.
+unchanged. A transparent relay forwards encrypted traffic end to end. Use an external listener or a [managed relay](#managed-management-relay). Omit the list for existing direct-only behavior.
 
 For an already prepared or installed Agent, inspect or change only its
 management route selection without rewriting the original installation
@@ -1750,6 +1748,39 @@ same-selection identity recovery instead. Selection is not proof of
 publication, host reachability or successful installation. Existing
 installations do not depend on the mirror.
 
+#### Managed management relay
+
+For a matching fresh installation with an enrolled Agent, go to **Settings →
+Management → Managed relay** on the selected node. Keep a working management
+route and independent recovery on that host. Choose **Set up TCP relay**.
+Enter a specific local IP and unused port for management. Add a separate
+listener for online enrollment. Override the advertised addresses only
+when consumers use different DNS or NAT endpoints. Review both destinations
+and the reachable network before applying. The enrollment listener forwards
+the configured panel HTTPS endpoint, including other routes on that endpoint.
+No firewall or public exposure rules are created. Limit network access
+appropriately. A failed bind preserves unrelated processes. Resolve a
+collision before retrying and reconcile an uncertain operation first.
+
+After the Agent reports the selected listeners, use **Managed relay node**
+when adding a node by command or SSH. Offline file exchange only needs
+the management listener for eventual contact. Existing Agents use the
+same selector under **Management routes** or can configure dial addresses
+locally. Leave the selector unchanged for direct, profile or manual routes.
+The profile must match the Controller. Enrollment trust, mTLS and the
+[Agent credential lifecycle](AGENT-RENEWAL.md) are independent of forwarding.
+Keep artifact acquisition and SSH reachability available separately.
+
+Verify fresh authenticated contact and the active route on the consumer.
+Ready describes recent local listeners. Test reachability from the intended
+network. If access fails, check both listeners, name resolution and host
+policy. Use the existing ordered alternates or local route recovery. Before
+removal, move dependent routes and review pending invitations. The panel
+compares reported and pending endpoints, including bind and advertised
+addresses. Check unreported clients and unrelated DNS aliases separately.
+Removal closes the selected relay's connections. Preserve a replacement
+until clients have reconnected.
+
 **Existing authorized transparent Relay:** the enrollment HTTPS panel
 origin and Agent management origin are distinct. The command and SSH forms can
 select an existing enrollment relay TCP address (`host:port`) and
@@ -1765,9 +1796,7 @@ direct-primary behavior is unchanged. The canonical hostname, certificate
 trust, mTLS and admission/registration contracts are unchanged. An
 authenticated denial is not an alternate-route discovery signal.
 An offline selection can select the runtime address without any
-enrollment endpoint. This is support for a reachable independently
-configured compatible transparent TCP endpoint; automatic Agent-managed
-Relay provisioning remains separate work. Use only a release implementing the selected configuration field.
+enrollment endpoint. External overrides do not provision listeners. Use only a release implementing the selected configuration field.
 
 For ordinary **SSH-assisted installation → Install & Connect**, select the
 same verified release/profile, optional mirror, enrollment and management
@@ -1832,8 +1861,7 @@ A missing invitation after an interruption does not imply permission to
 replace an admitted identity; use the existing prepared configuration/
 identity recovery path. The initial failed invocation can also return
 the corresponding manual command to the authorized Owner. No automatic
-retry of native setup, managed relay listener or parallel installation
-executor is added.
+retry of native setup or parallel installation executor is added.
 Progress-enabled installation requires the matching Preview 4 launcher;
 previously published assets remain unchanged.
 

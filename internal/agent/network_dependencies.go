@@ -22,6 +22,17 @@ func localAddressUses(v protocol.Resource) []string {
 		return []string{v.Route.Source}
 	case v.Link != nil:
 		return []string{v.Link.UnderlayLocal}
+	case v.Relay != nil:
+		var out []string
+		for _, ep := range v.Relay.Endpoints() {
+			if bind, err := protocol.ParseBindEndpoint(ep.Listen); err == nil {
+				ip := bind.Addr().Unmap()
+				if ip.Is4() && !ip.IsUnspecified() && !slices.Contains(out, ip.String()) {
+					out = append(out, ip.String())
+				}
+			}
+		}
+		return out
 	case v.Backhaul != nil && v.Backhaul.Role == "server":
 		var out []string
 		for _, bind := range v.Backhaul.Bindings() {

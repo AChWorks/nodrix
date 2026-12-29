@@ -95,6 +95,10 @@ func (j *Journal) adapterFor(ctx context.Context, v protocol.Resource) (engine.A
 
 // The caller may already hold the journal's sole SQLite connection.
 func (j *Journal) adapterForSelection(ctx context.Context, q migrationRowReader, v protocol.Resource) (engine.Adapter, error) {
+	// The built-in service survives independent native registry replacement.
+	if v.Engine == "relay" && j.relay != nil {
+		return j.relay, nil
+	}
 	base, err := j.adapterRegistry().For(v)
 	if err != nil || (v.Engine != "frp" && v.Engine != "backhaul") {
 		return base, err

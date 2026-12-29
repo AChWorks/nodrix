@@ -234,7 +234,7 @@ func prepareControllerSetup(ctx context.Context, p localControllerSetupPlan) (ou
 	}
 	out.ServerCA = trust.ServerCA
 	// Marshal duration exactly as the runtime's native JSON decoder expects.
-	cfg := controllerConfig{DSN: dsn, Epoch: p.Epoch, Socket: p.Socket, Listen: p.Listen, TLS: trust.TLS, LocalOwners: []uint32{uint32(os.Geteuid())}, RequestBytes: p.RequestBytes, RequestTimeout: p.RequestTimeout}
+	cfg := controllerConfig{ClientRenewal: &clientRenewalConfig{Certificate: trust.TLS.CA, Key: trust.ClientIssuerKey, SHA256: trust.ClientCASHA256}, DSN: dsn, Epoch: p.Epoch, Socket: p.Socket, Listen: p.Listen, TLS: trust.TLS, LocalOwners: []uint32{uint32(os.Geteuid())}, RequestBytes: p.RequestBytes, RequestTimeout: p.RequestTimeout}
 	raw, err := json.MarshalIndent(struct {
 		controllerConfig
 		RequestTimeout string `json:"request_timeout"`

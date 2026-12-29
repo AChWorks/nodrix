@@ -211,7 +211,11 @@ func selectedAgentTrust(c agentConfig) (*recoveryTrustInput, error) {
 	if name == "" {
 		name = u.Hostname()
 	}
-	return &recoveryTrustInput{ServerRoots: loaded.config.RootCAs, ServerName: name, ClientChain: loaded.config.Certificates[0].Certificate}, nil
+	chain, err := agent.EffectiveClientChain(c.Journal, c.Node, c.Epoch, loaded.config.Certificates[0])
+	if err != nil {
+		return nil, err
+	}
+	return &recoveryTrustInput{ServerRoots: loaded.config.RootCAs, ServerName: name, ClientChain: chain}, nil
 }
 
 // This checks the actual combined restore-and-writer consumer, not archive

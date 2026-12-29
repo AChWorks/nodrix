@@ -120,6 +120,11 @@ func (s *Store) enqueueAgentMaintenance(ctx context.Context, selection protocol.
 		return out, diagnostic.Wrap("agent_update.begin", err)
 	}
 	defer tx.Rollback(ctx)
+	if req.ManagementChange != nil {
+		if err = lockRelayChanges(ctx, tx); err != nil {
+			return out, err
+		}
+	}
 	if err = s.lockActiveNode(ctx, tx, req.Node); err != nil {
 		return out, diagnostic.Wrap("agent_update.lock_node", err)
 	}
@@ -150,6 +155,9 @@ func (s *Store) enqueueAgentMaintenance(ctx context.Context, selection protocol.
 			return AgentUpdateStatus{}, e
 		}
 		c := req.ManagementChange
+		if err = s.checkRelayRoute(ctx, tx, c.Desired); err != nil {
+			return AgentUpdateStatus{}, err
+		}
 		if r == nil || !r.ManagementChanges || r.ManagementPaths == nil ||
 			r.ManagementPaths.Fingerprint() != c.ExpectedSHA256() || !r.ManagementPaths.SameAuthority(c.Desired) ||
 			r.Identity.Artifact != req.Artifact || r.Identity.OS != req.OS || r.Identity.Arch != req.Arch {

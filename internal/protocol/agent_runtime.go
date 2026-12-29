@@ -31,6 +31,11 @@ func (v AgentRuntimeIdentity) Validate() error {
 }
 
 type AgentRuntimeReport struct {
+	ManagedRelay bool `json:"managed_relay,omitempty"`
+	// Per-instance configuration digests qualify the exact owned listeners
+	// at this contact, not their future reachability or peer health.
+	RelayListeners map[string]string `json:"relay_listeners,omitempty"`
+
 	Identity AgentRuntimeIdentity `json:"identity"`
 	// Index into the Agent's locally configured management paths, not a
 	// peer address or remote capability/authority. Zero is the primary.

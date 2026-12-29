@@ -1,6 +1,6 @@
 CREATE TABLE controller_identity (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
- epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (31,32)),
+ epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (33,34)),
  -- Optional durable clock proof seed, not an enrollment credential.
  source_clock_seed bytea,
  writer_generation text NOT NULL DEFAULT ''
@@ -8,12 +8,17 @@ CREATE TABLE controller_identity (
 
 CREATE TABLE nodes (
  id text PRIMARY KEY, certificate text NOT NULL UNIQUE,
+ -- Enrollment evidence stays immutable within a writer generation.
+ active_certificate text,
  join_digest text NOT NULL, join_expires timestamptz,
  enrolled boolean NOT NULL DEFAULT false, revoked boolean NOT NULL DEFAULT false,
  last_seen timestamptz,
  -- NULL means no inventory reported.
  configured_adapters jsonb,
  agent_runtime jsonb,
+ -- Retain the last valid loaded route across polls without an optional
+ -- runtime report. This is dependency evidence only, never readiness.
+ last_management_paths jsonb,
  probe_catalog jsonb,
  probe_catalog_digest text NOT NULL DEFAULT '',
  probe_catalog_at timestamptz,
@@ -24,6 +29,19 @@ CREATE TABLE nodes (
  writer_generation text NOT NULL DEFAULT '',
  contact_generation text NOT NULL DEFAULT ''
 );
+
+CREATE UNIQUE INDEX node_authentication ON nodes ((coalesce(active_certificate,certificate)));
+-- One digest can never authorize two nodes, be re-enrolled after
+-- retirement or be recycled as an unrelated manual recovery.
+CREATE TABLE node_credentials (
+ certificate text PRIMARY KEY, node text NOT NULL REFERENCES nodes(id),
+ writer_generation text NOT NULL,
+ previous text NOT NULL DEFAULT '', request_sha256 text NOT NULL DEFAULT '',
+ issued_chain bytea, created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ activated_at timestamptz, superseded_at timestamptz
+);
+CREATE UNIQUE INDEX node_pending_credential ON node_credentials(node)
+ WHERE activated_at IS NULL AND superseded_at IS NULL;
 
 CREATE TABLE resource_authority (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,
@@ -62,6 +80,7 @@ CREATE INDEX jobs_uncertain ON jobs(node,resource,seq) WHERE state='uncertain';
 -- Retained exact lifecycle inspection resume by selected member; no new queue.
 CREATE INDEX jobs_instance_inspect_seq ON jobs(node,resource,seq DESC)
  WHERE command->>'action'='inspect' AND command ? 'instance_lifecycle';
+CREATE INDEX jobs_relay_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'relay:%';
 CREATE INDEX jobs_probe_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'probe:%';
 CREATE TABLE desired (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,

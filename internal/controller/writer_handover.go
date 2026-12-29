@@ -86,8 +86,8 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	// Serialize registration, revocation and handover of this exact node.
 	var enrolled, revoked bool
-	var certificate, generation string
-	err = tx.QueryRow(ctx, "SELECT enrolled,revoked,certificate,writer_generation FROM public.nodes WHERE id=$1 FOR UPDATE", node).Scan(&enrolled, &revoked, &certificate, &generation)
+	var certificate, activeCertificate, generation string
+	err = tx.QueryRow(ctx, "SELECT enrolled,revoked,certificate,coalesce(active_certificate,certificate),writer_generation FROM public.nodes WHERE id=$1 FOR UPDATE", node).Scan(&enrolled, &revoked, &certificate, &activeCertificate, &generation)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		if selection.Registration == nil {
@@ -159,7 +159,28 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	// Eligibility is the final effect of the same transaction. Historical
 	// last contact is not fresh contact under the newly selected writer.
-	if _, err := tx.Exec(ctx, "UPDATE public.nodes SET certificate=$2,writer_generation=$3 WHERE id=$1", node, selection.CertificateSHA256, s.writerGeneration); err != nil {
+	// Do not carry a pending proof across a writer change or reactivate
+	// a retired credential from the restored history.
+	if activeCertificate != selection.CertificateSHA256 {
+		// The backup can predate proof on the source. Accept precisely
+		// that reserved candidate only when this stopped Agent explicitly
+		// selected it in the new writer handover.
+		tag, err := tx.Exec(ctx, `UPDATE public.node_credentials SET activated_at=clock_timestamp()
+   WHERE node=$1 AND certificate=$2 AND previous=$3 AND writer_generation=$4 AND activated_at IS NULL AND superseded_at IS NULL`,
+			node, selection.CertificateSHA256, activeCertificate, generation)
+		if err != nil {
+			return out, err
+		}
+		if tag.RowsAffected() == 0 {
+			if err := reserveInitialCredential(ctx, tx, node, s.writerGeneration, selection.CertificateSHA256); err != nil {
+				return out, err
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, "UPDATE public.node_credentials SET superseded_at=clock_timestamp() WHERE node=$1 AND activated_at IS NULL AND superseded_at IS NULL", node); err != nil {
+		return out, err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE public.nodes SET certificate=$2,active_certificate=NULL,writer_generation=$3 WHERE id=$1", node, selection.CertificateSHA256, s.writerGeneration); err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.bind_node", err)
 	}
 	if _, err := tx.Exec(ctx, "INSERT INTO public.writer_handover_receipts(generation,node,journal_sha256,manifest_sha256,certificate,previous_generation,pairing_receipts) VALUES($1,$2,$3,$4,$5,$6,$7)", s.writerGeneration, node, out.JournalSHA256, out.ManifestSHA256, selection.CertificateSHA256, h.PreviousGeneration, pairingReceipts); err != nil {

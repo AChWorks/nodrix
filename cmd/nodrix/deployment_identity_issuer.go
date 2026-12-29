@@ -248,34 +248,10 @@ func issueSelectedNodeClient(ctx context.Context, p localClientIssuePlan, reques
 	if err = deployment.TrustedInstallDirectory(filepath.Dir(p.Directory)); err != nil {
 		return out, err
 	}
-	keyRaw, err := readIdentityPrivate(p.IssuerKey)
+	chainPEM, err := signNodeClient(req.Node, csr, issuer, issuerPEM, p.IssuerKey, now, expiry)
 	if err != nil {
 		return out, err
 	}
-	defer clear(keyRaw)
-	pair, err := tls.X509KeyPair(issuerPEM, keyRaw)
-	if err != nil {
-		return out, identityFailure("issuer_key", "configuration", "selected issuer certificate and private key do not match", err)
-	}
-	signer, ok := pair.PrivateKey.(crypto.Signer)
-	if !ok {
-		return out, identityFailure("issuer_key", "configuration", "selected issuer key cannot sign certificates", nil)
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return out, err
-	}
-	if serial.Sign() == 0 {
-		serial.SetInt64(1)
-	}
-	// Construct a client-only certificate. Never copy CSR-controlled SAN,
-	// key-usage, CA or other extension requests into the issued identity.
-	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: req.Node}, NotBefore: now, NotAfter: expiry, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true}
-	der, err := x509.CreateCertificate(rand.Reader, template, issuer, csr.PublicKey, signer)
-	if err != nil {
-		return out, identityFailure("issue", "validation", "selected issuer could not issue client certificate", err)
-	}
-	chainPEM := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), issuerPEM...)
 	if _, err = validate(chainPEM); err != nil {
 		return out, err
 	}
@@ -373,4 +349,36 @@ func finalizeSelectedNodeIdentity(ctx context.Context, directory, registrationEx
 		return out, identityFailure("registration", "integrity", "observed registration differs from retained identity", nil)
 	}
 	return localNodeFinalizeResult{RequestSHA256: node.result.RequestSHA256, Configuration: node.result.Request.Configuration, Registration: reg}, nil
+}
+
+func signNodeClient(node string, csr *x509.CertificateRequest, issuer *x509.Certificate, issuerPEM []byte, keyPath string, now, expiry time.Time) ([]byte, error) {
+	keyRaw, err := readIdentityPrivate(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(keyRaw)
+	pair, err := tls.X509KeyPair(issuerPEM, keyRaw)
+	if err != nil {
+		return nil, identityFailure("issuer_key", "configuration", "selected issuer certificate and private key do not match", err)
+	}
+	signer, ok := pair.PrivateKey.(crypto.Signer)
+	if !ok {
+		return nil, identityFailure("issuer_key", "configuration", "selected issuer key cannot sign certificates", nil)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, err
+	}
+	if serial.Sign() == 0 {
+		serial.SetInt64(1)
+	}
+	// Construct a client-only certificate. Never copy CSR-controlled SAN,
+	// key-usage, CA or other extension requests into the issued identity.
+	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: node}, NotBefore: now, NotAfter: expiry, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, template, issuer, csr.PublicKey, signer)
+	if err != nil {
+		return nil, identityFailure("issue", "validation", "selected issuer could not issue client certificate", err)
+	}
+	chainPEM := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), issuerPEM...)
+	return chainPEM, nil
 }

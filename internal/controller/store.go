@@ -15,7 +15,6 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -92,8 +91,8 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // Both current schema modes share the same complete layout. The recovered
 // mode binds an explicitly selected writer; it is not a feature migration.
 const (
-	ControllerSchemaCurrent   = 31
-	ControllerSchemaRecovered = 32
+	ControllerSchemaCurrent   = 33
+	ControllerSchemaRecovered = 34
 )
 
 func SupportsControllerSchema(version int) bool {
@@ -199,20 +198,15 @@ func registrationExpiry(r protocol.NodeRegistration) (*time.Time, error) {
 	return expiry.Deadline(), nil
 }
 
-type accessSQLWriter interface {
-	rowReader
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}
-
 func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error {
-	if !hasHumanRequest(ctx) {
-		return s.registerFrom(ctx, s.db, r)
-	}
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback(ctx)
+	if e = s.lockCurrentWriter(ctx, tx); e != nil {
+		return e
+	}
 	if e = s.registerFrom(ctx, tx, r); e != nil {
 		return e
 	}
@@ -221,7 +215,7 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 	}
 	return diagnostic.Wrap("register.commit", tx.Commit(ctx))
 }
-func (s *Store) registerFrom(ctx context.Context, q accessSQLWriter, r protocol.NodeRegistration) error {
+func (s *Store) registerFrom(ctx context.Context, q pgx.Tx, r protocol.NodeRegistration) error {
 	expiry, e := registrationExpiry(r)
 	if e != nil {
 		return e
@@ -236,7 +230,7 @@ func (s *Store) registerFrom(ctx context.Context, q accessSQLWriter, r protocol.
 		return diagnostic.Wrap("register.insert_node", e)
 	}
 	if tag.RowsAffected() == 1 {
-		return nil
+		return reserveInitialCredential(ctx, q, r.Node, s.writerGeneration, r.CertificateSHA256)
 	}
 	// Use a new statement snapshot: a concurrent conflicting INSERT may
 	// have committed after the first statement's snapshot was acquired.
@@ -272,7 +266,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
-	e := s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE certificate=$1 AND enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)", cert, s.writerGeneration).Scan(&node)
+	e := s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE coalesce(active_certificate,certificate)=$1 AND enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)", cert, s.writerGeneration).Scan(&node)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return "", diagnostic.Known("authenticate.node", "denied", ErrDenied)
 	}
@@ -505,6 +499,12 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 }
 
 func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
+	if c.Resource.Engine == "relay" {
+		return diagnostic.Known("relay.owner", "denied", ErrDenied)
+	}
+	return s.insertCommandTx(ctx, tx, c, raw)
+}
+func (s *Store) insertCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
 	exists, e := exactRetainedJob(ctx, tx, c)
 	if e != nil || exists {
 		return e
@@ -612,7 +612,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		}
 	}
 	runtimeRaw := encodeAgentRuntime(runtimeReport)
-	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
+	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,last_management_paths=coalesce($4::jsonb->'management_paths',last_management_paths),agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.update_contact", e)
 	}

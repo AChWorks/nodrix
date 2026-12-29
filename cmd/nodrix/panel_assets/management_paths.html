@@ -10,7 +10,7 @@
 {{range .Ops.Nodes}}<tr><td data-label="{{t $.Lang "node"}}">{{template "node_name" .}}</td><td data-label="{{t $.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $ "node" .)}}{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}
 <details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "node_management"}}</summary>
 {{template "management_route_values" (dict "lang" $.Lang "paths" .)}}
-</details>{{end}}{{end}}</td><td data-label="{{t $.Lang "management_authority"}}">{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}<bdi dir="ltr">{{.ControllerURL}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}{{else}}{{t $.Lang "unknown"}}{{end}}</td><td data-label="{{t $.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</td><td><a class="button" href="/nodes/{{.Node}}/management">{{t $.Lang "review_routes"}}</a></td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}
+</details>{{end}}{{end}}</td><td data-label="{{t $.Lang "management_authority"}}">{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}<bdi dir="ltr">{{.ControllerURL}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}{{else}}{{t $.Lang "unknown"}}{{end}}</td><td data-label="{{t $.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</td><td><a class="button" href="/nodes/{{.Node}}/management">{{t $.Lang "review_routes"}}</a>{{if and .LastRuntime .LastRuntime.ManagedRelay}} <a class="button" href="/nodes/{{.Node}}/management#managed-relay">{{t $.Lang "relay_title"}}</a>{{end}}</td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}
 </tbody></table></div>{{with .Ops.Next}}<a class="button" href="/settings/management{{.}}">{{t $.Lang "access_next"}}</a>{{end}}{{end}}</section>
 {{end}}
 {{end}}
@@ -64,17 +64,19 @@
 {{end}}
 </section>
 </div>
+{{template "relay_panel" $}}
 <section class="card fields"><h2>{{t $.Lang "management_edit"}}</h2>
 {{if .Review}}
 <div class="two-col"><div><h3>{{t $.Lang "management_previous"}}</h3>{{template "management_route_values" (dict "lang" $.Lang "paths" .Review.ManagementChange.Previous)}}</div><div><h3>{{t $.Lang "management_desired"}}</h3>{{template "management_route_values" (dict "lang" $.Lang "paths" .Review.ManagementChange.Desired)}}</div></div>
 <p>{{t $.Lang "management_review_help"}}</p>
 {{if .Uncertain}}<p class="alert" role="status">{{t $.Lang "management_uncertain"}}</p><a class="button" href="/nodes/{{.Node}}/management?operation={{.AttemptID}}">{{t $.Lang "management_lookup"}} <bdi>{{.AttemptID}}</bdi></a>{{end}}
 <form method="post" action="/nodes/{{.Node}}/management" class="fields busy-form" data-working="{{t $.Lang "working"}}">
-<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="apply"><input type="hidden" name="selection" value="{{.Raw}}"><input type="hidden" name="signature" value="{{.Signature}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="apply"><input type="hidden" name="selection" value="{{.Raw}}"><input type="hidden" name="signature" value="{{.Signature}}"><input type="hidden" name="managed_relay" value="{{.RelayKey}}">
 <div class="context-actions"><button class="primary">{{t $.Lang "management_apply"}}</button><a class="button" href="/nodes/{{.Node}}/management">{{t $.Lang "management_new_review"}}</a></div></form>
 {{else if .CanEdit}}
 <form method="post" action="/nodes/{{.Node}}/management" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="review"><input type="hidden" name="expected" value="{{.Expected}}">
+{{template "relay_picker" (dict "lang" $.Lang "choices" .Choices "selected" .RelayKey "help" "relay_replace")}}
 <div class="field"><label for="management-primary">{{t $.Lang "management_primary"}}</label><input id="management-primary" name="primary" value="{{.Primary}}" dir="ltr" spellcheck="false" aria-describedby="management-primary-help"><small class="field-help" id="management-primary-help">{{t $.Lang "management_primary_help"}}</small></div>
 <div class="field"><label for="management-alternates">{{t $.Lang "management_alternates"}}</label><textarea id="management-alternates" name="alternates" rows="4" dir="ltr" spellcheck="false" aria-describedby="management-alternates-help">{{.Alternates}}</textarea><small class="field-help" id="management-alternates-help">{{t $.Lang "management_alternates_help"}}</small></div>
 <div class="context-actions"><button class="primary">{{t $.Lang "management_review"}}</button></div></form>
@@ -91,3 +93,60 @@
 </section>
 {{else}}<div class="page-head"><h1>{{t .Lang "node_management"}}</h1><a class="button" href="/nodes">{{t .Lang "fleet_nodes"}}</a></div>{{end}}
 {{end}}
+
+{{define "relay_picker"}}{{if .choices}}
+<div class="field"><label for="managed-relay-choice">{{t .lang "relay_use"}}</label>
+<select id="managed-relay-choice" name="managed_relay" dir="ltr">
+<option value="">{{t .lang "relay_default"}}</option>
+{{range .choices}}<option value="{{.Key}}" {{if eq $.selected .Key}}selected{{end}}>{{.Node}} · {{.Method}} · {{.Management}}{{with .Enrollment}} / {{.}}{{end}} → {{.Target}}</option>{{end}}
+</select><small class="field-help">{{t .lang .help}}</small></div>
+{{end}}{{end}}
+
+{{define "relay_endpoints"}}
+<dl>{{range .relay.Endpoints}}<dt>{{t $.lang "relay_bind"}}</dt><dd><bdi dir="ltr" class="mono">{{.Listen}} → {{.Target}}</bdi></dd>
+<dt>{{t $.lang "relay_address"}}</dt><dd><bdi dir="ltr" class="mono">{{.Address}}</bdi></dd>{{end}}</dl>
+{{end}}
+
+{{define "relay_panel"}}
+{{$n:=.Ops.ManagementPaths.Node}}
+{{with .Ops.ManagementPaths.Relay}}
+<section class="card fields" id="managed-relay">
+<h2>{{t $.Lang "relay_title"}}</h2>
+<p class="sub">{{t $.Lang "relay_intro"}}</p>
+{{if .Review}}
+{{$r:=.Review}}
+<h3>{{t $.Lang (printf "relay_%s" $r.Action)}} · <bdi>{{$n}} · {{$r.Relay.Method}}</bdi></h3>
+{{template "relay_endpoints" (dict "lang" $.Lang "relay" $r.Relay)}}
+{{if $r.Pending}}<p class="alert">{{t $.Lang "relay_pending"}}</p>{{range $r.Pending}}<bdi>{{.}}</bdi>{{end}}{{end}}
+<form method="post" action="/nodes/{{$n}}/management#managed-relay" class="fields busy-form" data-working="{{t $.Lang "working"}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="relay_apply"><input type="hidden" name="relay_action" value="{{$r.Action}}"><input type="hidden" name="expected" value="{{$r.Expected}}">
+<input type="hidden" name="selection" value="{{.Raw}}"><input type="hidden" name="signature" value="{{.Signature}}">
+<input type="hidden" name="management_listen" value="{{$r.Relay.Management.Listen}}"><input type="hidden" name="management_address" value="{{$r.Relay.Management.Address}}">
+{{with $r.Relay.Enrollment}}<input type="hidden" name="enrollment_listen" value="{{.Listen}}"><input type="hidden" name="enrollment_address" value="{{.Address}}">{{end}}
+<label><input type="checkbox" name="confirm" value="yes" required> {{t $.Lang "relay_confirm"}}</label>
+<div class="context-actions"><button class="primary">{{t $.Lang (printf "relay_%s" $r.Action)}}</button><a class="button" href="/nodes/{{$n}}/management#managed-relay">{{t $.Lang "cancel"}}</a></div>
+</form>
+{{else}}
+{{range .Statuses}}
+<div class="section-head"><h3><bdi>{{.Relay.Method}} · {{.Relay.Management.Address}}</bdi></h3><span class="status s-{{.State}}"><bdi>{{.State}}</bdi></span></div>
+<details {{if not .Ready}}open{{end}}><summary>{{t $.Lang "operation_id"}} · <bdi>{{.Operation}}</bdi></summary>
+{{template "relay_endpoints" (dict "lang" $.Lang "relay" .Relay)}}
+{{with .Detail}}<p><bdi>{{.}}</bdi></p>{{end}}</details>
+{{if .Dependents}}<p>{{t $.Lang "relay_dependents"}} {{range .Dependents}}<bdi>{{.}}</bdi> {{end}}</p>{{end}}
+{{if and (ne .State "queued") (ne .State "dispatched") (ne .State "removed")}}
+<form method="post" action="/nodes/{{$n}}/management#managed-relay" class="context-actions">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="relay_review"><input type="hidden" name="expected" value="{{.Operation}}">
+{{if eq .State "uncertain"}}<button name="relay_action" value="reconcile">{{t $.Lang "relay_reconcile"}}</button>{{else}}
+{{if not .Ready}}<button name="relay_action" value="ensure">{{t $.Lang "relay_retry"}}</button>{{end}}
+{{if and .Managed (not .Dependents)}}<button name="relay_action" value="remove">{{t $.Lang "relay_remove"}}</button>{{end}}{{end}}</form>{{end}}
+{{end}}
+{{if .Target}}<details class="technical-details"><summary>{{t $.Lang "relay_add"}}</summary>
+<form method="post" action="/nodes/{{$n}}/management#managed-relay" class="fields">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="relay_review"><input type="hidden" name="relay_action" value="ensure">
+<div class="field"><label>{{t $.Lang "relay_mgmt"}}<input name="management_listen" dir="ltr" required placeholder="192.0.2.1:17790"></label><small class="field-help" dir="ltr">→ {{.Target}}</small></div>
+{{if .Enrollment}}<div class="field"><label>{{t $.Lang "relay_enroll"}}<input name="enrollment_listen" dir="ltr" placeholder="192.0.2.1:17788"></label><small class="field-help" dir="ltr">→ {{.Enrollment}}</small></div>{{end}}
+<details class="technical-details"><summary>{{t $.Lang "relay_nat"}}</summary>
+<div class="field"><label>{{t $.Lang "onboarding_management_route"}}<input name="management_address" dir="ltr"></label></div>
+{{if .Enrollment}}<div class="field"><label>{{t $.Lang "onboarding_enrollment_route"}}<input name="enrollment_address" dir="ltr"></label></div>{{end}}</details>
+<div class="context-actions"><button>{{t $.Lang "connection_step_review"}}</button></div></form></details>{{end}}
+{{end}}</section>{{end}}{{end}}

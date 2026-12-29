@@ -37,6 +37,10 @@ type SyncConfig struct {
 	PathRunner                                  engine.PathRunner
 }
 type Syncer struct {
+	clientMu             sync.RWMutex
+	credential           *clientCredential
+	credentialWarned     bool
+	proofRoute           int
 	peerProtectedHandoff bool
 	handoffPending       bool
 	handoffReady         chan handoffOpportunity
@@ -112,6 +116,16 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	tr.TLSClientConfig = c.TLS.Clone()
+	var credential *clientCredential
+	if len(c.TLS.Certificates) == 1 && c.TLS.GetClientCertificate == nil && j.path != "" {
+		var pair tls.Certificate
+		credential, pair, e = loadCredential(j.path, j.node, j.epoch, c.TLS.Certificates[0])
+		if e != nil {
+			return nil, e
+		}
+		tr.TLSClientConfig.Certificates = []tls.Certificate{pair}
+		tr.TLSClientConfig.ClientSessionCache = nil
+	}
 	if j.writerGeneration != "" {
 		// Preserve ordinary chain/name verification and any caller's
 		// existing verifier. The selected public key binds only this
@@ -136,7 +150,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, managementPaths: paths, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, firstPoll: make(chan struct{}), telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
+	return &Syncer{credential: credential, j: j, c: c, managementPaths: paths, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, firstPoll: make(chan struct{}), telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -279,11 +293,13 @@ func (s *Syncer) reportManagementPath(ctx context.Context, index int) {
 	slog.InfoContext(ctx, "authenticated management path selected", "node", s.j.node, "path_index", index, "primary", index == 0)
 }
 func (s *Syncer) session(ctx context.Context) error {
+	s.resumeCredential(ctx)
 	v, e := s.managementSession(ctx)
 	if e != nil {
 		return e
 	}
 
+	s.renewCredential(ctx, v.CredentialRenewal)
 	s.peerProtectedHandoff = v.ProtectedHandoff
 	s.peerAgentRuntime = v.AgentRuntime
 	s.peerTelemetryRuntime = v.AgentRuntime && v.TelemetryRuntime
@@ -644,7 +660,7 @@ func (s *Syncer) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(s.c.PollInterval):
+		case <-time.After(s.nextSyncDelay()):
 		}
 	}
 }

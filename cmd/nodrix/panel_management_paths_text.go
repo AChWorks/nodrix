@@ -1,6 +1,26 @@
 package main
 
 var panelManagementMessages = map[string][2]string{
+	"relay_use":        {"Managed relay node", "نود رلهٔ مدیریت"},
+	"relay_default":    {"Use profile or manual settings", "استفاده از پروفایل یا تنظیمات دستی"},
+	"relay_join":       {"Select a relay for this profile instead of entering manual addresses. Online enrollment uses both listeners.", "برای این پروفایل رله انتخاب کنید یا نشانی‌ها را دستی وارد کنید. ثبت‌نام آنلاین از هر دو درگاه استفاده می‌کند."},
+	"relay_replace":    {"A selected relay replaces the primary route below. Alternates keep their order.", "رلهٔ انتخابی جای مسیر اصلی زیر را می‌گیرد. ترتیب مسیرهای جایگزین حفظ می‌شود."},
+	"relay_bind":       {"Listener → Controller", "درگاه ورودی ← کنترلر"},
+	"relay_address":    {"Advertised address", "نشانی اعلام‌شده"},
+	"relay_title":      {"Managed relay", "رلهٔ مدیریت"},
+	"relay_intro":      {"This node forwards encrypted connections to the Controller. Ready means the Agent recently reported its listeners. Check reachability from the connecting node. Keep independent access and restrict ingress on the host network.", "این نود اتصال‌های رمزگذاری‌شده را به کنترلر هدایت می‌کند. وضعیت ready گزارش اخیر درگاه‌های Agent است. دسترسی را از نود متصل‌شونده بررسی کنید. دسترسی مستقل را حفظ و ورودی شبکه را روی میزبان مدیریت کنید."},
+	"relay_ensure":     {"Apply relay settings", "اعمال تنظیمات رله"},
+	"relay_remove":     {"Remove relay", "حذف رله"},
+	"relay_reconcile":  {"Check uncertain operation", "بررسی عملیات نامشخص"},
+	"relay_retry":      {"Review retry", "بررسی تلاش مجدد"},
+	"relay_pending":    {"These pending selections may lose access if you remove this relay. Cancel or replace them first if still needed.", "با حذف رله ممکن است این درخواست‌ها دسترسی را از دست بدهند. در صورت نیاز ابتدا آن‌ها را لغو یا جایگزین کنید."},
+	"relay_confirm":    {"I reviewed these endpoints and the impact on access. Firewall rules stay unchanged.", "درگاه‌ها و اثر تغییر روی دسترسی را بررسی کردم. قوانین فایروال تغییر نمی‌کنند."},
+	"relay_dependents": {"Move these routes before removal", "پیش از حذف این مسیرها را جابه‌جا کنید"},
+	"relay_add":        {"Set up TCP relay", "راه‌اندازی رلهٔ TCP"},
+	"relay_mgmt":       {"Management listener · local IP:port", "درگاه مدیریت · IP:port محلی"},
+	"relay_enroll":     {"Enrollment listener · optional local IP:port", "درگاه ثبت‌نام · IP:port محلی اختیاری"},
+	"relay_nat":        {"Override advertised addresses for NAT or DNS", "تنظیم نشانی‌های اعلام‌شده برای NAT یا DNS"},
+
 	"management_finished":                           {"Finished", "پایان عملیات"},
 	"node_management":                               {"Management routes", "مسیرهای مدیریت"},
 	"management_intro":                              {"Choose how this Agent reaches its Controller. Node identity, TLS trust and native workloads are unchanged.", "مسیر دسترسی این Agent به کنترلر را انتخاب کنید. هویت نود، اعتماد TLS و سرویس‌های بومی تغییر نمی‌کنند."},

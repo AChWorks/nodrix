@@ -37,6 +37,8 @@ type independentOnboardingRecord struct {
 type independentSelectionLink struct{ ID, Node, Version, Expiry string }
 
 type panelIndependentView struct {
+	Choices                                                                                                 []relayChoice
+	RelayKey                                                                                                string
 	Selections                                                                                              []independentSelectionLink
 	Mode, ID, Node, Profile, RegistrationExpiry, CertificateExpiry                                          string
 	RegistrationExpiryMode                                                                                  string
@@ -207,6 +209,17 @@ func (p *panel) independentView(w http.ResponseWriter, r *http.Request, s panelS
 			page.Onboarding.ProfilesUnavailable = true
 		}
 	}
+	if p.backup != nil && p.backup.store != nil && len(page.Onboarding.Profiles) > 0 {
+		var targets []string
+		for _, profile := range page.Onboarding.Profiles {
+			targets = append(targets, profile.RelayTarget)
+		}
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		if rows, e := p.backup.store.ManagedRelays(ctx); e == nil {
+			page.Onboarding.Independent.Choices = relayChoices(rows, "", targets, onlineIndependentMode(mode), p.relayEnrollment())
+		}
+	}
 	// Recover selections from their existing durable records, not a
 	// second catalog or any readable copy of the invitation secret.
 	if entries, err := os.ReadDir(p.cfg.State); err == nil {
@@ -301,7 +314,27 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(err)
 			return
 		}
-		profile, err = profile.withManagementDial(view.ManagementDialAddress)
+		management, enrollment := view.ManagementDialAddress, view.EnrollmentDialAddress
+		view.RelayKey = get("managed_relay")
+		if view.RelayKey != "" {
+			if management != "" || enrollment != "" {
+				fail(onboardingError("profile", "choose a managed relay or manual dial addresses"))
+				return
+			}
+			_, cfg, e := profile.validate(profile.Directory)
+			if e != nil {
+				fail(e)
+				return
+			}
+			target, _ := protocol.RelayTarget(cfg.ControllerURL)
+			selected, e := selectRelay(view.Choices, view.RelayKey, view.Node, target)
+			if e != nil {
+				fail(e)
+				return
+			}
+			management, enrollment = selected.Management, selected.Enrollment
+		}
+		profile, err = profile.withManagementDial(management)
 		if err != nil {
 			fail(err)
 			return
@@ -351,7 +384,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 			fail(onboardingError("profile", "Agent release launcher target is unverified; select the exact release target metadata or use the independently selected local launcher with offline enrollment"))
 			return
 		}
-		record := independentOnboardingRecord{Mode: mode, LauncherArch: arch, MirrorURL: view.MirrorURL, EnrollmentDialAddress: view.EnrollmentDialAddress, Profile: profile, Issuer: sshOnboardingIssuer{
+		record := independentOnboardingRecord{Mode: mode, LauncherArch: arch, MirrorURL: view.MirrorURL, EnrollmentDialAddress: enrollment, Profile: profile, Issuer: sshOnboardingIssuer{
 			Certificate: resolved.Profile.IssuerCertificate, Key: resolved.Profile.IssuerKey,
 			SHA256: resolved.IssuerSHA256, NotAfter: certEnd.Format(time.RFC3339)}}
 		record.LocalArtifactSource = resolved.Profile.BinarySource
@@ -413,7 +446,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 				return
 			}
 		}
-		if err = p.publishIndependentRecord(ctx, record); err != nil {
+		if err = p.publishWithRelay(ctx, record, view.RelayKey); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				p.redirect(w, r, independentURL(mode, view.ID))
 				return

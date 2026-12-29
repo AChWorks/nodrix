@@ -205,6 +205,7 @@
 <div class="field"><label for="independent-mirror">{{t .Lang "onboarding_mirror"}}</label><input id="independent-mirror" name="mirror_url" type="url" dir="ltr" value="{{$i.MirrorURL}}" placeholder="https://mirror.example.com/nodrix" aria-describedby="independent-mirror-help"><small id="independent-mirror-help" class="field-help">{{t .Lang "onboarding_mirror_help"}}</small></div>
 {{end}}
 {{if eq $i.Mode "command"}}{{template "independent_cert_expiry" (dict "Lang" .Lang "expiry" $i.CertificateExpiry)}}</div></details>{{end}}
+{{template "relay_picker" (dict "lang" .Lang "choices" $i.Choices "selected" $i.RelayKey "help" "relay_join")}}
 <details class="technical-details" {{if or $i.EnrollmentDialAddress $i.ManagementDialAddress}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "onboarding_alternate_route"}}</summary><div class="fields"><p class="sub">{{t .Lang "onboarding_alternate_route_help"}}</p>
 {{if ne $i.Mode "offline"}}
 <div class="field"><label for="independent-enrollment-route">{{t .Lang "onboarding_enrollment_route"}}</label><input id="independent-enrollment-route" name="enrollment_dial_address" dir="ltr" value="{{$i.EnrollmentDialAddress}}" placeholder="relay.example.com:443" aria-describedby="independent-enrollment-route-help"><small id="independent-enrollment-route-help" class="field-help">{{t .Lang "onboarding_enrollment_route_help"}}</small></div>

@@ -341,6 +341,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		}
 	}
 	conn.Close(ctx)
+	t.Run("credential_transition", func(t *testing.T) { testCredentialPG(t, ctx, s, pool, serverCert, ca, caKey) })
 	t.Run("alternate_management_paths", func(t *testing.T) {
 		testAlternateManagementPaths(t, ctx, s, pool, serverCert, issue(t, 101, x509.ExtKeyUsageClientAuth))
 	})

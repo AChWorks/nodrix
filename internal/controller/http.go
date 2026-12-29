@@ -109,6 +109,7 @@ func (s *Store) LocalWithOwnerCreation(requestTimeout time.Duration, owner func(
 	m := http.NewServeMux()
 	s.registerOperationalReads(m, requestTimeout)
 	if owner != nil {
+		s.registerCredentialOwner(m, requestTimeout, owner)
 		s.registerCreationOwnerOperations(m, requestTimeout, owner)
 		s.registerConnectionOperations(m, requestTimeout, owner)
 		s.registerHandoffOwner(m, requestTimeout, owner)
@@ -446,12 +447,17 @@ func (s *Store) LocalWithOwnerCreation(requestTimeout time.Duration, owner func(
 	return m
 }
 func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
+	return s.RemoteWithRenewal(requestTimeout, nil)
+}
+
+func (s *Store) RemoteWithRenewal(requestTimeout time.Duration, issuer *ClientIssuer) http.Handler {
 	m := http.NewServeMux()
+	s.registerCredentialRemote(m, requestTimeout, issuer)
 	cert := func(r *http.Request) string {
-		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) == 0 {
-			return ""
+		if leaf := verifiedClient(r, nil); leaf != nil {
+			return protocol.Digest(leaf.Raw)
 		}
-		return protocol.Digest(r.TLS.PeerCertificates[0].Raw)
+		return ""
 	}
 	auth := func(w http.ResponseWriter, r *http.Request) (string, bool) {
 		if cert(r) == "" {
@@ -480,11 +486,12 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 			s.sendError(w, r, e, identityAttrs(j.Node, "", "")...)
 			return
 		}
+		v.CredentialRenewal = issuer.managed(r, v.Node)
 		localapi.JSON(w, 200, v)
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		if n, ok := auth(w, r); ok {
-			localapi.JSON(w, 200, protocol.JoinResult{Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true})
+			localapi.JSON(w, 200, protocol.JoinResult{CredentialRenewal: issuer.managed(r, n), Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true})
 		}
 	})
 	s.registerHandoffRemote(m, requestTimeout, auth)
