@@ -783,7 +783,7 @@ func (c *operatorConsole) guidedConnectionCorrection() error {
 	if err = c.connectionRequest("creation-status", []string{"-id", id}, nil, &status); err != nil {
 		return err
 	}
-	if status.Plan.Origin != "local-owner" || (status.Progress.State != "partial" && status.Progress.State != "rejected") {
+	if status.Plan.Origin != "local-owner" || !status.CanRetryRejected() {
 		return errors.New("select a correctable local-owner workflow")
 	}
 	draft := controller.CreationCorrectionDraft{WorkflowID: id, ExpectedPlanRevision: status.Plan.Revision, ExpectedStageRevision: status.History.Revision}

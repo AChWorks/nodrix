@@ -79,13 +79,7 @@ func humanConnectionCanCorrect(v *panelHumanView, status *controller.CreationOwn
 		status.Plan.HumanAuthority == nil || status.Plan.HumanAuthority.Account != v.Selected.ID {
 		return false
 	}
-	switch status.Progress.State {
-	case "ready", "partial", "rejected":
-		return true
-	case "historical":
-		return len(status.CorrectionRemainingStages()) != 0
-	}
-	return false
+	return len(status.CorrectionRemainingStages()) != 0
 }
 
 func (p *panel) humanConnectionPage(w http.ResponseWriter, r *http.Request, s panelSession) (panelPage, bool) {

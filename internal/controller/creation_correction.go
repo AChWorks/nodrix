@@ -43,11 +43,26 @@ func correctionSelectionError() error {
 // CorrectionRemainingStages shares the compiler's stage boundary. It is
 // a presentation projection, never authority to admit or modify effects.
 func (v CreationPlanView) CorrectionRemainingStages() []CreationPlannedStage {
-	first, _, err := correctionStart(v)
-	if err != nil || first >= int64(len(v.Plan.Stages)) {
-		return nil
+	stages, _ := v.correctionStages()
+	return stages
+}
+
+// CanRetryRejected distinguishes a settled rejection from a review of
+// future stages. Historical progress alone does not distinguish the two.
+func (v CreationPlanView) CanRetryRejected() bool {
+	_, retry := v.correctionStages()
+	return retry
+}
+
+func (v CreationPlanView) correctionStages() ([]CreationPlannedStage, bool) {
+	if v.History.Deletion != nil || v.History.Retirement != nil || v.Progress.Failure != nil || len(v.Plan.Stages) == 0 {
+		return nil, false
 	}
-	return v.Plan.Stages[first:]
+	first, ready, err := correctionStart(v)
+	if err != nil || first >= int64(len(v.Plan.Stages)) {
+		return nil, false
+	}
+	return v.Plan.Stages[first:], !ready
 }
 
 func correctionStart(v CreationPlanView) (int64, bool, error) {

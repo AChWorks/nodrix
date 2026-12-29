@@ -583,10 +583,10 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 	p.redirect(w, r, monitorNext(kind, change.ID, r.PostForm.Get("monitor_method")))
 }
 func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
-	if s == nil || s.History.Deletion != nil || s.History.Retirement != nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
+	if s == nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
 		return false
 	}
-	if s.Progress.State == "partial" || s.Progress.State == "rejected" {
+	if s.CanRetryRejected() {
 		return true
 	}
 	for _, stage := range s.CorrectionRemainingStages() {
