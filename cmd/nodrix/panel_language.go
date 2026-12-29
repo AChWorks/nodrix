@@ -14,7 +14,12 @@ import (
 // prepared specifications or failed input in URL history, and retain only
 // data already intended for the authenticated operator's view. The signing
 // key is server-side and disappears with the existing session.
+type storageLanguageView struct {
+	Catalog, Age, Count, Cutoff, Digest string
+}
+
 type languageView struct {
+	Storage                              *storageLanguageView `json:",omitempty"`
 	Page, Error, Stage, Class, RequestID string
 	Status                               int
 	Ops                                  *panelOperations
@@ -43,7 +48,11 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 	if v.Page == "frp_registration" && r.Method == http.MethodGet {
 		return
 	}
-	if v.Ops == nil && v.PolicyAttempt == nil && v.Access == nil {
+	var storage *storageLanguageView
+	if v.Page == "storage" && r.Method == http.MethodPost {
+		storage = &storageLanguageView{v.Catalog, v.RetentionAge, v.RetentionCount, v.RetentionCutoff, v.RetentionDigest}
+	}
+	if v.Ops == nil && v.PolicyAttempt == nil && v.Access == nil && storage == nil {
 		return
 	}
 	if r.Method != "POST" && v.Error == "" {
@@ -77,7 +86,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// Only nonsecret draft and exact signed change, not the one-time bearer.
 		access = &panelAccessView{Draft: a.Draft, Prepared: a.Prepared, Raw: a.Raw, Signature: a.Signature, Outcome: a.Outcome}
 	}
-	raw, err := json.Marshal(languageView{Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt, Access: access})
+	raw, err := json.Marshal(languageView{Storage: storage, Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt, Access: access})
 	if err != nil {
 		return
 	}
@@ -123,6 +132,26 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 			p.fillPolicies(&v)
 		}
 		v.PolicyAttempt.SameRevision = v.Revision == v.PolicyAttempt.OriginalRevision
+	}
+	if a := view.Storage; a != nil && v.Page == "storage" {
+		if v.PolicyAttempt == nil {
+			p.fillPolicies(&v)
+		}
+		v.RetentionAge, v.RetentionCount = a.Age, a.Count
+		path, err := p.catalog(&v, a.Catalog)
+		if err == nil && a.Digest != "" {
+			preview, e := checkedRetentionPreview(r, path, a.Cutoff, a.Count, a.Digest)
+			if e != nil {
+				p.fail(w, r, v, "retention", e)
+				return
+			}
+			v.RetentionPreview, v.RetentionCutoff, v.RetentionDigest = &preview, a.Cutoff, a.Digest
+		}
+		if err != nil && v.Error == "" {
+			p.fail(w, r, v, "storage", err)
+			return
+		}
+		_ = p.observeStorage(r, &v)
 	}
 	if p.backup != nil && v.Ops != nil {
 		if v.Page == "path_new" && v.Ops.PathPrepared != nil {

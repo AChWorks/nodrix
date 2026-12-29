@@ -1080,6 +1080,19 @@ function bindPanelView() {
   // Hidden optional controls keep their values when a user switches back.
   for (const review of document.querySelectorAll(".bk-review")) {
     const form = review.closest("form"), output = review.querySelector("output");
+    const consent = review.querySelector("[data-active-consent]");
+    if (consent) {
+      const confirm = consent.querySelector("input");
+      const refresh = event => {
+        if (event?.target === confirm) return;
+        confirm.checked = false;
+        consent.hidden = form.elements.paused.checked;
+        confirm.required = !consent.hidden;
+      };
+      refresh();
+      listen(form, "input", refresh);
+      listen(form, "change", refresh);
+    }
     const describe = () => {
       if (!review.open) return;
       const fields = [...form.elements].filter(el => el.name && !el.disabled &&

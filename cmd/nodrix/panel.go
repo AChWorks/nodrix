@@ -85,8 +85,10 @@ type panelPage struct {
 	ViewState, ViewSignature, FailureStage, FailureClass   string
 	CatalogPath                                            string
 	LanguageEN, LanguageFA                                 string
+	RetentionAge                                           string
 	RetentionDigest, RetentionCutoff, RetentionCount       string
 	RetentionOperations                                    []controller.BackupRetentionOperation
+	StorageIncomplete                                      bool
 	IncompleteImports                                      []string
 	NewSchedule                                            panelScheduleView
 	NewDestination                                         panelDestinationView
@@ -362,7 +364,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -572,6 +574,12 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 	_, _ = rendered.WriteTo(w)
 }
 func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage string, err error) {
+	if v.Page == "storage" && v.BackupStorage == nil && r.Method == http.MethodPost {
+		if v.Catalog == "" && r.URL.Path == "/retention" {
+			_, _ = p.catalog(&v, "")
+		}
+		_ = p.observeStorage(r, &v)
+	}
 	if errors.Is(err, controller.ErrBrowseQuery) {
 		err = diagnostic.Known("operations.query", "validation", controller.ErrBrowseQuery)
 	}
@@ -1073,7 +1081,7 @@ func (p *panel) fillPolicies(v *panelPage) {
 	for _, x := range g.retention {
 		age := ""
 		if x.MaxAge != nil {
-			age = x.MaxAge.String()
+			age = retentionAgeLabel(*x.MaxAge)
 		}
 		v.Retention = append(v.Retention, panelRetentionView{x.ID, x.Catalog, x.SweepInterval.String(), optionalDuration(x.Timeout), age, x.MaxArtifacts, x.Paused})
 	}
@@ -1199,29 +1207,41 @@ func (p *panel) storagePage(r *http.Request, s panelSession) panelPage {
 }
 func (p *panel) storage(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v := p.storagePage(r, s)
-	path, selectedErr := p.catalog(&v, r.URL.Query().Get("catalog"))
+	_, selectedErr := p.catalog(&v, r.URL.Query().Get("catalog"))
 	if selectedErr != nil {
 		p.fail(w, r, v, "storage", selectedErr)
 		return
 	}
+	v.RetentionAge = r.URL.Query().Get("age")
+	v.RetentionCount = r.URL.Query().Get("count")
+	if e := p.observeStorage(r, &v); e != nil {
+		p.fail(w, r, v, "storage", e)
+		return
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+
+// Storage observations are independent of a particular cleanup selection.
+// A failed measurement must not overwrite an actionable validation error.
+func (p *panel) observeStorage(r *http.Request, v *panelPage) error {
 	var paths []string
 	for _, c := range v.Catalogs {
 		paths = append(paths, c.Path)
 	}
 	u, e := controller.InspectBackupStorage(r.Context(), paths)
 	v.BackupStorage = &u
-	v.RetentionOperations, selectedErr = controller.ListBackupRetentions(r.Context(), path)
-	e = errors.Join(e, selectedErr)
+	if v.CatalogPath != "" && v.RetentionOperations == nil {
+		ops, err := controller.ListBackupRetentions(r.Context(), v.CatalogPath)
+		v.RetentionOperations = ops
+		e = errors.Join(e, err)
+	}
 	if p.backup != nil {
 		d, err := p.backup.store.InspectStorage(r.Context())
 		v.DatabaseStorage = &d
 		e = errors.Join(e, err)
 	}
-	if e != nil {
-		p.fail(w, r, v, "storage", e)
-		return
-	}
-	p.render(w, r, v, http.StatusOK)
+	v.StorageIncomplete = e != nil
+	return e
 }
 func (p *panel) listImports(ctx context.Context) ([]panelImport, []string, error) {
 	files, err := os.ReadDir(p.cfg.State)
