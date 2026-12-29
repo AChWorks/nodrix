@@ -16,6 +16,9 @@ CREATE TABLE nodes (
  -- NULL means no inventory reported.
  configured_adapters jsonb,
  agent_runtime jsonb,
+ -- Retain the last valid loaded route across polls without an optional
+ -- runtime report. This is dependency evidence only, never readiness.
+ last_management_paths jsonb,
  probe_catalog jsonb,
  probe_catalog_digest text NOT NULL DEFAULT '',
  probe_catalog_at timestamptz,

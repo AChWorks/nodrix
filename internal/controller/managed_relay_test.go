@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -79,6 +80,11 @@ func TestManagedRelayPostgres(t *testing.T) {
 		must(s.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret))}))
 		_, e := s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: id, Epoch: s.epoch, Secret: secret})
 		must(e)
+		reported, e := s.HasReportedManagementPath(ctx, id)
+		must(e)
+		if reported {
+			t.Fatal("join alone incorrectly counted as reported route")
+		}
 		poll(id, "", "", false)
 	}
 	enqueue := func(id, action, prior string) error {
@@ -126,7 +132,24 @@ func TestManagedRelayPostgres(t *testing.T) {
 	if enqueue("stale", "remove", "wrong") == nil {
 		t.Fatal("stale revision admitted")
 	}
+	reported, err := s.HasReportedManagementPath(ctx, consumer)
+	must(err)
+	if !reported {
+		t.Fatal("valid route evidence absent")
+	}
 	poll(consumer, "RELAY.example.:8020", "", false)
+	_, err = s.Poll(ctx, consumer, protocol.PollRequest{Version: protocol.Version, Node: consumer, Epoch: s.epoch, ConfiguredAdapters: []string{}})
+	must(err)
+	inventory, err := s.Inventory(ctx, consumer)
+	must(err)
+	if inventory.LastRuntime != nil {
+		t.Fatal("missing report refreshed runtime evidence")
+	}
+	reported, err = s.HasReportedManagementPath(ctx, consumer)
+	must(err)
+	if !reported {
+		t.Fatal("runtime omission erased previous route")
+	}
 	if v := status("ready"); len(v.Dependents) != 1 || v.Dependents[0] != consumer || enqueue("drop", "remove", "create") == nil {
 		t.Fatal("dependent missing", v)
 	}
@@ -155,20 +178,58 @@ func TestManagedRelayPostgres(t *testing.T) {
 	receipt.Observed = "absent"
 	must(s.AcceptReceipt(ctx, node, receipt))
 	status("removed")
+	// Both relays start with an independent path. A queued change may
+	// disappear before dispatch or fail without changing the loaded route.
+	const addrB = "relay-b.example:8020"
+	specB := protocol.ManagedRelay{Method: protocol.RelayTCP, Management: protocol.RelayEndpoint{Listen: "192.0.2.2:8020", Address: addrB, Target: target}}
+	poll(consumer, "", "", true)
+	must(enqueue("restore", "ensure", "drop"))
+	must(s.EnqueueManagedRelay(ctx, consumer, "binding", "create-b", "ensure", specB, "", owner))
+	for _, id := range []string{node, consumer} {
+		cmds := poll(id, "", "", true)
+		if len(cmds) != 1 {
+			t.Fatal("missing relay command", id)
+		}
+		r := protocol.NewReceipt(cmds[0], "verified", "fixture")
+		r.Observed = "present"
+		must(s.AcceptReceipt(ctx, id, r))
+	}
+	queue := func(id, op, from, to string) error {
+		sel := protocol.AgentUpdateSelection{ID: op, Node: id, OS: identity.OS, Arch: identity.Arch, Artifact: identity.Artifact, ManagementChange: &protocol.ManagementPathChange{Previous: path(id, from), Desired: path(id, to)}}
+		_, e := s.EnqueueManagementPathChange(ctx, sel, owner)
+		return e
+	}
+	for _, tc := range []struct{ name, loaded, pending string }{{"pending-direct", addr, ""}, {"loaded-direct", "", addr}} {
+		poll(consumer, tc.loaded, specB.Fingerprint(), true)
+		must(queue(consumer, tc.name, tc.loaded, tc.pending))
+		if e := queue(node, "unsafe-"+tc.name, "", addrB); !errors.Is(e, ErrConflict) {
+			t.Fatalf("relay cycle with %s admitted or unexpected error: %v", tc.name, e)
+		}
+		_, err = s.CancelManagementPathChange(ctx, consumer, tc.name)
+		must(err)
+	}
+	// Canceling the pending cyclic route leaves the direct path independent.
+	must(queue(node, "safe-after-cancel", "", addrB))
+	_, err = s.CancelManagementPathChange(ctx, node, "safe-after-cancel")
+	must(err)
+	// Existing cyclic reports must never block a corrective direct route.
+	poll(node, addrB, spec.Fingerprint(), true)
+	poll(consumer, addr, specB.Fingerprint(), true)
+	must(queue(node, "corrective", addrB, ""))
 	t.Log("MANAGED_RELAY_POSTGRES_PASS")
 }
 
 func TestManagedRelayIndependentRecovery(t *testing.T) {
-	paths := map[string]protocol.ManagementPathSelection{"a": {Primary: "relay-b:443"}, "b": {Primary: "relay-a:443"}}
+	paths := map[string][]protocol.ManagementPathSelection{"a": {{Primary: "relay-b:443"}}, "b": {{Primary: "relay-a:443"}}}
 	providers := map[string]string{"relay-a:443": "a", "relay-b:443": "b"}
 	if !relayCycle("a", paths, providers) {
 		t.Fatal("closed dependency cycle omitted")
 	}
-	paths["b"] = protocol.ManagementPathSelection{Primary: "relay-a:443", Alternates: []string{"other.example:443"}}
+	paths["b"][0] = protocol.ManagementPathSelection{Primary: "relay-a:443", Alternates: []string{"other.example:443"}}
 	if relayCycle("a", paths, providers) {
 		t.Fatal("independent external recovery ignored")
 	}
-	paths["b"] = protocol.ManagementPathSelection{}
+	paths["b"][0] = protocol.ManagementPathSelection{}
 	if relayCycle("a", paths, providers) {
 		t.Fatal("direct recovery ignored")
 	}

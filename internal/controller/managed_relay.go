@@ -25,6 +25,15 @@ type ManagedRelayStatus struct {
 	local                                      bool
 }
 
+// HasReportedManagementPath distinguishes never-observed onboarding
+// from a later poll without optional runtime evidence. It does not assert
+// that the last reported route, credentials or capabilities are current.
+func (s *Store) HasReportedManagementPath(ctx context.Context, node string) (bool, error) {
+	var reported bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM nodes WHERE id=$1 AND enrolled AND last_management_paths IS NOT NULL)`, node).Scan(&reported)
+	return reported, err
+}
+
 func (s *Store) ManagedRelays(ctx context.Context) ([]ManagedRelayStatus, error) {
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -35,7 +44,7 @@ func (s *Store) ManagedRelays(ctx context.Context) ([]ManagedRelayStatus, error)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.relayDependencies(ctx, tx, items, ""); err != nil {
+	if err = s.relayDependencies(ctx, tx, items, "", nil); err != nil {
 		return nil, err
 	}
 	return items, tx.Commit(ctx)
@@ -114,12 +123,12 @@ func (s *Store) relayInventory(ctx context.Context, tx pgx.Tx) ([]ManagedRelaySt
 // and admitted but unfinished management changes. Pending and stale users
 // stay visible until independent recovery is observed. External DNS aliases
 // or independently configured clients cannot be inferred here.
-func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []ManagedRelayStatus, checkNode string) error {
+func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []ManagedRelayStatus, checkNode string, proposed *protocol.ManagementPathSelection) error {
 	if len(items) == 0 {
 		return nil
 	}
 	providers := map[string]string{}
-	paths := map[string]protocol.ManagementPathSelection{}
+	paths := map[string][]protocol.ManagementPathSelection{}
 	index := map[string][]int{}
 	for i, v := range items {
 		for _, ep := range v.Relay.Endpoints() {
@@ -132,11 +141,11 @@ func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []Manage
 			}
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT id,agent_runtime#>'{report,management_paths}',0 FROM nodes
- WHERE enrolled AND NOT revoked AND agent_runtime#>'{report,management_paths}' IS NOT NULL
- UNION ALL SELECT node,request#>'{management_change,desired}',seq FROM agent_updates
+	rows, err := tx.Query(ctx, `SELECT id,last_management_paths FROM nodes
+ WHERE enrolled AND NOT revoked AND last_management_paths IS NOT NULL
+ UNION ALL SELECT node,request#>'{management_change,desired}' FROM agent_updates
  WHERE writer_generation=$1 AND finished_at IS NULL AND request ? 'management_change'
- ORDER BY 1,3`, s.writerGeneration)
+ ORDER BY 1`, s.writerGeneration)
 	if err != nil {
 		return err
 	}
@@ -144,17 +153,16 @@ func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []Manage
 	for rows.Next() {
 		var node string
 		var path protocol.ManagementPathSelection
-		var seq int64
-		if err := rows.Scan(&node, &path, &seq); err != nil {
+		if err := rows.Scan(&node, &path); err != nil {
 			return err
 		}
 		if path.Node != node || path.Epoch != s.epoch || path.Validate() != nil {
 			return errors.New("invalid management path evidence")
 		}
-		// Include both forms for removal. For recovery, the pending
-		// selection supersedes its loaded predecessor in sequence order.
+		// Until activation is observed, a pending route can fail or be
+		// canceled. Keep each selection as a separate possible state.
 		if checkNode != "" {
-			paths[node] = path
+			paths[node] = append(paths[node], path)
 		}
 		for _, address := range append([]string{path.Primary}, path.Alternates...) {
 			for _, i := range index[protocol.RelayLocator(address)] {
@@ -168,32 +176,67 @@ func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []Manage
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// Test the requested correction, not the fault it is replacing.
+	if proposed != nil {
+		paths[checkNode] = []protocol.ManagementPathSelection{*proposed}
+	}
 	if checkNode != "" && relayCycle(checkNode, paths, providers) {
 		return diagnostic.Known("relay.recovery_cycle", "conflict", ErrConflict)
 	}
 	return nil
 }
 
-// A direct or external choice anywhere along the chain preserves
-// independent recovery. Unknown routes are not evidence of a cycle.
-func relayCycle(node string, paths map[string]protocol.ManagementPathSelection, providers map[string]string) bool {
-	queue := []string{node}
-	seen := map[string]bool{node: true}
-	for len(queue) > 0 {
-		path := paths[queue[0]]
-		queue = queue[1:]
-		for _, addr := range append([]string{path.Primary}, path.Alternates...) {
-			next := providers[protocol.RelayLocator(addr)]
-			if next == "" {
-				return false
+// Each possible state needs one independent exit. A provider can serve
+// as that exit only once every one of its states has such a path. Propagate
+// evidence backwards from direct/external exits in linear time. Unknown
+// routes do not by themselves establish a cycle.
+func relayCycle(node string, paths map[string][]protocol.ManagementPathSelection, providers map[string]string) bool {
+	type state struct {
+		node      string
+		qualified bool
+	}
+	waiting := map[string][]*state{}
+	unresolved := map[string]int{}
+	var safe []string
+	for id, choices := range paths {
+		for _, path := range choices {
+			var upstream []string
+			for _, addr := range append([]string{path.Primary}, path.Alternates...) {
+				provider := providers[protocol.RelayLocator(addr)]
+				if len(paths[provider]) == 0 {
+					upstream = nil
+					break
+				}
+				upstream = append(upstream, provider)
 			}
-			if !seen[next] {
-				seen[next] = true
-				queue = append(queue, next)
+			if len(upstream) == 0 {
+				continue
+			}
+			unresolved[id]++
+			choice := &state{node: id}
+			for _, provider := range upstream {
+				waiting[provider] = append(waiting[provider], choice)
+			}
+		}
+		if unresolved[id] == 0 {
+			safe = append(safe, id)
+		}
+	}
+	for len(safe) > 0 {
+		provider := safe[0]
+		safe = safe[1:]
+		for _, choice := range waiting[provider] {
+			if choice.qualified {
+				continue
+			}
+			choice.qualified = true
+			unresolved[choice.node]--
+			if unresolved[choice.node] == 0 {
+				safe = append(safe, choice.node)
 			}
 		}
 	}
-	return true
+	return unresolved[node] != 0
 }
 
 // Serialize only route and relay admissions with each other, not polls,
@@ -212,7 +255,7 @@ func (s *Store) checkRelayRoute(ctx context.Context, tx pgx.Tx, path protocol.Ma
 	if err != nil {
 		return err
 	}
-	if err = s.relayDependencies(ctx, tx, items, path.Node); err != nil {
+	if err = s.relayDependencies(ctx, tx, items, path.Node, &path); err != nil {
 		return err
 	}
 	for _, v := range items {
@@ -285,7 +328,7 @@ func (s *Store) EnqueueManagedRelay(ctx context.Context, node, id, operation, ac
 			return conflict("revision")
 		}
 		if action == "remove" {
-			if err = s.relayDependencies(ctx, tx, items, ""); err != nil {
+			if err = s.relayDependencies(ctx, tx, items, "", nil); err != nil {
 				return err
 			}
 		}
@@ -306,7 +349,7 @@ func (s *Store) EnqueueManagedRelay(ctx context.Context, node, id, operation, ac
 			return conflict("controller")
 		}
 		candidate := append(items, ManagedRelayStatus{Node: node, Relay: relay, State: "queued"})
-		if err = s.relayDependencies(ctx, tx, candidate, node); err != nil {
+		if err = s.relayDependencies(ctx, tx, candidate, node, nil); err != nil {
 			return err
 		}
 		if slices.Contains(candidate[len(items)].Dependents, node) {

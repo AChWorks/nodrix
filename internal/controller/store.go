@@ -612,7 +612,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 		}
 	}
 	runtimeRaw := encodeAgentRuntime(runtimeReport)
-	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
+	tag, e := tx.Exec(ctx, "UPDATE nodes SET last_seen=now(),configured_adapters=$2,contact_generation=$3,last_management_paths=coalesce($4::jsonb->'management_paths',last_management_paths),agent_runtime=CASE WHEN $4::jsonb IS NULL THEN NULL ELSE jsonb_build_object('report',$4::jsonb,'received_at',now(),'writer_generation',$3) END WHERE id=$1 AND enrolled AND NOT revoked AND writer_generation=$3 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$3)", node, raw, s.writerGeneration, runtimeRaw)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.update_contact", e)
 	}
