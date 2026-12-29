@@ -261,13 +261,20 @@ func issueIndependentNode(ctx context.Context, p independentNodeProfile, issuer 
 	return independentNodeResponse{ID: p.ID, Directory: p.Directory, Version: p.Version, Artifact: p.Artifact, RequestSHA256: r.RequestSHA256, Certificate: string(certificate), Registration: reg}, nil
 }
 
+func independentDocumentReadFailure(err error) error {
+	if errors.Is(err, errUnexpectedConfigOwner) {
+		return identityFailure("document", "configuration", "onboarding document belongs to another account. Verify the source and transfer it as the installing user or root", err)
+	}
+	return identityFailure("document", "configuration", "cannot open onboarding document. Check the path, file type and permissions", err)
+}
+
 func readIndependentDocument(path string, result any) error {
 	if !filepath.IsAbs(path) {
 		return errors.New("select an absolute local onboarding document path")
 	}
 	f, err := openConfig(path)
 	if err != nil {
-		return err
+		return independentDocumentReadFailure(err)
 	}
 	defer f.Close()
 	return decodeConfig(f, result)
