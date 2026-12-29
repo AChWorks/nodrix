@@ -1649,6 +1649,11 @@ function enableReadNavigation() {
     const url=eligibleURL(a.getAttribute("href"));
     if(!url) return;
     event.preventDefault();
+    if(a.hasAttribute("data-refresh-members")) {
+      url.hash="connection-view-members";
+      requestRead(url.href);
+      return;
+    }
     if(url.hash && samePage(activeURL,url.href)) {
       selectFragment(url,!!a.closest("[data-detail-navigation]"));
       return;

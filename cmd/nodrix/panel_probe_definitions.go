@@ -249,6 +249,9 @@ func parseNativeProbeDefinitionForm(o *panelOperations, values url.Values) (prot
 	for _, k := range probeDefinitionFields {
 		o.Form[k] = values.Get(k)
 	}
+	if o.Form["probe_interval"] == "custom" {
+		o.Form["probe_interval"] = values.Get("probe_interval_custom")
+	}
 	o.ProbeEditing = values.Get("editing") == "yes"
 	o.DraftID = values.Get("draft_id")
 	if o.DraftID == "" {

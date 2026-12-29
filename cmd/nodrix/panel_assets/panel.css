@@ -1087,3 +1087,72 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 .monitor-setup .context-actions { flex-wrap:wrap; margin-block: 1rem }
 .monitor-setup [aria-current=true] { border-color:var(--accent);color:var(--accent) }
 .monitor-setup .button { white-space:normal; max-inline-size:100% }
+
+/* Connection detail keeps endpoint and link icons on the same track,
+   independent of the number of lines in each label. */
+.connection-title,.path-meta,.check-result .delivery-check {
+  display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px 16px;
+}
+.connection-title,.connection-views,.connection-views .card,.probe-report { overflow-wrap:anywhere }
+.connection-title > * { min-width:0; max-width:100% }
+.connection-links { border:0; padding:0; color:var(--muted) }
+.connection-links[open] { flex-basis:100% }
+.connection-views,.connection-views .detail-view { gap:16px }
+.connection-summary { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:16px; align-items:start }
+.connection-summary:has(.check-result):not(:has(.check-result + .check-result)) { align-items:stretch }
+.connection-summary .section-head,.connection-evidence .section-head { align-items:center; flex-wrap:wrap; gap:8px }
+.connection-summary .button { display:inline-flex; gap:6px; align-items:center; justify-content:center }
+.connection-summary .button svg { width:16px; height:16px }
+.route-diagram { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); text-align:center; margin-block:24px }
+.route-diagram > div { display:grid; grid-template-rows:44px auto; justify-items:center; position:relative; gap:8px; font-weight:600 }
+.route-diagram svg { height:44px; width:44px; padding:10px; border-radius:12px; background:var(--sub); color:var(--accent) }
+.route-diagram > div:nth-child(2) svg { background:var(--hover) }
+.route-diagram > div:not(:last-child)::after { content:""; position:absolute; inset-block-start:22px; inset-inline-start:calc(50% + 28px); width:calc(100% - 56px); border-block-start:1px solid var(--accent) }
+.route-diagram bdi { min-width:0; max-width:100%; padding-inline:3px }
+.path-meta { color:var(--muted); font-size:.925rem; padding-block-start:14px; border-block-start:1px solid var(--line) }
+.path-meta bdi { color:var(--ink); margin-inline-start:4px; font-weight:600 }
+.path-panel .technical-details { border:0; padding:0; margin-block-start:6px; color:var(--muted) }
+.interval-control { display:grid; min-width:0; gap:12px }
+.check-panel .section-head { padding-block-end:12px }
+.check-panel > .check-result:last-of-type { padding-block-end:0 }
+.connection-views .path-members { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr)); gap:16px }
+.path-members > article.record[data-connection-member] { min-width:0; margin:0; padding:16px; border:1px solid var(--line); border-radius:10px }
+.path-members .record .context-actions { flex-wrap:wrap; gap:8px }
+.path-members .record :is(a.button,button) { white-space:normal; max-width:100%; overflow-wrap:anywhere }
+.path-members dl { grid-template-columns:minmax(0,2fr) minmax(0,3fr); gap:10px 16px }
+@media(max-width:540px) {
+  .path-members > article.record[data-connection-member] { padding:14px 0; border:0; border-top:1px solid var(--line); border-radius:0 }
+  .path-members dl { display:grid; gap:10px; font-size:.95rem }
+}
+.check-panel .check-result { display:grid; gap:8px; border-block-start:1px solid var(--line); padding-block:14px; margin:0 }
+.check-panel .delivery-check { margin:0; font-size:1rem; gap:4px 12px }
+.check-panel .delivery-check strong { display:flex; gap:7px; align-items:center }
+.check-panel .delivery-check strong::before { display:block; content:""; width:8px; height:8px; background:currentColor; border-radius:50%; flex:none }
+.monitor_tcp_ok,.monitor_tls_ok,.monitor_ping_ok { color:var(--accent) }
+.check-origin { font-size:.94rem; color:var(--muted) }
+.check-result .context-actions { margin-block-start:4px }
+.connection-evidence .table-wrap { margin-block:12px }
+.connection-evidence td:first-child { font-weight:600 }
+.connection-views .path-action { padding-block:8px; margin:0 }
+.connection-views .path-action[open] { padding-block-end:16px }
+.connection-views .path-action:has(.danger-button) summary { color:var(--danger) }
+.connection-views .record p,.probe-report :is(p,dd,dt,bdi,a) { overflow-wrap:anywhere; min-inline-size:0 }
+.probe-report { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); min-inline-size:0 }
+.probe-report .context-actions :is(button,a) { white-space:normal; max-inline-size:100% }
+main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width:min(100%,56rem); max-inline-size:56rem; margin-inline:auto }
+.monitor-setup fieldset { min-inline-size:0; border-radius:0; border:0; border-block-start:1px solid var(--line); padding:12px 0 0 }
+.monitor-setup legend { padding-inline:0 12px; font-weight:600 }
+.monitor-setup input[readonly] { background:var(--sub); color:var(--muted) }
+.monitor-setup .check { margin-block-start:12px }
+.monitor-setup form > button.primary { justify-self:start }
+@media(max-width:1150px) {
+  .connection-summary { grid-template-columns:minmax(0,1fr) }
+}
+@media(max-width:640px) {
+  .connection-views .detail-navigation { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px }
+  .connection-views .detail-navigation a { justify-content:center; white-space:normal; text-align:center }
+  .connection-title { align-items:flex-start }
+  .route-diagram { margin-block:16px; font-size:.92rem }
+  .path-meta { gap:6px 12px }
+  .monitor-setup form > button.primary { width:100% }
+}

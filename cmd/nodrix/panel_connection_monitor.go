@@ -15,6 +15,17 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+func connectionEngines(members []controller.CreationEvidenceMember) []string {
+	var labels []string
+	for _, member := range members {
+		label := nativeEngineLabel(panelEngine(member.Selection.Resource))
+		if label != "" && !slices.Contains(labels, label) {
+			labels = append(labels, label)
+		}
+	}
+	return labels
+}
+
 var monitorMethods = []string{"icmp", "tcp", "tls", "http", "https", "dns", "udp_echo"}
 
 func monitorLayer(method string) string {

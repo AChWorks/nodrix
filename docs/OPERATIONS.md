@@ -4542,8 +4542,12 @@ Private links suggest ICMP to the overlay peer. Backhaul and FRP suggest
 TCP or UDP echo on a forwarding entry. Combined paths offer both. UDP echo
 requires a compatible responder. Wildcard addresses and dynamic ports need
 a concrete destination. For purely logical associations use an independent
-endpoint check in Reachability. Edit definition changes a managed check
-including its pause setting. Manage check opens the native record and
+endpoint check in Reachability. Add check creates another check for the
+connection. Edit check changes a managed check including its pause setting.
+Choose 30 seconds, 1 minute, 5 minutes, 15 minutes or Custom for another
+duration (for example, 2m). With JavaScript disabled the custom field
+remains visible and is used only when Custom is selected. Review check
+shows the exact interval before confirmation. Manage check opens the native record and
 its actions. Local-file ownership still requires explicit adoption of the
 exact definition before a controller edit.
 
