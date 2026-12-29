@@ -141,6 +141,9 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 }
 
 func viewFailureGuidance(v panelPage) string {
+	if serviceRevisionConflict(v.FailureStage, v.FailureClass) {
+		return panelText(v.Lang, "service_revision_help")
+	}
 	if connectionExistingEndpointMissing(v.FailureStage, v.FailureClass) {
 		return panelText(v.Lang, "connection_endpoint_help_existing")
 	}

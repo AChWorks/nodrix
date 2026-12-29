@@ -476,7 +476,14 @@ func (p *panel) operationalServiceEdit(w http.ResponseWriter, r *http.Request, s
 
 // Translate the safe, field-specific Controller validation stages for
 // Owner and Human views alike. Do not reflect arbitrary input or errors.
+func serviceRevisionConflict(stage, class string) bool {
+	return class == "conflict" && stage == "panel.service.save/service.revision"
+}
+
 func serviceValidationKey(stage, class string) string {
+	if serviceRevisionConflict(stage, class) {
+		return "service_revision_changed"
+	}
 	if class != "validation" {
 		return ""
 	}

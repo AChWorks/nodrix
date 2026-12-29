@@ -301,3 +301,18 @@ func TestServiceEndpointRoleRows(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceRevisionGuidance(t *testing.T) {
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "service_edit")
+		v.FailureClass = "conflict"
+		v.FailureStage = "panel.service.save/service.revision"
+		if viewFailureGuidance(v) != panelText(lang, "service_revision_help") || serviceValidationKey(v.FailureStage, v.FailureClass) != "service_revision_changed" {
+			t.Fatal("revision conflict needs service guidance")
+		}
+		v.FailureStage = "panel.service.save/service.binding"
+		if viewFailureGuidance(v) != panelText(lang, "ops_guidance_authority") || serviceValidationKey(v.FailureStage, v.FailureClass) != "" {
+			t.Fatal("binding conflict mislabeled as a revision conflict")
+		}
+	}
+}
