@@ -594,6 +594,77 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		t.Fatal("service edit affected native job")
 	}
 	testDelegatedConnections(t, ctx, s, call, newChange, tokenB, doctor.Selection, foreignSel)
+	{
+		// Reuse the authenticated API/MCP fixture with two verified native records.
+		peer := link
+		peer.Link = &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.2", UnderlayPeer: "192.0.2.1", Local: "10.0.0.2/30", Peer: "10.0.0.1/30"}
+		must(s.Enqueue(ctx, protocol.Command{ID: "health-peer", Node: "node-b", Resource: peer, Action: "ensure"}, "fixture-owner"))
+		poll, e := s.Poll(ctx, "node-b", protocol.PollRequest{Version: protocol.Version, Node: "node-b", Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"stl", "address"}})
+		must(e)
+		var b InspectSelection
+		for _, c := range poll.Commands {
+			if c.ID != "health-peer" {
+				continue
+			}
+			r := protocol.NewReceipt(c, "verified", "fixture readback")
+			r.Observed = "present"
+			must(s.AcceptReceipt(ctx, c.Node, r))
+			b = InspectSelection{Node: c.Node, Resource: peer.Key(), Source: "central", OperationID: c.ID, Fence: c.Fence, Epoch: s.epoch, WriterGeneration: s.writerGeneration}
+		}
+		if b.Node == "" {
+			t.Fatal("no peer")
+		}
+		sel := ConnectionSelection{Kind: "group", ID: "health-group"}
+		members := []InspectSelection{doctor.Selection, b}
+		call(tokenB, "connection_save", ConnectionChange{ID: sel.ID, CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ConnectionDocument: ConnectionDocument{Name: "probe fixture", Members: members}}, 200)
+		d := protocol.ProbeDefinition{Interval: "30s", Paused: true, Spec: protocol.NativeProbeSpec{ID: "private", Kind: "http", Layer: "application", Address: "10.0.0.2", Port: 8080, PathRef: &protocol.ProbeObjectRef{ID: sel.ID, Revision: "1"}}}
+		for _, m := range members {
+			d.Spec.Dependencies = append(d.Spec.Dependencies, protocol.ProbeDependency{Node: m.Node, Epoch: m.Epoch, Resource: m.Resource, Fence: m.Fence, SpecSHA256: protocol.Digest([]byte(m.Node))})
+		}
+		catalog := protocol.ProbeCatalog{Version: protocol.Version, Node: "node-a", Epoch: s.epoch, WriterGeneration: s.writerGeneration, Known: true, Definitions: []protocol.ProbeConfiguration{{ID: "private", State: "local", Local: &d, Effective: &d}}}
+		must(catalog.Validate())
+		_, e = s.db.Exec(ctx, "UPDATE nodes SET probe_catalog=$1,probe_catalog_at=clock_timestamp() WHERE id='node-a'", catalog)
+		must(e)
+		grants := []AccessGrant{{"connection_detail", "*", "*", ""}, {"connections", "*", "*", ""}, {"probe_health", "node-a", "*", ""}}
+		for _, name := range []string{"partial", "exact"} {
+			if name == "exact" {
+				grants = append(grants, AccessGrant{"probe_health", b.Node, b.Resource, ""})
+			}
+			change, tok := newChange("health-"+name, grants)
+			_, e = s.SaveAccessClient(ctx, change, "fixture-owner")
+			must(e)
+			var detail ConnectionDetail
+			must(json.Unmarshal(call(tok, "connection_detail", sel, 200), &detail))
+			var page BrowsePage[ConnectionSummary]
+			must(json.Unmarshal(call(tok, "connections", accessBrowse{Search: sel.ID}, 200), &page))
+			if len(page.Items) != 1 {
+				t.Fatal("list")
+			}
+			for _, row := range []ConnectionSummary{detail.ConnectionSummary, page.Items[0]} {
+				if name == "partial" {
+					if row.Health != nil || len(row.Checks) > 0 {
+						t.Fatal("foreign dependency disclosed")
+					}
+				} else if row.Health == nil || row.Health.Application != "paused" || len(row.Checks) != 1 || row.Checks[0].Editable {
+					t.Fatal("missing authorized projection", row.Checks)
+				}
+			}
+			mc := &http.Client{Transport: accessTestTransport{client.Transport, tok}}
+			ss, e := mcp.NewClient(&mcp.Implementation{Name: "health-fixture", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: tlsServer.URL + "/mcp", HTTPClient: mc, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+			must(e)
+			res, e := ss.CallTool(ctx, &mcp.CallToolParams{Name: "connection_detail", Arguments: sel})
+			ss.Close()
+			must(e)
+			payload, e := json.Marshal(res.StructuredContent)
+			must(e)
+			var envelope struct{ Result ConnectionDetail }
+			must(json.Unmarshal(payload, &envelope))
+			viaMCP := envelope.Result
+			if res.IsError || viaMCP.ID != sel.ID || len(viaMCP.Checks) != len(detail.Checks) || (name == "exact" && viaMCP.Checks[0] != detail.Checks[0]) {
+				t.Fatal("MCP scope mismatch")
+			}
+		}
+	}
 	// Native authority state changes independently; service references
 	// retain history and report drift rather than silently rebinding.
 	must(s.Enqueue(ctx, protocol.Command{ID: "catalog-link-remove", Node: "node-a", Resource: link, Action: "remove", Fence: setup.Fence}, "fixture-owner"))

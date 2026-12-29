@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"net"
 	"strconv"
 	"time"
 
@@ -13,12 +14,19 @@ import (
 // A configured application response is scoped to its initiating node and
 // endpoint. It cannot establish the route traversed or reverse initiation.
 type ConnectionCheck struct {
-	Editable   bool      `json:"editable,omitempty"`
-	Node       string    `json:"node"`
-	ID         string    `json:"id"`
-	Kind       string    `json:"kind"`
-	State      string    `json:"state"`
-	ObservedAt time.Time `json:"observed_at"`
+	Layer         string     `json:"layer"`
+	Target        string     `json:"target"`
+	Reason        string     `json:"reason"`
+	ObserverState string     `json:"observer_state"`
+	HTTPStatus    int        `json:"http_status,omitempty"`
+	LastFailureAt *time.Time `json:"last_failure_at,omitempty"`
+	RecoveredAt   *time.Time `json:"recovered_at,omitempty"`
+	Editable      bool       `json:"editable,omitempty"`
+	Node          string     `json:"node"`
+	ID            string     `json:"id"`
+	Kind          string     `json:"kind"`
+	State         string     `json:"state"`
+	ObservedAt    time.Time  `json:"observed_at"`
 }
 
 func matchesConnectionCheck(row ConnectionSummary, group []CreationPairMember, node string, spec protocol.NativeProbeSpec) bool {
@@ -75,19 +83,29 @@ func connectionCheckOrigin(node string, deps []protocol.ProbeDependency) bool {
 }
 
 func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) ConnectionCheck {
-	c := ConnectionCheck{Node: v.Node, ID: v.ID, State: "delivery_unknown"}
+	c := ConnectionCheck{Node: v.Node, ID: v.ID, State: "delivery_unknown", Reason: "configuration_unqualified", ObserverState: v.Management.State}
 	if v.Configuration == nil || v.Configuration.Effective == nil {
 		return c
 	}
 	def := v.Configuration.Effective
-	c.Kind = def.Spec.Kind
+	c.Kind, c.Layer, c.Target = def.Spec.Kind, def.Spec.Layer, def.Spec.Address
+	if def.Spec.Port != 0 {
+		c.Target = net.JoinHostPort(c.Target, strconv.Itoa(int(def.Spec.Port)))
+	}
+	if c.ObserverState == "stale" || c.ObserverState == "unknown" {
+		c.Reason = "observer_unavailable"
+	}
 	c.Editable = v.ConfigurationState != "unknown" && v.Configuration.State == "managed" && !v.Configuration.LocalAuthority
 	if v.ConfigurationState == "paused" && def.Paused {
-		c.State = "monitor_paused"
+		c.State, c.Reason = "monitor_paused", "paused"
 		return c
 	}
 	p := v.RetainedProbe
-	if v.ConfigurationState != "scheduled" || v.Composition == nil || v.Composition.State != "exact_records" || p == nil || p.Observation == nil || p.Source == nil {
+	if v.ConfigurationState != "scheduled" {
+		return c
+	}
+	c.Reason = "dependency_changed"
+	if v.Composition == nil || v.Composition.State != "exact_records" {
 		return c
 	}
 	for _, r := range v.Composition.Components {
@@ -103,8 +121,19 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 			return c
 		}
 	}
+	c.Reason = "measurement_unavailable"
+	if p == nil || p.Observation == nil || p.Source == nil {
+		return c
+	}
+	if v.Reason == "measurement_configuration_mismatch" {
+		c.Reason = "configuration_unqualified"
+		return c
+	}
+	if sameProbeDefinition(v.Configuration, p.Observation) {
+		c.ObservedAt = p.Observation.ObservedAt
+	}
 	if p.Source.State == "stale" {
-		c.State = "delivery_stale"
+		c.State, c.Reason = "delivery_stale", "stale"
 		return c
 	}
 	// A connected socket with no HTTP response is distinct from a
@@ -117,14 +146,16 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 	// Suppress a positive snapshot after three missed check intervals,
 	// even when the general retained history policy has a wider window.
 	if err != nil || p.Source.UpperAge == nil || *p.Source.UpperAge/3 > interval {
-		c.State = "delivery_stale"
+		c.State, c.Reason = "delivery_stale", "stale"
 		return c
 	}
 	c.ObservedAt = p.Observation.ObservedAt
 	if noHTTP {
-		c.State = "delivery_http_absent"
+		c.State, c.Reason = "delivery_http_absent", "response_absent"
 		return c
 	}
+	c.HTTPStatus = p.Observation.HTTPStatus
+	c.Reason = p.Observation.Outcome
 	switch v.State {
 	case "response_observed":
 		c.State = "delivery_reply"
@@ -144,10 +175,10 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 	return c
 }
 
-// Owner read only. Never infer probe access from a scoped connection grant.
+// Never infer probe access from a scoped connection grant.
 // Search just the visible nodes' current catalogs, then qualify matching
 // observations in one batch using the existing causal and authority checks.
-func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember) error {
+func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember, principal *accessPrincipal, detail bool) error {
 	byID := map[string][]int{}
 	var ids, nodes []string
 	for i, r := range rows {
@@ -162,6 +193,9 @@ func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Tim
 		}
 		if !ok {
 			continue
+		}
+		if principal == nil {
+			rows[i].Health = newConnectionHealth()
 		}
 		byID[r.ID] = append(byID[r.ID], i)
 		ids = append(ids, r.ID)
@@ -186,6 +220,9 @@ func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Tim
 			result.Close()
 			return err
 		}
+		if principal != nil && !principal.allows("probe_health", k.Node, protocol.TelemetryProbePrefix+k.ID, "") {
+			continue
+		}
 		keys = append(keys, k)
 		paths = append(paths, path)
 	}
@@ -194,6 +231,9 @@ func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Tim
 		return err
 	}
 	reports, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(j int, c *protocol.ProbeConfiguration) bool {
+		if principal != nil && principal.probeConfiguration("probe_health", keys[j].Node, c) != nil {
+			return false
+		}
 		for _, i := range byID[paths[j]] {
 			if matchesConnectionCheck(rows[i], groups[i], keys[j].Node, c.Effective.Spec) {
 				return true
@@ -204,17 +244,33 @@ func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Tim
 	if err != nil {
 		return err
 	}
+	var history []checkHistory
 	for j, v := range reports {
+		if principal != nil && principal.probeHealth("probe_health", v) != nil {
+			continue
+		}
 		if v.Configuration == nil || v.Configuration.Effective == nil {
 			continue
 		}
 		for _, i := range byID[paths[j]] {
 			if matchesConnectionCheck(rows[i], groups[i], v.Node, v.Configuration.Effective.Spec) {
-				rows[i].Checks = append(rows[i].Checks, projectCheck(v, groups[i]))
+				row := &rows[i]
+				check := projectCheck(v, groups[i])
+				if principal != nil {
+					check.Editable = false
+				}
+				if row.Health == nil {
+					row.Health = newConnectionHealth()
+				}
+				row.Health.include(check)
+				if detail && canReadCheckHistory(principal, v, check) {
+					history = append(history, checkHistory{row: i, index: len(row.Checks), head: v.RetainedProbe.Observation})
+				}
+				row.Checks = append(row.Checks, check)
 			}
 		}
 	}
-	return nil
+	return s.fillCheckHistory(ctx, tx, rows, history)
 }
 
 func assessConnectionPeers(members []CreationEvidenceMember, ends map[int]evidence.BackhaulServiceEnd) {
@@ -248,4 +304,11 @@ func assessConnectionPeers(members []CreationEvidenceMember, ends map[int]eviden
 			members[i].PeerState = a.State
 		}
 	}
+}
+
+type ConnectionHealth struct {
+	Application string `json:"application"`
+	Endpoint    string `json:"endpoint"`
+	Overlay     string `json:"overlay"`
+	Public      string `json:"public"`
 }

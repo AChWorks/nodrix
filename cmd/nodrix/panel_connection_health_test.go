@@ -1,0 +1,105 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
+)
+
+func TestConnectionHealthProjection(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := time.Date(2026, 12, 10, 10, 11, 12, 0, time.UTC)
+	recovery := failure.Add(time.Minute)
+	for _, lang := range []string{"en", "fa"} {
+		for _, surface := range []string{"connection_detail", "monitoring_connection_detail", "connections_populated", "monitoring_connections"} {
+			t.Run(lang+"/"+surface, func(t *testing.T) {
+				page := panelPresentationFixture(lang, surface)
+				var row *controller.ConnectionSummary
+				detail := page.Ops.Connection != nil
+				if detail {
+					row = &page.Ops.Connection.ConnectionSummary
+					page.Ops.Connection.Evidence.Members[0].Management = &evidence.ManagementHealth{State: "recent", LastContact: &recovery}
+				} else {
+					row = &page.Ops.Connections[0]
+				}
+				row.Nodes = []string{"fixture-node", "fixture-peer"}
+				row.Health = &controller.ConnectionHealth{Application: "mixed", Endpoint: "observed", Overlay: "unmeasured", Public: "unmeasured"}
+				row.Checks = []controller.ConnectionCheck{
+					{Node: row.Nodes[0], ID: "failed-http", Kind: "https", Target: "[2001:db8::1]:443", Layer: "application", State: "delivery_issue", Reason: "unexpected_response", HTTPStatus: 503, ObserverState: "recent", ObservedAt: failure, LastFailureAt: &failure, Editable: true},
+					{Node: row.Nodes[1], ID: "recovered-http", Kind: "http", Target: "192.0.2.2:8080", Layer: "application", State: "delivery_reply", Reason: "success", ObserverState: "recent", ObservedAt: recovery, LastFailureAt: &failure, RecoveredAt: &recovery},
+					{Node: row.Nodes[1], ID: "observer-missing", Kind: "http", Target: "192.0.2.2:8888", Layer: "application", State: "delivery_unknown", Reason: "observer_unavailable", ObserverState: "stale"},
+				}
+				render := func() string {
+					t.Helper()
+					var b bytes.Buffer
+					name := "connections"
+					if strings.HasPrefix(surface, "monitoring_") {
+						name = "monitoring_catalog"
+					}
+					if err := tpl.ExecuteTemplate(&b, name, page); err != nil {
+						t.Fatal(err)
+					}
+					return b.String()
+				}
+				check := func(body string, parts ...string) {
+					t.Helper()
+					for _, p := range parts {
+						if !strings.Contains(body, p) {
+							t.Errorf("missing %q", p)
+						}
+					}
+				}
+				for _, human := range []bool{false, true} {
+					page.Human = human
+					if human {
+						page.HumanView = panelPresentationFixture(lang, "human_connection_detail").HumanView
+					}
+					body := render()
+					check(body, "data-check-error", "data-connection-live=", "data-path-summary", `data-layer="application" data-state="mixed"`, panelText(lang, "path_result_mixed"), "failed-http", "recovered-http")
+					if !detail {
+						check(body, `data-connection-live="list-`)
+						continue
+					}
+					check(body, `data-connection-live="checks-`, "data-path-diagnosis", "[2001:db8::1]:443", "HTTP 503", "2026-12-10 10:11:12 UTC", "2026-12-10 10:12:12 UTC", panelText(lang, "path_reason_observer_unavailable"), panelText(lang, "path_agent_contact"), panelText(lang, "path_public"))
+					if strings.Count(body, "data-last-failure") != 2 || strings.Count(body, "data-recovered") != 1 || strings.Count(body, "data-path-check") != 3 {
+						t.Fatal("check timestamps or scope changed")
+					}
+					if human {
+						if strings.Contains(body, "/monitoring/reachability/definitions/") {
+							t.Fatal("owner controls exposed to a scoped reader")
+						}
+					} else {
+						check(body, "data-monitor-edit", "data-monitor-add")
+					}
+				}
+				row.Health = nil
+				if body := render(); strings.Contains(body, "failed-http") || strings.Contains(body, "data-path-summary") || strings.Contains(body, "data-last-failure") {
+					t.Fatal("no authorized check projection")
+				}
+			})
+		}
+	}
+}
+
+func TestConnectionHealthVocabulary(t *testing.T) {
+	for prefix, states := range map[string]string{
+		"path_result_": "unmeasured observed issue unconfirmed unknown mixed paused stale",
+		"path_reason_": "observer_unavailable configuration_unqualified dependency_changed stale measurement_unavailable response_absent refused unexpected_response no_reply timeout paused canceled unavailable",
+	} {
+		for _, state := range strings.Fields(states) {
+			key := prefix + state
+			for _, lang := range []string{"en", "fa"} {
+				if v := panelText(lang, key); v == "" || v == key {
+					t.Error(lang, key)
+				}
+			}
+		}
+	}
+}

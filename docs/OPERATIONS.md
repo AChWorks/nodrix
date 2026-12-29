@@ -4708,10 +4708,34 @@ resource, fence and spec SHA256. Initiate from a member node. Test the
 opposite direction separately if needed. Never send unsolicited test
 payloads to arbitrary customer services. No target is automatically created.
 
-The owner connection list and detail read the current catalogs and
-qualified measurements in the existing snapshot. Scoped connection access
-does not grant access to probe reports. The reported result identifies
-the selected protocol and the check time. It cannot identify every hop,
+Connections and Monitoring read the same current path snapshot. Compare
+Agent contact, local engine state, reciprocal control sockets where
+supported, and each configured test separately. The application, endpoint
+and overlay summaries cover visible checks only. Mixed results require
+inspection by initiating node, target, method and time. Public reachability
+remains unmeasured here. A missing observer, paused schedule or changed
+dependency gives no current verdict about the target. Timeouts and an
+open socket without an HTTP response are unconfirmed. A refusal or an
+unexpected response is a problem observed by that check.
+
+The API and MCP operations `connections` and `connection_detail` carry
+the same `health` and `checks` projection. Scoped callers need independent
+`probe_health` access to the check and its complete dependency scope.
+Checks outside that scope are omitted from both the rows and the summary.
+The two optional times on detail also require matching `history` access.
+No additional write or probe permissions follow from connection access.
+
+For an observed response or issue, detail looks back over up to 64 recent
+retained observations per check. Within the current source series and
+definition, `last_failure_at` is the most recent observed issue. On a
+successful check, `recovered_at` is the first observed success after that
+issue in the window. These source times describe samples. An absent time
+can reflect incomplete history, ambiguous order or permissions. Use
+Reachability history for a longer investigation. The read changes neither
+retention nor incident state.
+
+A check establishes only the selected protocol result at that time.
+It cannot identify every hop,
 validate unrelated mappings or prove user throughput. A successful local
 bind, TCP handshake or byte counter cannot substitute for the expected
 response. A source age upper bound over three configured intervals suppresses

@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
-	"github.com/jackc/pgx/v5"
 )
 
 func (p accessPrincipal) connectionAuthorizer(op string) connectionAuthorize {
@@ -27,20 +26,10 @@ func (s *Store) registerAccessConnections(reg accessRegistry) error {
 			if err != nil {
 				return BrowsePage[ConnectionSummary]{}, err
 			}
-			var allowStatus func(context.Context, pgx.Tx, string) error
-			if p.hasOperation("creation_status") {
-				allowStatus = func(ctx context.Context, tx pgx.Tx, id string) error {
-					plans, history, err := s.readCreationPlansFrom(ctx, tx, id)
-					if err != nil {
-						return err
-					}
-					return p.authorizeCreationStatus(plans, history)
-				}
-			}
-			return s.listConnections(ctx, q, p.connectionAuthorizer("connections"), p.connectionAuthorizer("connection_detail"), allowStatus, p.connectionListEvidenceAllowed, p.connectionListHistoryAllowed)
+			return s.listConnections(ctx, q, &p)
 		}),
 		addAccess(reg, "connection_detail", "Read exact scoped association and native member evidence.", "all selected participants", false, func(ctx context.Context, p accessPrincipal, v ConnectionSelection) (ConnectionDetail, error) {
-			r, _, err := s.readConnectionDetail(ctx, v, p.connectionAuthorizer("connection_detail"), func(c protocol.Command) bool { return p.command("job", c, false) == nil }, "")
+			r, _, err := s.readConnectionDetail(ctx, v, "", &p)
 			return r, p.recordError("connection_detail", err)
 		}),
 		addAccess(reg, "connection_save", "Save or retire exact logical association; no native effect.", "old and new selected participants", true, func(ctx context.Context, p accessPrincipal, v ConnectionChange) (ConnectionRecord, error) {

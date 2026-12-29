@@ -232,13 +232,17 @@ func configuredProbeState(v ProbeDefinitionRow, contact, receipt string) (string
 	return "scheduled", "reported_scheduled_configuration"
 }
 
+func sameProbeDefinition(c *protocol.ProbeConfiguration, o *evidence.ProbeEvidence) bool {
+	return c != nil && c.Effective != nil && o != nil && o.ConfigurationOrigin == c.EffectiveOrigin() &&
+		o.ConfigurationRevision == c.EffectiveRevision() && o.SpecSHA256 == c.Effective.Spec.Revision()
+}
+
 func classifyConfiguredProbe(c *protocol.ProbeConfiguration, p ProbeReport) (string, string) {
 	if !p.Qualified || p.Observation == nil {
 		return "unknown", "measurement_unqualified"
 	}
 	v := p.Observation
-	if c == nil || c.Effective == nil || v.ConfigurationOrigin != c.EffectiveOrigin() ||
-		v.ConfigurationRevision != c.EffectiveRevision() || v.SpecSHA256 != c.Effective.Spec.Revision() {
+	if !sameProbeDefinition(c, v) {
 		return "unknown", "measurement_configuration_mismatch"
 	}
 	return classifyProbeOutcome(*v)

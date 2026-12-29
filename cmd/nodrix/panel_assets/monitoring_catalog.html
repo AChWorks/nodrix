@@ -35,6 +35,7 @@
 {{end}}
 {{define "monitoring_catalog"}}
 {{$p := .}}{{$c := .Ops.MonitoringCatalog}}{{$base := monitoringBase .Human}}
+{{if and (eq $c.View "connections") (or .Ops.Connection .Ops.Connections)}}<p hidden data-check-error role="status">{{t .Lang "monitor_retry"}}</p>{{end}}
 {{if eq $c.View "engines"}}
 {{template "monitoring_instances" .}}
 {{else if eq $c.View "incidents"}}
@@ -45,17 +46,18 @@
 {{if .Ops.Service}}<a class="button" href="{{if .Human}}/human/services/edit{{else}}/connectivity/services/edit{{end}}?id={{.Ops.Service.Record.ID}}">{{if or (not .Human) (.HumanView.CanEditService .Ops.Service)}}{{t .Lang "service_edit"}}{{else}}{{t .Lang "details"}}{{end}}</a>{{end}}
 {{if and (not .Human) .Ops.PathRun}}<a class="button" href="/connectivity/path-qualification/{{.Ops.PathRun.Intent.ID}}">{{t .Lang "path_detail"}}</a>{{end}}</nav>
 {{with .Ops.Connection}}
-<section class="card"><div class="section-head"><h2><bdi>{{.Name}}</bdi></h2>{{template "ops_asof" $p}}</div>
+<section class="card"><div class="section-head"><h2><bdi>{{.Name}}</bdi></h2><div data-connection-live="detail-{{.Kind}}-{{.ID}}-{{.Revision}}">{{template "ops_asof" $p}}</div></div>
 <p class="sub">{{t $p.Lang "mt_check_scope"}}</p>
 {{if .Retired}}<p>{{t $p.Lang "connection_retired"}}</p>{{end}}
 {{with .Evidence.Pair}}<p><bdi>{{.NodeA}} ↔ {{.NodeB}}</bdi></p>{{end}}
 </section>
-{{if not $p.Human}}{{template "connection_checks_panel" (dict "page" $p "connection" .)}}{{end}}
+{{template "connection_checks_panel" (dict "page" $p "connection" . "live" true)}}
 <div class="mt-members">
-{{range .Evidence.Members}}{{$m := .}}
+{{range $i,$m:= .Evidence.Members}}
 <section class="card monitoring-member">
 <div class="section-head"><h3><bdi>{{.Selection.Node}}</bdi></h3><span class="chip">{{nativeEngineLabel (engine .Selection.Resource)}}</span></div>
-<dl class="mt-facts">
+<dl class="mt-facts" data-connection-live="member-{{$p.Ops.Connection.Kind}}-{{$p.Ops.Connection.ID}}-{{$p.Ops.Connection.Revision}}-{{$i}}-{{.Selection.Node}}-{{.Selection.Resource}}">
+<dt>{{t $p.Lang "path_agent_contact"}}</dt><dd>{{template "connection_agent_contact" (dict "lang" $p.Lang "management" .Management)}}</dd>
 <dt>{{t $p.Lang "mt_local"}}</dt><dd><strong>{{if or (eq .RuntimeState "unknown") (eq .RuntimeState "local_ready") (eq .RuntimeState "local_not_ready")}}{{t $p.Lang (printf "doctor_state_%s" .RuntimeState)}}{{else}}{{t $p.Lang .RuntimeState}}{{end}}</strong></dd>
 <dt>{{t $p.Lang "link_peer"}}</dt><dd>{{t $p.Lang .PeerState}}</dd><dt>{{t $p.Lang "delivery_member"}}</dt><dd>{{t $p.Lang .PayloadState}}</dd>
 {{with .Runtime}}{{with .Candidate}}<dt>{{t $p.Lang "received_at"}}</dt><dd><bdi>{{date .Reference.ReceivedAt}}</bdi> · {{t $p.Lang (printf "cap_state_%s" .Receipt.State)}}</dd>{{end}}{{end}}
@@ -97,7 +99,7 @@
 {{with .Ops.PathRun}}{{if $c.Dependency}}<section class="card">{{template "monitoring_dependency_context" $p}}<p>{{if $c.PathMatches}}{{t $p.Lang "monitoring_dependency_match"}}: {{range $c.PathMatches}}{{t $p.Lang .}} {{end}}{{else}}{{t $p.Lang "monitoring_dependency_no_match"}}{{end}}</p></section>{{end}}{{template "path_named_directions" (dict "lang" $p.Lang "run" .Intent "names" $p.Ops.PathNodeNames)}}{{template "path_results" (dict "lang" $p.Lang "view" .)}}<section class="card"><h2>{{t $p.Lang "path_compare"}}</h2><p>{{t $p.Lang "path_compare_help"}}</p><form method="get" action="{{$base}}" class="inline-form"><input type="hidden" name="view" value="paths"><input type="hidden" name="id" value="{{$c.ID}}">{{range $key,$values:=$p.Ops.Query.Values}}{{range $values}}<input type="hidden" name="{{$key}}" value="{{.}}">{{end}}{{end}}<label>{{t $p.Lang "path_run_id"}}<input name="compare" required dir="ltr" value="{{$c.Compare}}"></label><button>{{t $p.Lang "show"}}</button></form></section>{{end}}
 {{with .Ops.PathCompare}}{{template "path_named_directions" (dict "lang" $p.Lang "run" .Intent "names" $p.Ops.PathNodeNames)}}{{template "path_comparison" (dict "lang" $p.Lang "first" $p.Ops.PathRun "second" .)}}{{template "path_results" (dict "lang" $p.Lang "view" .)}}{{end}}
 {{else}}
-<section class="card network-list mt-list"><div class="section-head"><h2>{{if eq $c.View "connections"}}{{t .Lang "connections"}}{{else if eq $c.View "services"}}{{t .Lang "services"}}{{else}}{{t .Lang "path_history"}}{{end}}</h2>{{template "ops_asof" .}}</div>
+<section class="card network-list mt-list"><div class="section-head"><h2>{{if eq $c.View "connections"}}{{t .Lang "connections"}}{{else if eq $c.View "services"}}{{t .Lang "services"}}{{else}}{{t .Lang "path_history"}}{{end}}</h2>{{if eq $c.View "connections"}}<div data-connection-live="catalog-asof">{{template "ops_asof" .}}</div>{{else}}{{template "ops_asof" .}}{{end}}</div>
 {{if $c.CanList}}
 {{template "monitoring_dependency_context" .}}
 <form method="get" action="{{$base}}" class="inline-form network-filters mt-filters"><input type="hidden" name="view" value="{{$c.View}}">{{if $c.Dependency}}<input type="hidden" name="dependency" value="{{.Ops.Query.Dependency}}">{{end}}
@@ -108,11 +110,11 @@
 <button>{{t .Lang "ui_filter"}}</button>
 <a class="clear-filters" href="{{$base}}?view={{$c.View}}{{if $c.Dependency}}&amp;dependency={{.Ops.Query.Dependency}}{{end}}">{{t .Lang "mt_filters"}}</a></form>
 {{if eq $c.View "connections"}}<p class="sub">{{t .Lang "mt_check_scope"}}</p>
-{{if .Ops.Connections}}<div class="table-wrap"><table data-monitoring-connections><thead><tr><th>{{t .Lang "name"}}</th><th>{{t .Lang "fleet_nodes"}}</th><th>{{t .Lang "engine"}}</th><th>{{t .Lang "mt_local"}}</th>{{if not .Human}}<th>{{t .Lang "mt_target"}}</th>{{end}}<th>{{t .Lang "mt_setup"}}</th></tr></thead><tbody>
+{{if .Ops.Connections}}<div class="table-wrap"><table data-monitoring-connections><thead><tr><th>{{t .Lang "name"}}</th><th>{{t .Lang "fleet_nodes"}}</th><th>{{t .Lang "engine"}}</th><th>{{t .Lang "mt_local"}}</th><th>{{t .Lang "delivery_application"}}</th><th>{{t .Lang "mt_setup"}}</th></tr></thead><tbody>
 {{range .Ops.Connections}}
 {{$link:=""}}{{if not $p.Human}}{{$link = monitoringCatalogURL $p .Kind .ID}}{{else if .ManageAllowed}}{{if eq .Kind "workflow"}}{{$link = connectionLink true .Kind .ID}}{{else}}{{$link = monitoringCatalogURL $p .Kind .ID}}{{end}}{{end}}
-<tr><td data-label="{{t $p.Lang "name"}}">{{if $link}}<a href="{{$link}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}<details class="mt-key"><summary>{{template "panel_icon" "chevron-right"}}ID</summary><bdi class="mono">{{.ID}}</bdi></details></td><td data-label="{{t $p.Lang "fleet_nodes"}}">{{range .Nodes}}<div><bdi>{{.}}</bdi></div>{{end}}</td><td data-label="{{t $p.Lang "engine"}}">{{range .Engines}}<span class="chip"><bdi>{{nativeEngineLabel .}}</bdi></span> {{end}}</td><td data-label="{{t $p.Lang "mt_local"}}">{{template "connection_local_checks" (dict "lang" $p.Lang "evidence" .NativeEvidence)}}<small class="sub">{{t $p.Lang "connection_members"}} · <bdi>{{.Members}}</bdi></small></td>
-{{if not $p.Human}}<td data-label="{{t $p.Lang "mt_target"}}">{{if .Checks}}{{template "delivery_checks" (dict "checks" .Checks "lang" $p.Lang)}}{{else}}<span class="sub">{{t $p.Lang "mt_missing_check"}}</span>{{end}}</td>{{end}}
+<tr><td data-label="{{t $p.Lang "name"}}">{{if $link}}<a href="{{$link}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}<details class="mt-key"><summary>{{template "panel_icon" "chevron-right"}}ID</summary><bdi class="mono">{{.ID}}</bdi></details></td><td data-label="{{t $p.Lang "fleet_nodes"}}">{{range .Nodes}}<div><bdi>{{.}}</bdi></div>{{end}}</td><td data-label="{{t $p.Lang "engine"}}">{{range .Engines}}<span class="chip"><bdi>{{nativeEngineLabel .}}</bdi></span> {{end}}</td><td data-label="{{t $p.Lang "mt_local"}}"><div data-connection-live="local-{{.Kind}}-{{.ID}}-{{.Revision}}">{{template "connection_local_checks" (dict "lang" $p.Lang "evidence" .NativeEvidence)}}</div><small class="sub">{{t $p.Lang "connection_members"}} · <bdi>{{.Members}}</bdi></small></td>
+<td data-label="{{t $p.Lang "delivery_application"}}"><div data-connection-live="list-{{.Kind}}-{{.ID}}-{{.Revision}}">{{template "connection_check_list" (dict "page" $p "row" . "empty" true)}}</div></td>
 <td data-label="{{t $p.Lang "mt_setup"}}">{{if .Retired}}{{t $p.Lang "connection_retired"}}{{else}}{{with .Progress}}{{if eq .State "complete"}}{{t $p.Lang "connection_setup_done"}}{{else}}{{t $p.Lang .State}}{{end}}{{else}}{{t $p.Lang "connection_group"}}{{end}}{{end}}{{if $link}}<small class="sub"><a href="{{$link}}">{{if and $p.Human (eq .Kind "workflow")}}{{t $p.Lang "details"}}{{else}}{{t $p.Lang "monitoring_view_evidence"}}{{end}}</a></small>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{t .Lang "mt_no_connection"}}</p>{{end}}
 {{else if eq $c.View "services"}}<p class="sub">{{t .Lang "monitoring_service_notice"}}</p>

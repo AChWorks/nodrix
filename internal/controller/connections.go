@@ -46,6 +46,7 @@ type ConnectionRecord struct {
 	changeDigest string
 }
 type ConnectionSummary struct {
+	Health         *ConnectionHealth       `json:"health,omitempty"`
 	Checks         []ConnectionCheck       `json:"checks,omitempty"`
 	Kind           string                  `json:"kind"`
 	ID             string                  `json:"id"`
@@ -327,7 +328,7 @@ func (s *Store) loadConnection(ctx context.Context, tx pgx.Tx, sel ConnectionSel
 }
 
 func (s *Store) ReadConnectionDetail(ctx context.Context, sel ConnectionSelection) (ConnectionDetail, error) {
-	out, _, err := s.readConnectionDetail(ctx, sel, nil, nil, "")
+	out, _, err := s.readConnectionDetail(ctx, sel, "", nil)
 	return out, err
 }
 
@@ -337,9 +338,9 @@ func (s *Store) ReadPanelConnectionDetail(ctx context.Context, sel ConnectionSel
 	if owner == "" {
 		return ConnectionDetail{}, nil, accessDenied()
 	}
-	return s.readConnectionDetail(ctx, sel, nil, nil, owner)
+	return s.readConnectionDetail(ctx, sel, owner, nil)
 }
-func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, allow connectionAuthorize, allowJob func(protocol.Command) bool, panelOwner string) (ConnectionDetail, *CreationOwnerStatus, error) {
+func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, panelOwner string, principal *accessPrincipal) (ConnectionDetail, *CreationOwnerStatus, error) {
 	p := DefaultDiscoveryPolicy()
 	if sel.Policy != nil {
 		p = *sel.Policy
@@ -356,8 +357,10 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	if err != nil {
 		return out, nil, err
 	}
-	if allow != nil {
-		if err = allow(connectionReadScope(out, members)); err != nil {
+	var allowJob func(protocol.Command) bool
+	if principal != nil {
+		allowJob = func(c protocol.Command) bool { return principal.command("job", c, false) == nil }
+		if err = principal.requirePairs("connection_detail", "", connectionReadScope(out, members)); err != nil {
 			return ConnectionDetail{}, nil, err
 		}
 	}
@@ -365,12 +368,12 @@ func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelectio
 	if err != nil {
 		return ConnectionDetail{}, nil, err
 	}
-	if allow == nil {
+	if out.CurrentRevision == out.Revision && (principal == nil || principal.hasOperation("probe_health")) {
 		rows := []ConnectionSummary{out.ConnectionSummary}
-		if err = s.fillConnectionChecks(ctx, tx, at, p, rows, [][]CreationPairMember{members}); err != nil {
+		if err = s.fillConnectionChecks(ctx, tx, at, p, rows, [][]CreationPairMember{members}, principal, true); err != nil {
 			return ConnectionDetail{}, nil, err
 		}
-		out.Checks = rows[0].Checks
+		out.Checks, out.Health = rows[0].Checks, rows[0].Health
 	}
 	var status *CreationOwnerStatus
 	if panelOwner != "" && workflow != nil {
@@ -403,9 +406,9 @@ func (s *Store) qualifyConnectionDetail(ctx context.Context, tx pgx.Tx, at time.
 }
 
 func (s *Store) ListConnections(ctx context.Context, q BrowseQuery) (BrowsePage[ConnectionSummary], error) {
-	return s.listConnections(ctx, q, nil, nil, nil, nil, nil)
+	return s.listConnections(ctx, q, nil)
 }
-func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow, allowDetail connectionAuthorize, allowStatus func(context.Context, pgx.Tx, string) error, canEvidence, canHistory func(InspectSelection) bool) (BrowsePage[ConnectionSummary], error) {
+func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *accessPrincipal) (BrowsePage[ConnectionSummary], error) {
 	out := BrowsePage[ConnectionSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []ConnectionSummary{}}
 	pos, limit, err := s.browsePosition("connections", q)
 	if err != nil {
@@ -423,7 +426,11 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow, allow
 		nodes = []string{q.Node}
 	}
 	batchSize := limit + 1
-	if allow != nil {
+	var allow, allowDetail connectionAuthorize
+	var canEvidence, canHistory func(InspectSelection) bool
+	if principal != nil {
+		allow, allowDetail = principal.connectionAuthorizer("connections"), principal.connectionAuthorizer("connection_detail")
+		canEvidence, canHistory = principal.connectionListEvidenceAllowed, principal.connectionListHistoryAllowed
 		batchSize = max(batchSize, 64)
 	}
 	var visibleMembers [][]CreationPairMember
@@ -445,8 +452,12 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow, allow
 				return false, e
 			}
 		}
-		if !d.ManageAllowed && d.Kind == connectionWorkflow && allowStatus != nil {
-			if e := allowStatus(ctx, tx, d.ID); e == nil {
+		if !d.ManageAllowed && d.Kind == connectionWorkflow && principal != nil && principal.hasOperation("creation_status") {
+			plans, history, e := s.readCreationPlansFrom(ctx, tx, d.ID)
+			if e == nil {
+				e = principal.authorizeCreationStatus(plans, history)
+			}
+			if e == nil {
 				d.ManageAllowed = true
 			} else if !errors.Is(e, ErrDenied) {
 				return false, e
@@ -462,8 +473,8 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, allow, allow
 	if err = s.fillConnectionListEvidence(ctx, tx, at, out.Items, visibleMembers, canEvidence); err != nil {
 		return out, err
 	}
-	if allow == nil {
-		if err = s.fillConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), out.Items, visibleMembers); err != nil {
+	if principal == nil || principal.hasOperation("probe_health") {
+		if err = s.fillConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), out.Items, visibleMembers, principal, false); err != nil {
 			return out, err
 		}
 	}
