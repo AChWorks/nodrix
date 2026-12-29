@@ -41,6 +41,10 @@ export async function validateHumanPanelBrowser(page, base) {
                     const address=`enter-${human?"human":"owner"}-${scripts?"js":"ssr"}-${lang}.invalid`;
                     await form().locator('[name=service_name]').fill(name);
                     await form().locator('[name=endpoint_address]').first().fill(address);
+                    const role=lang==="en"?"ingress":"destination";
+                    await form().locator('[name=endpoint_role]').first().selectOption(role);
+                    if (scripts) assert((await form().locator("[data-preview-"+role+"]").innerText()).includes(
+                        await form().locator("[name=endpoint_id]").first().inputValue()),"service role preview missing");
                     const postCount=posts;
                     const enter=async selector=>{
                         if (scripts) await form().locator(selector).press("Enter");
@@ -90,6 +94,7 @@ export async function validateHumanPanelBrowser(page, base) {
                     const persisted=read.locator('form[action="'+root+'/save"]');
                     assert(Number(await persisted.locator('[name=expected_revision]').inputValue())===revision+1 &&
                         await persisted.locator('[name=service_name]').inputValue()===name &&
+                        await persisted.locator('[name=endpoint_role]').first().inputValue()===role &&
                         await persisted.locator('[name=endpoint_address]').first().inputValue()===address,
                         "explicit service save missing from readback");
                 }

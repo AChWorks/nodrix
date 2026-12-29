@@ -15,7 +15,7 @@ import (
 func TestServiceDraftActionsPreserveExactFields(t *testing.T) {
 	sel := controller.InspectSelection{Node: "node-a", Resource: "frp:one", Source: "central", OperationID: "op-a", Fence: 3, Epoch: "epoch", WriterGeneration: "writer"}
 	form := url.Values{"service_id": {"svc"}, "service_name": {"Service"}, "writer_generation": {"writer"}, "expected_revision": {"0"},
-		"endpoint_id": {"client", "destination"}, "endpoint_address": {"public.example", "127.0.0.1"},
+		"endpoint_id": {"client", "destination"}, "endpoint_role": {"client", "destination"}, "endpoint_address": {"public.example", "127.0.0.1"},
 		"endpoint_protocol": {"tcp", "tcp"}, "endpoint_port": {"443", "8080"},
 		"binding_selection": {selectionJSON(sel)}, "binding_endpoints": {"client destination"}, "path_run_id": {"path-a"}}
 	d, err := readServiceForm(form)
@@ -34,6 +34,10 @@ func TestServiceDraftActionsPreserveExactFields(t *testing.T) {
 	}
 	if d.Bindings[0].Selection != sel || d.Bindings[0].Endpoints != "client destination" || d.Endpoints[1].Address != "127.0.0.1" || d.Paths[0] != "path-a" {
 		t.Fatalf("draft changed: %#v", d)
+	}
+	change, err := parseServiceDraft(d)
+	if err != nil || change.Endpoints[0].Role != "client" || change.Endpoints[1].Role != "destination" {
+		t.Fatalf("roles changed across draft actions: %v %v", change.Endpoints, err)
 	}
 	form.Set("draft_action", "remove_binding")
 	form.Set("draft_binding", "0")
@@ -142,7 +146,7 @@ func TestServiceDependencyReviewSSR(t *testing.T) {
 		v := panelPresentationFixture(lang, "service_edit")
 		v.Ops.ServiceDraft = &serviceDraft{
 			Writer: "writer", Revision: "0",
-			Endpoints: []serviceEndpointRow{{"entry", "public.example", "tcp", "443"}, {"ingress", "10.0.0.1", "tcp", "8443"}, {"destination", "127.0.0.1", "tcp", "8080"}},
+			Endpoints: []serviceEndpointRow{{"entry", "public.example", "tcp", "443", "client"}, {"ingress", "10.0.0.1", "tcp", "8443", "ingress"}, {"destination", "127.0.0.1", "tcp", "8080", "destination"}},
 			Bindings: []serviceBindingRow{
 				{Selection: controller.InspectSelection{Node: "node-a", Resource: "frp:one", Source: "central", OperationID: "op-a"}, Endpoints: "entry ingress missing"},
 				{Selection: controller.InspectSelection{Node: "node-b", Resource: "frp:two", Source: "returned", OperationID: "op-b"}},
@@ -271,6 +275,23 @@ func TestServicePickerRequiresResourceNavigation(t *testing.T) {
 				!strings.Contains(raw, `name="draft_action" value="save"`) {
 				t.Fatalf("%s: missing explicit save or safe implicit action", lang)
 			}
+		}
+	}
+}
+
+func TestServiceEndpointRoleRows(t *testing.T) {
+	form := url.Values{"endpoint_id": {"destination"}, "endpoint_address": {"::1"}, "endpoint_protocol": {"tcp"}, "endpoint_port": {"443"}}
+	d, err := readServiceForm(form)
+	if err != nil || d.Endpoints[0].Role != "" {
+		t.Fatal("inferred a role from a legacy ID")
+	}
+	form["endpoint_role"] = []string{"origin", "client"}
+	if _, err = readServiceForm(form); err == nil {
+		t.Fatal("accepted mismatched rows")
+	}
+	for _, host := range []string{"::1", "[::1]"} {
+		if serviceSocket(host, uint16(443)) != "[::1]:443" || serviceSocket(host, "") != host {
+			t.Fatalf("ambiguous address %s", host)
 		}
 	}
 }

@@ -24,6 +24,7 @@ func TestServiceValidationFields(t *testing.T) {
 		{"id", func(v *ServiceChange) { v.ID = "" }},
 		{"name", func(v *ServiceChange) { v.Name = " " }},
 		{"collections", func(v *ServiceChange) { v.Bindings = nil }},
+		{"endpoint_role", func(v *ServiceChange) { v.Endpoints[0].Role = "other" }},
 		{"endpoint_id", func(v *ServiceChange) { v.Endpoints = append(v.Endpoints, v.Endpoints[0]) }},
 		{"endpoint_address", func(v *ServiceChange) { v.Endpoints[0].Address = "" }},
 		{"endpoint_protocol", func(v *ServiceChange) { v.Endpoints[0].Protocol = "" }},

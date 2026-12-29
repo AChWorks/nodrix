@@ -151,6 +151,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"serviceAttachURL":             serviceAttachURL,
 		"serviceEditURL":               serviceEditURL,
 		"serviceBase":                  serviceBase,
+		"serviceRoleKey":               serviceRoleKey,
+		"serviceSocket":                serviceSocket,
 		"serviceEditLink":              serviceEditLink,
 		"serviceAttachLink":            serviceAttachLink,
 		"serviceAttachNewLink":         serviceAttachNewLink,

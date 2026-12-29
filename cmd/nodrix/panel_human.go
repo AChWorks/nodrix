@@ -65,9 +65,11 @@ type panelHumanView struct {
 // CanEditService matches the existing service draft presentation rule.
 // The native save adapter still authorizes every submitted effect.
 func (v *panelHumanView) CanEditService(view *controller.ServiceView) bool {
-	return v != nil && v.Selected != nil && view != nil &&
-		view.Record.Revision == view.CurrentRevision &&
-		v.Selected.Allows("service_save", "*", "service:"+view.Record.ID, "")
+	return view != nil && view.Record.Revision == view.CurrentRevision && v.CanEditServiceID(view.Record.ID)
+}
+
+func (v *panelHumanView) CanEditServiceID(id string) bool {
+	return v != nil && v.Selected != nil && v.Selected.Allows("service_save", "*", "service:"+id, "")
 }
 
 // A service read does not imply authority to read its retained path run.

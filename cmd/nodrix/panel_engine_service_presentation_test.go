@@ -16,7 +16,7 @@ func TestServiceListAndDraftPresentation(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail := &controller.ServiceSummaryDetail{
-		Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443}},
+		Endpoints: []controller.ServiceEndpoint{{ID: "entry", Address: "example.invalid", Protocol: "tcp", Port: 443, Role: "ingress"}, {ID: "backend", Address: "2001:db8::1", Protocol: "tcp", Port: 80, Role: "destination"}},
 		Bindings:  []controller.ServiceBinding{{ServiceBindingSelection: controller.ServiceBindingSelection{Selection: controller.InspectSelection{Node: "node-a", Resource: "frp:one"}, Endpoints: []string{"entry"}}}},
 		Paths:     []controller.ServicePathEvidence{{RunID: "run-a"}},
 	}
@@ -25,7 +25,7 @@ func TestServiceListAndDraftPresentation(t *testing.T) {
 			v := panelPresentationFixture(lang, "services")
 			v.Human = true
 			v.HumanView = &panelHumanView{CanServices: true}
-			v.Ops.Services = []controller.ServiceSummary{{ID: "service-a", Name: "Service A", Revision: 1, Endpoints: 1, Bindings: 1, CanDetail: allowed, Detail: detail}}
+			v.Ops.Services = []controller.ServiceSummary{{ID: "service-a", Name: "Service A", Revision: 1, Endpoints: 2, Bindings: 1, CanDetail: allowed, Detail: detail}}
 			var out bytes.Buffer
 			if err := tpl.ExecuteTemplate(&out, "service_list", v); err != nil {
 				t.Fatal(err)
@@ -36,7 +36,7 @@ func TestServiceListAndDraftPresentation(t *testing.T) {
 					t.Fatalf("%s: missing %q", lang, value)
 				}
 			}
-			for _, value := range []string{"example.invalid", "frp:one", "run-a", panelText(lang, "link_service_details")} {
+			for _, value := range []string{"example.invalid", "[2001:db8::1]:80", "frp:one", "run-a", panelText(lang, "link_service_details")} {
 				if strings.Contains(raw, value) != allowed {
 					t.Fatalf("%s: detail grant %v, value %q", lang, allowed, value)
 				}

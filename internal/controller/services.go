@@ -22,6 +22,8 @@ type ServiceEndpoint struct {
 	Address  string `json:"address"`
 	Protocol string `json:"protocol"`
 	Port     uint16 `json:"port,omitempty"`
+	// Optional declared intent. Never infer a role from an ID, address or order.
+	Role string `json:"role,omitempty"`
 }
 
 // One selected native record may be shared by several endpoints. An
@@ -119,6 +121,11 @@ func normalizeServiceChange(v ServiceChange) (ServiceChange, error) {
 	}
 	ids := map[string]bool{}
 	for _, e := range v.Endpoints {
+		switch e.Role {
+		case "", "client", "ingress", "origin", "destination":
+		default:
+			return v, serviceValidation("endpoint_role", "select a logical endpoint role or leave it unspecified")
+		}
 		if !protocol.ValidID(e.ID) || ids[e.ID] {
 			return v, serviceValidation("endpoint_id", "each endpoint needs a valid, unique ID")
 		}

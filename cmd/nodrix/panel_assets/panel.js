@@ -880,21 +880,35 @@ function bindPanelView() {
     const update = () => {
       const rows = [...form.querySelectorAll("[data-repeat-row]")];
       const field = (row, name) => row.querySelector(`[name="${name}"]`)?.value.trim() || "";
-      show("[data-preview-endpoints]", rows.filter(row => row.querySelector('[name="endpoint_id"]')).map(row => {
-        const id = field(row, "endpoint_id"), address = field(row, "endpoint_address");
-        const port = field(row, "endpoint_port"), protocol = field(row, "endpoint_protocol");
-        return [id, address + (port ? ":" + port : ""), protocol].filter(Boolean).join(" · ");
+      const endpoints = rows.filter(row => row.querySelector('[name="endpoint_id"]'));
+      const bindings = rows.filter(row => row.querySelector('[name="binding_selection"]'));
+      const socket = row => {
+        const address = field(row, "endpoint_address"), port = field(row, "endpoint_port");
+        if (!port) return address;
+        const ipv6 = address.includes(":") && !address.startsWith("[");
+        return (ipv6 ? "[" + address + "]" : address) + ":" + port;
+      };
+      for (const role of ["ingress", "destination"]) {
+        show("[data-preview-" + role + "]", endpoints.filter(row => field(row, "endpoint_role") === role)
+          .map(row => field(row, "endpoint_id")).filter(Boolean));
+      }
+      show("[data-preview-endpoints]", endpoints.map(row => {
+        const id = field(row, "endpoint_id"), address = socket(row), protocol = field(row, "endpoint_protocol");
+        if (!id && !address && !protocol) return "";
+        const role = row.querySelector('[name="endpoint_role"]').selectedOptions[0]?.textContent;
+        return [role, id, address, protocol].filter(Boolean).join(" · ");
       }).filter(Boolean));
-      show("[data-preview-bindings]", rows.filter(row => row.querySelector('[name="binding_selection"]')).map(row => {
+      const nodes = [];
+      show("[data-preview-bindings]", bindings.map(row => {
         try {
           const s = JSON.parse(field(row, "binding_selection"));
+          nodes.push(s.node);
           return [s.node, s.resource, field(row, "binding_endpoints")].filter(Boolean).join(" · ");
         } catch (_) { return ""; }
       }).filter(Boolean));
       const dependencies = preview.querySelector("[data-preview-dependencies]");
       dependencies.replaceChildren();
-      const endpoints = rows.filter(row => row.querySelector('[name="endpoint_id"]'));
-      const bindings = rows.filter(row => row.querySelector('[name="binding_selection"]'));
+      show("[data-preview-nodes]", nodes);
       const appendText = (parent, text, node = false) => {
         const line = document.createElement("div"), value = document.createElement("bdi");
         if (node) {
@@ -921,8 +935,7 @@ function bindPanelView() {
           const matching = endpoints.filter(endpoint => endpoint.querySelector('[name="endpoint_id"]').value === id);
           if (!matching.length) appendText(links, id + " · " + preview.dataset.missing, true);
           for (const endpoint of matching) {
-            const address = field(endpoint, "endpoint_address"), port = field(endpoint, "endpoint_port");
-            appendText(links, [id, address + (port ? ":" + port : ""), field(endpoint, "endpoint_protocol")].join(" · "), true);
+            appendText(links, [id, socket(endpoint), field(endpoint, "endpoint_protocol")].join(" · "), true);
           }
         }
         item.appendChild(links);

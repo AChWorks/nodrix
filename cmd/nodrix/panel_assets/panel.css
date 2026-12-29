@@ -431,8 +431,6 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
 [data-link-goal] { text-align:start; justify-content:flex-start; }
 [data-link-goal][aria-pressed=true] { color:var(--accent); border-color:currentColor; box-shadow:inset 0 0 0 1px currentColor; }
 @media(min-width:1250px) {
-  .service-layout { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:var(--s4); align-items:start; }
-  .service-layout > * { min-inline-size:0; }
 }
 .connection-config-layout { display:grid; gap:var(--s4); min-inline-size:0; }
 .connection-config-context { display:flex; flex-direction:column; gap:var(--s3); min-inline-size:0; }
@@ -1008,9 +1006,41 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 .member-evidence[open] h4 { margin-block:var(--s3) var(--s1); }
 .member-evidence[open] > div { overflow-wrap:anywhere; padding-block:3px; }
 .test-window { grid-column:1/-1; }
-.service-actions { border-top:1px solid var(--line); padding-top:16px; }
-.service-actions p { flex:1 1 16rem; }
-.service-editor .service-layout { gap:var(--content-gap); }
+/* Logical services. The diagram summarizes roles, exact associations stay available below it. */
+.service-table td, .service-editor, .service-history { overflow-wrap:anywhere; }
+.service-table summary { font-weight:400; padding:0; }
+.service-status { display:inline-block; padding:4px 8px; border-radius:6px; background:var(--sub); color:var(--muted); font-size:.85rem; }
+.service-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--content-gap); align-items:start; }
+.service-layout > .card { margin:0; min-inline-size:0; }
+.service-fields :is(fieldset,.service-endpoint) { border:0; padding:0; background:transparent; }
+.service-fields .service-endpoint + .service-endpoint { border-block-start:1px solid var(--line); padding-top:var(--s3); }
+.service-fields legend { padding:0; }
+.service-fields [data-repeat-remove] { min-height:32px; padding:4px 10px; }
+.service-fields [data-service-binding-list] .record { padding:var(--s3); }
+.service-actions { display:flex; flex-wrap:wrap; gap:var(--s2); }
+.service-transport,.service-search { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s3); align-items:end; }
+.service-search { grid-template-columns:repeat(2,minmax(0,1fr)) auto; }
+.service-summary > .sub { background:var(--sub); padding:var(--s3); border-radius:10px; }
+.service-summary :is([data-preview-endpoints],[data-preview-bindings]) { font-size:.9rem; margin-block:var(--s2); }
+.service-diagram { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); text-align:center; color:var(--accent); font-weight:600; font-size:.86rem; padding-block:var(--s3); }
+.service-diagram > div { position:relative; }
+.service-diagram > div:not(:last-child)::after { content:""; position:absolute; inset-block-start:10px; inset-inline-start:calc(50% + 20px); width:calc(100% - 40px); border-block-start:1px solid currentColor; }
+.service-diagram svg { display:block; margin:0 auto 6px; }
+.service-diagram [data-preview-nodes],.service-diagram [data-preview-ingress],.service-diagram [data-preview-destination] { color:var(--muted); font-weight:400; }
+.service-diagram bdi { display:block; }
+.service-diagram div:empty::before,.service-table td > div:empty::before { content:"—"; }
+@media (min-width:1050px) {
+  .service-summary { position:sticky; top:84px; }
+  .service-table { table-layout:fixed; width:100%; }
+  .service-table th:nth-child(2) { width:21%; }
+  .service-table th:last-child { width:9%; }
+}
+@media (max-width:700px) {
+  .service-search { grid-template-columns:minmax(0,1fr); }
+}
+@media (scripting:none) {
+  .service-fields :is([data-repeat-add],[data-repeat-remove]) { display:none; }
+}
 .intent-layout { display:grid; gap:var(--content-gap); grid-template-columns:minmax(0,1fr); align-items:start; }
 .intent-layout [data-link-goal] { gap:var(--row-gap); min-height:76px; padding:var(--s3); white-space:normal; }
 [data-link-goal] svg { color:var(--accent); flex:none; }
@@ -1028,7 +1058,6 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
   .network-list td:has(.member-evidence[open]) { display:block; text-align:start; }
   .network-list td:has(.member-evidence[open])::before { display:none; }
   .network-list .link-node { text-align:end; }
-  .service-editor .service-layout { display:grid; grid-template-columns:minmax(0,1fr); }
 }
 
 /* Connectivity workspace */
@@ -1078,7 +1107,7 @@ main.focused-page > .connection-draft { max-inline-size:none; }
 @media(min-width:1050px) {
  .network-columns { grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr); }
  .network-columns > section:only-child { grid-column:1/-1; }
- main.focused-page > .service-editor.card { max-inline-size:none; }
+ main.focused-page > .card.service-history { max-inline-size:none; }
  .service-editor .service-layout { grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr); }
 }
 main aside.intent-stack { padding:0; background:transparent; border:0; }
