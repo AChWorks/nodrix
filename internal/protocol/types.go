@@ -725,6 +725,7 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
+	CredentialRenewal     bool     `json:"credential_renewal,omitempty"`
 	ProtectedHandoff      bool     `json:"protected_handoff,omitempty"`
 	WriterGeneration      string   `json:"writer_generation,omitempty"`
 	Version               int      `json:"version"`

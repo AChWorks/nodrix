@@ -70,11 +70,6 @@ func (s *Store) checkHumanRequest(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-func hasHumanRequest(ctx context.Context) bool {
-	_, ok := ctx.Value(humanRequestKey{}).(accessPrincipal)
-	return ok
-}
-
 // Commit every mutation durably. Human requests also recheck their
 // authority in the same transaction.
 func (s *Store) execHumanMutation(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {

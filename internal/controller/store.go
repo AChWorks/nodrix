@@ -15,7 +15,6 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -92,8 +91,8 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // Both current schema modes share the same complete layout. The recovered
 // mode binds an explicitly selected writer; it is not a feature migration.
 const (
-	ControllerSchemaCurrent   = 31
-	ControllerSchemaRecovered = 32
+	ControllerSchemaCurrent   = 33
+	ControllerSchemaRecovered = 34
 )
 
 func SupportsControllerSchema(version int) bool {
@@ -199,15 +198,7 @@ func registrationExpiry(r protocol.NodeRegistration) (*time.Time, error) {
 	return expiry.Deadline(), nil
 }
 
-type accessSQLWriter interface {
-	rowReader
-	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}
-
 func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error {
-	if !hasHumanRequest(ctx) {
-		return s.registerFrom(ctx, s.db, r)
-	}
 	tx, e := s.db.Begin(ctx)
 	if e != nil {
 		return e
@@ -221,7 +212,7 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 	}
 	return diagnostic.Wrap("register.commit", tx.Commit(ctx))
 }
-func (s *Store) registerFrom(ctx context.Context, q accessSQLWriter, r protocol.NodeRegistration) error {
+func (s *Store) registerFrom(ctx context.Context, q pgx.Tx, r protocol.NodeRegistration) error {
 	expiry, e := registrationExpiry(r)
 	if e != nil {
 		return e
@@ -236,7 +227,7 @@ func (s *Store) registerFrom(ctx context.Context, q accessSQLWriter, r protocol.
 		return diagnostic.Wrap("register.insert_node", e)
 	}
 	if tag.RowsAffected() == 1 {
-		return nil
+		return reserveInitialCredential(ctx, q, r.Node, s.writerGeneration, r.CertificateSHA256)
 	}
 	// Use a new statement snapshot: a concurrent conflicting INSERT may
 	// have committed after the first statement's snapshot was acquired.
@@ -272,7 +263,7 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 }
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
-	e := s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE certificate=$1 AND enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)", cert, s.writerGeneration).Scan(&node)
+	e := s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE coalesce(active_certificate,certificate)=$1 AND enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)", cert, s.writerGeneration).Scan(&node)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return "", diagnostic.Known("authenticate.node", "denied", ErrDenied)
 	}

@@ -67,6 +67,8 @@ func managementPathFailure(err error) bool {
 }
 
 func (s *Syncer) managementClientAt(index int) *http.Client {
+	s.clientMu.RLock()
+	defer s.clientMu.RUnlock()
 	if index == 0 {
 		return s.client
 	}
