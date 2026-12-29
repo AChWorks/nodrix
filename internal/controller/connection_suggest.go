@@ -357,7 +357,7 @@ func proposeConnection(v ConnectionSuggestionSelection, nodes [2]connectionPlann
 					blocked = append(blocked, netip.PrefixFrom(a, 32))
 				}
 			}
-			a, b := suggestPrivatePair(v.WorkflowID+"|"+v.Pair.NodeA+"|"+v.Pair.NodeB, blocked, v.Mode == protocol.STLModeMASQUE)
+			a, b := suggestPrivatePair(v.WorkflowID+"|"+v.Pair.NodeA+"|"+v.Pair.NodeB, blocked, protocol.Link{Backend: v.Mode})
 			if a != "" {
 				values["prefix_a"], values["prefix_b"], out.PrefixState = a, b, "suggested"
 			} else {
@@ -425,8 +425,15 @@ func proposeConnection(v ConnectionSuggestionSelection, nodes [2]connectionPlann
 			}
 		default:
 			if (backend == "gre" || backend == "ipip") && (encap == "fou" || encap == "gue") {
-				next("udp_port_a", v.UDPPortA, "udp")
-				next("udp_port_b", v.UDPPortB, "udp")
+				// Native FOU/GUE uses one port for both listener and destination.
+				if v.UDPPortA == "" && v.UDPPortB == "" {
+					next("udp_port_a", "", "udp")
+					if port := values["udp_port_a"]; port != "" {
+						values["udp_port_b"] = port
+					}
+				} else {
+					out.PortState = mirrorEncapPort(v, nodes, canSuggestPort, values)
+				}
 			}
 		}
 	}
@@ -452,7 +459,7 @@ func proposeConnection(v ConnectionSuggestionSelection, nodes [2]connectionPlann
 // Merge occupied intervals and choose a stable hash-derived free slot.
 type connectionSlotRange struct{ start, end uint64 } // half-open /30 slot numbers
 func ipv4Number(a netip.Addr) uint64                 { b := a.As4(); return uint64(binary.BigEndian.Uint32(b[:])) }
-func suggestPrivatePair(seed string, blocked []netip.Prefix, hostOnly bool) (string, string) {
+func suggestPrivatePair(seed string, blocked []netip.Prefix, link protocol.Link) (string, string) {
 	pools := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16")}
 	var occupied []connectionSlotRange
 	for _, p := range blocked {
@@ -507,13 +514,18 @@ func suggestPrivatePair(seed string, blocked []netip.Prefix, hostOnly bool) (str
 		}
 		base := (r.start + n) * 4
 		mask := 30
-		if hostOnly {
+		if link.IsIPsec() {
+			mask = 31
+		} else if link.Backend == protocol.STLModeMASQUE {
 			mask = 32
 		}
 		prefix := func(x uint64) string {
 			var b [4]byte
 			binary.BigEndian.PutUint32(b[:], uint32(x))
 			return netip.PrefixFrom(netip.AddrFrom4(b), mask).String()
+		}
+		if link.IsIPsec() {
+			return prefix(base), prefix(base + 1)
 		}
 		return prefix(base + 1), prefix(base + 2)
 	}
@@ -555,4 +567,31 @@ func suggestPort(seed string, used, networks []string) string {
 		}
 	}
 	return ""
+}
+
+func mirrorEncapPort(v ConnectionSuggestionSelection, nodes [2]connectionPlanningNode, observed bool, values map[string]string) string {
+	if v.UDPPortA != "" && v.UDPPortB != "" {
+		return "manual"
+	}
+	if !observed {
+		return "unavailable"
+	}
+	field, raw := "udp_port_b", v.UDPPortA
+	if raw == "" {
+		field, raw = "udp_port_a", v.UDPPortB
+	}
+	port, err := strconv.ParseUint(raw, 10, 16)
+	if err != nil || port == 0 {
+		return "manual"
+	}
+	for _, node := range nodes {
+		for _, claim := range node.binds {
+			b, ok := engine.ParseBindInterval(claim)
+			if ok && b.Network == "udp" && port >= uint64(b.Start) && port <= uint64(b.End) {
+				return "no_candidate"
+			}
+		}
+	}
+	values[field] = raw
+	return "suggested"
 }

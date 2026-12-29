@@ -1,6 +1,10 @@
 package main
 
 var panelConnectionMessages = map[string][2]string{
+	"connection_shared_udp":                     {"Use the same UDP port on both nodes. Each endpoint sends to the port it listens on.", "پورت UDP دو نود یکسان باشد. هر طرف به همان پورتی که روی آن گوش می‌دهد ارسال می‌کند."},
+	"connection_ike":                            {"Use both addresses of a /31 pair. After setup, an authorized operator must initiate IKE on one node with stl link connect-ipsec.", "از دو آدرس یک جفت /31 استفاده کنید. پس از تنظیم، اپراتور مجاز باید IKE را با stl link connect-ipsec روی یک نود آغاز کند."},
+	"connection_setup_done":                     {"Setup complete", "راه‌اندازی کامل شد"},
+	"connection_quic_idle":                      {"If the listener needs to send first after idle periods, set Keepalive on the dialing node (for example, 15 seconds). This sends periodic traffic.", "اگر شنونده پس از وقفه باید آغازگر باشد، Keepalive را روی نود تماس‌گیرنده تنظیم کنید (مثلاً ۱۵ ثانیه). این کار ترافیک دوره‌ای ایجاد می‌کند."},
 	"net_pair":                                  {"Nodes", "نودها"},
 	"net_engine":                                {"Engine", "موتور"},
 	"net_connection":                            {"Connection", "اتصال"},

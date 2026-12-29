@@ -19,15 +19,19 @@ func plannerNode(id, prefix string) connectionPlanningNode {
 
 func TestConnectionPrivatePairAllocation(t *testing.T) {
 	all := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16")}
-	if a, b := suggestPrivatePair("seed", all, false); a != "" || b != "" {
+	if a, b := suggestPrivatePair("seed", all, protocol.Link{}); a != "" || b != "" {
 		t.Fatal("occupied pools proposed", a, b)
 	}
-	if a, b := suggestPrivatePair("seed", []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, false); a != "" || b != "" {
+	if a, b := suggestPrivatePair("seed", []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, protocol.Link{}); a != "" || b != "" {
 		t.Fatal("explicit default route claims ignored")
 	}
 	for _, hostOnly := range []bool{false, true} {
-		a, b := suggestPrivatePair("seed", all[:2], hostOnly)
-		a2, b2 := suggestPrivatePair("seed", all[:2], hostOnly)
+		link := protocol.Link{}
+		if hostOnly {
+			link.Backend = protocol.STLModeMASQUE
+		}
+		a, b := suggestPrivatePair("seed", all[:2], link)
+		a2, b2 := suggestPrivatePair("seed", all[:2], link)
 		x, y := netip.MustParsePrefix(a), netip.MustParsePrefix(b)
 		if a != a2 || b != b2 || x.Addr() == y.Addr() || !all[2].Contains(x.Addr()) || !all[2].Contains(y.Addr()) {
 			t.Fatal("nondeterministic or occupied proposal")
@@ -102,5 +106,36 @@ func TestConnectionSuggestionsCoherentDraft(t *testing.T) {
 	}
 	if !slices.Contains(nodes[0].prefixes, netip.MustParsePrefix("10.33.0.0/30")) {
 		t.Fatal("recorded link prefix not considered")
+	}
+}
+
+func TestNativePairDefaults(t *testing.T) {
+	nodes := [2]connectionPlanningNode{plannerNode("a", "192.0.2.10/24"), plannerNode("b", "192.0.2.20/24")}
+	for _, mode := range []string{"gre-fou", "gre-gue", "ipip-fou", "ipip-gue"} {
+		v := ConnectionSuggestionSelection{WorkflowID: "test", Pair: CreationPair{"a", "b"}, Connectivity: "new", Mode: mode}
+		x := proposeConnection(v, nodes)
+		if x.Values["udp_port_a"] == "" || x.Values["udp_port_a"] != x.Values["udp_port_b"] {
+			t.Fatal(mode, x)
+		}
+		v.UDPPortB = "23001"
+		if proposeConnection(v, nodes).Values["udp_port_a"] != "23001" {
+			t.Fatal(mode)
+		}
+		nodes[0].binds = []string{"udp:0.0.0.0:23001"}
+		if x := proposeConnection(v, nodes); x.Values["udp_port_a"] != "" || x.PortState != "no_candidate" {
+			t.Fatal(x)
+		}
+		nodes[0].binds = nil
+		v.UDPPortA = "23002"
+		if x := proposeConnection(v, nodes); x.Values["udp_port_a"] != "" || x.Values["udp_port_b"] != "" {
+			t.Fatal(x)
+		}
+	}
+	for _, mode := range []string{"ipsec-esp", "ipsec-nat-t"} {
+		a, b := suggestPrivatePair("seed", nil, protocol.Link{Backend: mode})
+		p, q := netip.MustParsePrefix(a), netip.MustParsePrefix(b)
+		if p.Bits() != 31 || q.Bits() != 31 || p.Addr().Next() != q.Addr() || !p.Contains(q.Addr()) {
+			t.Fatal(a, b)
+		}
 	}
 }
