@@ -1072,3 +1072,7 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
  .network-list td:has(.resource-actions) { min-width:13rem; }
  .network-list td:has(.resource-actions[open]) { width:34%; }
 }
+
+#connection-settings, #connection-selection { scroll-margin-block-start:6rem; }
+.connection-config-settings > label:first-child { margin:0; }
+.connection-config-context { overflow-wrap:anywhere; }

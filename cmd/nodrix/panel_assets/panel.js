@@ -473,9 +473,11 @@ function bindConnectionIntent(form, listen) {
     };
     const a=selected("node_a"), b=selected("node_b");
     preview.hidden=false;
-    preview.querySelector("[data-intent-a]").textContent=a || "—";
-    preview.querySelector("[data-intent-b]").textContent=b || "—";
-    preview.querySelector("[data-intent-same]").hidden=!a || a!==b;
+    for (const [side, value] of [["a", a], ["b", b]]) {
+      const node = preview.querySelector("[data-intent-" + side + "]");
+      node.textContent = value || node.dataset.placeholder;
+    }
+    form.querySelector("[data-intent-same]").hidden=!a || a!==b;
     preview.querySelector("[data-intent-kind]").textContent=conflict.hidden ?
       buttons.find(btn=>btn.dataset.linkGoal===goal).querySelector("strong").textContent : "—";
     preview.querySelector("[data-intent-path]").textContent=path.selectedOptions[0]?.textContent || "—";
@@ -1083,6 +1085,16 @@ function bindPanelView() {
     notice.hidden=!configuration.hidden;
   }
 }
+// A newly configured draft starts below the path picker. Keep errors,
+// explicit fragments and history restoration in control of their own focus.
+function focusConnectionSettings() {
+  const heading = document.getElementById("connection-settings");
+  if (!heading || location.hash || heading.closest("[hidden]") ||
+      document.querySelector("#panel-error, #operation-notice, #operation-preview")) return false;
+  heading.focus({preventScroll:true});
+  heading.scrollIntoView({block:"start"});
+  return true;
+}
 function focusPanelView() {
   const status = document.getElementById("panel-error") || document.getElementById("operation-notice") || document.getElementById("operation-preview");
   if (status) {
@@ -1096,6 +1108,7 @@ function focusPanelView() {
   }
 }
 bindPanelView();
+if (performance.getEntriesByType("navigation")[0]?.type === "navigate") focusConnectionSettings();
 (document.getElementById("panel-error") || document.getElementById("operation-notice") || document.getElementById("operation-preview"))?.focus({preventScroll:false});
 
 // Progressive enhancement of authenticated, canonical read pages only.
@@ -1604,7 +1617,7 @@ function enableReadNavigation() {
       if (!document.getElementById("panel-error") && !document.getElementById("operation-notice") && !document.getElementById("operation-preview")) {
         const position=pop && scrollPositions.get(activeKey);
         if(position) scrollTo(position);
-        else if(!scrollFragment(finalURL.hash)) scrollTo({top:0,left:0});
+        else if(!scrollFragment(finalURL.hash) && (pop || !focusConnectionSettings())) scrollTo({top:0,left:0});
       }
     } catch(error) {
       if(pending!==job || error.name==="AbortError") return;
