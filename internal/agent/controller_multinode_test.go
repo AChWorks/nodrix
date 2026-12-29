@@ -145,6 +145,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		return n
 	}
+	t.Run("receipt_envelope", func(t *testing.T) {
+		testReceiptEnvelopeMTLS(t, ctx, s, newNode("receipt-envelope", "192.0.2.191", 198, true), serverCert, pool)
+	})
 	t.Run("prepared_creation_batch", func(t *testing.T) {
 		testPreparedBatchMTLS(t, ctx, s, newNode("prepared-batch-a", "192.0.2.97", 151, true), newNode("prepared-batch-b", "192.0.2.98", 152, true))
 	})

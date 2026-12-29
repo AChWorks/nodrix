@@ -319,13 +319,19 @@ func (s *Syncer) acceptsPathReceipt(v Evidence) bool {
 	return p == nil || p.Native == nil || p.Native.Executor != protocol.PathSTLExecutor || s.peerPathSTLNativeReport
 }
 
-func (s *Syncer) flush(ctx context.Context) error {
+func (s *Syncer) flushReceipts(ctx context.Context, oversized map[string]bool) error {
 	out, e := s.j.Outbox(ctx)
 	if e != nil {
 		return sqliteFailure("sync.read_outbox", e)
 	}
 	deferred := false
 	for _, v := range out {
+		// The journal orders both sources by sequence. Do not send a later
+		// receipt (including a fence change) ahead of an oversized one.
+		scope := v.Command.Scope()
+		if oversized[scope] {
+			continue
+		}
 		// An older strict peer cannot admit the new typed configuration
 		// receipts. Preserve them and continue independent native receipts.
 		if (v.Command.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !v.Command.ResourceFeatureSupported(s.peerResourceFeatures) || (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
@@ -345,13 +351,13 @@ func (s *Syncer) flush(ctx context.Context) error {
 				slog.WarnContext(ctx, "extended resource receipt rejected; retained", append([]any{"operation", v.Command.ID, "resource", v.Command.Resource.Key()}, syncFailureAttrs(e)...)...)
 				continue
 			}
-			// A configured envelope can be smaller than a real native
-			// workload report. Preserve the entire receipt and continue
-			// independent management; do not strip or falsely acknowledge
-			// evidence. A compatible envelope may admit the exact replay.
-			if v.Command.IsPathWorkload() && errors.Is(e, httpStatus(http.StatusRequestEntityTooLarge)) {
-				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "run", v.Command.Path.RunID}
-				slog.WarnContext(ctx, "path receipt exceeds Controller request envelope; retained", append(attrs, syncFailureAttrs(e)...)...)
+			if errors.Is(e, httpStatus(http.StatusRequestEntityTooLarge)) {
+				oversized[scope] = true
+				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "resource", scope}
+				if v.Command.IsPathWorkload() {
+					attrs = append(attrs, "run", v.Command.Path.RunID)
+				}
+				slog.WarnContext(ctx, "receipt exceeds Controller request envelope; retained", append(attrs, syncFailureAttrs(e)...)...)
 				continue
 			}
 			if errors.Is(e, httpStatus(409)) {
@@ -384,7 +390,10 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			s.preferredRoute = (int(s.activeRoute.Load()) + 1) % s.routeCount()
 		}
 	}()
-	if e := s.flush(ctx); e != nil {
+	// Retry an oversized head once per authenticated cycle, even though
+	// independent operations can add receipts during the poll.
+	oversized := make(map[string]bool)
+	if e := s.flushReceipts(ctx, oversized); e != nil {
 		return e
 	}
 	var p protocol.PollResult
@@ -528,7 +537,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	s.routeTransitionDeferred = deferredRoute
 	s.typedRouteCommandDeferred = deferredTypedRoute
 	wg.Wait()
-	if err := s.flush(ctx); err != nil {
+	if err := s.flushReceipts(ctx, oversized); err != nil {
 		return err
 	}
 	// Start only after all ordinary workers release their locks. The
