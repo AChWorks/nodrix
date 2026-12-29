@@ -27,6 +27,7 @@ func telemetrySchemaSupported(v int) bool { return v == telemetryCurrent }
 func validateVersionedCommandStorage(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,source,fingerprint,command,state,receipt FROM operations
 WHERE json_valid(CAST(command AS TEXT)) AND (json_extract(CAST(command AS TEXT),'$.version') <> 1
+OR json_type(CAST(command AS TEXT),'$.resource.relay')='object'
 OR json_type(CAST(command AS TEXT),'$.resource.frp.server.registration')='object'
 OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.frp.client.client_id'),'')<>''
 OR coalesce(json_extract(CAST(command AS TEXT),'$.resource.frp.client.user'),'')<>''

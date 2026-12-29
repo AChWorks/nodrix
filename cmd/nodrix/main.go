@@ -518,6 +518,11 @@ func runAgent(ctx context.Context, path string) error {
 		j.ConfigureHandoffPreview(managed.previewHandoff)
 		defer managed.closeSTLInput()
 	}
+	if c.ControllerURL != "" {
+		if err := j.StartManagedRelays(ctx, c.ControllerURL, time.Duration(c.RequestTimeout), time.Duration(c.EffectTimeout)); err != nil {
+			slog.Warn("managed relay restoration incomplete; inspect relay operations", "error", err.Error())
+		}
+	}
 	// Decode once before constructing workers. The loaded report describes
 	// precisely this process's selection, even if a later file edit occurs.
 	selection, telemetryErr := readTelemetryConfiguration(path, c)

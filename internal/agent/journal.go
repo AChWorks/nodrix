@@ -26,6 +26,7 @@ type held struct {
 	refs int
 }
 type Journal struct {
+	relay            *engine.RelayRuntime
 	path             string
 	handoffMu        sync.Mutex
 	db               *sql.DB
@@ -75,7 +76,13 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	}
 	return j, nil
 }
-func (j *Journal) Close() { j.db.Close(); j.lock.Close() }
+func (j *Journal) Close() {
+	if j.relay != nil {
+		j.relay.Close()
+	}
+	j.db.Close()
+	j.lock.Close()
+}
 func (j *Journal) init(ctx context.Context) error {
 	tx, e := j.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -166,6 +173,19 @@ func (j *Journal) init(ctx context.Context) error {
 		state, e := unresolvedResourceState(ctx, tx, op)
 		if e != nil {
 			return e
+		}
+		// Only the process holding this Journal can own these sockets. A
+		// previous process cannot have left a live boot listener or a native
+		// service behind. Preserve the verified intent for ordinary startup.
+		if op.source == "local" && c.Actor == bootRecoveryActor && c.Action == "ensure" && c.Resource.Engine == "relay" && state.Managed && sameSpec(state.Spec, c.Resource) {
+			if e = finishResource(ctx, tx, c, false); e != nil {
+				return e
+			}
+			r := receipt(c, state, "rejected", "Agent exited during relay restoration; prior listener no longer present")
+			if e = updateReceipt(ctx, tx, op.source, r); e != nil {
+				return e
+			}
+			continue
 		}
 		if c.QuickPairing != nil && c.Action == "ensure" && op.source == "remote" &&
 			c.WriterGeneration == j.writerGeneration && c.Node == j.node && c.Epoch == j.epoch {
@@ -441,6 +461,9 @@ func (j *Journal) executeWithPreparation(ctx context.Context, c protocol.Command
 	if (source == "remote" && c.WriterGeneration != j.writerGeneration) ||
 		c.ValidateSource(source) != nil {
 		return empty, diagnostic.Known("journal.writer_generation", "conflict", errors.New("command belongs to a different writer generation"))
+	}
+	if source == "local" && c.Action == "ensure" && c.Resource.Engine == "relay" && !bootRestore {
+		return empty, errors.New("relay endpoints require authenticated Controller selection")
 	}
 	if c.IsPathWorkload() {
 		return empty, errors.New("coordinated workload requires authenticated run dispatch")

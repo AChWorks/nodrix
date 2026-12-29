@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -32,6 +33,10 @@ func (s *Syncer) runtimeReport(ctx context.Context) *protocol.AgentRuntimeReport
 		s.runtimeFailure = ""
 	}
 	r := &protocol.AgentRuntimeReport{Identity: *s.runtimeIdentity, ManagementPath: int(s.activeRoute.Load())}
+	if s.j.relay != nil && slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureManagedRelay) {
+		r.ManagedRelay = true
+		r.RelayListeners = s.j.relay.Ready()
+	}
 	if s.peerTelemetryRuntime {
 		r.Telemetry = s.c.Telemetry.Snapshot()
 		r.TelemetryChanges = s.peerTelemetryChanges && s.c.TelemetryChanges && s.c.HandleUpdate != nil

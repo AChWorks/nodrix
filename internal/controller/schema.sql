@@ -62,6 +62,7 @@ CREATE INDEX jobs_uncertain ON jobs(node,resource,seq) WHERE state='uncertain';
 -- Retained exact lifecycle inspection resume by selected member; no new queue.
 CREATE INDEX jobs_instance_inspect_seq ON jobs(node,resource,seq DESC)
  WHERE command->>'action'='inspect' AND command ? 'instance_lifecycle';
+CREATE INDEX jobs_relay_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'relay:%';
 CREATE INDEX jobs_probe_resource_seq ON jobs(node,resource,seq DESC) WHERE resource LIKE 'probe:%';
 CREATE TABLE desired (
  node text NOT NULL REFERENCES nodes(id), resource text NOT NULL,

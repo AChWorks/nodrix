@@ -505,6 +505,12 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 }
 
 func (s *Store) enqueueCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
+	if c.Resource.Engine == "relay" {
+		return diagnostic.Known("relay.owner", "denied", ErrDenied)
+	}
+	return s.insertCommandTx(ctx, tx, c, raw)
+}
+func (s *Store) insertCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Command, raw []byte) error {
 	exists, e := exactRetainedJob(ctx, tx, c)
 	if e != nil || exists {
 		return e
