@@ -106,6 +106,12 @@ func panelBitrate(value float64) string {
 		value /= 1000
 		unit++
 	}
+	// Three significant digits round 999.5 to 1000. Carry to the next
+	// SI unit before formatting so rates never read as 1e+03 kbit/s.
+	if value >= 999.5 && value < 1000 && unit < len(units)-1 {
+		value = 1
+		unit++
+	}
 	return fmt.Sprintf("%.3g %s", value, units[unit])
 }
 

@@ -164,3 +164,11 @@ func TestPathTrendDirectionAndGaps(t *testing.T) {
 		t.Fatal("undefined denominator")
 	}
 }
+
+func TestPathGoodputUnitRounding(t *testing.T) {
+	for rate, want := range map[float64]string{999499: "999 kbit/s", 999500: "1 Mbit/s", 999995: "1 Mbit/s", 1000000: "1 Mbit/s", 1049000: "1.05 Mbit/s", 999900000: "1 Gbit/s"} {
+		if got := panelBitrate(rate); got != want {
+			t.Errorf("%g: got %s, want %s", rate, got, want)
+		}
+	}
+}
