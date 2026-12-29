@@ -89,3 +89,28 @@ func TestResourceHistoryOnlyPlotsReportedValues(t *testing.T) {
 		t.Fatal("multiple mount labels missing")
 	}
 }
+
+func TestMonitoringStreamDisclosure(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"empty", "single", "paged"} {
+		v := panelPresentationFixture("en", "monitoring_runtime")
+		v.Ops.Streams = nil
+		if mode != "empty" {
+			v.Ops.Streams = []controller.TelemetryStreamState{{Stream: "fixture-stream"}}
+		}
+		if mode == "paged" {
+			v.Ops.StreamNext = "/monitoring?streams_cursor=next"
+		}
+		var b bytes.Buffer
+		if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		raw := b.String()
+		if strings.Count(raw, "<details") != strings.Count(raw, "</details>") || strings.Contains(raw, `class="stream-list"`) != (mode != "empty") || strings.Contains(raw, `class="stream-list" open`) != (mode == "paged") {
+			t.Fatalf("invalid stream disclosure for %s", mode)
+		}
+	}
+}

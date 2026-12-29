@@ -222,7 +222,7 @@
 <span>{{t $p.Lang "node_peers"}} <bdi>{{$e.Connections.Peers}}</bdi></span></div>
 {{template "node_catalog_links" (dict "page" $p "node" $node)}}</div>
 <p class="sub">{{t $p.Lang "node_connection_preview_notice"}}
-{{if gt $e.Connections.Connections (len $e.ConnectionPreview)}}{{printf (t $p.Lang "ov_scope") (len $e.ConnectionPreview) $e.Connections.Connections}}{{end}}</p>
+{{if gt $e.Connections.Connections (len $e.ConnectionPreview)}}{{printf (t $p.Lang "node_connection_scope") (len $e.ConnectionPreview) $e.Connections.Connections}}{{end}}</p>
 {{if $e.ConnectionPreview}}<div class="node-route-list">
 {{range $e.ConnectionPreview}}{{template "node_connection_card" (dict "page" $p "node" $node "name" $.name "connection" .)}}{{end}}
 </div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}</section>

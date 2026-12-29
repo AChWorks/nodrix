@@ -207,6 +207,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		r := monitoringTelemetryFixture()
 		nodes[0].LastRuntime.Telemetry = &r
 		v.Ops.MonitoringNode = &controller.MonitoringNodeSnapshot{Node: nodes[0], Epoch: "fixture-epoch", AsOf: at}
+		v.Ops.Capacity, v.Ops.History = nil, nil
 		for i := 0; i < 5; i++ {
 			received := at.Add(time.Duration(i-5) * time.Minute)
 			used := evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(0.25 + float64(i)/100)}

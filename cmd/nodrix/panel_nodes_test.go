@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -394,6 +395,30 @@ func TestInventorySampleAge(t *testing.T) {
 	} {
 		if got := panelSampleAge(at, tt.sample); got != tt.want {
 			t.Fatalf("got %q, want %q", got, tt.want)
+		}
+	}
+}
+
+func TestNodeConnectionPreviewLimit(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "node")
+		entry := v.NodeFleet.Nodes["fixture-node"]
+		entry.Connections.Connections = 9
+		for i := 1; i < 8; i++ {
+			item := entry.ConnectionPreview[0]
+			item.ID = fmt.Sprintf("fixture-%d", i)
+			entry.ConnectionPreview = append(entry.ConnectionPreview, item)
+		}
+		var b bytes.Buffer
+		if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(b.String(), "data-node-connection>") != 8 || !strings.Contains(b.String(), fmt.Sprintf(panelText(lang, "node_connection_scope"), 8, 9)) {
+			t.Fatalf("%s preview does not qualify the connection total", lang)
 		}
 	}
 }
