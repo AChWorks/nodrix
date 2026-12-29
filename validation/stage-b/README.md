@@ -24,6 +24,14 @@ procedure. The default suite does not establish installed-host acceptance.
 The default suite exercises typed envelopes and journal/fence/claims/uncertain-effect recovery, including a real abrupt test subprocess exit. Integration tests are explicitly opt-in, so their default skips are not acceptance evidence.
 
 - For `TestControllerAgentPostgresTLS`, set `NODRIX_TEST_PG_DSN` to an explicitly provisioned, **empty dedicated** `nodrix_stage_b_test` (or suffixed `nodrix_stage_b_test_*`) PostgreSQL database. Use a dedicated non-superuser role. The suite leaves evidence in the database. Run `go test -v -count=1 -run '^TestControllerAgentPostgresTLS$' ./internal/agent`. It generates ephemeral test-only TLS material internally. Its effect adapter is synthetic, not the native engine. The alternate-management subtest uses actual independent transparent TCP paths to the same mTLS Controller, interrupts committed enrollment and operation replies, verifies exact receipt replay, complete partition/local authority, stale central command rejection and revocation. No installed relay, host routing changes or deployed credentials are involved.
+  Exercise `multi_node_fault_matrix/receipt_envelope` with both remote and
+  local receipts, SQLite reopen, independent work, telemetry and exact replay.
+  Repeat on fresh databases with DSN parameter `synchronous_commit` set to
+  `off`, `on` and `remote_apply`. Temporary CHECK constraints inspect
+  the policy inside job and local evidence writes. With loopback iperf3
+  available, set `NODRIX_TEST_NATIVE_PATH=1` and select
+  `multi_node_fault_matrix/coordinated_path_schedule` to check the scheduled
+  writer too. These checks do not simulate storage loss or a standby.
   The `multi_node_fault_matrix/prepared_creation_batch` subtest qualifies
   the internal multi-endpoint stage consumer on actual PostgreSQL,
   authenticated mTLS Agents and separate SQLite journals: atomic admission

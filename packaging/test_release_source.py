@@ -1,6 +1,8 @@
 """Source archive identity checks against Git's native tree implementation."""
 from pathlib import Path
+import os
 import runpy
+import tarfile
 import hashlib
 import subprocess
 import tempfile
@@ -14,6 +16,24 @@ from release_installer import installer_assets, release_installer
 
 
 class SourceTreeTest(unittest.TestCase):
+    def test_notice_archive_ignores_path_time_and_permissions(self):
+        build = runpy.run_path(str(Path(__file__).with_name("build-release.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "LICENSE"
+            src.write_bytes(b"fixture notice")
+            archives = []
+            for i, mode in enumerate((0o600, 0o644)):
+                src.chmod(mode)
+                os.utime(src, (i, i))
+                path = Path(tmp) / f"notices-{i}.tar.gz"
+                with build["source_archive"](path) as archive:
+                    build["add_notice"](archive, src, "fixture/LICENSE")
+                with tarfile.open(path) as archive:
+                    self.assertEqual(archive.extractfile("fixture/LICENSE").read(), src.read_bytes())
+                    self.assertEqual(archive.getmember("fixture/LICENSE").mode, 0o644)
+                archives.append(path.read_bytes())
+            self.assertEqual(*archives)
+
     def fixture(self, base, algorithm):
         repo = base / "repo"
         repo.mkdir()
