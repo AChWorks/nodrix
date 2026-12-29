@@ -75,8 +75,8 @@ func hasHumanRequest(ctx context.Context) bool {
 	return ok
 }
 
-// Single-statement native mutations retain their existing direct path
-// except when a human principal needs an atomic authority recheck.
+// Commit every mutation durably. Human requests also recheck their
+// authority in the same transaction.
 func (s *Store) execHumanMutation(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	tx, e := s.beginEffect(ctx)
 	if e != nil {

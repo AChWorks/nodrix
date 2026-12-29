@@ -27,7 +27,7 @@ func (s *Store) pathCommands(run protocol.PathRun, actor string) []protocol.Comm
 // Atomic admission of all node-scoped children. A run ID is immutable
 // across retries and recovery; no partial pair can be admitted by replay.
 func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor string) error {
-	tx, err := s.beginEffect(ctx)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -46,6 +46,9 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 func (s *Store) enqueuePathRunTx(ctx context.Context, tx pgx.Tx, run protocol.PathRun, actor string) error {
 	if err := run.Validate(); err != nil {
 		return diagnostic.Known("path.run.validate", "validation", err)
+	}
+	if err := requireDurableCommit(ctx, tx); err != nil {
+		return diagnostic.Wrap("path.run.durability", err)
 	}
 	commands := s.pathCommands(run, actor)
 	nodes := map[string]bool{}

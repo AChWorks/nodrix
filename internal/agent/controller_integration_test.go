@@ -80,23 +80,12 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	defer s.Close()
 	// Check the effective setting at INSERT and UPDATE, including dispatch,
 	// replay and local takeover, without relying on a destructive crash test.
-	var policy string
-	if err = conn.QueryRow(ctx, "SHOW synchronous_commit").Scan(&policy); err != nil {
-		t.Fatal(err)
-	}
-	condition := "current_setting('synchronous_commit') <> 'off'"
-	switch policy {
-	case "remote_apply":
-		condition = "current_setting('synchronous_commit') = 'remote_apply'"
-	case "on", "off":
-		condition = "current_setting('synchronous_commit') = 'on'"
-	}
+	condition := fixtureCommitCondition(t, ctx, conn)
 	for _, table := range []string{"jobs", "local_evidence"} {
 		if _, err = conn.Exec(ctx, "ALTER TABLE "+table+" ADD CONSTRAINT fixture_effect_commit CHECK("+condition+")"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Log("effect durability", policy, "requires", condition)
 	now := time.Now()
 	caPub, caKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -371,4 +360,21 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 			testRecoveryBundle(t, ctx, s, dsn, restoreDSN, serverCert, caDER)
 		})
 	}
+}
+
+func fixtureCommitCondition(t *testing.T, ctx context.Context, conn *pgx.Conn) string {
+	t.Helper()
+	var policy string
+	if err := conn.QueryRow(ctx, "SHOW synchronous_commit").Scan(&policy); err != nil {
+		t.Fatal(err)
+	}
+	condition := "current_setting('synchronous_commit') <> 'off'"
+	switch policy {
+	case "remote_apply":
+		condition = "current_setting('synchronous_commit') = 'remote_apply'"
+	case "on", "off":
+		condition = "current_setting('synchronous_commit') = 'on'"
+	}
+	t.Log("effect durability", policy, "requires", condition)
+	return condition
 }
