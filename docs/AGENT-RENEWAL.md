@@ -24,7 +24,10 @@ last third of the leaf lifetime, a successful management session triggers
 the exchange. The new lifetime equals the previous certificate's duration,
 clipped to a trusted chain's validity. No issuance occurs if the issuer
 cannot extend the leaf. Allow time for polling, outages, clock correction
-and retries. Expired clients cannot request automatic issuance.
+and retries. A long polling interval is shortened to wake at the renewal
+window and to retry before expiry after a failed session or exchange.
+Expired clients cannot request automatic issuance. A valid staged successor
+can still prove itself after the old leaf expires.
 
 1. The Agent persists a new private key and signed CSR before requesting
    issuance over its authenticated session. The Controller locks the

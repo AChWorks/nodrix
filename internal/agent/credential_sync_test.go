@@ -104,7 +104,7 @@ func testCredentialPG(t *testing.T, ctx context.Context, store *controller.Store
 		if e != nil {
 			t.Fatal(e)
 		}
-		syncer, e = NewSyncer(j, SyncConfig{URL: server.URL, TLS: &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{old}, MinVersion: tls.VersionTLS12}, RequestTimeout: 5 * time.Second, EffectTimeout: 5 * time.Second, PollInterval: time.Second, Parallelism: 1})
+		syncer, e = NewSyncer(j, SyncConfig{URL: server.URL, TLS: &tls.Config{RootCAs: pool, Certificates: []tls.Certificate{old}, MinVersion: tls.VersionTLS12}, RequestTimeout: 5 * time.Second, EffectTimeout: 5 * time.Second, PollInterval: time.Hour, Parallelism: 1})
 		if e != nil {
 			j.Close()
 			t.Fatal(e)
@@ -121,6 +121,9 @@ func testCredentialPG(t *testing.T, ctx context.Context, store *controller.Store
 		t.Fatal("management failed before proof", e)
 	}
 	check(oldID, true)
+	if d := syncer.nextSyncDelay(); d < time.Second || d >= time.Until(syncer.credential.leaf.NotAfter) {
+		t.Fatal("lost offer slept past the old credential", d)
+	}
 	req := *syncer.credential.Request
 	var offer protocol.CredentialOffer
 	if e := syncer.request(ctx, "POST", "/v1/credentials/renew", req, &offer); e != nil {
@@ -157,6 +160,9 @@ func testCredentialPG(t *testing.T, ctx context.Context, store *controller.Store
 	}
 	if e := syncer.cycle(ctx); e == nil || !lostProof.Load() || signed.Load() != 1 {
 		t.Fatal("expected lost proof response", e)
+	}
+	if d := syncer.nextSyncDelay(); d < time.Second || d >= time.Until(syncer.credential.leaf.NotAfter) {
+		t.Fatal("lost proof slept past the old credential", d)
 	}
 	check(next, true)
 	check(oldID, false)
@@ -307,8 +313,23 @@ func TestCredentialPersistenceAndScheduling(t *testing.T) {
 	}
 	now := time.Now()
 	c.leaf = &x509.Certificate{NotBefore: now, NotAfter: now.Add(90 * time.Second)}
+	c.Request, c.Pending = nil, nil
 	s := Syncer{credential: c, c: SyncConfig{PollInterval: time.Hour}}
 	if d := s.nextSyncDelay(); d <= 0 || d > time.Minute {
 		t.Fatal("long poll skipped renewal window", d)
+	}
+
+	// Session failure before any CSR was prepared at the two-thirds mark.
+	c.leaf = &x509.Certificate{NotBefore: now.Add(-time.Minute), NotAfter: now.Add(30 * time.Second)}
+	if d := s.nextSyncDelay(); d < time.Second || d > 8*time.Second {
+		t.Fatal("already-due session retry", d)
+	}
+	c.leaf.NotAfter = time.Now().Add(3 * time.Second)
+	if d := s.nextSyncDelay(); d != time.Second {
+		t.Fatal("retry floor", d)
+	}
+	c.leaf.NotAfter = now
+	if d := s.nextSyncDelay(); d != time.Hour {
+		t.Fatal("busy loop after expiry", d)
 	}
 }

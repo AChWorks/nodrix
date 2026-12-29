@@ -169,14 +169,39 @@ func (s *Syncer) credentialFailure(ctx context.Context, err error) {
 	slog.WarnContext(ctx, "Agent credential transition incomplete", "node", s.j.node, "not_after", s.credential.leaf.NotAfter, "error", err.Error())
 }
 
-// A long operator-selected poll interval must not skip the renewal
-// window entirely. Preserve ordinary cadence after an unsuccessful try.
+// Do not sleep through the renewal window, even if the session itself
+// failed at the boundary. Reserve several retry opportunities within the
+// remaining lifetime. Never accelerate beyond one wake per second or
+// keep accelerating once the usable credentials have expired.
 func (s *Syncer) nextSyncDelay() time.Duration {
 	delay := s.c.PollInterval
-	if c := s.credential; c != nil {
-		if until := time.Until(protocol.RenewalTime(c.leaf)); until > 0 && until < delay {
-			return until
+	c := s.credential
+	if c == nil {
+		return delay
+	}
+	now := time.Now()
+	remaining := c.leaf.NotAfter.Sub(now)
+	if c.Pending != nil && len(c.Pending.Chain) > 0 {
+		// A committed proof with a lost reply can still be reconciled
+		// with the successor even after the previous leaf expires.
+		candidate, err := x509.ParseCertificate(c.Pending.Chain[0])
+		if err != nil {
+			return delay
+		}
+		lifetime := candidate.NotAfter.Sub(now)
+		if remaining <= 0 || lifetime < remaining {
+			remaining = lifetime
+		}
+	} else {
+		if until := protocol.RenewalTime(c.leaf).Sub(now); until > 0 {
+			return min(delay, until)
+		}
+		if s.credentialWarned && c.Pending == nil {
+			return delay
 		}
 	}
-	return delay
+	if remaining <= 0 {
+		return delay
+	}
+	return min(delay, max(time.Second, remaining/4))
 }
