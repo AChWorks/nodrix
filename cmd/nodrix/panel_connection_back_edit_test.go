@@ -279,6 +279,13 @@ func TestPanelConnectionBackEditPostgres(t *testing.T) {
 							requirePanelText(t, rejected, text)
 						}
 						excludeConnectionText(t, rejected, `name="prepared"`)
+						languagePath := "/view-language"
+						if role.human {
+							languagePath = "/human/catalog-language"
+						}
+						other := map[string]string{"fa": "en", "en": "fa"}[lang]
+						translated, _ := role.client.post(languagePath+"?lang="+other, humanCatalogViewValues(t, rejected), 422)
+						requirePanelText(t, translated, missingBackhaulEntry(2).message(other))
 						v["entry"][1] = second
 					}
 					// This is the native implicit submission: no submitter value.

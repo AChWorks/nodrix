@@ -129,6 +129,13 @@ func TestNativeConfigurationOperatorPG(t *testing.T) {
 			var checkStaleDraft func()
 			if tc.name == "native-server" {
 				checkStaleDraft = testNativeConfigurationDrafts(t, ctx, s, inspection, receipt)
+				job, e := s.Job(ctx, inspection.ID)
+				must(e)
+				var transcript bytes.Buffer
+				cancel := &operatorConsole{ctx: ctx, lang: "en", out: &transcript, in: bufio.NewReader(strings.NewReader("\n\n\n/clear\n\n\n/back\n"))}
+				if _, e = cancel.guidedConfigurationTarget(job); !errors.Is(e, errConsoleBack) || !strings.Contains(transcript.String(), missingBackhaulEntry(1).message("en")) {
+					t.Fatal("wrong cancellation point in retained mapping", e)
+				}
 			}
 			if tc.stopped {
 				stop, e := protocol.InstanceActionFromInspection(inspection, receipt, node+"-stop", "stop")
@@ -161,8 +168,13 @@ func TestNativeConfigurationOperatorPG(t *testing.T) {
 						args = append(args, "", "")
 					} else {
 						args = append(args, "")
-						for range b.Native.Mappings {
-							args = append(args, "", "", "")
+						for _, mapping := range b.Native.Mappings {
+							if mapping.EndPort != 0 {
+								// Clear only Entry, retain the range and destination, then repair in place.
+								args = append(args, "/clear", "", "", mapping.Bind)
+							} else {
+								args = append(args, "", "", "")
+							}
 						}
 					}
 				}

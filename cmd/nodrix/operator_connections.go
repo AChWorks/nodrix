@@ -228,20 +228,29 @@ func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
 		if err := c.connectionFields(row, keys...); err != nil {
 			return err
 		}
-		if needsBackhaulEntry(row.Get("entry"), row.Get("end_port"), row.Get("backend")) {
-			index := missingBackhaulEntry(len(v["entry"]) + 1)
-			c.line(index.message("en"), index.message("fa"))
-			label := connectionFieldLabelKey(row, "entry")
-			entry, err := c.required(panelText("en", label), panelText("fa", label), "")
-			if err != nil {
-				return err
-			}
-			row.Set("entry", entry)
-		}
-		for _, key := range keys {
-			v.Add(key, row.Get(key))
+		if err := c.appendConnectionRow(v, row, keys); err != nil {
+			return err
 		}
 	}
+}
+
+// Both the creation and instance editors keep the row private until
+// the operator has corrected a partial mapping or cancelled the draft.
+func (c *operatorConsole) appendConnectionRow(v, row url.Values, keys []string) error {
+	if needsBackhaulEntry(row.Get("entry"), row.Get("end_port"), row.Get("backend")) {
+		index := missingBackhaulEntry(len(v["entry"]) + 1)
+		c.line(index.message("en"), index.message("fa"))
+		label := connectionFieldLabelKey(row, "entry")
+		entry, err := c.required(panelText("en", label), panelText("fa", label), "")
+		if err != nil {
+			return err
+		}
+		row.Set("entry", entry)
+	}
+	for _, key := range keys {
+		v.Add(key, row.Get(key))
+	}
+	return nil
 }
 
 func (c *operatorConsole) guidedConnection() error {

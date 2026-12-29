@@ -174,6 +174,7 @@ func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url
 // The signed language state contains only editable fields and inspection
 // identity. The retained resource, including material references, is re-read.
 type configurationLanguageDraft struct {
+	EntryRow     missingBackhaulEntry `json:",omitempty"`
 	InspectionID string
 	Values       url.Values
 	Reopened     bool `json:",omitempty"`
@@ -250,6 +251,9 @@ func (p *panel) configurationDraftLanguage(w http.ResponseWriter, r *http.Reques
 	var inputErr error
 	if !draft.Reopened {
 		inputErr = errors.New("invalid native configuration")
+		if draft.EntryRow > 0 {
+			inputErr = diagnostic.Known("native.form", "validation", draft.EntryRow)
+		}
 	}
 	p.configurationDraftFailure(w, copy, s, v, j, inputErr, human)
 	return true
@@ -259,7 +263,7 @@ func signConfigurationLanguageDraft(s panelSession, v *panelPage, j controller.J
 	if s.ViewKey == "" {
 		return
 	}
-	draft := configurationLanguageDraft{InspectionID: j.Command.ID, Values: configurationLanguageValues(v.Ops), Reopened: reopened}
+	draft := configurationLanguageDraft{EntryRow: v.EntryRow, InspectionID: j.Command.ID, Values: configurationLanguageValues(v.Ops), Reopened: reopened}
 	if raw, err := json.Marshal(draft); err == nil {
 		v.ViewState = string(raw)
 		v.ViewSignature = viewSignature(s.ViewKey, configurationLanguageDomain(human)+v.ViewState)
@@ -334,6 +338,7 @@ func (p *panel) configurationDraftFailure(w http.ResponseWriter, r *http.Request
 			v.Ops.NativeEdit.TunnelError = panelText(v.Lang, "edit_tunnel_"+b.Role)
 		}
 	}
+	v.EntryRow = backhaulEntryRow(err)
 	signConfigurationLanguageDraft(s, &v, j, human, false)
 	if human {
 		f := localCatalogFailure(err)

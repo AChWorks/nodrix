@@ -20,6 +20,7 @@ type storageLanguageView struct {
 }
 
 type languageView struct {
+	EntryRow                             missingBackhaulEntry `json:",omitempty"`
 	Storage                              *storageLanguageView `json:",omitempty"`
 	Page, Error, Stage, Class, RequestID string
 	Status                               int
@@ -87,7 +88,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// Only nonsecret draft and exact signed change, not the one-time bearer.
 		access = &panelAccessView{Draft: a.Draft, Prepared: a.Prepared, Raw: a.Raw, Signature: a.Signature, Outcome: a.Outcome}
 	}
-	raw, err := json.Marshal(languageView{Storage: storage, Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt, Access: access})
+	raw, err := json.Marshal(languageView{EntryRow: v.EntryRow, Storage: storage, Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt, Access: access})
 	if err != nil {
 		return
 	}
@@ -124,6 +125,10 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		p.fillAccessContext(v.Access)
 	}
 	v.Error, v.FailureStage, v.FailureClass, v.RequestID = view.Error, view.Stage, view.Class, view.RequestID
+	if view.EntryRow > 0 {
+		v.EntryRow = view.EntryRow
+		v.Error = view.EntryRow.message(v.Lang)
+	}
 	if key := serviceValidationKey(v.FailureStage, v.FailureClass); key != "" {
 		v.Error = panelText(v.Lang, key)
 	}

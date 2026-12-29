@@ -315,6 +315,8 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 		partial["entry"][1] = ""
 		rejected, _ := client.post(path+"?lang="+first, partial, 422)
 		requirePanelText(t, rejected, missingBackhaulEntry(2).message(first))
+		rejected, _ = client.post(languagePath+"?lang="+second, humanCatalogViewValues(t, rejected), 422)
+		requirePanelText(t, rejected, missingBackhaulEntry(2).message(second))
 		retained := nativeConfigurationFormValues(t, rejected, path)
 		for _, key := range []string{"entry", "end_port", "backend", "tunnel"} {
 			if !reflect.DeepEqual(retained[key], partial[key]) {
