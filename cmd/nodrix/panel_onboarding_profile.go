@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -16,7 +17,7 @@ import (
 )
 
 type onboardingProfileView struct {
-	ID, Selection, Version, IssuerSHA256 string
+	ID, Selection, Version, IssuerSHA256, RelayTarget string
 }
 
 type onboardingCreateView struct {
@@ -55,7 +56,10 @@ func (p *panel) fillOnboardingProfiles(v *panelOnboardingView) {
 			v.ProfilesUnavailable = true
 			continue
 		}
-		v.Profiles = append(v.Profiles, onboardingProfileView{ID: id, Selection: id + ":" + resolved.Revision, Version: resolved.Profile.Version, IssuerSHA256: resolved.IssuerSHA256})
+		var template agentConfig
+		_ = json.Unmarshal(resolved.Template, &template)
+		target, _ := protocol.RelayTarget(template.ControllerURL)
+		v.Profiles = append(v.Profiles, onboardingProfileView{RelayTarget: target, ID: id, Selection: id + ":" + resolved.Revision, Version: resolved.Profile.Version, IssuerSHA256: resolved.IssuerSHA256})
 	}
 	if v.Create != nil && !diagnostic.ValidRequestID(v.Create.Operation) {
 		v.Create.Operation = diagnostic.NewRequestID()

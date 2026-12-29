@@ -18,6 +18,9 @@ import (
 // non-secret maintenance selections. The existing session signature and
 // CSRF boundary bind the single reviewed admission.
 type panelManagementPaths struct {
+	Relay                                                    *panelRelay
+	Choices                                                  []relayChoice
+	RelayKey                                                 string
 	Node, Name                                               string
 	Runtime                                                  *protocol.AgentRuntimeObservation
 	Operation                                                *controller.AgentUpdateStatus
@@ -143,7 +146,9 @@ func (p *panel) loadManagementPaths(ctx context.Context, node, id string) (*prot
 			return &n, managementPathsView(n, nil), err
 		}
 	}
-	return &n, managementPathsView(n, op), nil
+	d := managementPathsView(n, op)
+	err = p.fillRelay(ctx, n, d)
+	return &n, d, err
 }
 
 func (p *panel) operationalManagementPaths(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -221,6 +226,10 @@ func (p *panel) operationalManagementPathsAction(w http.ResponseWriter, r *http.
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	node := r.PathValue("node")
+	if action := r.PostForm.Get("action"); action == "relay_apply" || action == "apply" {
+		p.relayMu.Lock()
+		defer p.relayMu.Unlock()
+	}
 	var err error
 	v.Ops.Node, v.Ops.ManagementPaths, err = p.loadManagementPaths(ctx, node, "")
 	if err != nil {
@@ -230,6 +239,16 @@ func (p *panel) operationalManagementPathsAction(w http.ResponseWriter, r *http.
 	d := v.Ops.ManagementPaths
 	fail := func(e error) { p.fail(w, r, v, "management_paths", e) }
 	switch r.PostForm.Get("action") {
+	case "relay_review", "relay_apply":
+		if e := p.relayAction(ctx, d, r.PostForm, s); e != nil {
+			fail(e)
+			return
+		}
+		if r.PostForm.Get("action") == "relay_apply" {
+			p.redirect(w, r, managementPathsURL(node, "")+"#managed-relay")
+			return
+		}
+		p.render(w, r, v, http.StatusOK)
 	case "review":
 		d.Primary = strings.TrimSpace(r.PostForm.Get("primary"))
 		d.Alternates = r.PostForm.Get("alternates")
@@ -238,6 +257,16 @@ func (p *panel) operationalManagementPathsAction(w http.ResponseWriter, r *http.
 			return
 		}
 		previous := *d.Runtime.ManagementPaths
+		d.RelayKey = r.PostForm.Get("managed_relay")
+		if d.RelayKey != "" {
+			target, _ := protocol.RelayTarget(previous.ControllerURL)
+			choice, e := selectRelay(d.Choices, d.RelayKey, node, target)
+			if e != nil {
+				fail(e)
+				return
+			}
+			d.Primary = choice.Management
+		}
 		desired := previous
 		desired.Primary, desired.Alternates = d.Primary, strings.Fields(d.Alternates)
 		sel := protocol.AgentUpdateSelection{ID: "management-" + diagnostic.NewRequestID(), Node: node,
@@ -252,18 +281,27 @@ func (p *panel) operationalManagementPathsAction(w http.ResponseWriter, r *http.
 			fail(err)
 			return
 		}
-		d.Review, d.Raw, d.Signature = &sel, string(raw), managementPathChangeSignature(s, string(raw))
+		d.Review, d.Raw, d.Signature = &sel, string(raw), managementPathChangeSignature(s, string(raw)+d.RelayKey)
 		p.render(w, r, v, http.StatusOK)
 	case "apply":
 		raw, sig := r.PostForm.Get("selection"), r.PostForm.Get("signature")
+		d.RelayKey = r.PostForm.Get("managed_relay")
 		var sel protocol.AgentUpdateSelection
-		if s.ViewKey == "" || !hmac.Equal([]byte(managementPathChangeSignature(s, raw)), []byte(sig)) ||
+		if s.ViewKey == "" || !hmac.Equal([]byte(managementPathChangeSignature(s, raw+d.RelayKey)), []byte(sig)) ||
 			json.Unmarshal([]byte(raw), &sel) != nil || sel.Node != node || sel.ManagementChange == nil || sel.Validate() != nil {
 			fail(diagnostic.Known("management_paths.selection", "validation", errors.New("Review the exact route change before applying.")))
 			return
 		}
 		d.Review, d.Raw, d.Signature, d.AttemptID = &sel, raw, sig, sel.ID
 		d.Primary, d.Alternates = sel.ManagementChange.Desired.Primary, strings.Join(sel.ManagementChange.Desired.Alternates, "\n")
+		if d.RelayKey != "" {
+			target, _ := protocol.RelayTarget(sel.ManagementChange.Desired.ControllerURL)
+			choice, e := selectRelay(d.Choices, d.RelayKey, node, target)
+			if e != nil || choice.Management != d.Primary {
+				fail(relayConflict())
+				return
+			}
+		}
 		out, err := p.backup.store.EnqueueManagementPathChange(ctx, sel, "panel-owner:"+p.cfg.Owner)
 		if err != nil {
 			// A lost submission response is not a failed effect. The exact

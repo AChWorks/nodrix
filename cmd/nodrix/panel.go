@@ -153,6 +153,7 @@ type panel struct {
 	target      string
 	template    *template.Template
 	mux         *http.ServeMux
+	relayMu     sync.Mutex
 	mu          sync.Mutex
 	sessions    map[[32]byte]panelSession
 	lifetime    time.Duration
