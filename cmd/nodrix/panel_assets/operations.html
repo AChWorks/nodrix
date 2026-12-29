@@ -65,7 +65,7 @@
 <a href="/monitoring/reachability">{{t $.Lang "ov_reach"}}{{template "panel_icon" "chevron-right"}}</a></div>
 <div class="ov-controls">
 <input type="search" aria-label="{{t $.Lang "ov_search"}}" placeholder="{{t $.Lang "ov_search"}}">
-<select aria-label="{{t $.Lang "status"}}"><option value="">{{t $.Lang "ov_filter"}}</option></select>
+<span class="select-control"><select aria-label="{{t $.Lang "status"}}"><option value="">{{t $.Lang "ov_filter"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>
 <button type="button" data-exceptions aria-pressed="false">{{t $.Lang "ov_except"}}</button>
 <output dir="ltr"></output><button type="button" data-clear>{{t $.Lang "ov_clear"}}</button></div></div>
 <div data-board="connections">
@@ -258,7 +258,7 @@ nodrix ops -help</pre></details></section>
 <section class="card summary-card" {{if .overview}}data-overview-traffic{{else}}data-fleet-traffic{{end}}>
 {{with .traffic}}
 <div class="section-head"><h2>{{t $.Lang "ov_traffic"}}</h2>
-<select hidden data-period aria-label="{{t $.Lang "ov_interval"}}"><option value="15">{{t $.Lang "ov_quarter"}}</option><option selected value="60">{{t $.Lang "ov_hour"}}</option><option value="1440">{{t $.Lang "ov_day"}}</option></select></div>
+<span class="select-control"><select hidden data-period aria-label="{{t $.Lang "ov_interval"}}"><option value="15">{{t $.Lang "ov_quarter"}}</option><option selected value="60">{{t $.Lang "ov_hour"}}</option><option value="1440">{{t $.Lang "ov_day"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></div>
 <div class="ov-rates"><strong>{{template "panel_icon" "down"}}{{t $.Lang "ov_recv"}} <bdi dir="ltr">{{monitoringBitrate .Down}}</bdi></strong><strong>{{template "panel_icon" "up"}}{{t $.Lang "ov_send"}} <bdi dir="ltr">{{monitoringBitrate .Up}}</bdi></strong></div>
 <div class="ov-plot" aria-label="{{t $.Lang "ov_data"}} · UTC" data-no-samples="{{t $.Lang "ov_gap"}}" dir="ltr" data-end="{{$.at.Unix}}" data-points="{{range .Points}}{{.Minute}},{{.Down}},{{.Up}},{{.Count}};{{end}}">
 {{if .Points}}<noscript>{{if $.overview}}<a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a>{{else}}<a href="#monitoring-fleet">{{t $.Lang "monitoring_fleet"}}</a>{{end}}</noscript>{{else}}<span>{{t $.Lang "ov_gap"}}</span>{{end}}</div>

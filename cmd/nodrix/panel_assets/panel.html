@@ -63,6 +63,14 @@
 {{else if eq .Page "settings"}}
 {{template "settings_general" .}}
 {{end}}
+<template id="suggestion-picker">
+<span class="suggestion-control" dir="ltr">{{template "panel_icon" "search"}}{{template "panel_icon" "chevron-down"}}</span>
+<div hidden data-grant-menu class="node-picker-panel" data-loading="{{t .Lang "nav_loading"}}" data-empty="{{t .Lang "grant_empty"}}" data-failed="{{t .Lang "grant_unavailable"}}">
+<small class="sub" role="status"></small>
+<div class="node-picker-results" id="grant-options" role="listbox"></div>
+<button type="button" hidden>{{t .Lang "next_page"}}</button>
+</div>
+</template>
 </main></div>
 {{end}}
 </body></html>

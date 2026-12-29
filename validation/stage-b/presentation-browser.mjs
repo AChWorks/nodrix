@@ -455,6 +455,28 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await select.focus();
         if (!await select.evaluate(el => document.activeElement === el && getComputedStyle(el).outlineStyle !== "none"))
             failures.push({lang,issue:"native select keyboard focus"});
+        await page.goto(url("node",lang));
+        const metadata=page.locator("#node-metadata");
+        if (!await metadata.evaluate(el=>el.open)) await metadata.locator("summary").click();
+        for (const width of [390,1024]) {
+            await page.setViewportSize({width,height:900});
+            for (const add of await metadata.locator("[data-repeat-add]").all()) {
+                const rows=add.locator("xpath=..").locator("[data-repeat-row]");
+                const count=await rows.count();
+                await add.click();
+                const row=rows.last(), remove=row.locator("[data-repeat-remove]");
+                const aligned=await row.evaluate(el=>{
+                    const button=el.querySelector("[data-repeat-remove]").getBoundingClientRect();
+                    const fields=[...el.querySelectorAll("input,textarea")].map(f=>f.getBoundingClientRect());
+                    if (innerWidth<=800) return button.top-Math.max(...fields.map(f=>f.bottom))>=12;
+                    return fields.every(f=>Math.abs(f.top-button.top)<2 && Math.abs(f.height-button.height)<2 &&
+                        Math.max(button.left-f.right,f.left-button.right)>=12);
+                });
+                await remove.click();
+                if (!aligned || await rows.count()!==count || !await add.evaluate(el=>document.activeElement===el))
+                    failures.push({lang,width,issue:"metadata row spacing, alignment or removal"});
+            }
+        }
         await page.goto(url("settings_access",lang));
         for (const width of [390,1024]) {
             await page.setViewportSize({width,height:720});

@@ -101,7 +101,7 @@
 <div class="page-head"><div><h1>{{t .Lang "restore"}}</h1><p>{{t .Lang "restore_desc"}}</p></div></div>
 {{template "tabs" .}}
 <div class="network-columns bk-restore"><section class="card"><h2>{{t .Lang "bk_choose"}}</h2>
-{{if gt (len .Catalogs) 1}}<form method="get" action="/restore" class="inline-form"><label>{{t .Lang "catalog"}}<select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select></label><button>{{t .Lang "show"}}</button></form>{{end}}
+{{if gt (len .Catalogs) 1}}<form method="get" action="/restore" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button>{{t .Lang "show"}}</button></form>{{end}}
 {{$any:=false}}{{range .Overview.Catalog.Entries}}{{if archiveAvailable .ArtifactState}}{{$any = true}}{{end}}{{end}}
 {{if $any}}
 <form action="/restore/catalog" method="post" class="fields busy-form" data-working="{{t .Lang "working"}}">

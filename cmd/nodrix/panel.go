@@ -252,6 +252,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"frpSelectionURL":              frpSelectionURL,
 		"payloadText":                  func(b []byte) string { return string(b) },
 		"routeOrder":                   func(index int) int { return index + 1 },
+		"grantActions":                 panelGrantActions,
 		"accessOperationLabel":         panelAccessOperationLabel,
 		"hasAdapterReport":             func(s []string) bool { return s != nil },
 		"providerFlag":                 panelProviderFlag,

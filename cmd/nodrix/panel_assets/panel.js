@@ -164,27 +164,64 @@ function bindSSHPeerSelection(form, listen, signal) {
   }
 }
 
-// A grant is the exact text submitted by the operator. Suggestions are
-// advisory, including the wildcard, and never write another scope field.
-function bindGrantPicker(listen, signal) {
-  const menu = document.querySelector("[data-grant-menu]");
-  if (!menu) return;
-  const form = menu.closest("form");
+// Keep the exact submitted text and the script-free datalist fallback.
+// Node pickers with their own paging have already bound their inputs.
+function bindSuggestionPickers(listen, signal) {
+  const template = document.getElementById("suggestion-picker");
+  if (!template) return;
+  const root = template.parentElement;
+  const menu = template.content.querySelector("[data-grant-menu]").cloneNode(true);
   const results = menu.querySelector("[role=listbox]");
   const status = menu.querySelector("[role=status]");
   const more = menu.querySelector("button");
-  const selector = "[data-grant-picker] input";
-  // Enhance the template too, so every inserted row uses the same menu.
-  for (const root of [form, form.querySelector("[data-repeat-template]").content]) {
-    for (const input of root.querySelectorAll(selector)) {
-      input.dataset.choices = input.getAttribute("list");
+  const selector = "input[data-choices]";
+  const actions = document.getElementById("access-actions");
+  const operations = document.getElementById("access-operations");
+  const remote = input => input.name==="grant_node" || input.name==="grant_resource";
+  function scope(input) {
+    const operation = input.closest("[data-repeat-row]").querySelector("[name=grant_operation]").value.trim();
+    const option = Array.from(operations.options).find(o=>o.value===operation);
+    return {operation, values:option ? option.dataset.actions.split(" ").filter(Boolean) : null, empty:option?.dataset.allowEmpty==="true"};
+  }
+  function updateAction(action, changed) {
+    const {operation, values} = scope(action);
+    // Never edit persisted grants on load. A changed operation must not
+    // inherit a wildcard or a stale action from the previous selection.
+    if (changed && (action.value==="*" || !operation || (values && !values.includes(action.value)))) action.value = "";
+    const inactive = !operation || values?.length===0;
+    action.placeholder = !operation ? actions.dataset.first : inactive ? actions.dataset.none : actions.dataset.choose;
+    // Keep an empty entry in FormData for every row, including inactive ones.
+    action.readOnly = inactive && !action.value;
+    if (action.readOnly) action.removeAttribute("role");
+    else action.setAttribute("role","combobox");
+    action.dataset.operation = operation;
+  }
+  for (const container of [root, ...Array.from(root.querySelectorAll("template[data-repeat-template]"), t=>t.content)]) {
+    for (const input of container.querySelectorAll("input[list]")) {
+      const id = input.getAttribute("list");
+      if (id==="connection-node-list") continue;
       input.removeAttribute("list");
+      if (!document.getElementById(id)?.options.length) continue;
+      if (!input.closest("[data-grant-picker]")) {
+        const label = input.closest("label");
+        const holder = document.createElement("div");
+        holder.dataset.choicePicker = "";
+        label.before(holder);
+        holder.append(label);
+        const icons = template.content.querySelector(".suggestion-control").cloneNode(true);
+        input.before(icons);
+        icons.prepend(input);
+      }
+      input.dataset.choices = id;
+      input.autocomplete = "off";
       input.setAttribute("role","combobox");
       input.setAttribute("aria-controls",results.id);
       input.setAttribute("aria-autocomplete","list");
       input.setAttribute("aria-expanded","false");
+      if (input.name==="grant_action") updateAction(input,false);
     }
   }
+  root.append(menu);
   let field, request, timer, next, active, committing = false;
   const seen = new Set();
   function reset() {
@@ -204,10 +241,10 @@ function bindGrantPicker(listen, signal) {
     field = null;
     menu.hidden = true;
     // Keep aria-controls valid even when the last edited row is removed.
-    if (menu.parentElement !== form) form.append(menu);
+    if (menu.parentElement !== root) root.append(menu);
   }
   function add(value, label) {
-    if (!value || seen.has(value)) return;
+    if (seen.has(value)) return;
     seen.add(value);
     const option = document.createElement("button");
     option.type = "button";
@@ -218,7 +255,8 @@ function bindGrantPicker(listen, signal) {
     if (value === field.value) option.setAttribute("aria-current","true");
     option.dataset.value = value;
     option.dir = "auto";
-    if (label && label !== value && value!=="*") {
+    if (!value) option.textContent = label;
+    else if (label && label !== value && value!=="*") {
       const identifier = document.createElement("small");
       identifier.dir = "ltr";
       identifier.textContent = value;
@@ -248,14 +286,18 @@ function bindGrantPicker(listen, signal) {
     const controls = field.closest("[data-repeat-row]");
     const resources = field.name === "grant_resource";
     const choices = document.getElementById(field.dataset.choices).options;
-    const matches = option => !query || (option.value+" "+option.textContent).toLowerCase().includes(query.toLowerCase());
+    const action = field.name==="grant_action" ? scope(field) : null;
+    const matches = option => !query || (option.value+" "+option.label).toLowerCase().includes(query.toLowerCase());
     const wildcard = Array.from(choices).find(o=>o.value==="*" && matches(o));
     const previous = seen.size;
-    if (!cursor) for (const option of choices) {
-      if (option.value!=="*" && matches(option)) add(option.value,option.textContent);
+    if (action?.empty && !query) add("",actions.dataset.none);
+    if (action?.values) {
+      for (const value of action.values) if (value.includes(query.toLowerCase())) add(value);
+    } else if (!cursor) for (const option of choices) {
+      if (option.value!=="*" && matches(option)) add(option.value,option.label);
     }
     let failed = false;
-    if (field.name !== "grant_operation" && query !== "*") {
+    if (remote(field) && query !== "*") {
       const url = new URL(resources ? "/connectivity/services/binding-options" : "/connectivity/connections/node-options", location.origin);
       const node = controls.querySelector('[name=grant_node]').value.trim();
       if (resources && node && node !== "*") url.searchParams.set("node",node);
@@ -278,7 +320,7 @@ function bindGrantPicker(listen, signal) {
         failed = true;
       }
     }
-    if (wildcard && !next) add("*",wildcard.textContent);
+    if (wildcard && !next && (!action || (action.operation && action.values?.length!==0))) add("*",wildcard.textContent);
     more.disabled = false;
     more.hidden = !next;
     status.textContent = failed ? menu.dataset.failed : seen.size || next ? "" : menu.dataset.empty;
@@ -289,40 +331,49 @@ function bindGrantPicker(listen, signal) {
   }
   function open(input, filter) {
     close();
+    if (input.readOnly) return;
     field = input;
-    const holder = input.closest("[data-grant-picker]");
+    const holder = input.closest("[data-grant-picker],[data-choice-picker]");
     holder.append(menu);
     const bounds = input.getBoundingClientRect();
-    menu.toggleAttribute("data-above",innerHeight-bounds.bottom < Math.min(350,innerHeight/2) && bounds.top>innerHeight-bounds.bottom);
+    const box = holder.getBoundingClientRect();
+    const above = innerHeight-bounds.bottom < Math.min(350,innerHeight/2) && bounds.top>innerHeight-bounds.bottom;
+    menu.style.top = above ? "auto" : (bounds.bottom-box.top)+"px";
+    menu.style.bottom = above ? (box.bottom-bounds.top+8)+"px" : "auto";
     results.setAttribute("aria-label",input.labels[0].textContent.trim());
     field.setAttribute("aria-expanded","true");
     menu.hidden = false;
     const query = filter ? input.value.trim() : "";
-    if (!filter || input.name==="grant_operation") read(query);
+    if (!filter || !remote(input)) read(query);
     else {
       status.textContent = menu.dataset.loading;
       timer = setTimeout(()=>read(query),180);
     }
     menu.dataset.query = query;
   }
-  listen(form,"click",event=>{
+  listen(root,"click",event=>{
     const input = event.target;
     if (input.matches(selector)) {
       if (input === field && !menu.dataset.query) close();
       else open(input,false);
     }
   });
-  listen(form,"input",event=>{
+  listen(root,"input",event=>{
     if (!committing && event.target.matches(selector)) open(event.target,true);
   });
-  listen(form,"keydown",event=>{
+  listen(root,"change",event=>{
+    if (event.target.name!=="grant_operation") return;
+    const action = event.target.closest("[data-repeat-row]").querySelector("[name=grant_action]");
+    updateAction(action,action.dataset.operation!==event.target.value.trim());
+  });
+  listen(root,"keydown",event=>{
     if (event.isComposing || event.defaultPrevented) return;
     const input = event.target;
     if (event.key==="Escape" && field) {
       event.preventDefault();
       field.focus({preventScroll:true});
       close();
-    } else if (input.matches(selector) && ["ArrowDown","ArrowUp"].includes(event.key)) {
+    } else if (input.matches(selector) && !input.readOnly && ["ArrowDown","ArrowUp"].includes(event.key)) {
       event.preventDefault();
       if (field!==input) open(input,false);
       if (event.key==="ArrowDown") highlight(active ? active.nextElementSibling : results.firstElementChild);
@@ -344,7 +395,7 @@ function bindGrantPicker(listen, signal) {
   };
   listen(document,"pointerdown",outside);
   listen(document,"focusin",outside);
-  listen(form,"submit",close);
+  listen(root,"submit",close);
   signal.addEventListener("abort",close,{once:true});
 }
 
@@ -932,7 +983,7 @@ function bindPanelView() {
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
 
-  bindGrantPicker(listen, viewBindings.signal);
+  bindSuggestionPickers(listen, viewBindings.signal);
 
   // Keep the precise RFC3339 value as the sole submitted field. The picker
   // edits UTC directly, independent of the browser's timezone or DST rules.

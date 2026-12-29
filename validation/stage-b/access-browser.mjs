@@ -49,6 +49,35 @@ export async function validateAccessBrowser(page, base) {
     const operation=rows.last().locator("[name=grant_operation]");
     const node=rows.last().locator("[name=grant_node]");
     const resource=rows.last().locator("[name=grant_resource]");
+    const action=rows.last().locator("[name=grant_action]");
+    const chooseOperation=async value=>{
+        await operation.click();
+        await options.locator('[data-value="'+value+'"]').click();
+    };
+    const offered=async()=>options.locator("[role=option]").evaluateAll(os=>os.map(o=>o.dataset.value));
+    await chooseOperation("instance_lifecycle_preview");
+    await action.click();
+    if((await offered()).join()!=="start,stop,restart,detach,adopt,remove,*")throw Error("wrong lifecycle actions");
+    await options.locator('[data-value="restart"]').click();
+    if(await action.inputValue()!=="restart")throw Error("native action selection failed");
+    await chooseOperation("creation_pair_preview");
+    await action.click();
+    if(await action.inputValue()!==""||(await offered()).join()!==",ensure,*")throw Error("stale or invalid pair action");
+    await options.locator('[data-value="*"]').click();
+    await chooseOperation("operation_preview");
+    if(await action.inputValue()!=="")throw Error("wildcard inherited by another operation");
+    await action.fill("config");
+    await action.press("ArrowDown");
+    await action.press("Enter");
+    if(await action.inputValue()!=="configuration_apply")throw Error("filtered action keyboard selection failed");
+    await chooseOperation("nodes");
+    if(!await action.evaluate(a=>a.readOnly&&a.value===""&&new FormData(a.form).getAll("grant_action").length===a.form.querySelectorAll("[name=grant_operation]").length))
+        throw Error("actionless row lost alignment");
+    await operation.fill("future_command");
+    await operation.press("Tab");
+    await action.fill("future_action");
+    await action.press("Escape");
+    if(await action.inputValue()!=="future_action")throw Error("manual action lost");
     await operation.click();
     await options.locator('[data-value="recovery_backup"]').click();
     await node.fill("manual-id");

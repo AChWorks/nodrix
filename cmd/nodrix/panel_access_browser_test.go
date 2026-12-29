@@ -36,7 +36,7 @@ func TestAccessBrowserFixture(t *testing.T) {
 		}
 		grants := []controller.AccessGrant{{Operation: "nodes", Node: "*", Resource: "*"}, {Operation: "recovery_backup", Node: "*", Resource: "backup_catalog:" + strings.Repeat("a", 64)}}
 		client := controller.AccessClient{ID: "fixture-automation", State: "active", Revision: strings.Repeat("b", 64), UpdatedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC), UpdatedBy: "panel-owner:fixture", Grants: grants}
-		view := &panelAccessView{Enabled: true, Listener: "127.0.0.1:9443", Operations: []string{"nodes", "recovery_backup"}, Catalogs: []controller.RecoveryCatalogSelection{{ID: strings.Repeat("a", 64), Path: "/fixture/catalog"}}}
+		view := &panelAccessView{Enabled: true, Listener: "127.0.0.1:9443", Operations: []string{"nodes", "recovery_backup", "operation_preview", "creation_pair_preview", "instance_lifecycle_preview"}, Catalogs: []controller.RecoveryCatalogSelection{{ID: strings.Repeat("a", 64), Path: "/fixture/catalog"}}}
 		switch state {
 		case "list", "empty":
 			view.ListObserved = true

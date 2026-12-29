@@ -19,13 +19,13 @@
 <div data-repeat-row class="record service-endpoint">
 <div class="two-col service-address">
 <label>{{t .lang "endpoint_id"}}<input name="endpoint_id" value="{{.row.ID}}" dir="ltr"></label>
-<label>{{t .lang "service_role"}}<select name="endpoint_role">
+<label>{{t .lang "service_role"}}<span class="select-control"><select name="endpoint_role">
 <option value="">{{t .lang "service_role_unspecified"}}</option>
 <option value="client" {{if eq .row.Role "client"}}selected{{end}}>{{t .lang "service_role_client"}}</option>
 <option value="ingress" {{if eq .row.Role "ingress"}}selected{{end}}>{{t .lang "service_role_ingress"}}</option>
 <option value="origin" {{if eq .row.Role "origin"}}selected{{end}}>{{t .lang "service_role_origin"}}</option>
 <option value="destination" {{if eq .row.Role "destination"}}selected{{end}}>{{t .lang "service_role_destination"}}</option>
-</select></label>
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
 <label>{{t .lang "service_host"}}<input name="endpoint_address" value="{{.row.Address}}" dir="ltr"></label>
 <div class="service-transport">
 <label>{{t .lang "service_port"}}<input name="endpoint_port" type="number" min="1" max="65535" value="{{.row.Port}}" dir="ltr"></label>
@@ -106,12 +106,12 @@
 <fieldset><legend>{{t $.Lang "link_service_state"}}</legend><label class="check"><input type="checkbox" name="retired" value="yes" {{if .Retired}}checked{{end}}>{{t $.Lang "service_retired"}}</label></fieldset></details>
 <noscript><fieldset><legend>{{t $.Lang "service_edit"}}</legend>
 <button name="draft_action" value="add_endpoint" formnovalidate>{{t $.Lang "endpoint_add"}}</button>
-{{if .Endpoints}}<label>{{t $.Lang "logical_endpoints"}}<select name="draft_endpoint">{{range $i,$row := .Endpoints}}<option value="{{$i}}">{{$row.ID}} · {{$row.Address}}</option>{{end}}</select></label><button name="draft_action" value="remove_endpoint" formnovalidate>{{t $.Lang "remove"}}</button>{{end}}
-{{if .Bindings}}<label>{{t $.Lang "service_bindings"}}<select name="draft_binding">{{range $i,$row := .Bindings}}<option value="{{$i}}">{{$row.Selection.Node}} · {{$row.Selection.Resource}}</option>{{end}}</select></label><button name="draft_action" value="remove_binding" formnovalidate>{{t $.Lang "remove"}}</button>{{end}}
+{{if .Endpoints}}<label>{{t $.Lang "logical_endpoints"}}<span class="select-control"><select name="draft_endpoint">{{range $i,$row := .Endpoints}}<option value="{{$i}}">{{$row.ID}} · {{$row.Address}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button name="draft_action" value="remove_endpoint" formnovalidate>{{t $.Lang "remove"}}</button>{{end}}
+{{if .Bindings}}<label>{{t $.Lang "service_bindings"}}<span class="select-control"><select name="draft_binding">{{range $i,$row := .Bindings}}<option value="{{$i}}">{{$row.Selection.Node}} · {{$row.Selection.Resource}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button name="draft_action" value="remove_binding" formnovalidate>{{t $.Lang "remove"}}</button>{{end}}
 <button name="draft_action" value="add_path" formnovalidate>{{t $.Lang "service_add_path"}}</button>
-{{if .Paths}}<label>{{t $.Lang "service_path_run"}}<select name="draft_path">{{range $i,$row := .Paths}}<option value="{{$i}}">{{$row}}</option>{{end}}</select></label><button name="draft_action" value="remove_path" formnovalidate>{{t $.Lang "remove"}}</button>{{end}}
+{{if .Paths}}<label>{{t $.Lang "service_path_run"}}<span class="select-control"><select name="draft_path">{{range $i,$row := .Paths}}<option value="{{$i}}">{{$row}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button name="draft_action" value="remove_path" formnovalidate>{{t $.Lang "remove"}}</button>{{end}}
 {{if or (not $.Human) $.HumanView.CanResources}}<h3>{{t $.Lang "service_binding_picker"}}</h3><label>{{t $.Lang "node"}}<input name="draft_node" value="{{.OptionNode}}" dir="ltr"></label><label>{{t $.Lang "service_binding_search"}}<input name="draft_search" value="{{.OptionSearch}}" dir="auto"></label><button name="draft_action" value="browse" formnovalidate>{{t $.Lang "service_binding_load"}}</button>{{if .OptionNext}}<input type="hidden" name="draft_cursor" value="{{.OptionNext}}"><button name="draft_action" value="browse_next" formnovalidate>{{t $.Lang "service_binding_more"}}</button>{{end}}
-{{if .Options}}<label>{{t $.Lang "service_bindings"}}<select name="binding_option">{{range .BindingOptions}}<option value="{{selectionJSON .Selection}}" {{if .Selected}}disabled{{end}}>{{.Selection.Node}} · {{.Selection.Resource}} · {{.Selection.Source}} · {{.Selection.OperationID}}{{if .Selected}} · {{t $.Lang "service_binding_selected"}}{{else if .Replace}} · {{t $.Lang "service_binding_replace"}}{{end}}</option>{{end}}</select></label><button name="draft_action" value="add_binding" formnovalidate>{{t $.Lang "service_binding_add_replace"}}</button>{{end}}{{end}}
+{{if .Options}}<label>{{t $.Lang "service_bindings"}}<span class="select-control"><select name="binding_option">{{range .BindingOptions}}<option value="{{selectionJSON .Selection}}" {{if .Selected}}disabled{{end}}>{{.Selection.Node}} · {{.Selection.Resource}} · {{.Selection.Source}} · {{.Selection.OperationID}}{{if .Selected}} · {{t $.Lang "service_binding_selected"}}{{else if .Replace}} · {{t $.Lang "service_binding_replace"}}{{end}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button name="draft_action" value="add_binding" formnovalidate>{{t $.Lang "service_binding_add_replace"}}</button>{{end}}{{end}}
 <button name="draft_action" value="preview" formnovalidate>{{t $.Lang "service_preview"}}</button></fieldset></noscript>
 <div class="service-actions">
 <button class="primary" name="draft_action" value="save">{{t $.Lang "service_review_save"}}</button>

@@ -64,6 +64,35 @@ type panelAccessView struct {
 	Enabled    bool
 }
 
+// These are suggestions for action-scoped checks, never authorization.
+// Keep exact IDs editable for future operations. Creation dependencies
+// can also be granted separately with an empty action.
+type panelActionChoices struct {
+	Values     string
+	AllowEmpty bool
+}
+
+func (choices panelActionChoices) ValuesList() []string { return strings.Fields(choices.Values) }
+
+func panelGrantActions(operation string) panelActionChoices {
+	const lifecycle = "start stop restart detach adopt remove"
+	switch operation {
+	case "instance_lifecycle_preview":
+		return panelActionChoices{Values: lifecycle}
+	case "creation_pair_preview":
+		return panelActionChoices{Values: "ensure", AllowEmpty: true}
+	case "operation_preview", "operation_submit", "creation_preview", "creation_correction_preview", "creation_confirm", "*":
+		// Local takeover/release and coordinated path actions are not
+		// admitted as generic controller commands.
+		values := append(nativeOperationActions(), "measure", "repair", "start", "stop", "restart", "detach",
+			protocol.RoutePrepareAction, protocol.RouteSwitchAction, protocol.EngineMigrateAction,
+			protocol.CertificateApplyAction, protocol.STLTuneAction, protocol.NativeConfigurationAction)
+		return panelActionChoices{Values: strings.Join(values, " "), AllowEmpty: operation == "*" || strings.HasPrefix(operation, "creation_")}
+	default:
+		return panelActionChoices{AllowEmpty: true}
+	}
+}
+
 // Labels are presentation only; retain the exact operation identifier beside
 // each label, including operations not yet in this catalog.
 func panelAccessOperationLabel(lang, operation string) string {

@@ -78,14 +78,13 @@
 <label>{{t .lang "access_expiry"}}<input name="expires_at" value="{{.expiry}}" placeholder="2027-01-01T00:00:00Z" dir="ltr"></label>
 </fieldset>{{end}}
 {{define "access_choices"}}
-<datalist id="access-operations">{{range .operations}}<option value="{{.}}">{{accessOperationLabel $.lang .}}</option>{{end}}<option value="*">{{t .lang "access_all_operations"}}</option></datalist>
+<datalist id="access-operations">
+{{range .operations}}{{$actions := grantActions .}}<option value="{{.}}" data-actions="{{$actions.Values}}" data-allow-empty="{{$actions.AllowEmpty}}">{{accessOperationLabel $.lang .}}</option>{{end}}
+<option value="*" data-actions="{{(grantActions "*").Values}}" data-allow-empty="true">{{t .lang "access_all_operations"}}</option>
+</datalist>
+<datalist id="access-actions" data-first="{{t .lang "grant_first"}}" data-choose="{{t .lang "grant_choose_action"}}" data-none="{{t .lang "grant_no_action"}}">{{range (grantActions "*").ValuesList}}<option value="{{.}}"></option>{{end}}<option value="*">{{t .lang "access_all_actions"}}</option></datalist>
 <datalist id="access-nodes"><option value="*">{{t .lang "access_all_nodes"}}</option></datalist>
 <datalist id="access-resources">{{range .catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}<option value="*">{{t .lang "access_all_resources"}}</option></datalist>
-<div hidden data-grant-menu class="node-picker-panel" data-loading="{{t .lang "nav_loading"}}" data-empty="{{t .lang "grant_empty"}}" data-failed="{{t .lang "grant_unavailable"}}">
-<small class="sub" role="status"></small>
-<div class="node-picker-results" id="grant-options" role="listbox"></div>
-<button type="button" hidden>{{t .lang "next_page"}}</button>
-</div>
 {{end}}
 {{define "access_choice_field"}}
 <div data-grant-picker><label>{{.label}}<span class="suggestion-control" dir="ltr">
@@ -98,7 +97,7 @@
 {{template "access_choice_field" (dict "label" (t .lang "access_operation") "list" "access-operations" "name" "grant_operation" "value" (and .grant .grant.Operation))}}
 {{template "access_choice_field" (dict "label" (t .lang "access_node") "list" "access-nodes" "name" "grant_node" "value" (and .grant .grant.Node))}}
 {{template "access_choice_field" (dict "label" (t .lang "access_resource") "list" "access-resources" "name" "grant_resource" "value" (and .grant .grant.Resource))}}
-<label>{{t .lang "access_native_action"}}<input name="grant_action" dir="ltr" value="{{with .grant}}{{.Action}}{{end}}"></label>
+{{template "access_choice_field" (dict "label" (t .lang "access_native_action") "list" "access-actions" "name" "grant_action" "value" (and .grant .grant.Action))}}
 </div><small class="sub">{{t .lang "access_wildcard"}}</small><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "access_remove_grant"}}</button></fieldset>
 {{end}}
 {{define "access_grants_table"}}
