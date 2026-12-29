@@ -59,6 +59,14 @@ read_choice() {
     IFS= read -r "$2" </dev/tty
 }
 
+read_absolute_path() {
+    while true; do
+        read_choice "$1" "$2" || return 1
+        [[ ${!2} == /* ]] && return 0
+        printf '%s\n' 'Select absolute certificate and key paths. No installation applied.' >&2
+    done
+}
+
 main() {
     local version='v1.0.0-preview.4'
     local digest='3f38e78d9283f8ae7c093967deb8746a2ddf28e8e727e646e7935c0b5a16b6b4'
@@ -86,30 +94,33 @@ main() {
         return 1
     fi
     if [[ $# == 0 ]]; then
-        if ! read_choice 'Dashboard domain (Enter for IP access): ' domain; then
-            printf '\n%s\n' 'Interactive setup needs a terminal; use -ip SERVER_IP for unattended installation.' >&2
-            return 1
-        fi
+        while true; do
+            if ! read_choice 'Dashboard domain (Enter for IP access): ' domain; then
+                printf '\n%s\n' 'Interactive setup needs a terminal; use -ip SERVER_IP for unattended installation.' >&2
+                return 1
+            fi
+            [[ -z $domain || ( $domain =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && $domain == *.* ) ]] && break
+            printf '%s\n' 'Enter a DNS hostname without https://, paths or ports.' >&2
+        done
         if ip=$(discover_ip); then
             printf 'Detected local server IP: %s\n' "$ip" >&2
         else
-            if ! read_choice 'No unambiguous local IP found. Server IP: ' ip || ! usable_ip "$ip"; then
+            while true; do
+                read_choice 'No unambiguous local IP found. Server IP: ' ip || return 1
+                usable_ip "$ip" && break
                 printf '%s\n' 'Select the actual server IP or use explicit native options.' >&2
-                return 1
-            fi
+            done
         fi
         set -- -ip "$ip"
         if [[ -n $domain ]]; then
-            if ! [[ $domain =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && $domain == *.* ]]; then
-                printf '%s\n' 'Enter a DNS hostname without https://, paths or ports.' >&2
-                return 1
-            fi
-            read_choice 'Public HTTPS port [443]: ' port || return 1
-            port=${port:-443}
-            if ! [[ $port =~ ^[0-9]{1,5}$ ]] || ((10#$port < 1 || 10#$port > 65535)); then
+            while true; do
+                read_choice 'Public HTTPS port [443]: ' port || return 1
+                port=${port:-443}
+                if [[ $port =~ ^[0-9]{1,5}$ ]] && ((10#$port >= 1 && 10#$port <= 65535)); then
+                    break
+                fi
                 printf '%s\n' 'Select a valid TCP port.' >&2
-                return 1
-            fi
+            done
             port=$((10#$port))
             origin="https://$domain"
             if [[ $port != 443 ]]; then origin="$origin:$port"; fi
@@ -123,18 +134,24 @@ main() {
             printf '%s\n' \
                 '  2. Existing HTTPS ingress: an already configured same-host reverse proxy handles public TLS.' \
                 '  3. Existing certificate: NODRIX serves HTTPS directly using your certificate and key.' >&2
-            if [[ $native_domain_setup == true && $port == 443 ]]; then
-                read_choice 'HTTPS method [1]: ' method || return 1
-                method=${method:-1}
-            else
-                read_choice 'HTTPS method [2/3]: ' method || return 1
-            fi
+            while true; do
+                if [[ $native_domain_setup == true && $port == 443 ]]; then
+                    read_choice 'HTTPS method [1]: ' method || return 1
+                    method=${method:-1}
+                else
+                    read_choice 'HTTPS method [2/3]: ' method || return 1
+                fi
+                case "$method" in
+                    1)
+                        [[ $native_domain_setup == true && $port == 443 ]] && break
+                        printf '%s\n' 'Automatic TLS requires public TCP 443 and a supporting release. No installation applied.' >&2
+                        ;;
+                    2|3) break ;;
+                    *) printf '%s\n' 'Select a listed HTTPS method. No installation applied.' >&2 ;;
+                esac
+            done
             case "$method" in
                 1)
-                    if [[ $native_domain_setup != true || $port != 443 ]]; then
-                        printf '%s\n' 'Automatic TLS requires public TCP 443 and a supporting release. No installation applied.' >&2
-                        return 1
-                    fi
                     printf '%s\n' 'Certificate authority terms: https://letsencrypt.org/repository/' >&2
                     read_choice 'Accept CA terms for automatic TLS? [y/N]: ' answer || return 1
                     if [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
@@ -150,17 +167,9 @@ main() {
                     ;;
                 3)
                     printf '%s\n' 'The certificate and private key must already be readable by the dedicated Controller service account.' >&2
-                    read_choice 'Certificate (absolute file path): ' cert || return 1
-                    read_choice 'Private key (absolute file path): ' key || return 1
-                    if [[ $cert != /* || $key != /* ]]; then
-                        printf '%s\n' 'Select absolute certificate and key paths. No installation applied.' >&2
-                        return 1
-                    fi
+                    read_absolute_path 'Certificate (absolute file path): ' cert || return 1
+                    read_absolute_path 'Private key (absolute file path): ' key || return 1
                     set -- "$@" -panel-url "$origin" -panel-listen ":$port" -panel-cert "$cert" -panel-key "$key"
-                    ;;
-                *)
-                    printf '%s\n' 'Select a listed HTTPS method. No installation applied.' >&2
-                    return 1
                     ;;
             esac
         fi
