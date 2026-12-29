@@ -201,3 +201,24 @@ func TestMultipartPlanRejectsChangedSource(t *testing.T) {
 		t.Fatal("changed full archive accepted")
 	}
 }
+
+func TestInvalidZIPDiagnostics(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bad.zip")
+	if err := os.WriteFile(path, []byte("private non-ZIP content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	_, ordinary := Inspect(ctx, path)
+	out := filepath.Join(dir, "merged.zip")
+	_, multipart := MergeParts(ctx, out, []string{path}, ArchiveExpectation{})
+	for stage, err := range map[string]error{"recovery.read_archive": ordinary, "recovery.multipart.selected_file_1": multipart} {
+		d := diagnostic.Describe(err)
+		if !errors.Is(err, zip.ErrFormat) || d.Stage != stage || d.Class != "validation" || !strings.Contains(d.Cause, "ZIP") || strings.Contains(d.Cause, "private") {
+			t.Errorf("%s: %+v", stage, d)
+		}
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("invalid part published an archive", err)
+	}
+}

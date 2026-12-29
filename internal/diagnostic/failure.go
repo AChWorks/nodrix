@@ -4,6 +4,7 @@
 package diagnostic
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -203,6 +204,10 @@ func Describe(err error) Details {
 		d.Class, d.Cause = "invalid_json", fmt.Sprintf("invalid JSON at byte %d", syntax.Offset)
 	case errors.As(err, &mismatch):
 		d.Class, d.Cause = "invalid_json", fmt.Sprintf("unexpected JSON value type at byte %d", mismatch.Offset)
+	case errors.Is(err, zip.ErrFormat):
+		d.Class, d.Cause = "validation", "invalid or incomplete ZIP archive. Select a complete ZIP file and try again"
+	case errors.Is(err, zip.ErrChecksum):
+		d.Class, d.Cause = "validation", "ZIP checksum mismatch. Obtain an intact copy and try again"
 	case errors.Is(err, io.ErrShortWrite):
 		d.Class, d.Cause = "incomplete_io", "short write"
 	case errors.Is(err, io.ErrUnexpectedEOF):

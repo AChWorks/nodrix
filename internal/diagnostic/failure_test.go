@@ -1,6 +1,7 @@
 package diagnostic
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -97,5 +98,24 @@ func TestDiagnosticRequestID(t *testing.T) {
 	a, b := NewRequestID(), NewRequestID()
 	if a == b || !ValidRequestID(a) || !ValidRequestID(b) || ValidRequestID("") || ValidRequestID(strings.ToUpper(a)) || ValidRequestID(a+"1") || ValidRequestID("fixture-raw-secret") {
 		t.Fatal("invalid correlation identity")
+	}
+}
+
+func TestZIPFailureDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{zip.ErrFormat, "invalid or incomplete ZIP"},
+		{zip.ErrChecksum, "ZIP checksum mismatch"},
+	} {
+		err := Wrap("import", fmt.Errorf("private filename: %w", tc.err))
+		d := Describe(err)
+		if d.Stage != "import" || d.Class != "validation" || !strings.Contains(d.Cause, tc.want) || strings.Contains(d.String(), "private") || !errors.Is(err, tc.err) {
+			t.Fatalf("unexpected ZIP diagnostic: %+v", d)
+		}
+		if d := Describe(errors.New(tc.err.Error())); d.Class != "internal_error" {
+			t.Fatalf("untyped error misclassified: %+v", d)
+		}
 	}
 }
