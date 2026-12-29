@@ -253,13 +253,14 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	return d
 }
 func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft) error {
-	defer preserveConnectionReuseChoices(d)
 	defer qualifyConnectionChoices(d)
 	d.Capabilities = nil
 	// A page of suggestions is not a fleet admission cap. Exact node
 	// identifiers remain editable; the selected pair is checked by Store.
 	page, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25})
 	if err != nil {
+		d.ReuseIncomplete = d.Values.Get("connectivity") == "existing"
+		preserveConnectionReuseChoices(d)
 		return err
 	}
 	d.Nodes = page.Items
@@ -273,26 +274,52 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 		} else {
 			d.Capabilities = append(d.Capabilities, connectionCapability(node, &r))
 		}
-		if d.Values.Get("connectivity") != "existing" {
+	}
+	return fillConnectionReuseChoices(d, func(q controller.BrowseQuery) (controller.BrowsePage[controller.InspectSelection], error) {
+		page, err := p.backup.store.ListResources(ctx, q)
+		if err != nil {
+			return controller.BrowsePage[controller.InspectSelection]{}, err
+		}
+		return controller.BrowsePage[controller.InspectSelection]{Items: controller.ConnectionSelectableMembers(page), NextCursor: page.NextCursor}, nil
+	})
+}
+
+// Each caller supplies its own authorized read. Publish only complete
+// per-node results, then restore unverified submissions as form values.
+func fillConnectionReuseChoices(d *panelConnectionDraft, read func(controller.BrowseQuery) (controller.BrowsePage[controller.InspectSelection], error)) error {
+	d.Choices, d.ReuseIncomplete = nil, false
+	if d.Values.Get("connectivity") != "existing" {
+		return nil
+	}
+	var firstErr error
+	for _, node := range []string{d.Values.Get("node_a"), d.Values.Get("node_b")} {
+		if !protocol.ValidID(node) {
 			continue
 		}
 		q := controller.BrowseQuery{Node: node, Limit: 25}
+		var choices []panelConnectionChoice
 		for {
-			page, err := p.backup.store.ListResources(ctx, q)
+			page, err := read(q)
 			if err != nil {
-				return err
+				d.ReuseIncomplete = true
+				if firstErr == nil {
+					firstErr = err
+				}
+				break
 			}
-			for _, sel := range controller.ConnectionSelectableMembers(page) {
+			for _, sel := range page.Items {
 				raw := selectionJSON(sel)
-				d.Choices = append(d.Choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
+				choices = append(choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
 			}
 			if page.NextCursor == "" {
+				d.Choices = append(d.Choices, choices...)
 				break
 			}
 			q.Cursor = page.NextCursor
 		}
 	}
-	return nil
+	preserveConnectionReuseChoices(d)
+	return firstErr
 }
 
 // Submitted selections are form values, not current inventory observations.
@@ -467,7 +494,9 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	}
 	if err != nil {
 		// Preserve entered fields even if contextual inventory is unavailable.
-		_ = p.fillConnectionDraft(ctx, d)
+		if refillErr := p.fillConnectionDraft(ctx, d); refillErr != nil {
+			d.AdvisoryIncomplete = true
+		}
 		p.fillConnectionSuggestions(ctx, s, d, false)
 		p.fail(w, r, v, "connections.preview", err)
 		return

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -38,31 +37,11 @@ func (p *panel) fillHumanConnectionDraft(ctx context.Context, s panelSession, d 
 			d.AdvisoryIncomplete = true
 			d.Capabilities = append(d.Capabilities, connectionCapability(node, nil))
 		}
-		if d.Values.Get("connectivity") != "existing" {
-			continue
-		}
-		q := controller.BrowseQuery{Node: node, Limit: 25}
-		transfer := d.Values.Get("transfer")
-		var choices []panelConnectionChoice
-		for {
-			page, err := p.humanAccess.ConnectionReuseSelections(ctx, *s.Human, q, transfer != "" && transfer != "none")
-			if err != nil {
-				d.ReuseIncomplete = true
-				// A failed continuation is not a complete current list.
-				break
-			}
-			for _, sel := range page.Items {
-				raw := selectionJSON(sel)
-				choices = append(choices, panelConnectionChoice{Selection: sel, Raw: raw, Selected: slices.Contains(d.Values["reuse"], raw)})
-			}
-			if page.NextCursor == "" {
-				d.Choices = append(d.Choices, choices...)
-				break
-			}
-			q.Cursor = page.NextCursor
-		}
 	}
-	preserveConnectionReuseChoices(d)
+	transfer := d.Values.Get("transfer")
+	fillConnectionReuseChoices(d, func(q controller.BrowseQuery) (controller.BrowsePage[controller.InspectSelection], error) {
+		return p.humanAccess.ConnectionReuseSelections(ctx, *s.Human, q, transfer != "" && transfer != "none")
+	})
 }
 
 func humanConnectionServiceURL(v *panelHumanView, sel controller.InspectSelection) string {
