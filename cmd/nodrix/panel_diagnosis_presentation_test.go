@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/evidence"
@@ -56,5 +57,77 @@ func TestDoctorProbeURLAndPaginationPreserveScope(t *testing.T) {
 	next, err := url.Parse(ops.Next)
 	if err != nil || next.Query().Get("probe_cursor") != "next" || next.Query().Get("resource") != "stl:link" || next.Query().Get("diagnosis_operation_id") != "run-a" || !strings.HasPrefix(next.Query().Get("source_age"), "10m") {
 		t.Fatalf("Doctor pagination lost selection: %q %v", ops.Next, err)
+	}
+}
+
+func TestDoctorScopedFindings(t *testing.T) {
+	sel := controller.InspectSelection{Node: "edge", Resource: "backhaul:demo", Fence: 2}
+	report := controller.DoctorReport{Selection: sel, Findings: []controller.DoctorStep{
+		{Code: "doctor_local_observed"}, {Code: "doctor_verification_required"},
+	}}
+	for _, code := range []string{"doctor_intentionally_stopped", "doctor_detached"} {
+		report.Findings = append(report.Findings, controller.DoctorStep{Code: code})
+	}
+	if v := doctorPresentationFor(report); len(v.Rows) != 0 {
+		t.Fatal("advice counted as a failure", v.Rows)
+	}
+	at := time.Unix(12345, 0).UTC()
+	report.Management.LastContact = &at
+	report.Findings = []controller.DoctorStep{
+		{Code: "doctor_contact_unqualified"}, {Code: "doctor_local_fault"}, {Code: "doctor_probe_coverage_unknown"},
+	}
+	probe := controller.ProbeReport{Node: "origin", Resource: "probe:http", Correlation: "declared_exact", Qualified: true,
+		Observation: &evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{ObservedAt: at}, Outcome: "timeout"}}
+	probe.Finding = evidence.InterpretProbe(probe.Observation, true)
+	stale, other, success := probe, probe, probe
+	stale.Qualified, other.Correlation = false, "historical"
+	success.Observation = &evidence.ProbeEvidence{Outcome: "success"}
+	report.Probes.Items = []controller.ProbeReport{stale, other, success, probe}
+	rows := doctorPresentationFor(report).Rows
+	if len(rows) != 4 || rows[0].Observed != at || rows[0].Resource != "" ||
+		rows[1].Tone != "failed" || !rows[1].Observed.IsZero() || rows[2].Tone == "failed" ||
+		rows[3].Resource != probe.Resource || rows[3].Node != probe.Node || rows[3].Observed != at || rows[3].Code != "probe_response_unconfirmed" {
+		t.Fatal(rows)
+	}
+}
+
+func TestDoctorPeerUsesExactCurrentPair(t *testing.T) {
+	sel := controller.InspectSelection{Node: "edge", Resource: "backhaul:a", OperationID: "one", Fence: 1, Epoch: "test"}
+	other := controller.InspectSelection{Node: "origin", Resource: "backhaul:b", OperationID: "two", Fence: 1, Epoch: "test"}
+	var d controller.ConnectionDetail
+	for _, s := range []controller.InspectSelection{sel, other} {
+		m := controller.CreationPairMember{Selection: s, Relation: "operation", RecordState: "retained_match"}
+		d.Evidence.Members = append(d.Evidence.Members, controller.CreationEvidenceMember{CreationPairMember: m})
+	}
+	d.Kind = "workflow"
+	if doctorPeer(sel, d) != nil {
+		t.Fatal("inferred peer without an explicit pair")
+	}
+	d.Evidence.Pair = &controller.CreationPair{NodeA: "edge", NodeB: "other"}
+	if doctorPeer(sel, d) != nil {
+		t.Fatal("inferred peer outside explicit pair")
+	}
+	d.Evidence.Pair.NodeB = "origin"
+	d.Kind = "group"
+	if doctorPeer(sel, d) != nil {
+		t.Fatal("group membership inferred a peer")
+	}
+	d.Kind = "workflow"
+	if got := doctorPeer(sel, d); got == nil || *got != other {
+		t.Fatal("missing peer", got)
+	}
+	historical := sel
+	historical.Fence++
+	if doctorPeer(historical, d) != nil {
+		t.Fatal("mixed revisions")
+	}
+	d.Evidence.Members[1].RecordState = "selection_changed"
+	if doctorPeer(sel, d) != nil {
+		t.Fatal("substituted another revision")
+	}
+	d.Evidence.Members[1].RecordState = "retained_match"
+	d.Evidence.Members = append(d.Evidence.Members, d.Evidence.Members[1])
+	if doctorPeer(sel, d) != nil {
+		t.Fatal("inferred peer in multi-member group")
 	}
 }

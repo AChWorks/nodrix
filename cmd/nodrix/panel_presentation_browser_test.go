@@ -60,7 +60,18 @@ func panelPresentationFixture(lang, page string) panelPage {
 			Directions: []controller.PathDirectionResult{{Direction: "a_to_b", State: "unknown", Reason: "unmeasured"}}}
 	case "diagnosis_selected":
 		v.Page = "diagnosis"
-		v.Ops.Doctor = &controller.DoctorReport{Selection: controller.InspectSelection{Node: "fixture-node", Resource: "address:one", OperationID: "fixture-op", Source: "central"}, Management: evidence.ManagementHealth{State: "unknown"}}
+		v.Ops.Form["node"], v.Ops.Form["resource"] = "fixture-node", "backhaul:one"
+		setDoctorReport(v.Ops, controller.DoctorReport{
+			Selection:  controller.InspectSelection{Node: "fixture-node", Resource: "backhaul:one", OperationID: "fixture-op", Source: "central"},
+			Present:    true,
+			Management: evidence.ManagementHealth{State: "unknown"},
+			LocalState: "local_not_ready",
+			Findings: []controller.DoctorStep{
+				{Code: "doctor_contact_unqualified", NextCheck: "check_management_separately"},
+				{Code: "doctor_local_fault", NextCheck: "inspect_failed_native_component"},
+				{Code: "doctor_verification_required", NextCheck: "verify_service_after_change"},
+			},
+		})
 	case "settings_management":
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 	case "overview":

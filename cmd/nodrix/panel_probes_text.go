@@ -1,6 +1,21 @@
 package main
 
 var panelProbeMessages = map[string][2]string{
+	"dr_title":            {"Doctor", "عیب‌یاب"},
+	"dr_count":            {"Findings for this selection", "یافته‌های انتخاب فعلی"},
+	"dr_no_auto":          {"No automatic repair", "ترمیم خودکار انجام نمی‌شود"},
+	"dr_finding":          {"Finding", "یافته"},
+	"dr_seen":             {"Last observation", "آخرین مشاهده"},
+	"dr_inspect":          {"Inspect", "بررسی"},
+	"dr_pair":             {"Paired node", "نود جفت‌شده"},
+	"dr_impact":           {"Impact", "دامنهٔ اثر"},
+	"dr_tunnel":           {"Tunnel", "تونل"},
+	"dr_open":             {"Inspect tunnel", "بررسی تونل"},
+	"dr_none":             {"No issues flagged in the evidence shown. Peer and service availability still require separate checks.", "در شواهد نمایش‌داده‌شده مشکلی ثبت نشده است. دسترسی به همتا و سرویس را جداگانه بررسی کنید."},
+	"dr_more":             {"Evidence and recovery options", "شواهد و گزینه‌های بازیابی"},
+	"dr_probes":           {"Reachability", "دسترسی‌پذیری"},
+	"dr_scope":            {"Selected record and linked tests on this page", "رکورد انتخاب‌شده و آزمون‌های مرتبط این صفحه"},
+	"dr_membership":       {"Declared membership only. Verify the peer independently.", "عضویت بر اساس پیکربندی است. همتا را جداگانه بررسی کنید."},
 	"doctor_intentionally_stopped": {"Selected instance was intentionally stopped.", "نمونه انتخاب‌شده عمداً متوقف شده است."},
 	"doctor_detached":              {"Selected instance is detached from management.", "نمونه انتخاب‌شده از مدیریت خارج شده است."},
 	"review_explicit_lifecycle":    {"Review explicit instance lifecycle; do not infer an outage or automatic restart.", "چرخه عمر صریح نمونه را بررسی کنید؛ خرابی یا راه‌اندازی خودکار را نتیجه نگیرید."},

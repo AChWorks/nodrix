@@ -189,6 +189,7 @@ func doctorQuery(r *http.Request, ops *panelOperations) (controller.DoctorQuery,
 
 func setDoctorReport(ops *panelOperations, report controller.DoctorReport) {
 	ops.Doctor = &report
+	ops.Diagnosis = doctorPresentationFor(report)
 	ops.ReadComplete = true
 	if report.Probes.NextCursor != "" {
 		next := url.Values{}
@@ -218,5 +219,6 @@ func (p *panel) operationalDoctor(w http.ResponseWriter, r *http.Request, s pane
 		return
 	}
 	setDoctorReport(v.Ops, report)
+	p.doctorImpact(ctx, v.Ops)
 	p.render(w, r, v, 200)
 }

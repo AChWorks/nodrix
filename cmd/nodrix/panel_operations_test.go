@@ -542,7 +542,17 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, switchFixtureView(t, p, invalidProbe, "fa", 422), "bad")
 	docValues := url.Values{"node": {node}, "resource": {link.Key()}, "source": {"central"}, "operation": {doctorOp}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}}
 	docURL := "/connectivity/diagnosis?" + docValues.Encode()
-	requirePanelText(t, p.get(docURL+"&lang=en", 200), "A required local component was observed not ready.")
+	if _, err := store.ReadDoctorConnections(ctx, dq.Selection); err != nil {
+		t.Fatal("doctor connection scope", err)
+	}
+	doctorHTML := p.get(docURL+"&lang=en", 200)
+	requirePanelText(t, doctorHTML, "A required local component was observed not ready.")
+	if !strings.Contains(doctorHTML, `data-doctor-finding="doctor_local_fault"`) || !strings.Contains(doctorHTML, `id="doctor-runtime"`) {
+		t.Fatal("missing scoped native finding or evidence")
+	}
+	if strings.Contains(doctorHTML, `data-doctor-finding="doctor_verification_required"`) {
+		t.Fatal("post-change guidance counted as a fault")
+	}
 	requirePanelText(t, p.get(docURL+"&lang=en", 200), "Exact declared dependency")
 	requirePanelText(t, p.get(docURL+"&lang=fa", 200), "عیب‌یابی و بازیابی")
 	docValues.Set("writer_generation", "stale-writer")

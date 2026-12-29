@@ -69,6 +69,7 @@ type panelOperations struct {
 	ProbePage                                   *controller.ProbePage
 	Probe                                       *controller.ProbeReport
 	Doctor                                      *controller.DoctorReport
+	Diagnosis                                   doctorPresentation
 	FRPRegistration                             *panelFRPRegistration
 	FRPProxyRows, FRPPortRows                   []map[string]string
 	BackhaulMappings                            []map[string]string

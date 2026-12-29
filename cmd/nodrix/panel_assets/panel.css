@@ -1352,3 +1352,13 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
   .nt-editor fieldset[data-display-when] > .two-col { grid-template-columns:repeat(3,minmax(0,1fr)); align-items:end; }
   .nt-scope { position:sticky; top:84px; }
 }
+
+/* Scoped diagnosis */
+.dr-list :is(h2,td),.dr-columns :is(p,dd),.dr-evidence { overflow-wrap:anywhere; }
+.dr-list small.sub,.dr-impact dd > :is(a,bdi) { display:block; }
+.dr-note { background:var(--sub); padding:var(--s3); border-radius:8px; }
+.dr-impact { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); gap:0; }
+.dr-impact > * { margin:0; padding-block:var(--s3); border-bottom:1px solid var(--line); }
+.dr-impact dd { text-align:end; font-weight:600; }
+.dr-evidence:target { outline:2px solid var(--accent); outline-offset:2px; }
+.dr-evidence,#doctor-findings { scroll-margin-block-start:6rem; }
