@@ -78,10 +78,7 @@ func hasHumanRequest(ctx context.Context) bool {
 // Single-statement native mutations retain their existing direct path
 // except when a human principal needs an atomic authority recheck.
 func (s *Store) execHumanMutation(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if !hasHumanRequest(ctx) {
-		return s.db.Exec(ctx, sql, args...)
-	}
-	tx, e := s.db.Begin(ctx)
+	tx, e := s.beginEffect(ctx)
 	if e != nil {
 		return pgconn.CommandTag{}, e
 	}

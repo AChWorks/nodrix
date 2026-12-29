@@ -96,7 +96,7 @@ func (s *Store) PrepareRoutePlan(ctx context.Context, p RoutePlan, actor string)
 	if err != nil {
 		return diagnostic.Known("route.plan.validate", "validation", err)
 	}
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return err
 	}
@@ -272,7 +272,7 @@ func (s *Store) SubmitRoutePlan(ctx context.Context, in RoutePlanSubmission, act
 	if !protocol.ValidID(in.ID) || !protocol.ValidDigest(in.PreparationSHA256) {
 		return diagnostic.Known("route.plan.submit", "validation", errors.New("exact reviewed preparation digest required"))
 	}
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return err
 	}
@@ -335,7 +335,7 @@ func (s *Store) CancelRoutePlan(ctx context.Context, id, actor string) (RoutePla
 	if !protocol.ValidID(id) {
 		return RoutePlanView{}, diagnostic.Known("route.plan.cancel", "validation", errors.New("valid route plan ID required"))
 	}
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return RoutePlanView{}, err
 	}
