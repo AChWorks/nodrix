@@ -4295,6 +4295,55 @@ current human account grants and channel authority. The live Web human
 session uses the same application boundary. Comprehensive scoped browser
 operator workflow parity is deferred to R5; actual authorization remains required.
 
+### Parallel paths to one destination (R2 development)
+
+In **Connections** start a new connection. Configure a native path and
+choose **Add another path**. Keep Node B and choose the same Node A or
+another source. Each path can use its own compatible connectivity and
+transfer settings. For example, select Backhaul and FRP on A to C, then
+Backhaul on B to C. Choose distinct instances and listener reservations
+on shared nodes. Node B identifies the common participant, without
+forcing a particular transport role or payload direction.
+
+Edit or remove staged paths before **Review all paths**. Staging changes
+only the form. A path can reuse an existing link without creating it
+again. A metadata-only association stays in the individual workflow.
+Review the endpoints, resource identities and any warnings before
+**Queue all paths**. The list groups paths by node pair within the
+current page and retains each connection's own progress and evidence.
+
+The Controller checks selected paths together for conflicting native
+binds, resource ownership and private endpoint identities. Separate
+paths can refer to the same existing dependency. A sibling cannot both
+create and independently reuse that resource in one submission. Inventory
+observations are advisory. With inventory access, the review checks
+retained and pending resources and address overlaps. Missing inventory
+access or partial observations leave a warning. The Agent still checks
+native state when it executes the work.
+
+For HTTP or MCP use `creation_batch_preview` with a `paths` array of
+ordinary `creation_pair_preview` inputs. Choose a distinct `workflow_id`
+for each path and keep the same `pair.node_b`. Retain the review securely.
+Pass its result unchanged to `creation_batch_confirm`. Both operations
+use the corresponding existing grants, `creation_pair_preview` and
+`creation_confirm`, including each command and dependency. All submitted
+reviews are checked before any admission. Each path then commits separately
+under current authority. A successful HTTP or MCP call can contain mixed
+outcomes. Inspect each returned `workflow_id`, `state` and optional `reason`.
+
+| State | Operator action |
+| --- | --- |
+| `confirmed` | Follow `creation_status` for native execution and check actual traffic. |
+| `failed` | The request for this path was rejected. Inspect the reason and reconcile changes before retrying. |
+| `skipped` | Cancellation stopped this request before it submitted this path. Inspect current status and retry only if needed. |
+| `unknown` | Check the original workflow and jobs before another attempt. |
+
+If the response is lost, reconcile every original workflow ID. Replaying
+an identical reviewed path uses its existing identity. A new workflow ID
+would be a new operation. Cancelling a request does not undo accepted
+jobs. Use the individual workflow for correction, lifecycle and removal.
+Inspect shared dependencies before removal and verify sibling traffic.
+
 ### Connections in Web and interactive console (R1 development)
 
 The behavior and coverage descriptions below document implementation, not an

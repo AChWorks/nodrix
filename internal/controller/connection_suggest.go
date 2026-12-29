@@ -57,10 +57,12 @@ type ConnectionSuggestions struct {
 }
 
 type connectionPlanningNode struct {
-	view     ConnectionSuggestionNode
-	network  *engine.ConnectionNetwork
-	prefixes []netip.Prefix
-	binds    []string
+	// Optional identity index for batch review. Suggestions need only the claims.
+	resources map[string]bool
+	view      ConnectionSuggestionNode
+	network   *engine.ConnectionNetwork
+	prefixes  []netip.Prefix
+	binds     []string
 	// Local authority may have unreported stopped/pending intent. A
 	// suggestion based on a snapshot is never a certificate of availability.
 	managedComplete bool
@@ -166,6 +168,12 @@ func (n *connectionPlanningNode) addPrefix(raw string) {
 	}
 }
 func (n *connectionPlanningNode) addResource(r protocol.Resource) {
+	if n.resources != nil {
+		n.resources[r.Key()] = true
+		if claim := exclusiveCreationClaim(r); claim != "" {
+			n.resources[claim] = true
+		}
+	}
 	if l := r.Link; l != nil {
 		n.addPrefix(l.Local)
 		n.addPrefix(l.Peer)
@@ -220,7 +228,7 @@ func (n *connectionPlanningNode) addCommand(c protocol.Command) error {
 // Do not return other resources, specs, credentials or claims to callers.
 func readConnectionManagedClaims(ctx context.Context, tx pgx.Tx, node string, n *connectionPlanningNode) error {
 	rows, err := tx.Query(ctx, "SELECT a.resource,"+currentResourceRecordFields+currentResourceRecordTables+
-		" WHERE a.node=$1 AND (a.resource LIKE 'stl:%' OR a.resource LIKE 'backhaul:%' OR a.resource LIKE 'frp:%' OR a.resource LIKE 'address:%' OR a.resource LIKE 'route:%')", node)
+		" WHERE a.node=$1 AND (a.resource LIKE 'stl:%' OR a.resource LIKE 'backhaul:%' OR a.resource LIKE 'frp:%' OR a.resource LIKE 'address:%' OR a.resource LIKE 'route:%' OR a.resource LIKE 'relay:%')", node)
 	if err != nil {
 		return err
 	}
@@ -253,7 +261,7 @@ func readConnectionManagedClaims(ctx context.Context, tx pgx.Tx, node string, n 
 	if err != nil {
 		return err
 	}
-	rows, err = tx.Query(ctx, "SELECT command FROM jobs WHERE node=$1 AND (state IN ('queued','dispatched') OR state='uncertain') AND (resource LIKE 'stl:%' OR resource LIKE 'backhaul:%' OR resource LIKE 'frp:%' OR resource LIKE 'address:%' OR resource LIKE 'route:%') AND command->>'action' NOT IN ('inspect','measure')", node)
+	rows, err = tx.Query(ctx, "SELECT command FROM jobs WHERE node=$1 AND (state IN ('queued','dispatched') OR state='uncertain') AND (resource LIKE 'stl:%' OR resource LIKE 'backhaul:%' OR resource LIKE 'frp:%' OR resource LIKE 'address:%' OR resource LIKE 'route:%' OR resource LIKE 'relay:%') AND command->>'action' NOT IN ('inspect','measure')", node)
 	if err != nil {
 		return err
 	}
