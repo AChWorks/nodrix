@@ -44,6 +44,29 @@ export async function validateAccessBrowser(page, base) {
     const initial=await rows.count();
     await page.locator("[data-repeat-add]").click();
     if(await rows.count()!==initial+1||!await rows.last().locator("input").first().evaluate(e=>document.activeElement===e))throw Error("add row / focus failed");
+    // Exercise the actual choices in a dynamic row, not just the data source.
+    const options=page.locator("#grant-options");
+    const operation=rows.last().locator("[name=grant_operation]");
+    const node=rows.last().locator("[name=grant_node]");
+    const resource=rows.last().locator("[name=grant_resource]");
+    await operation.click();
+    await options.locator('[data-value="recovery_backup"]').click();
+    await node.fill("manual-id");
+    await page.waitForFunction(()=>{const m=document.querySelector("[data-grant-menu]");return m.querySelector("[role=status]").textContent===m.dataset.failed;});
+    await node.press("Escape");
+    await resource.click();
+    await options.locator('[data-value^="backup_catalog:"]').click();
+    if(await operation.inputValue()!=="recovery_backup"||await node.inputValue()!=="manual-id"||
+        await resource.inputValue()!=="backup_catalog:"+"a".repeat(64)||
+        await rows.first().locator("[name=grant_operation]").inputValue()!=="nodes")
+        throw Error("grant picker changed an unrelated field or lost exact input");
+    await operation.fill("nodes");
+    await operation.press("ArrowDown");
+    await operation.press("Enter");
+    if(await operation.inputValue()!=="nodes"||await options.isVisible())throw Error("keyboard choice did not commit");
+    await operation.click();
+    await operation.press("Escape");
+    if(await options.isVisible()||await operation.inputValue()!=="nodes")throw Error("escape changed a grant");
     await rows.last().locator("[data-repeat-remove]").click();
     if(await rows.count()!==initial||!await page.locator("[data-repeat-add]").evaluate(e=>document.activeElement===e))throw Error("remove row / focus failed");
     if(errors.length)throw Error(JSON.stringify(errors));

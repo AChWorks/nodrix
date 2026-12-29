@@ -45,7 +45,8 @@
 <label class="check"><input type="checkbox" name="api_enabled" value="yes" {{with $fields}}{{if .APIEnabled}}checked{{end}}{{end}}>API</label>
 <label class="check"><input type="checkbox" name="mcp_enabled" value="yes" {{with $fields}}{{if .MCPEnabled}}checked{{end}}{{end}}>MCP</label></div>
 <p class="sub">{{t $.Lang "access_grant_help"}}</p><fieldset><legend>{{t $.Lang "access_grants"}}</legend><div data-repeat-list><noscript>{{template "access_grant_row" (dict "lang" $.Lang)}}</noscript>{{with $fields}}{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" .)}}{{end}}{{end}}</div><template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template><button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t $.Lang "access_add_grant"}}</button></fieldset>
-<datalist id="access-operations"><option value="*"></option>{{range .Operations}}<option value="{{.}}">{{accessOperationLabel $.Lang .}}</option>{{end}}</datalist><datalist id="access-nodes"><option value="*"></option></datalist><datalist id="access-resources"><option value="*"></option>{{range .Catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}</datalist><button class="primary">{{t $.Lang "review_user_account"}}</button>
+{{template "access_choices" (dict "lang" $.Lang "operations" .Operations "catalogs" .Catalogs)}}
+<button class="primary">{{t $.Lang "review_user_account"}}</button>
 </form></section>
 {{else}}
 {{with .Selected}}<section class="card"><h2>{{t $.Lang "human_account"}} · <bdi>{{.ID}}</bdi></h2>{{template "human_account_record" (dict "lang" $.Lang "account" .)}}<h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}<p>{{t $.Lang "human_live_grants"}}</p></section>

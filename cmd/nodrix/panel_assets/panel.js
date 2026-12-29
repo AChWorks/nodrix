@@ -164,6 +164,186 @@ function bindSSHPeerSelection(form, listen, signal) {
   }
 }
 
+// A grant is the exact text submitted by the operator. Suggestions are
+// advisory, including the wildcard, and never write another scope field.
+function bindGrantPicker(listen, signal) {
+  const menu = document.querySelector("[data-grant-menu]");
+  if (!menu) return;
+  const form = menu.closest("form");
+  const results = menu.querySelector("[role=listbox]");
+  const status = menu.querySelector("[role=status]");
+  const more = menu.querySelector("button");
+  const selector = "[data-grant-picker] input";
+  // Enhance the template too, so every inserted row uses the same menu.
+  for (const root of [form, form.querySelector("[data-repeat-template]").content]) {
+    for (const input of root.querySelectorAll(selector)) {
+      input.dataset.choices = input.getAttribute("list");
+      input.removeAttribute("list");
+      input.setAttribute("role","combobox");
+      input.setAttribute("aria-controls",results.id);
+      input.setAttribute("aria-autocomplete","list");
+      input.setAttribute("aria-expanded","false");
+    }
+  }
+  let field, request, timer, next, active, committing = false;
+  const seen = new Set();
+  function reset() {
+    clearTimeout(timer);
+    request?.abort();
+    active = null;
+    next = "";
+    field?.removeAttribute("aria-activedescendant");
+    results.replaceChildren();
+    seen.clear();
+    status.textContent = "";
+    more.hidden = true;
+  }
+  function close() {
+    reset();
+    field?.setAttribute("aria-expanded","false");
+    field = null;
+    menu.hidden = true;
+    // Keep aria-controls valid even when the last edited row is removed.
+    if (menu.parentElement !== form) form.append(menu);
+  }
+  function add(value, label) {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    const option = document.createElement("button");
+    option.type = "button";
+    option.tabIndex = -1;
+    option.id = results.id+"-"+seen.size;
+    option.setAttribute("role","option");
+    option.setAttribute("aria-selected","false");
+    if (value === field.value) option.setAttribute("aria-current","true");
+    option.dataset.value = value;
+    option.dir = "auto";
+    option.textContent = label && label !== value ? label+" — "+value : value;
+    results.append(option);
+  }
+  function highlight(option) {
+    if (!option) return;
+    active?.setAttribute("aria-selected","false");
+    active = option;
+    option.setAttribute("aria-selected","true");
+    field.setAttribute("aria-activedescendant",option.id);
+    option.scrollIntoView({block:"nearest"});
+  }
+  function choose(option) {
+    const input = field;
+    input.value = option.dataset.value;
+    input.focus({preventScroll:true});
+    close();
+    committing = true;
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    committing = false;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+  async function read(query, cursor = "") {
+    const controls = field.closest("[data-repeat-row]");
+    const resources = field.name === "grant_resource";
+    const choices = document.getElementById(field.dataset.choices).options;
+    const matches = option => !query || (option.value+" "+option.textContent).toLowerCase().includes(query.toLowerCase());
+    const wildcard = Array.from(choices).find(o=>o.value==="*" && matches(o));
+    const previous = seen.size;
+    if (!cursor) for (const option of choices) {
+      if (option.value!=="*" && matches(option)) add(option.value,option.textContent);
+    }
+    let failed = false;
+    if (field.name !== "grant_operation" && query !== "*") {
+      const url = new URL(resources ? "/connectivity/services/binding-options" : "/connectivity/connections/node-options", location.origin);
+      const node = controls.querySelector('[name=grant_node]').value.trim();
+      if (resources && node && node !== "*") url.searchParams.set("node",node);
+      if (query) url.searchParams.set("q",query);
+      if (cursor) url.searchParams.set("cursor",cursor);
+      const current = request = new AbortController();
+      status.textContent = menu.dataset.loading;
+      more.disabled = true;
+      try {
+        const response = await fetch(url,{signal:current.signal,cache:"no-store",redirect:"error"});
+        if (!response.ok) throw new Error();
+        const page = await response.json();
+        if (current.signal.aborted) return;
+        for (const item of page.items) {
+          if (resources) add(item.resource);
+          else add(item);
+        }
+        next = page.next_cursor || "";
+      } catch {
+        if (current.signal.aborted) return;
+        failed = true;
+      }
+    }
+    if (wildcard && !next) add("*",wildcard.textContent);
+    more.disabled = false;
+    more.hidden = !next;
+    status.textContent = failed ? menu.dataset.failed : seen.size || next ? "" : menu.dataset.empty;
+    if (cursor) {
+      field.focus({preventScroll:true});
+      highlight(results.children[previous]);
+    }
+  }
+  function open(input, filter) {
+    close();
+    field = input;
+    const holder = input.closest("[data-grant-picker]");
+    holder.append(menu);
+    const bounds = input.getBoundingClientRect();
+    menu.toggleAttribute("data-above",innerHeight-bounds.bottom < Math.min(350,innerHeight/2) && bounds.top>innerHeight-bounds.bottom);
+    results.setAttribute("aria-label",input.labels[0].textContent.trim());
+    field.setAttribute("aria-expanded","true");
+    menu.hidden = false;
+    const query = filter ? input.value.trim() : "";
+    if (!filter || input.name==="grant_operation") read(query);
+    else {
+      status.textContent = menu.dataset.loading;
+      timer = setTimeout(()=>read(query),180);
+    }
+    menu.dataset.query = query;
+  }
+  listen(form,"click",event=>{
+    const input = event.target;
+    if (input.matches(selector)) {
+      if (input === field && !menu.dataset.query) close();
+      else open(input,false);
+    }
+  });
+  listen(form,"input",event=>{
+    if (!committing && event.target.matches(selector)) open(event.target,true);
+  });
+  listen(form,"keydown",event=>{
+    if (event.isComposing || event.defaultPrevented) return;
+    const input = event.target;
+    if (event.key==="Escape" && field) {
+      event.preventDefault();
+      field.focus({preventScroll:true});
+      close();
+    } else if (input.matches(selector) && ["ArrowDown","ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      if (field!==input) open(input,false);
+      if (event.key==="ArrowDown") highlight(active ? active.nextElementSibling : results.firstElementChild);
+      else if (active) highlight(active.previousElementSibling);
+    } else if (event.key==="Enter" && input===field) {
+      event.preventDefault();
+      if (active) choose(active);
+      else close();
+    }
+  });
+  listen(results,"mousedown",event=>event.preventDefault());
+  listen(results,"click",event=>{
+    const option = event.target.closest("[role=option]");
+    if (option && field) choose(option);
+  });
+  listen(more,"click",()=>{ if (next) read(menu.dataset.query,next); });
+  const outside = event=>{
+    if (field && event.target!==field && !menu.contains(event.target)) close();
+  };
+  listen(document,"pointerdown",outside);
+  listen(document,"focusin",outside);
+  listen(form,"submit",close);
+  signal.addEventListener("abort",close,{once:true});
+}
+
 // Node comboboxes and credential disclosures share scoped, cancellable reads.
 // The read endpoint uses current session scope and the existing browse cursor.
 function bindNodePickers(listen, signal) {
@@ -748,35 +928,7 @@ function bindPanelView() {
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
 
-  // The owner grant editor also accepts exact node IDs outside the first
-  // result page. Suggestions never set a value or change the submitted grant.
-  const nodeHints = document.getElementById("access-nodes");
-  if (nodeHints) {
-    let timer, request;
-    const updateHints = event => {
-      const field = event.target;
-      if (!field.matches('input[list="access-nodes"]')) return;
-      clearTimeout(timer);
-      request?.abort();
-      nodeHints.replaceChildren(new Option("*", "*"));
-      const q = field.value.trim();
-      if (q === "*") return;
-      timer = setTimeout(async () => {
-        const scope = request = new AbortController();
-        try {
-          const url = new URL("/connectivity/connections/node-options", location.origin);
-          if (q) url.searchParams.set("q", q);
-          const response = await fetch(url, {signal:scope.signal, redirect:"error"});
-          if (!response.ok) return;
-          const {items} = await response.json();
-          if (!scope.signal.aborted) for (const id of items) nodeHints.append(new Option(id, id));
-        } catch { /* Manual scope entry remains available. */ }
-      }, 180);
-    };
-    listen(nodeHints.closest("form"), "focusin", updateHints);
-    listen(nodeHints.closest("form"), "input", updateHints);
-    viewBindings.signal.addEventListener("abort", () => { clearTimeout(timer); request?.abort(); }, {once:true});
-  }
+  bindGrantPicker(listen, viewBindings.signal);
 
   // Keep the precise RFC3339 value as the sole submitted field. The picker
   // edits UTC directly, independent of the browser's timezone or DST rules.
