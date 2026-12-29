@@ -8,6 +8,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // CPU is an estimate over a qualified interval ending at the unique retained
@@ -36,11 +37,10 @@ func fleetCPUProjection(ctx context.Context, src evidence.RetainedSnapshot[evide
 	if !ok {
 		return nil, nil
 	}
-	qualified, err := evidence.QualifyNodeHistory(ctx, src, &domain)
+	analysis, err := evidence.AnalyzeRetainedNodeIntervals(ctx, src, domain)
 	if err != nil {
 		return nil, err
 	}
-	analysis := qualified.Analysis()
 	if len(traffic) > 0 && traffic[0] != nil && analysis.Network != nil {
 		traffic[0].collect(src, pos, analysis.Network.Intervals)
 	}
@@ -75,7 +75,7 @@ func (s *fleetCPUStream) finish() error {
 	src := s.builder.Seal()
 	s.builder = evidence.RetainedBuilder[evidence.NodeResourceEvidence]{}
 	s.active = false
-	if s.fleet != nil && s.fleet.Resources[s.node] != nil {
+	if s.fleet != nil && s.fleet.trends[s.node] != nil && s.fleet.Resources[s.node] != nil {
 		at := s.fleet.Nodes.AsOf
 		for i := 0; i < src.Len(); i++ {
 			ref, _ := src.Reference(i)
@@ -115,9 +115,6 @@ func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time,
 	var scopes []retainedScope
 	heads := make(map[string]CounterObservationRef)
 	var selected, gaugeOnly []string
-	if fleet != nil {
-		fleet.trends = make(map[string]fleetTrend)
-	}
 	for _, node := range nodes {
 		history := p == nil || p.allows("history", node, protocol.TelemetryNodeResource, "")
 		if fleet != nil && fleet.Resources[node] != nil {
@@ -125,9 +122,11 @@ func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time,
 			if !r.Fresh() || r.Capacity == nil {
 				continue
 			}
-			fleet.trends[node] = make(fleetTrend)
 			if !history {
-				gaugeOnly = append(gaugeOnly, node)
+				if fleet.trends != nil {
+					fleet.trends[node] = make(fleetTrend)
+					gaugeOnly = append(gaugeOnly, node)
+				}
 				continue
 			}
 			entries[node].CPU = &NodeFleetCPU{NodeFleetObservation: r.NodeFleetObservation, ObservedAt: r.ObservedAt}
@@ -161,10 +160,8 @@ func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time,
 			cpu.rates = &NodeIntervalRates{At: at}
 			if traffic != nil {
 				cpu.rates.History = make(map[int64]OverviewMinute)
-				if fleet != nil {
-					if fleet.trends[node] == nil {
-						fleet.trends[node] = make(fleetTrend)
-					}
+				if fleet != nil && fleet.trends != nil {
+					fleet.trends[node] = make(fleetTrend)
 					cpu.rates.trend = fleet.trends[node]
 				}
 				traffic[node] = cpu.rates
@@ -194,7 +191,8 @@ ORDER BY k.ordinality,o.observed_at,o.stream,o.sequence`, append(selected, gauge
 	for rows.Next() {
 		var node string
 		var ref CounterObservationRef
-		var raw []byte
+		// Digest verification and JSON decoding finish before Rows.Next.
+		var raw pgtype.DriverBytes
 		if err = rows.Scan(&node, &ref.Stream, &ref.Sequence, &ref.ReceivedAt, &raw, &ref.PayloadSHA256); err != nil {
 			return diagnostic.Wrap("nodes.cpu.scan", err)
 		}

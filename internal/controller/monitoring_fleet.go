@@ -146,6 +146,8 @@ func (s *Store) readMonitoringFleet(ctx context.Context, q BrowseQuery, session 
 	if err != nil {
 		return MonitoringFleetPage{}, err
 	}
+	// Only Monitoring renders minute trends alongside the current rates.
+	out.trends = make(map[string]fleetTrend)
 	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Nodes.Items, principal, &out)
 	if err != nil {
 		return MonitoringFleetPage{}, err

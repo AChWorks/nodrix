@@ -1217,6 +1217,19 @@ func TestNodeFleetPostgres(t *testing.T) {
 			t.Fatal("node a ignored competing acquisition", *entries[a].CPU.Fraction)
 		}
 	}
+	// A preview must reuse this snapshot's selected samples. Re-reading
+	// their full acquisition frontiers would add three avoidable queries.
+	preview, e := s.readMonitoringFleetFrom(ctx, txPopulated, atPopulated, BrowseQuery{Limit: 64}, nil)
+	must(e)
+	countedPopulated.queries, countedPopulated.historyRows = 0, 0
+	rates, e := s.pageRates(ctx, countedPopulated, atPopulated, preview.Summary.Preview, nil, &preview)
+	must(e)
+	if countedPopulated.queries != 1 || rates[b] == nil || rates[b].CPU == nil || *rates[b].CPU != .625 || preview.trends != nil {
+		t.Fatalf("preview selection, queries=%d rates=%v", countedPopulated.queries, rates[b])
+	}
+	if rates[a] != nil && rates[a].CPU != nil {
+		t.Fatal("preview ignored competing acquisition")
+	}
 	must(txPopulated.Rollback(ctx))
 	// A display limit is not a measurement boundary. Use a population
 	// larger than the Overview preview with both present and absent evidence.

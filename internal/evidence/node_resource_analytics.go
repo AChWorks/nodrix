@@ -326,7 +326,8 @@ func deriveNodeInterface(a, b *NodeInterfaceReading, name string, e *ElapsedBoun
 		return unavailableInterface(name, "discontinuity", "interface_index_changed")
 	}
 	out := nodeInterfaceIdentity(name)
-	out.IfIndex, out.State, out.Reason, out.Continuity = b.IfIndex, "unknown", "counters_unavailable", "unknown"
+	index := *b.IfIndex
+	out.IfIndex, out.State, out.Reason, out.Continuity = &index, "unknown", "counters_unavailable", "unknown"
 	reset := directionDecreased(a.Ingress.DirectionCounters, b.Ingress.DirectionCounters) ||
 		directionDecreased(a.Egress.DirectionCounters, b.Egress.DirectionCounters) ||
 		decreased(a.Ingress.Dropped, b.Ingress.Dropped) || decreased(a.Egress.Dropped, b.Egress.Dropped)
@@ -462,7 +463,25 @@ func nodeCounterTimeline[T any](ctx context.Context, samples []NodeResourceEvide
 // observations. Output aligns to the original snapshot, not receipt order.
 // CPU and network windows and scope decisions are independent.
 func AnalyzeNodeResourceHistory(ctx context.Context, samples []NodeResourceEvidence, r *NodeCounterRange) (NodeResourceHistory, error) {
-	out := NodeResourceHistory{Capacity: make([]NodeCapacitySnapshot, len(samples))}
+	return analyzeNodeHistory(ctx, samples, r, true)
+}
+
+// AnalyzeRetainedNodeIntervals returns freshly derived intervals owned by
+// the caller. Fleet views already project the required capacity readings.
+// Preserve all acquisitions for ordering without deriving and cloning an
+// additional full capacity timeline or exposing the sealed samples.
+func AnalyzeRetainedNodeIntervals(ctx context.Context, src RetainedSnapshot[NodeResourceEvidence], r NodeCounterRange) (NodeResourceHistory, error) {
+	if src.data == nil || !src.data.sealed {
+		return NodeResourceHistory{}, errors.New("sealed node source snapshot required")
+	}
+	return analyzeNodeHistory(ctx, src.data.samples, &r, false)
+}
+
+func analyzeNodeHistory(ctx context.Context, samples []NodeResourceEvidence, r *NodeCounterRange, capacity bool) (NodeResourceHistory, error) {
+	var out NodeResourceHistory
+	if capacity {
+		out.Capacity = make([]NodeCapacitySnapshot, len(samples))
+	}
 	if r != nil {
 		if err := r.Validate(); err != nil {
 			return NodeResourceHistory{}, err
@@ -478,7 +497,9 @@ func AnalyzeNodeResourceHistory(ctx context.Context, samples []NodeResourceEvide
 		if !validNodeScope(s) || s.Node != samples[0].Node || s.Epoch != samples[0].Epoch {
 			return NodeResourceHistory{}, errors.New("mixed or invalid node history scope")
 		}
-		out.Capacity[i] = DeriveNodeCapacity(s)
+		if capacity {
+			out.Capacity[i] = DeriveNodeCapacity(s)
+		}
 	}
 	if r == nil {
 		return out, ctx.Err()
