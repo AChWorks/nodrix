@@ -19,7 +19,8 @@ export const views = {
     overview: {case:"overview", variants:["overview_empty"], workflow:"/overview", facets:[
         facet("traffic card", "main .chart", "main [data-overview-traffic]"),
         facet("traffic plot", "main #chart svg", "main [data-overview-traffic] [data-link-rate-chart] svg"),
-        facet("node status preview", 'main .grid article:first-child .tiles', "main [data-overview-node-capacity]"),
+        facet("node status preview", 'main .grid article:first-child .tiles', "main [data-overview-management] .fleet-tiles"),
+        facet("connection receipt preview", "main .grid article:nth-child(2) .tiles", "main [data-overview-connections] .fleet-tiles"),
         facet("operations entry", 'main .pulse button:last-child', 'main [data-overview-recent-operations] a[href="/operations"]')],
         gaps:"Fleet tiles show node status. Selected native link rates and capacity rows cannot prove fleet-level totals.",
         layout:{name:"traffic and adjacent summary", reference:["main .grid .chart","main .grid article:first-child"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}},
@@ -28,8 +29,8 @@ export const views = {
         facet("detail sections", "main .tabs", "main [data-detail-navigation]"),
         facet("identity and management evidence", "main .split article:nth-child(2) .line", "main #node-view-overview dl")]},
     add: {case:"node_add", workflow:"/node-onboarding", facets:[
-        {...facet("four onboarding choices", "main .choice", "main .option-card"), compareCount:true}],
-        layout:{name:"first two onboarding choices",reference:["main .choice:nth-of-type(1)","main .choice:nth-of-type(2)"],native:["main .option-card:nth-child(1)","main .option-card:nth-child(2)"]}},
+        {...facet("four onboarding choices", "main .choice", "main .method-choice"), compareCount:true}],
+        layout:{name:"first two onboarding choices",reference:["main .choice:nth-of-type(1)","main .choice:nth-of-type(2)"],native:["main .method-choice:nth-of-type(1)","main .method-choice:nth-of-type(2)"]}},
     enroll: {case:"onboarding_command_form", workflow:"/node-onboarding/command", facets:[
         facet("node name","main #hostname",'main input[name=node]')],
         gaps:"Command form only; SSH trust/progress, existing-Agent and offline paths require their own fixtures."},
@@ -57,8 +58,8 @@ export const views = {
     tests: {case:"path_runs_populated", variants:["path_runs"], workflow:"/connectivity/path-qualification", facets:[tabs,table],
         gaps:"The reference shows sample history. Scheduling and receiver receipts require separate evidence."},
     newTest: {case:"path_new", workflow:"/connectivity/path-qualification/new", facets:[
-        facet("source","main #src","main [data-single-node-picker]:has(input[name=node_a]) summary"),
-        facet("destination","main #dst","main [data-single-node-picker]:has(input[name=node_b]) summary"),
+        facet("source","main #src","main [data-single-node-picker]:has(input[name=node_a]) [data-node-search]"),
+        facet("destination","main #dst","main [data-single-node-picker]:has(input[name=node_b]) [data-node-search]"),
         facet("direction","main #direction","main select[name=mode]")]},
     testDetail: {case:"path_detail_retained", variants:["path_detail"], workflow:"/connectivity/path-qualification/:id", facets:[records],
         gaps:"Retained synthetic run is unmeasured; the empty fixture and reference bidirectional observations are not equivalent."},
@@ -101,11 +102,14 @@ export const views = {
         gaps:"No terminal presentation is served by the SSR fixture; CLI/TUI requires separate executable evidence."},
 };
 
-export const referenceDigest = "44c589cf892329a0d388469b89a0330585f1a54370990df2e3d152f84f3fec26";
+// "All pages" opens the private design index, not a product destination.
+export const referenceDestinations = '#rail .side-list > button[onclick^="nav("]';
+
+export const referenceDigest = "9e553c99ff1a19e0def411cbd4dfe02129e067ce058d9931d317a494e24b4a5d";
 
 export function verifyReference(bytes) {
     if (createHash("sha256").update(bytes).digest("hex") !== referenceDigest)
-        throw Error("Expected the approved NODRIX-Panel.html. Verify the Library copy against PROJECT-SPEC.");
+        throw Error("Expected the approved NODRIX-Panel-Sidebar.html. Verify the Library copy against PROJECT-SPEC.");
 }
 
 // Read the rendered registry. Inline renderer functions contain commas and braces.
@@ -248,12 +252,25 @@ export async function compareViews(browser, base, referencePath) {
             await ref.goto(`${referenceURL}?audit=${encodeURIComponent(key)}-${encodeURIComponent(fixture || "none")}-${lang}-${width}#${key}`, {waitUntil:"load"});
             await prepareReference(ref, key, lang);
             const a = await snapshot(ref, v.facets.map(f=>f.reference));
-            let b = null, facets = [], deviations = [], layoutComparison = null;
+            let sidebar = null, b = null, facets = [], deviations = [], layoutComparison = null;
             if (a.scroll > a.viewport) deviations.push({facet:"reference overflow", actual:{scroll:a.scroll,viewport:a.viewport}});
             if (fixture) {
                 const r = await native.goto(`${base}/?case=${encodeURIComponent(fixture)}&lang=${lang}`, {waitUntil:"load"});
                 if (!r?.ok()) throw Error(`fixture ${fixture}: HTTP ${r?.status()}`);
                 await native.evaluate(() => document.fonts.ready);
+                // The authenticated shell retains its link order on mobile.
+                // Opening the modal, focus and Escape are tested separately.
+                if (key !== "login") {
+                    const readNav = (page,selector) => page.evaluate(sel => {
+                        const links = [...document.querySelectorAll(sel)];
+                        return {count:links.length, selected:links.flatMap((a,i)=>a.hasAttribute("aria-current")?[i]:[])};
+                    },selector);
+                    sidebar = {reference:await readNav(ref,referenceDestinations),
+                        native:await readNav(native,"#navigation nav a")};
+                    if (sidebar.reference.count!==8 || sidebar.native.selected.length!==1 ||
+                        JSON.stringify(sidebar.reference)!==JSON.stringify(sidebar.native))
+                        deviations.push({facet:"sidebar",issue:"navigation count or current section differs",...sidebar});
+                }
                 b = await snapshot(native, v.facets.map(f=>f.native));
                 facets = compareFacets(v.facets, a.facets, b.facets);
                 for (const f of facets) if (f.result !== "present-on-both")
@@ -287,7 +304,7 @@ export async function compareViews(browser, base, referencePath) {
                 for (const f of facets) if (f.result === "present-on-both" && h && f.native.top < h.y)
                     deviations.push({facet:f.name, issue:"native facet precedes page heading", top:f.native.top, headingTop:h.y});
             } else deviations.push({facet:"native workflow", result:"unrepresented", reason:v.gaps});
-            matrix.push({key,workflow:v.workflow,fixture,lang,width,reference:a,native:b,facets,layout:layoutComparison,deviations,gaps:v.gaps || null});
+            matrix.push({key,workflow:v.workflow,fixture,lang,width,reference:a,native:b,sidebar,facets,layout:layoutComparison,deviations,gaps:v.gaps || null});
         }
         return {reference:referenceURL, fixture:base,
             note:"Approved bilingual sample. Presence and layout do not prove operational parity.",
@@ -300,8 +317,8 @@ export async function compareViews(browser, base, referencePath) {
 }
 
 async function main() {
-    const [base, reference = process.env.PANEL_REFERENCE || "NODRIX-Panel.html"] = process.argv.slice(2);
-    if (!base) throw Error("usage: node validation/stage-b/view-coverage-browser.mjs http://127.0.0.1:PORT [NODRIX-Panel.html]");
+    const [base, reference = process.env.PANEL_REFERENCE || "NODRIX-Panel-Sidebar.html"] = process.argv.slice(2);
+    if (!base) throw Error("usage: node validation/stage-b/view-coverage-browser.mjs http://127.0.0.1:PORT [NODRIX-Panel-Sidebar.html]");
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
     const browser = await chromium.launch({headless:true});

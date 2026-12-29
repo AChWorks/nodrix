@@ -27,7 +27,8 @@
 {{with monitoringLinkSeries .rates}}{{if .Max}}<div class="record capacity-trend monitoring-rate-trend" data-link-rate-chart>
 {{if not $.values}}<strong>{{t $.lang "monitoring_link_rate_chart"}}</strong>{{end}}
 <div class="rate-legend"><span><span class="rate-key ingress"></span>{{t $.lang "monitoring_rate_ingress"}}</span><span><span class="rate-key egress"></span>{{t $.lang "monitoring_rate_egress"}}</span></div>
-<svg viewBox="0 0 360 134" dir="ltr" aria-hidden="true" focusable="false">
+{{/* Reserve a gutter for full rate labels, including scientific notation. Keep data coordinates unchanged. */}}
+<svg viewBox="-44 0 404 134" dir="ltr" aria-hidden="true" focusable="false">
 <g class="capacity-trend-grid"><path d="M60 12H348 M60 62H348 M60 112H348"/><path d="M60 12V112"/></g>
 <g class="capacity-trend-axis" text-anchor="end">{{if ne (monitoringBitrate .Max) "0 bit/s"}}<text x="55" y="16">{{monitoringBitrate .Max}}</text>{{end}}<text x="55" y="116">0</text></g>
 {{range .Ingress}}<circle class="rate-point-ingress" cx="{{.X}}" cy="{{.Y}}" r="4"><title>{{monitoringBitrate .Rate}} · {{date .At}}</title></circle>{{end}}

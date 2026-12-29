@@ -5,7 +5,7 @@ export async function checkNodePickerRetry(page, base, lang) {
     const submit = form.locator("button.primary");
     const picker = form.locator("[data-single-node-picker]");
     await form.locator('[name="ip"]').fill("192.0.2.12");
-    await picker.locator("input[name=node]").evaluate(input => { input.value = ""; });
+
     // Observe uncancelled submits after the panel's handlers without navigating away.
     await form.evaluate(f => {
         f.previews = [];
@@ -16,6 +16,13 @@ export async function checkNodePickerRetry(page, base, lang) {
             f.previews.push({method:f.method, node:data.get("node"), ip:data.get("ip")});
         });
     });
+    const search = picker.locator("[data-node-search]");
+    await search.fill("unconfirmed-node");
+    await submit.click();
+    if (await form.evaluate(f => f.previews.length) || !await search.evaluate(el => el.validity.customError))
+        throw new Error(lang + ": pending search submitted a previous node");
+    await search.press("Escape");
+    await search.fill("");
     await submit.click();
     if (await form.evaluate(f => f.previews.length) || await submit.isDisabled() || await form.locator(".working-msg").count() ||
         !await picker.locator("[data-node-search]").isVisible())

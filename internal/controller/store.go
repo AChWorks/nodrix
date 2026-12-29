@@ -34,6 +34,7 @@ type Store struct {
 	epoch                    string
 	writerGeneration         string
 	sourceClock              *sourceClock
+	retainedAtOpen           retainedOpenBound
 	creationCleanupAuthority atomic.Pointer[creationCleanupAuthority]
 }
 
@@ -66,6 +67,9 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 		return nil, diagnostic.Wrap("controller.database.initialize", e)
 	}
 	s.sourceClock = s.openSourceClock(ctx)
+	if err := s.captureRetainedBound(ctx); err != nil {
+		slog.WarnContext(ctx, "retained ordering bound unavailable", diagnostic.Describe(err).Attrs()...)
+	}
 	// Provider IO holds a transaction to fence external effects. Budget
 	// these invocations against actual pool capacity, leaving management
 	// headroom even when all notification workers are busy. A single-
@@ -835,7 +839,15 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 			return diagnostic.Wrap("receipt.update_desired", e)
 		}
 	}
-	return diagnostic.Wrap("receipt.commit", tx.Commit(ctx))
+	if e = tx.Commit(ctx); e != nil {
+		return diagnostic.Wrap("receipt.commit", e)
+	}
+	if auth := s.creationCleanupAuthority.Load(); auth != nil && r.State == "verified" && c.Action == "ensure" && c.WriterGeneration == s.writerGeneration {
+		if err := s.inspectAfterCreation(ctx, c.ID, *auth); err != nil {
+			slog.WarnContext(ctx, "post-creation inspection unavailable", append([]any{"operation", c.ID}, diagnostic.Describe(err).Attrs()...)...)
+		}
+	}
+	return nil
 }
 func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEvidence) error {
 	c, r := v.Command, v.Receipt
@@ -902,6 +914,10 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 }
 
 type Job struct {
+	// Owner trace uses timestamps read with the job. Keep existing API
+	// and scoped human projections unchanged.
+	CreatedAt       time.Time         `json:"-"`
+	FinishedAt      *time.Time        `json:"-"`
 	Command         protocol.Command  `json:"command"`
 	State           string            `json:"state"`
 	Receipt         *protocol.Receipt `json:"receipt,omitempty"`
@@ -915,7 +931,7 @@ func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 func readJob(ctx context.Context, reader rowReader, id string) (Job, error) {
 	var j Job
 	var b []byte
-	e := reader.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
+	e := reader.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested,created_at,finished_at FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested, &j.CreatedAt, &j.FinishedAt)
 	if e != nil {
 		return j, diagnostic.Wrap("job.read", e)
 	}

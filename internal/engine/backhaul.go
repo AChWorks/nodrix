@@ -246,6 +246,11 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 	if e != nil {
 		return fail("unit_identity_unverified", e)
 	}
+	// Timestamp near the counter read. Attach only after ownership checks.
+	var traffic *ServiceTraffic
+	if advisory {
+		traffic = readServiceTraffic(p)
+	}
 	r.UnitActiveState, r.UnitFileState = p["ActiveState"], p["UnitFileState"]
 	// Retain the independently observed unit property without certifying
 	// process ownership or changing removal-before-PID error precedence.
@@ -300,6 +305,9 @@ func readBackhaulRuntime(ctx context.Context, v protocol.Resource, dir, unit str
 	r.ConfigurationState = "verified"
 	if e = verifyProcess(); e != nil {
 		return fail("process_identity_unverified", e)
+	}
+	if advisory && r.ProcessState == "verified" {
+		r.ServiceTraffic = traffic
 	}
 	ready := p["ActiveState"] == "active" && p["UnitFileState"] == "enabled" && pid > 0
 	if !ready {

@@ -22,6 +22,7 @@ import (
 )
 
 type panelOperations struct {
+	PickerIntent                                       string
 	ManagementPaths                                    *panelManagementPaths
 	TelemetryConfiguration                             *panelTelemetryConfiguration
 	NativeEdit                                         *nativeEditDraft
@@ -52,6 +53,8 @@ type panelOperations struct {
 	ServiceAttachment                           *controller.InspectSelection
 	PathRuns                                    []controller.PathRunSummary
 	PathLatest                                  []panelPathReading
+	PathResults                                 map[string][]controller.PathDirectionResult
+	PathTrends                                  []pathTrend
 	PathSuggestions                             []controller.PathRunSummary
 	PathSchedules                               []panelPathScheduleView
 	PathScheduleUnavailable                     bool
@@ -62,10 +65,12 @@ type panelOperations struct {
 	ProbeDefinition                             *controller.ProbeDefinitionRow
 	ProbeActions                                []panelProbeAction
 	ProbeEditing                                bool
+	Monitor                                     *panelMonitorSetup
 	ProbeDependencyRows                         []map[string]string
 	ProbePage                                   *controller.ProbePage
 	Probe                                       *controller.ProbeReport
 	Doctor                                      *controller.DoctorReport
+	Diagnosis                                   doctorPresentation
 	FRPRegistration                             *panelFRPRegistration
 	FRPProxyRows, FRPPortRows                   []map[string]string
 	BackhaulMappings                            []map[string]string
@@ -91,6 +96,8 @@ type panelOperations struct {
 	MonitoringRatesEnabled                      bool
 	MonitoringRateAnchor                        string
 	MonitoringHistoryCursor                     string
+	MonitoringCapacityCursor                    string
+	MonitoringStreamCursor                      string
 	MonitoringFrom, MonitoringUntil             string
 	Streams                                     []controller.TelemetryStreamState
 	Capacity                                    []controller.CapacityObservation
@@ -178,6 +185,7 @@ func (p *panel) operationalRoutes() {
 		{"GET /monitoring/reachability/definitions/new", p.operationalProbeDefinitionForm},
 		{"GET /monitoring/reachability/definitions/{node}/{id}", p.operationalProbeDefinition},
 		{"GET /monitoring/reachability/definitions/{node}/{id}/edit", p.operationalProbeDefinitionForm},
+		{"POST /monitoring/reachability/definitions/confirm", p.monitorConfirm},
 		{"POST /monitoring/reachability/definitions/preview", p.operationalProbeDefinitionPreview},
 		{"POST /monitoring/reachability/definitions/{node}/{id}/action", p.operationalProbeDefinitionAction},
 		{"POST /operations/{id}/cancel-measurement", p.operationalCancelMeasurement},
@@ -195,6 +203,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /connectivity/path-qualification/{id}/cancel", p.operationalPathCancel},
 		{"GET /operations", p.operationalJobs},
 		{"GET /operations/new", p.operationalDraft},
+		{"GET /operations/new/inspect", p.operationTargets},
 		{"POST /operations/preview", p.operationalPreview},
 		{"POST /operations/submit", p.operationalSubmit},
 		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
@@ -218,6 +227,12 @@ func (p *panel) livePage(w http.ResponseWriter, r *http.Request, s panelSession,
 }
 func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
+	return parseOperationQuery(values, err, kind)
+}
+func parseOperationQuery(values url.Values, err error, kind string) (controller.BrowseQuery, error) {
+	if err == nil && kind == "path_runs" && values.Has("history_window") {
+		err = applyPathWindow(values)
+	}
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
 	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor"), Dependency: values.Get("dependency"), Contact: values.Get("contact"), Role: values.Get("role"), Source: values.Get("source"), Destination: values.Get("destination"), Direction: values.Get("direction"), Workload: values.Get("workload"), Since: values.Get("since"), Until: values.Get("until")}
@@ -316,9 +331,7 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 	if selected {
 		v.Ops.OverviewLink = node + "/" + resource
 		v.Ops.Query.Node, v.Ops.Resource = node, resource
-		values := url.Values{"resource": {resource}, "limit": {"25"}}
-		monitoringTimeValues(values, times)
-		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, values.Encode(), "")
+		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, recentLinkRatesQuery(resource, times), "")
 		if e != nil {
 			v.Ops.OverviewLinkUnavailable = true
 			f := monitoringReadFailure(w, e)
@@ -395,14 +408,9 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 		p.fail(w, r, v, "connectivity", err)
 		return
 	}
-	v.Ops.Query = q
-	v.Ops.ReadComplete = true
-	v.Ops.Resources = x.Items
-	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
-	v.Ops.AsOf = x.AsOf
-	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	v.Ops.setResourcePage(x)
 	p.loadEngineDiscovery(ctx, r, &v, s, q)
-	p.loadEngineModes(ctx, &v, s, x.Items)
+	p.loadInventoryInstances(ctx, &v, s, x)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -438,9 +446,11 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	v.Ops.DraftID = r.PathValue("id")
-	j, err := p.backup.store.Job(ctx, v.Ops.DraftID)
+	// Only failed lookups need the requested ID for retry. A successful
+	// inspection must mint a distinct operation ID for an edit.
+	j, err := p.backup.store.Job(ctx, r.PathValue("id"))
 	if err != nil {
+		v.Ops.DraftID = r.PathValue("id")
 		p.fail(w, r, v, "job", err)
 		return
 	}
@@ -449,6 +459,9 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		return
 	}
 	v.Ops.Job = &j
+	if j.Command.Action == "inspect" {
+		v.Ops.PickerIntent = lifecycleSuggestion(r.URL.Query().Get("intent"))
+	}
 	if !v.Human && s.Human == nil {
 		if id := p.backup.store.PanelJobConnection(ctx, j.Command, p.cfg.Owner); id != "" {
 			v.Ops.JobWorkflowURL = connectionURL("workflow", id) + "#connection-view-history"
@@ -461,6 +474,9 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 }
 func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) {
 	values, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if queryErr == nil {
+		queryErr = applyHistoryWindow(values)
+	}
 	node, resource := values.Get("node"), values.Get("resource")
 	ops.Query.Node = node
 	ops.Resource = resource
@@ -504,6 +520,7 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 	}
 	ops.MonitoringRatesEnabled = values.Get("rates") == "1"
 	ops.MonitoringRateAnchor, ops.MonitoringHistoryCursor = values.Get("anchor"), values.Get("history_cursor")
+	ops.MonitoringCapacityCursor, ops.MonitoringStreamCursor = values.Get("capacity_cursor"), values.Get("streams_cursor")
 	if ops.MonitoringRatesEnabled && (node == "" || !monitoringRateResource(resource)) || ops.MonitoringRateAnchor != "" && !ops.MonitoringRatesEnabled {
 		queryErr = controller.ErrBrowseQuery
 	}
@@ -570,16 +587,14 @@ func monitoringNext(node, resource, key, cursor string, values url.Values) strin
 	}
 	q := url.Values{"node": {node}, key: {cursor}}
 	monitoringTimeValues(q, values)
-	if values.Get("rates") == "1" {
-		q.Set("rates", "1")
-		// Only history pagination chooses a new page/domain. Independent
-		// streams/capacity navigation retains the selected history page.
-		if key != "history_cursor" {
-			for _, name := range []string{"history_cursor", "anchor"} {
-				if value := values.Get(name); value != "" {
-					q.Set(name, value)
-				}
-			}
+	// Changing a page leaves the other independently scoped sections in
+	// place. A domain anchor is valid only on its original history page.
+	for _, name := range []string{"history_cursor", "capacity_cursor", "streams_cursor", "lang", "rates", "anchor"} {
+		if name == key || (key == "history_cursor" && name == "anchor") {
+			continue
+		}
+		if value := values.Get(name); value != "" {
+			q.Set(name, value)
 		}
 	}
 	if resource != "" {
@@ -633,6 +648,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	v.Ops.Streams = streams.Streams
 	v.Ops.StreamNext = next("streams_cursor", streams.NextCursor)
 	q.Del("cursor")
+	q.Set("order", "desc")
 	monitoringTimeValues(q, values)
 	if cursor := values.Get("capacity_cursor"); cursor != "" {
 		q.Set("cursor", cursor)
@@ -802,7 +818,86 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 		return
 	}
 	p.flash(r, "job", "operation_queued", sel.ID)
-	p.redirect(w, r, "/operations/"+url.PathEscape(sel.ID))
+	dest := "/operations/" + url.PathEscape(sel.ID)
+	if suggestion := lifecycleSuggestion(r.PostForm.Get("intent")); sel.Lifecycle && suggestion != "" {
+		dest += "?intent=" + suggestion
+	}
+	p.redirect(w, r, dest)
+}
+
+// A suggestion can preselect an option already offered by the verified
+// inspection. It never authorizes or submits an action.
+func lifecycleSuggestion(value string) string {
+	switch value {
+	case "start", "stop", "restart":
+		return value
+	}
+	return ""
+}
+
+// GET prepares a typed draft or lists exact records. An inspection still
+// uses the normal fenced POST and a change requires signed review.
+func (p *panel) operationTargets(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	intent := values.Get("intent")
+	if len(values["intent"]) > 1 {
+		err = controller.ErrBrowseQuery
+	}
+	values.Del("intent")
+	q, err := parseOperationQuery(values, err, "resources")
+	v.Ops.Query, v.Ops.Form["node"] = q, q.Node
+	if err != nil || !protocol.ValidID(q.Node) || (q.Engine != "stl" && q.Engine != "frp" && q.Engine != "backhaul") {
+		p.fail(w, r, v, "operations.targets", controller.ErrBrowseQuery)
+		return
+	}
+	switch intent {
+	case "ensure", "remove":
+		initOperationDraft(v.Ops, q.Engine, q.Node)
+		v.Ops.Form["action"] = intent
+		v.Ops.Form["instance"] = strings.TrimPrefix(q.Search, q.Engine+":")
+		p.render(w, r, v, http.StatusOK)
+		return
+	case "", "inspect":
+	default:
+		v.Ops.PickerIntent = lifecycleSuggestion(intent)
+		if v.Ops.PickerIntent == "" {
+			p.fail(w, r, v, "operations.targets", controller.ErrBrowseQuery)
+			return
+		}
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	x, err := p.backup.store.ListResources(ctx, q)
+	if err != nil {
+		p.fail(w, r, v, "operations.targets", err)
+		return
+	}
+	v.Ops.setResourcePage(x)
+	if v.Ops.Next != "" && v.Ops.PickerIntent != "" {
+		v.Ops.Next += "&intent=" + v.Ops.PickerIntent
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+
+func (o *panelOperations) setResourcePage(x controller.BrowsePage[controller.ResourceInventory]) {
+	o.Resources, o.AsOf, o.ReadComplete = x.Items, x.AsOf, true
+	o.Epoch, o.WriterGeneration = x.Epoch, x.WriterGeneration
+	o.Next = nextBrowse(o.Query, x.NextCursor)
+}
+
+func initOperationDraft(o *panelOperations, engine, node string) {
+	o.DraftID = diagnostic.NewRequestID()
+	o.Engine = engine
+	o.Form["node"] = node
+	o.Form["action"] = "ensure"
+	o.Form["transport"] = "tcp"
+	o.Form["backend"] = "gre"
+	o.Form["role"] = "server"
+	o.Form["attachment_kind"] = "stl-link"
 }
 
 func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -810,14 +905,7 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 	if !ok {
 		return
 	}
-	v.Ops.DraftID = diagnostic.NewRequestID()
-	v.Ops.Engine = r.URL.Query().Get("engine")
-	v.Ops.Form["node"] = r.URL.Query().Get("node")
-	v.Ops.Form["action"] = "ensure"
-	v.Ops.Form["transport"] = "tcp"
-	v.Ops.Form["backend"] = "gre"
-	v.Ops.Form["role"] = "server"
-	v.Ops.Form["attachment_kind"] = "stl-link"
+	initOperationDraft(v.Ops, r.URL.Query().Get("engine"), r.URL.Query().Get("node"))
 	if job := r.URL.Query().Get("job"); job != "" {
 		ctx, cancel := p.operationContext(r)
 		defer cancel()

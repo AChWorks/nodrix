@@ -12,13 +12,16 @@ import (
 
 // MonitoringFleetPage is a read-only, in-process projection for the
 // ordinary Monitoring landing page. It uses the existing Node catalog and
-// gauge selection in one snapshot. The page is not a whole-fleet scan,
-// health diagnosis, collection-policy read, or a new public API.
+// gauge selection in one snapshot. Summary covers all matching registered
+// nodes, while Coverage and individual gauges describe only this page.
 type MonitoringFleetPage struct {
+	trends    map[string]fleetTrend
+	NodeRates map[string]*NodeIntervalRates
 	Nodes     BrowsePage[protocol.NodeInventory]
 	Resources map[string]*NodeFleetResources
 	Links     map[string]*MonitoringFleetLink
 	Coverage  MonitoringFleetCoverage
+	Summary   MonitoringFleetSummary
 }
 
 // Coverage describes only the nodes on this authorized page. A recent
@@ -29,23 +32,78 @@ type MonitoringFleetCoverage struct {
 }
 
 func monitoringFleetCoverage(nodes []protocol.NodeInventory, resources map[string]*NodeFleetResources) MonitoringFleetCoverage {
-	out := MonitoringFleetCoverage{Total: len(nodes)}
+	var out MonitoringFleetCoverage
 	for _, node := range nodes {
-		r := resources[node.Node]
-		switch {
-		case r == nil:
-			out.OutsideScope++
-		case r.Selection.State != "unique_retained" || r.Source == nil || r.Receipt == nil:
-			out.Unqualified++
-		case r.Source.State == "stale" || r.Receipt.State == "stale":
-			out.Stale++
-		case r.Source.State == "recent" && r.Receipt.State == "recent":
-			out.Recent++
-		default:
-			out.Unqualified++
-		}
+		out.add(resources[node.Node])
 	}
 	return out
+}
+
+// add records one visible inventory row and reports whether its sample
+// qualifies for current aggregates. An absent grant is not a missing sample.
+func (c *MonitoringFleetCoverage) add(r *NodeFleetResources) bool {
+	c.Total++
+	switch {
+	case r == nil:
+		c.OutsideScope++
+	case r.Selection.State != "unique_retained" || r.Source == nil || r.Receipt == nil:
+		c.Unqualified++
+	case r.Source.State == "stale" || r.Receipt.State == "stale":
+		c.Stale++
+	case r.Source.State == "recent" && r.Receipt.State == "recent":
+		c.Recent++
+		return true
+	default:
+		c.Unqualified++
+	}
+	return false
+}
+
+type MonitoringFleetSummary struct {
+	MonitoringFleetCoverage
+	MemoryNodes                int
+	OldestMemory, LatestMemory time.Time
+	usedBytes, totalBytes      float64
+	// Bound the quick links independently of aggregate coverage.
+	Preview []protocol.NodeInventory
+}
+
+// Weight the ratio by bytes. Floating-point sums avoid uint64 wrap across
+// hosts and are used only for display, never for admission or accounting.
+func (m MonitoringFleetSummary) MemoryFraction() *float64 {
+	if m.totalBytes == 0 {
+		return nil
+	}
+	v := m.usedBytes / m.totalBytes
+	return &v
+}
+
+func (m *MonitoringFleetSummary) include(nodes []protocol.NodeInventory, resources map[string]*NodeFleetResources, preview bool) {
+	for _, n := range nodes {
+		if n.Revoked {
+			continue
+		}
+		if preview && len(m.Preview) < 64 {
+			m.Preview = append(m.Preview, n)
+		}
+		r := resources[n.Node]
+		if !m.add(r) || r.Capacity == nil || r.ObservedAt.IsZero() {
+			continue
+		}
+		g := r.Capacity.Capacity.MemoryUnavailable
+		if g.State != "observed" || g.UsedBytes == nil || g.TotalBytes == nil || *g.TotalBytes == 0 || *g.UsedBytes > *g.TotalBytes {
+			continue
+		}
+		if m.MemoryNodes == 0 || r.ObservedAt.Before(m.OldestMemory) {
+			m.OldestMemory = r.ObservedAt
+		}
+		if r.ObservedAt.After(m.LatestMemory) {
+			m.LatestMemory = r.ObservedAt
+		}
+		m.MemoryNodes++
+		m.usedBytes += float64(*g.UsedBytes)
+		m.totalBytes += float64(*g.TotalBytes)
+	}
 }
 
 type MonitoringFleetLink struct {
@@ -88,6 +146,10 @@ func (s *Store) readMonitoringFleet(ctx context.Context, q BrowseQuery, session 
 	if err != nil {
 		return MonitoringFleetPage{}, err
 	}
+	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Nodes.Items, principal, &out)
+	if err != nil {
+		return MonitoringFleetPage{}, err
+	}
 	return out, diagnostic.Wrap("monitoring.fleet.commit", tx.Commit(ctx))
 }
 
@@ -111,6 +173,40 @@ func (s *Store) readMonitoringFleetFrom(ctx context.Context, tx pgx.Tx, at time.
 		return MonitoringFleetPage{}, err
 	}
 	out.Coverage = monitoringFleetCoverage(out.Nodes.Items, out.Resources)
+	// Reuse the first page when possible. A later page starts a new snapshot:
+	// replay only the query, never trust a client-supplied cursor as a total.
+	// Retain the authorized search, group, contact and capability scopes.
+	if q.Cursor == "" {
+		out.Summary.include(out.Nodes.Items, out.Resources, principal == nil)
+		if out.Nodes.NextCursor == "" {
+			return out, nil
+		}
+		q.Cursor = out.Nodes.NextCursor
+	} else {
+		q.Cursor = ""
+	}
+	q.Limit = 64 // inventory scan batch, independent of requested display size
+	for {
+		page, e := s.listNodesFrom(ctx, tx, at, q)
+		if e != nil {
+			return MonitoringFleetPage{}, e
+		}
+		ids = ids[:0]
+		for _, n := range page.Items {
+			if !n.Revoked {
+				ids = append(ids, n.Node)
+			}
+		}
+		gauges, e := s.readFleetResources(ctx, tx, at, ids, principal, false)
+		if e != nil {
+			return MonitoringFleetPage{}, e
+		}
+		out.Summary.include(page.Items, gauges, principal == nil)
+		if page.NextCursor == "" {
+			break
+		}
+		q.Cursor = page.NextCursor
+	}
 	return out, nil
 }
 

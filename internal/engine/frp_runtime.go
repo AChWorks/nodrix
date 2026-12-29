@@ -24,6 +24,7 @@ type FRPSocketReading struct {
 	Observed []FRPObservedListener `json:"observed_listeners,omitempty"`
 }
 type FRPRuntimeReading struct {
+	ServiceTraffic     *ServiceTraffic         `json:"service_traffic,omitempty"`
 	Role               string                  `json:"role"`
 	UnitActiveState    string                  `json:"unit_active_state,omitempty"`
 	UnitFileState      string                  `json:"unit_file_state,omitempty"`

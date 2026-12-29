@@ -79,7 +79,7 @@ type overviewLifecycleRecord struct {
 // Read each selected authority key once in the same snapshot. The lateral
 // lookup uses the existing lifecycle-inspection index and the same causal
 // selection rules as the connection detail inspection projection.
-func (s *Store) overviewRecordedLifecycle(ctx context.Context, tx pgx.Tx, groups [][]CreationPairMember) ([]OperationalCount, error) {
+func (s *Store) overviewRecordedLifecycle(ctx context.Context, tx pgx.Tx, groups [][]CreationPairMember, preview []OverviewConnectionTile) ([]OperationalCount, error) {
 	keys := []accessPair{}
 	seen := map[accessPair]bool{}
 	for _, group := range groups {
@@ -136,7 +136,7 @@ func (s *Store) overviewRecordedLifecycle(ctx context.Context, tx pgx.Tx, groups
 		return nil, err
 	}
 	counts := map[string]int64{}
-	for _, group := range groups {
+	for i, group := range groups {
 		states := make([]string, 0, len(group))
 		for _, member := range group {
 			sel := member.Selection
@@ -171,7 +171,11 @@ func (s *Store) overviewRecordedLifecycle(ctx context.Context, tx pgx.Tx, groups
 			}
 			states = append(states, state)
 		}
-		counts[overviewLifecycleBucket(states)]++
+		bucket := overviewLifecycleBucket(states)
+		counts[bucket]++
+		if i < len(preview) {
+			preview[i].State = bucket
+		}
 	}
 	var out []OperationalCount
 	for _, state := range []string{"running", "inactive", "mixed", "unknown"} {

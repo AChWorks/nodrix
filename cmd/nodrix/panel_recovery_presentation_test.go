@@ -101,6 +101,14 @@ func TestPanelRecoveryPresentationEvidence(t *testing.T) {
 				t.Error("missing empty schedule state")
 			}
 
+			v = panelReviewFixture(lang, "import")
+			v.Import = nil
+			v.Error = "Import unavailable"
+			raw = render(v)
+			if !strings.Contains(raw, v.Error) || strings.Contains(raw, "network-columns bk-detail") || strings.Contains(raw, `name="target"`) {
+				t.Error("unavailable import must show the error without a detail grid or plan controls")
+			}
+
 			v = panelReviewFixture(lang, "restore")
 			v.Offline = true
 			raw = render(v)
@@ -380,5 +388,65 @@ func TestPanelRestorePlanShowsSelectedSource(t *testing.T) {
 				t.Errorf("%s: restore plan missing %q", lang, text)
 			}
 		}
+	}
+}
+
+func TestPanelRecoveryScheduleControls(t *testing.T) {
+	fields := map[string]json.RawMessage{}
+	form := url.Values{"frequency": {"weekly"}, "at_utc": {"03:15"}, "weekday": {"6"}, "interval": {"wrong"}}
+	if err := setBackupFrequency(fields, form); err != nil {
+		t.Fatal(err)
+	}
+	setPolicy(fields, "name", "Night <east>")
+	setPolicy(fields, "catalog", "/private")
+	setPolicy(fields, "id", "retained")
+	raw, _ := json.Marshal([]any{fields})
+	sched, err := parseBackupSchedules(raw)
+	if err != nil || len(sched) != 1 || sched[0].AtUTC != "03:15" || sched[0].Weekday == nil || *sched[0].Weekday != time.Saturday || sched[0].Name != "Night <east>" {
+		t.Fatal(err)
+	}
+	v := panelReviewFixture("en", "schedules")
+	v.ConfigWritable = true
+	other := sched[0]
+	other.ID = "other"
+	manager := &backupManager{current: backupGeneration{schedules: append(sched, other)}}
+	pp := panel{backup: manager}
+	pp.fillPolicies(&v)
+	v.ConfigWritable = true
+	v.Destinations = []panelDestinationView{{ID: "visible-delivery", Schedule: "retained"}, {ID: "disabled-delivery", Schedule: "retained", Paused: true}}
+	now := time.Date(2026, 12, 26, 2, 15, 0, 0, time.UTC)
+	history := []controller.BackupEntry{{Schedule: &controller.BackupScheduleAttempt{ScheduleID: "retained", At: now.Add(time.Hour)}}}
+	if v.Schedules[0].Clock.NextScheduledTime(history, now).Sub(now) != 169*time.Hour || v.Schedules[1].Clock.NextScheduledTime(history, now).Sub(now) != time.Hour {
+		t.Fatal("displayed clock lost schedule identity")
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"Night &lt;east&gt;", "Saturday", `value="6" selected`, `value="03:15"`} {
+		requirePanelText(t, b.Bytes(), expected)
+	}
+	reviews := strings.Split(b.String(), `<details class="bk-review">`)
+	if len(reviews) < 3 {
+		t.Fatal("missing review")
+	}
+	for i, id := range []string{"retained", "other"} {
+		block, _, _ := strings.Cut(reviews[i+1], "</details>")
+		if !strings.Contains(block, id) || strings.Contains(block, "disabled-delivery") || strings.Contains(block, "visible-delivery") != (i == 0) {
+			t.Fatal("review must identify exact active deliveries", id)
+		}
+	}
+	form.Set("weekday", "7")
+	if setBackupFrequency(fields, form) == nil {
+		t.Fatal("bad day accepted")
+	}
+	form.Set("frequency", "interval")
+	form.Set("interval", "3h")
+	if err := setBackupFrequency(fields, form); err != nil || fields["weekday"] != nil || fields["at_utc"] != nil {
+		t.Fatal("stale calendar", err)
 	}
 }

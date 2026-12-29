@@ -96,12 +96,15 @@ func onboardingCreateForm(r *http.Request) onboardingCreateView {
 		return deployment.SSHPeer{Address: address, User: get(prefix + "_user"), HostKeySHA256: strings.TrimSpace(get(prefix + "_host_key"))}
 	}
 	return onboardingCreateView{Operation: get("operation"), Profile: get("profile"), Node: strings.TrimSpace(get("node")), RegistrationExpiry: get("registration_expiry"), RegistrationExpiryMode: get("registration_expiry_mode"),
-		CertificateExpiry: get("certificate_expiry"), IssuerMode: get("issuer_mode"), Target: peer("target"), Jump: peer("jump"), JumpEnabled: get("jump_enabled")}
+		CertificateExpiry: certificateFormValue(r.PostForm), IssuerMode: get("issuer_mode"), Target: peer("target"), Jump: peer("jump"), JumpEnabled: get("jump_enabled")}
 }
 
 // Only a selected date supplies a deadline. A blank selected date is
 // an error, not permission to silently change that choice to Never.
 func onboardingRegistrationExpiry(mode, value string) (string, error) {
+	if strings.HasPrefix(mode, "at:") {
+		return onboardingUTC(mode[3:])
+	}
 	switch mode {
 	case "never":
 		return "", nil
@@ -115,6 +118,10 @@ func onboardingRegistrationExpiry(mode, value string) (string, error) {
 type registrationExpiryFields struct{ Mode, Date string }
 
 func registrationExpiryForm(mode, value string) registrationExpiryFields {
+	if strings.HasPrefix(mode, "at:") {
+		value = mode[3:]
+		mode = "date"
+	}
 	if mode == "" {
 		mode = "never"
 		if value != "" {
@@ -194,7 +201,9 @@ func (p *panel) onboardingCreateAction(w http.ResponseWriter, r *http.Request, s
 	case "manual":
 	case "dedicated":
 		in.UseIssuer = true
-		in.CertificateNotAfter, err = onboardingUTC(form.CertificateExpiry)
+		if form.CertificateExpiry != "issuer" {
+			in.CertificateNotAfter, err = onboardingUTC(form.CertificateExpiry)
+		}
 		if err != nil {
 			fail(err)
 			return
@@ -212,6 +221,19 @@ func (p *panel) onboardingCreateAction(w http.ResponseWriter, r *http.Request, s
 	if resolved.Revision != rev {
 		fail(onboardingError("profile", "installation profile changed; select its current revision"))
 		return
+	}
+	if in.UseIssuer && form.CertificateExpiry == "issuer" {
+		roots, e := identityRoots(g.material.ClientCA)
+		if e != nil {
+			fail(e)
+			return
+		}
+		issuer, _, e := selectedNodeIssuer(g.config, roots, g.material.Certificate, resolved.Profile.IssuerCertificate, resolved.Profile.IssuerKey, resolved.IssuerSHA256, time.Now())
+		if e != nil {
+			fail(e)
+			return
+		}
+		in.CertificateNotAfter = issuer.NotAfter.UTC().Format(time.RFC3339)
 	}
 	ctx := r.Context()
 	if err = p.backup.store.VerifyOnboardingController(ctx, resolved.Epoch); err != nil {

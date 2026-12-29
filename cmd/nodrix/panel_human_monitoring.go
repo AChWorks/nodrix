@@ -58,6 +58,7 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 			q.Set("resource", resource)
 		}
 		if key != "streams_cursor" {
+			q.Set("order", "desc")
 			monitoringTimeValues(q, values)
 		}
 		return map[string]string{"node": node, "query": q.Encode()}

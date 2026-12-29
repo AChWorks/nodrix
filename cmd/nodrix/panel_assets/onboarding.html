@@ -85,7 +85,7 @@
 <p class="sub">{{t .Lang "onboarding_peer_help"}}</p>
 {{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $form.RegistrationExpiryMode "value" $form.RegistrationExpiry)}}
 <label>{{t .Lang "onboarding_issuance"}}<span class="select-control"><select name="issuer_mode"><option value="manual" {{if ne $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_external_issuer"}}</option><option value="dedicated" {{if eq $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_dedicated_issuer"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
-<fieldset data-auth-when="issuer_mode:dedicated"><p class="sub">{{t .Lang "onboarding_issuer_help"}}</p><label>{{t .Lang "onboarding_certificate_expiry"}}<input name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$form.CertificateExpiry}}" data-required-when-active></label></fieldset>
+<fieldset data-auth-when="issuer_mode:dedicated"><p class="sub">{{t .Lang "onboarding_issuer_help"}}</p>{{template "independent_cert_expiry" (dict "Lang" .Lang "expiry" $form.CertificateExpiry "dedicated" true)}}</fieldset>
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_create_confirm"}}</label>
 <button class="primary" type="submit">{{t .Lang "onboarding_create_selection"}}</button>
 </form>
@@ -95,12 +95,16 @@
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
 <div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
-{{if not .Offline}}<div class="workspace-grid option-grid node-methods">
-<section class="card option-card"><h2>{{template "panel_icon" "operations"}} {{t .Lang "onboarding_command"}}</h2><p>{{t .Lang "node_method_operations"}}</p><a class="button primary" href="/node-onboarding/command">{{t .Lang "onboarding_command_create"}}</a></section>
-<section class="card option-card"><h2>{{template "panel_icon" "connectivity"}} {{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "node_method_connectivity"}}</p><a class="button" href="/node-onboarding/ssh">{{t .Lang "onboarding_ssh_install"}}</a></section>
-<section class="card option-card"><h2>{{template "panel_icon" "nodes"}} {{t .Lang "onboarding_existing"}}</h2><p>{{t .Lang "node_method_nodes"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
-<section class="card option-card"><h2>{{template "panel_icon" "backup"}} {{t .Lang "onboarding_offline"}}</h2><p>{{t .Lang "node_method_backup"}}</p><a class="button" href="/node-onboarding/offline">{{t .Lang "onboarding_choose_bundle"}}</a></section>
-</div>{{end}}
+{{if not .Offline}}<div class="workspace-grid task-split"><section class="card node-methods"><h2>{{t .Lang "node_method_heading"}}</h2>
+<a class="method-choice" href="/node-onboarding/ssh">{{template "panel_icon" "connectivity"}}<span><strong>{{t .Lang "onboarding_ssh"}}</strong><small>{{t .Lang "node_method_connectivity"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/node-onboarding/command">{{template "panel_icon" "operations"}}<span><strong>{{t .Lang "onboarding_command"}}</strong><small>{{t .Lang "node_method_operations"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/nodes/register">{{template "panel_icon" "nodes"}}<span><strong>{{t .Lang "onboarding_existing"}}</strong><small>{{t .Lang "node_method_nodes"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/node-onboarding/offline">{{template "panel_icon" "backup"}}<span><strong>{{t .Lang "onboarding_offline"}}</strong><small>{{t .Lang "node_method_backup"}}</small></span>{{template "panel_icon" "chevron-right"}}</a></section>
+<section class="card"><h2>{{t .Lang "onboarding_before_start"}}</h2>
+<p>{{t .Lang "onboarding_agent_route"}}</p>
+<p>{{t .Lang "onboarding_ssh_trust_tip"}}</p>
+<p>{{t .Lang "onboarding_independent_help"}}</p>
+</section></div>{{end}}
 {{else if or (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline")}}
 {{template "onboarding_independent" .}}
 {{else if eq .Page "onboarding_catalog"}}
@@ -188,12 +192,13 @@
 {{if and (not .Offline) .Onboarding.Independent}}
 {{$i := .Onboarding.Independent}}
 {{if not $i.State}}
+<div class="workspace-grid enrollment-layout">
 <section class="card">{{if eq $i.Mode "command"}}<h2>{{t .Lang "onboarding_node_config"}}</h2>{{else}}<p>{{t .Lang "onboarding_independent_help"}}</p>{{end}}
 {{if .Onboarding.ProfilesUnavailable}}<p class="alert">{{t .Lang "onboarding_profiles_unavailable"}}</p>{{end}}
 {{if .Onboarding.Profiles}}
 <form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}" {{if eq $i.Mode "ssh"}}data-ssh-selection data-ssh-install-progress{{end}}>
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$i.ID}}">
-<label>{{t .Lang "node"}}<input name="node" value="{{$i.Node}}" dir="ltr" required></label>
+<div class="field"><label>{{t .Lang "node_id"}}<input name="node" value="{{$i.Node}}" dir="ltr" required autocapitalize="none" spellcheck="false" aria-describedby="node-id-help" placeholder="edge-01"></label><small id="node-id-help" class="field-help">{{t .Lang "node_id_hint"}}</small></div>
 {{template "onboarding_profile_selection" (dict "lang" .Lang "profiles" .Onboarding.Profiles "selected" $i.Profile "compact" (eq $i.Mode "command"))}}
 {{if eq $i.Mode "command"}}<details data-install-options {{if or .Error $i.MirrorURL $i.CertificateExpiry}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "node_install_options"}} <span data-install-values>{{if $i.MirrorURL}}{{t .Lang "onboarding_mirror"}} · {{end}}{{if $i.CertificateExpiry}}<bdi>{{$i.CertificateExpiry}}</bdi>{{else}}{{t .Lang "onboarding_cert_default"}}{{end}}</span></summary><div class="fields">{{if eq (len .Onboarding.Profiles) 1}}<small class="sub">{{t .Lang "onboarding_profile_auto_help"}}</small>{{end}}<p class="sub">{{t .Lang "onboarding_independent_help"}}</p>{{end}}
 {{if ne $i.Mode "offline"}}
@@ -232,6 +237,7 @@
 <li>{{t .Lang "onboarding_verify_agent"}}</li>
 <li>{{t .Lang "onboarding_confirm_contact"}}</li>
 </ol></section>{{end}}
+</div>
 {{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
 <section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>
@@ -336,8 +342,8 @@
 {{define "registration_expiry_fields"}}
 {{$choice := registrationExpiryForm .mode .value}}
 <div class="fields">
-<div class="field"><label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode"><option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_expiry_help"}}</small></div>
-<fieldset data-auth-when="registration_expiry_mode:date"><label>{{t .lang "onboarding_registration_expiry"}}<input name="{{.name}}" type="datetime-local" step="any" dir="ltr" value="{{$choice.Date}}" data-required-when-active></label></fieldset>
+<div class="field"><label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode">{{template "period_options" (dict "lang" .lang "kind" "registration")}}<option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_expiry_help"}}</small></div>
+<fieldset class="date-fields" data-auth-when="registration_expiry_mode:date"><label>{{t .lang "time_custom_label"}}<input name="{{.name}}" type="datetime-local" step="any" dir="ltr" value="{{$choice.Date}}" data-required-when-active></label></fieldset>
 </div>
 {{end}}
 {{define "registration_expiry_display"}}{{if eq .value ""}}{{t .lang "onboarding_never_expires"}}{{else}}<bdi>{{.value}}</bdi>{{end}}{{end}}
@@ -362,4 +368,30 @@
 </div>
 {{end}}
 
-{{define "independent_cert_expiry"}}<div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{.expiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>{{end}}
+{{define "period_options"}}{{range dateOptions .kind}}<option value="{{.Value}}" data-utc="{{.UTC}}">{{t $.lang .Key}}</option>{{end}}{{end}}
+
+{{define "independent_cert_expiry"}}
+{{$custom := and .expiry (ne .expiry "issuer")}}
+<div class="field-group">
+<label>{{t .Lang "onboarding_certificate_expiry"}}<span class="select-control"><select name="certificate_expiry_mode" aria-describedby="independent-cert-help">
+{{if not .dedicated}}<option value="default" {{if not .expiry}}selected{{end}}>{{t .Lang "cert_standard"}}</option>{{end}}
+{{template "period_options" (dict "lang" .Lang "kind" "certificate")}}
+<option value="issuer" {{if eq .expiry "issuer"}}selected{{end}}>{{t .Lang "cert_issuer_end"}}</option>
+<option value="date" {{if or $custom (and .dedicated (not .expiry))}}selected{{end}}>{{t .Lang "onboarding_expiry_date"}}</option>
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset class="date-fields" data-auth-when="certificate_expiry_mode:date"><label>{{t .Lang "time_custom_label"}}<input id="independent-cert-expiry" aria-describedby="independent-cert-help" name="certificate_expiry" type="datetime-local" step="any" dir="ltr" value="{{if and $custom (ne .expiry "date")}}{{(registrationExpiryForm "date" .expiry).Date}}{{end}}" data-required-when-active></label></fieldset>
+<small id="independent-cert-help" class="field-help">{{t .Lang "cert_finite"}}</small></div>{{end}}
+
+{{define "history_select"}}
+<label>{{t .Lang "time_range_label"}}<span class="select-control"><select name="history_window">
+<option value="past_hour">{{t .Lang "past_hour"}}</option><option value="past_day">{{t .Lang "past_day"}}</option><option value="past_week">{{t .Lang "past_week"}}</option><option value="past_month">{{t .Lang "past_month"}}</option>
+<option value="all" {{if not (.custom)}}selected{{end}}>{{t .Lang "history_any"}}</option>
+<option value="date" {{if .custom}}selected{{end}}>{{t .Lang "date_custom"}}</option>
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{end}}
+{{define "history_dates"}}
+{{template "history_select" (dict "Lang" .Lang "custom" (or .Ops.MonitoringFrom .Ops.MonitoringUntil))}}
+<fieldset class="date-fields" data-auth-when="history_window:date"><div class="two-col">
+<label>{{t .Lang "monitoring_from"}}<input name="from" {{with historyFilterDate .Ops.MonitoringFrom}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
+<label>{{t .Lang "monitoring_until"}}<input name="until" {{with historyFilterDate .Ops.MonitoringUntil}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
+</div></fieldset>{{end}}

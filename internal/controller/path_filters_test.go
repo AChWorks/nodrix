@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,12 +95,15 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 		_, err = s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: id, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Secret: secret})
 		must(err)
 	}
-	for _, id := range []string{"one", "two", "three"} {
-		run := protocol.PathRun{ID: id, PlanID: "plan", Revision: 1, WindowSeconds: 10, Directions: []protocol.PathDirection{
+	runFor := func(id string) protocol.PathRun {
+		return protocol.PathRun{ID: id, PlanID: "plan", Revision: 1, WindowSeconds: 10, Directions: []protocol.PathDirection{
 			{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: "a", Address: "192.0.2.1"}, Receiver: protocol.PathEndpoint{Node: "b", Address: "192.0.2.2"}, Port: 5201, Protocol: "tcp", DurationSeconds: 1, Streams: 1},
 			{Direction: "b_to_a", Sender: protocol.PathEndpoint{Node: "b", Address: "192.0.2.2"}, Receiver: protocol.PathEndpoint{Node: "a", Address: "192.0.2.1"}, Port: 5201, Protocol: "udp", DurationSeconds: 1, Streams: 1},
 		}}
-		must(s.EnqueuePathRun(ctx, run, "fixture-owner"))
+	}
+
+	for _, id := range []string{"one", "two", "three"} {
+		must(s.EnqueuePathRun(ctx, runFor(id), "fixture-owner"))
 	}
 	_, err = s.db.Exec(ctx, `UPDATE jobs SET created_at=CASE command->'path_workload'->>'run_id' WHEN 'one' THEN '2026-01-01T00:00:00Z'::timestamptz WHEN 'two' THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-03T00:00:00Z'::timestamptz END WHERE command->'path_workload' IS NOT NULL`)
 	must(err)
@@ -143,5 +147,74 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 		page.Items[0].Matches[0] != (PathRunDirectionSummary{Direction: "a_to_b", Sender: "a", Receiver: "b", Workload: "tcp"}) ||
 		page.Items[0].Matches[1] != wantMatch {
 		t.Fatal("unfiltered run must show both actual directions", page)
+	}
+	t.Run("opposite single-direction runs dispatch in slot order", func(t *testing.T) {
+		if _, err := s.db.Exec(ctx, "UPDATE jobs SET created_at=now()-interval '1 hour'"); err != nil {
+			t.Fatal(err)
+		}
+		first, second := runFor("first"), runFor("second")
+		first.Directions = first.Directions[:1]
+		second.Directions = second.Directions[1:]
+		if err := s.EnqueuePathRun(ctx, first, "fixture-owner"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.EnqueuePathRun(ctx, second, "fixture-owner"); err != nil {
+			t.Fatal(err)
+		}
+		poll := func(node string, ready ...protocol.PathReady) []protocol.Command {
+			p, err := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{}, PathWorkload: true, PathReady: ready})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var active []protocol.Command
+			for _, cmd := range p.Commands {
+				if p.PathDispatch[cmd.ID].StartAllowed && (cmd.Path.RunID == "first" || cmd.Path.RunID == "second") {
+					active = append(active, cmd)
+				}
+			}
+			return active
+		}
+		if got := poll("a"); len(got) != 0 {
+			t.Fatal("later listener bypassed connector", len(got))
+		}
+		got := poll("b")
+		if len(got) != 1 || got[0].Path.RunID != "first" || got[0].Path.IsConnector() {
+			t.Fatal("expected earlier listener", len(got))
+		}
+		ready := protocol.PathReady{OperationID: got[0].ID, Fingerprint: got[0].Fingerprint(), Process: protocol.Digest([]byte("ready")), RemainingMS: 8000}
+		poll("b", ready)
+		got = poll("a")
+		if len(got) != 2 || got[0].Path.RunID != "first" || !got[0].Path.IsConnector() || got[1].Path.RunID != "second" || got[1].Path.IsConnector() {
+			t.Fatal("expected connector then later listener", len(got))
+		}
+	})
+}
+
+func TestSenderMeanRTTRequiresSingleDirectTCPSender(t *testing.T) {
+	d := protocol.PathDirection{Protocol: "tcp", Streams: 1, Port: 5201}
+	raw := []byte(`{"start":{"version":"iperf 3.18","tcp_mss_default":1448,"sock_bufsize":0,"test_start":{"protocol":"TCP","num_streams":1,"blksize":131072,"omit":0,"duration":2,"bytes":0,"blocks":0,"reverse":0,"bidir":0,"tos":0,"target_bitrate":1000000,"fqrate":0}},"end":{"streams":[{"sender":{"sender":true,"mean_rtt":1234}}]}}`)
+	us, key := pathSenderRTT(d, "epoch", raw)
+	if us != 1234 || key == "" {
+		t.Fatal(us, key)
+	}
+	for _, change := range []string{"", "\"tcp_mss_default\":0,", "\"tcp_mss_default\":false,"} {
+		incomplete := strings.Replace(string(raw), "\"tcp_mss_default\":1448,", change, 1)
+		if n, k := pathSenderRTT(d, "epoch", []byte(incomplete)); n != 1234 || k != "" {
+			t.Fatal("incomplete sender comparison must keep only the standalone RTT", n, k)
+		}
+	}
+	d.Port++
+	if _, changed := pathSenderRTT(d, "epoch", raw); changed == key {
+		t.Fatal("merged distinct listeners")
+	}
+	for _, b := range []string{"{}", `{"end":{"streams":[{"sender":{"sender":false,"mean_rtt":3}}]}}`, `{"end":{"streams":[{"sender":{"sender":true,"mean_rtt":-1}}]}}`} {
+		if n, _ := pathSenderRTT(d, "epoch", []byte(b)); n != 0 {
+			t.Fatal("invalid RTT", n)
+		}
+	}
+	for _, other := range []protocol.PathDirection{{Protocol: "udp", Streams: 1}, {Protocol: "tcp", Streams: 2}, {Protocol: "tcp", Streams: 1, Service: &protocol.PathService{}}} {
+		if n, _ := pathSenderRTT(other, "epoch", raw); n != 0 {
+			t.Fatal("not a single direct stream")
+		}
 	}
 }

@@ -25,6 +25,7 @@ type panelAccessDraft struct {
 	ExpectedRevision string
 	Action           string
 	Expiry           string
+	CustomExpiry     bool
 	Grants           []controller.AccessGrant
 }
 type panelAccessPrepared struct {
@@ -61,6 +62,35 @@ type panelAccessView struct {
 	Catalogs   []controller.RecoveryCatalogSelection
 	Listener   string
 	Enabled    bool
+}
+
+// These are suggestions for action-scoped checks, never authorization.
+// Keep exact IDs editable for future operations. Creation dependencies
+// can also be granted separately with an empty action.
+type panelActionChoices struct {
+	Values     string
+	AllowEmpty bool
+}
+
+func (choices panelActionChoices) ValuesList() []string { return strings.Fields(choices.Values) }
+
+func panelGrantActions(operation string) panelActionChoices {
+	const lifecycle = "start stop restart detach adopt remove"
+	switch operation {
+	case "instance_lifecycle_preview":
+		return panelActionChoices{Values: lifecycle}
+	case "creation_pair_preview":
+		return panelActionChoices{Values: "ensure", AllowEmpty: true}
+	case "operation_preview", "operation_submit", "creation_preview", "creation_correction_preview", "creation_confirm", "*":
+		// Local takeover/release and coordinated path actions are not
+		// admitted as generic controller commands.
+		values := append(nativeOperationActions(), "measure", "repair", "start", "stop", "restart", "detach",
+			protocol.RoutePrepareAction, protocol.RouteSwitchAction, protocol.EngineMigrateAction,
+			protocol.CertificateApplyAction, protocol.STLTuneAction, protocol.NativeConfigurationAction)
+		return panelActionChoices{Values: strings.Join(values, " "), AllowEmpty: operation == "*" || strings.HasPrefix(operation, "creation_")}
+	default:
+		return panelActionChoices{AllowEmpty: true}
+	}
 }
 
 // Labels are presentation only; retain the exact operation identifier beside
@@ -155,10 +185,13 @@ func (p *panel) accessDetail(w http.ResponseWriter, r *http.Request, s panelSess
 }
 func parsePanelAccessDraft(r *http.Request) (panelAccessDraft, error) {
 	f := r.PostForm
-	d := panelAccessDraft{ID: strings.TrimSpace(f.Get("id")), ExpectedRevision: f.Get("expected_revision"), Action: f.Get("action"), Expiry: strings.TrimSpace(f.Get("expires_at")), Grants: []controller.AccessGrant{}}
+	d := panelAccessDraft{ID: strings.TrimSpace(f.Get("id")), ExpectedRevision: f.Get("expected_revision"), Action: f.Get("action"), Grants: []controller.AccessGrant{}}
 	if d.Action == "revoke" {
 		return d, nil
 	}
+	var expiryErr error
+	d.Expiry, expiryErr = accessFormExpiry(f)
+	d.CustomExpiry = expiryErr != nil || d.Expiry != ""
 	ops, nodes, resources, actions := f["grant_operation"], f["grant_node"], f["grant_resource"], f["grant_action"]
 	if len(ops) != len(nodes) || len(ops) != len(resources) || len(ops) != len(actions) {
 		return d, panelError("access.grants", "Review the exact grant rows.")
@@ -170,7 +203,7 @@ func parsePanelAccessDraft(r *http.Request) (panelAccessDraft, error) {
 		}
 		d.Grants = append(d.Grants, g)
 	}
-	return d, nil
+	return d, expiryErr
 }
 func (p *panel) preparePanelAccess(ctx context.Context, d panelAccessDraft) (panelAccessPrepared, string, error) {
 	result := panelAccessPrepared{Action: d.Action}

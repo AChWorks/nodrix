@@ -116,9 +116,43 @@ func TestMonitoringCatalogPresentation(t *testing.T) {
 			if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
 				t.Fatalf("%s/%s: %v", name, lang, err)
 			}
+			if name == "monitoring_path_detail" && (!strings.Contains(b.String(), `name="compare"`) || !strings.Contains(b.String(), `name="dependency"`) || !strings.Contains(b.String(), `name="source"`) || strings.Contains(b.String(), "Fixture service")) {
+				t.Fatal("path comparison must preserve scope without unrelated service details")
+			}
 			if name == "overview" && !strings.Contains(b.String(), "data-overview-capacity") {
 				t.Fatal("missing populated Overview fixture")
 			}
 		}
+	}
+}
+
+func TestMonitoringConnectionScope(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := panelPresentationFixture("en", "monitoring_connections")
+	row := &v.Ops.Connections[0]
+	row.Kind = "workflow"
+	row.Checks = []controller.ConnectionCheck{{Node: "fixture-node", ID: "fixture-application-check", Kind: "http", State: "delivery_stale", ObservedAt: v.Ops.Overview.AsOf}}
+	render := func() string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := tpl.ExecuteTemplate(&b, "monitoring_catalog", v); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	if got := render(); !strings.Contains(got, "fixture-application-check") || !strings.Contains(got, "delivery_stale") || !strings.Contains(got, "kind=workflow") {
+		t.Fatal("missing owner check, freshness or evidence link")
+	}
+	v.Human = true
+	v.HumanView = panelPresentationFixture("en", "human_monitoring_fleet").HumanView
+	if got := render(); strings.Contains(got, "fixture-application-check") || strings.Contains(got, "kind=workflow") || strings.Contains(got, "/workflow/fixture-connection") {
+		t.Fatal("list-only user offered a check or a detail URL")
+	}
+	row.ManageAllowed = true
+	if got := render(); !strings.Contains(got, connectionLink(true, row.Kind, row.ID)) || strings.Contains(got, "kind=workflow") {
+		t.Fatal("status-only user needs the grant-aware workflow route")
 	}
 }

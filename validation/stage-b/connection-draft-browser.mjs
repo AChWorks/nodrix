@@ -19,14 +19,23 @@ export async function validateConnectionDraftBrowser(page, base) {
     const field = name => form.locator('[name="' + name + '"]');
     const setNode = async (name, id) => {
         const picker = form.locator("[data-single-node-picker]").filter({has:page.locator('input[name="'+name+'"]')});
-        await picker.locator("summary").click();
+        await picker.locator("[data-node-search]").click();
         await picker.locator("[data-node-search]").fill(id);
         await picker.locator("[data-node-manual]").click();
     };
     const composition = form.locator("[data-connection-composition]");
+    const checkSettings = async () => {
+        const target = form.locator("#connection-settings");
+        check(await target.evaluate(el => {
+            const box = el.getBoundingClientRect();
+            return document.activeElement === el && box.top >= 0 && box.bottom <= innerHeight;
+        }), "configured settings are outside the viewport or lack focus");
+        check(await form.locator(".connection-config-settings [name=name]").count() === 1, "name missing from settings");
+    };
     let matrixCount = 0;
     for (const lang of ["en", "fa"]) {
         await page.goto(base + path + "/new" + query + "&lang=" + lang);
+        await checkSettings();
         for (const theme of ["light", "dark"]) {
             await page.evaluate(t => {localStorage.setItem("nodrix-theme", t);document.documentElement.dataset.theme=t;}, theme);
             for (const width of [320, 390, 800, 1440]) {
@@ -59,6 +68,7 @@ export async function validateConnectionDraftBrowser(page, base) {
     await setNode("node_b","fixture-planning-c");
     const apply=form.locator('button[formaction$="/suggest"]').first();
     await Promise.all([page.waitForURL("**/connections/suggest*"),apply.click()]);
+    await checkSettings();
     check(await field("underlay_b").inputValue()==="192.0.2.63", "changed B suggestion not rebuilt");
     check(await field("underlay_a").inputValue()==="192.0.2.199" && await field("name").inputValue()==="Browser preserved draft" && await field("control_port").inputValue()==="19943" && await field("gre_key").inputValue()==="0", "manual settings lost");
     check(await field("server_side").inputValue()==="b", "server side lost");

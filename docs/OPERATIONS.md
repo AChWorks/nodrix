@@ -34,25 +34,45 @@ Native local authority takeover/release stays on the Agent's authorized local
 interface. Registration requires an independently provisioned certificate and
 join digest; revocation does not uninstall the Agent or tear down native links.
 
-Overview counts retained connection identities by group/workflow namespace
-(including retired groups), current logical service revisions, and distinct
+Overview counts non-retired connections by group/workflow namespace, current logical service revisions, and distinct
 STL/Backhaul/FRP authority keys by current-fence presence, absence or
 unqualified state. Shared membership does not multiply an instance count.
 Operation counts describe retained jobs, not data-plane health. Its bounded
-first-eight-node capacity preview uses the same snapshot and evidence
+capacity preview of up to 64 nodes uses the same snapshot and evidence
 projection as Monitoring, with links to the full paginated views. No
 fleet-wide utilization or live availability is inferred. Select a retained STL
 resource on Overview to display its exact qualified ingress/egress history
-chart, with an independent evaluation time and a link to full history. The
-default Overview does not scan link history.
+chart for the newest 25 receipts in the selected window, with an
+independent evaluation time and a link to full history. Connection detail
+uses the newest 25 receipts and qualifies the selected native revision. The
+default Overview does not scan link history. With no STL choices, the
+summary shows unavailable memory as a fraction of total memory on nodes
+with recent usable samples. The node list also shows retained disk usage.
+Search and status filters apply to the displayed preview (up to 64
+connections or 64 nodes). Follow the catalog links for the
+full inventory. With JavaScript enabled, Overview requests a fresh snapshot
+every minute while visible and idle. Use Pause or Refresh to control reads.
+A failed read keeps the previous snapshot and displays a warning. Without
+JavaScript both lists remain available together.
 
 Monitoring opens a searchable, group-filtered and paginated fleet view
-with retained memory/swap gauges, filesystem detail, and independent
-authenticated-contact and observation freshness. Select a node to open
-its observations or disclose the exact Node/resource form. A single
-read-only snapshot uses the existing scoped Node catalog and retained
-resource frontier for the displayed page, not a new collector or
-per-Node history request. The collection report is independent of retained
+with independent authenticated contact and observation freshness.
+**Node coverage** summarizes matching registered nodes across pages. Its
+memory share weights each reading by the node’s total memory. The other
+charts cover only the current page and exclude stale or unauthorized
+inputs. CPU, unavailable RAM and root filesystem percentages are means
+across reporting nodes, with one vote per node. Expand the row beside
+a node name for management, collection, swap and per-filesystem details.
+Select the name to open its observations or use the exact resource form.
+
+Use the traffic selector for 15 minutes, one hour or 24 hours. Resource
+charts show one hour. Hover, tap or focus a chart and use the arrow keys
+to inspect UTC receipt minutes and reporting counts. A partial minute
+can have fewer contributors than the current summary. A gap or change
+in contributor count breaks the line. Local non-loopback interface rates
+cannot establish tunnel delivery. A single read-only snapshot reuses the
+scoped catalog, retained frontier and batched history. No new polling or
+collector is required. The collection report is independent of retained
 observations. Supporting Agents negotiate and return redacted loaded source
 settings and process-local collector and delivery states on existing
 authenticated management polls. The latest accepted report shows its receipt
@@ -64,9 +84,14 @@ requirement does not stop management. The selected Node report uses the
 Node inventory grant, not history or capacity authority. Reported settings
 do not imply that a later file change has been loaded.
 
-Use the **Connections**, **Services** and **Path history** Monitoring tabs
+Use the **Connections**, **Services** and **Monitor path results** Monitoring tabs
 to browse the existing catalogs, filter by node or search, and select exact
-evidence. Connection detail separates membership and admission from
+evidence. In Connections, setup completion describes the workflow. Local
+runtime is displayed separately. Owners also see the endpoint check and
+observation time when available. Open **View observation** to inspect its
+source, destination, freshness and outcome. A response covers that target
+at that time. It does not identify the route or verify every member.
+Connection detail separates membership and admission from
 current-fence records, retained local runtime, authenticated management,
 peer/payload status and source/receipt freshness. For an eligible STL
 resource, open the exact rate history: ingress and egress use the same
@@ -99,7 +124,7 @@ does not establish packet traversal or continuous availability; actual
 payload results remain separate receiver-qualified evidence. The path
 catalog keeps its aggregate list and independent exact-run access checks.
 
-**Native engines** in Monitoring lists independently managed STL, Backhaul
+**Tunnels & Engines** in Monitoring lists independently managed STL, Backhaul
 and FRP authority keys, not just members of named Connections. The native
 family, node, search and access-scope filters apply before pagination. A
 bounded batch selects exact current-fence records and their qualified
@@ -172,7 +197,14 @@ configured policy does not prove a completed sweep or reclaimed bytes.
 The selected history supports an optional
 Controller-receipt time window (UTC, start inclusive and end exclusive)
 for capacity and raw observations; stream metadata remains unfiltered.
-Memory and swap plots show only the verified gauge values on the current
+In node Monitoring, the two history tables open on the newest 25 receipts
+within the selected window. Expand a table to inspect its rows. Older samples
+and Older records page independently, preserving the other cursors. The count
+is for the displayed page. An older page may move as retention removes data.
+The underlying raw history and capacity queries retain ascending order by
+default. Use optional `order=desc` for newest first. Order is part of the cursor
+scope, with stream and sequence breaking ties at the same receipt time.
+RAM, root disk and swap plots show only the verified gauge values on the current
 capacity page at their receipt times, without interpolation or treating
 missing values as zero. The underlying exact observation details remain
 available. On an exact node-resource or managed STL history page choose
@@ -182,7 +214,7 @@ sample offers its own domain selector. This is not a latest/current-state
 claim. The existing counter analytics qualify the entire retained exact
 resource in one snapshot before projecting the selected receipt page.
 The two endpoints of a displayed rate must lie in the optional receipt
-window; an earlier-page predecessor is allowed. CPU execution is the
+window; a predecessor on another page is allowed. CPU execution is the
 qualified tick fraction, not CPU entitlement. Interface and managed STL
 ingress/egress show local estimated bit/s and native acquisition-window
 bounds, with observed zero distinct from missing, excluded, changed or
@@ -1343,10 +1375,21 @@ non-default IPv4 routes and listening/bound endpoint claims, with separate
 observed, partial or unknown states. It is collected in the same capability
 report and does not imply peer reachability. Newly generated ordinary
 installation profiles enable capability discovery at a configurable 10-minute
-interval, with a 30-second acquisition timeout, 2-second collector cadence
-and 4 MiB spool budget. Existing installations and custom/retained profiles
+interval and node resource sampling (CPU, memory, interface counters and
+filesystem capacity for `/`). The collector uses a 30-second sample delay,
+30-second acquisition timeout and 4 MiB spool budget. Size retained history
+for the additional samples. Node selection uses the serial acquisition
+sequence within one collector series and requires causal evidence across
+restarts. Existing installations and custom/retained profiles
 are not rewritten or automatically enabled.
 
+
+On the final verified ensure of a new connection, the Controller attempts
+one read-only lifecycle inspection per created native member under the
+current creator authority. Reused dependencies are excluded. These jobs
+appear in operation history. A missing grant, interruption after commit or
+changed selection can leave lifecycle unknown. Inspect the current members
+manually in that case. Verified running does not establish payload delivery.
 
 Enable the optional Agent telemetry source by adding
 `"engine_capabilities": {"interval": "15m"}` inside the existing
@@ -3300,6 +3343,19 @@ not prove independent one-way traffic. No reply is not proof of a down node.
 Contact, local runtime requirements, probe outcome, and freshness are
 separate. Probe elapsed time includes the entire attempt; it is not wire RTT.
 
+**Doctor** opens an exact resource revision. Its findings include uncertain
+coverage and the linked attempts on this page. Inspect opens the supporting
+evidence. Declared membership and paired-node links are context only.
+Repair review requires an eligible current observation and the existing
+permission. Viewing the report or preview never submits a repair.
+
+After a host reboot, old clock stamps cannot establish current freshness.
+At startup the Controller reads the accepted sequence of each stream in
+its epoch once. A verified poll after this read can establish that a new
+acquisition follows those retained samples. This does not refresh them.
+Until fresh evidence establishes order, expect partial or unknown results.
+A delayed publication outside the snapshot still needs independent proof.
+
 Add optional definitions inside Agent `telemetry.reachability`, for example
 (the addresses/labels below are illustrative; use only authorized destinations):
 
@@ -4503,9 +4559,62 @@ positive duration values in nanoseconds). The single read-only snapshot
 shows historical admission and the current retained selection separately,
 with management contact and qualified Native runtime observations for
 applicable STL, Backhaul and FRP members. Stale, unqualified or missing
-evidence is not treated as failure or success. Peer and payload are
-unmeasured by this view; use the existing independent diagnostic and
-receiver evidence paths. The read does not enqueue probes or effects.
+evidence is not treated as failure or success. For a pair of current Backhaul records,
+recent authenticated sources can also establish reciprocal TCP control
+socket observations. Matching tuples verify neither continuity nor
+application delivery. The read does not enqueue probes or effects.
+
+### Connection application checks
+
+In the owner panel, choose Monitoring during New Connection review or
+open Set up monitoring on an existing connection. Set up later preserves
+the connection-only workflow. The optional next step waits for current
+records. A blocked setup links back to the connection. Pick an entry or
+direction, check the destination, change the method or interval as needed,
+then review and confirm the signed check. Saving a connection never
+implicitly submits a measurement. The review binds the exact plan snapshot
+and has a separate confirmation action. The job receipt, scheduled collection
+and latest response are separate states.
+
+Private links suggest ICMP to the overlay peer. Backhaul and FRP suggest
+TCP or UDP echo on a forwarding entry. Combined paths offer both. UDP echo
+requires a compatible responder. Wildcard addresses and dynamic ports need
+a concrete destination. For purely logical associations use an independent
+endpoint check in Reachability. Add check creates another check for the
+connection. Edit check changes a managed check including its pause setting.
+Choose 30 seconds, 1 minute, 5 minutes, 15 minutes or Custom for another
+duration (for example, 2m). With JavaScript disabled the custom field
+remains visible and is used only when Custom is selected. Review check
+shows the exact interval before confirmation. Manage check opens the native record and
+its actions. Local-file ownership still requires explicit adoption of the
+exact definition before a controller edit.
+
+Enable the relevant Agent telemetry sources (`stl_links`, `backhaul_runtime`,
+`frp_runtime`) for local runtime evidence. For a safe, operator-selected
+endpoint use the existing scheduled reachability configuration above.
+For manual configuration, use `overlay` for ICMP, `endpoint` for TCP or TLS,
+or set `layer` to `application` and choose HTTP(S) with an expected status,
+DNS or UDP echo as appropriate for that endpoint. Supply `path.id` and
+`path.revision` (decimal string) from the active connection, and
+`dependencies` for every selected member with its exact node, epoch,
+resource, fence and spec SHA256. Initiate from a member node. Test the
+opposite direction separately if needed. Never send unsolicited test
+payloads to arbitrary customer services. No target is automatically created.
+
+The owner connection list and detail read the current catalogs and
+qualified measurements in the existing snapshot. Scoped connection access
+does not grant access to probe reports. The reported result identifies
+the selected protocol and the check time. It cannot identify every hop,
+validate unrelated mappings or prove user throughput. A successful local
+bind, TCP handshake or byte counter cannot substitute for the expected
+response. A source age upper bound over three configured intervals suppresses
+a positive display even within the longer discovery window. Contact, source,
+receipt, configuration and exact native authority checks still apply.
+Choose the interval with allowance for sample delay, publication and queue
+latency. The collector can launch one due probe after a managed observation
+without waiting for a full resource traversal, using the existing scheduler
+and parallelism. The visible panel refreshes evidence every 30 seconds
+without starting a test. Without JavaScript reload the page for a new snapshot.
 
 The runtime never automatically compensates or retries rejected native
 effects. Protected handoff delivery is a separate coordination contract;
@@ -4662,7 +4771,12 @@ additional delegated API/MCP or new human-facing layout.
 
 ## Independent engine instance lifecycle (R1)
 
-In **Connectivity**, use **Inspect lifecycle** on the exact retained resource, then open its verified operation record. Review the independent management intent and native activation. Choose Start, Stop, Restart, Detach or explicit Adopt where applicable, review the exact prepared selection and confirm. Refresh the observation if its ownership or native revision has changed. The Controller queues the selected operation; the Agent independently verifies it before execution. An inspection or prepared preview does not change the instance.
+Open **Connectivity → Tunnels & Engines** and match the node, resource and role.
+**Native runtime** uses the same scoped evidence as Monitoring. Expand **View evidence** for freshness and local components. A named connection opens its path and checks when detail access permits. **Returned local state** records an explicit return of local authority. A missing handback says nothing about current traffic or process state.
+
+Expand **Details** for the intended record and choose **Inspect lifecycle**. Open the verified operation and use **Edit native configuration** for an eligible Backhaul or FRP instance. Compare the retained settings with the proposed values before queueing. **Back to configuration** reopens the draft. **Inspect saved configuration** alone does not select a lifecycle revision for editing.
+
+Review the independent management intent and native activation. Choose Start, Stop, Restart, Detach or explicit Adopt where applicable, review the exact prepared selection and confirm. Refresh the observation if its ownership or native revision has changed. The Controller queues the selected operation; the Agent independently verifies it before execution. An inspection or prepared preview does not change the instance.
 
 | Operation | Effect |
 | --- | --- |
@@ -4867,6 +4981,23 @@ native unlimited mode. Offered-volume estimates are not measured bytes
 and exclude overhead. Review the exact scope and confirm the actual
 traffic. Reuse the run ID for an exact submission retry, not a new
 measurement. A new attempt needs a new run identity.
+
+In Network Tests, **Repeat test** opens an editable draft with fresh run
+and plan identities. Check the addresses and current dependency selections
+again. Only an explicit confirmation submits traffic. The history table
+keeps matched directions separate. Receiver goodput and UDP packet loss
+and jitter require correlated reports. A dash means unavailable. Sender
+RTT is the single-stream direct TCP mean from iperf3 (microseconds
+displayed as milliseconds). The chart uses run order on the filtered page
+and separates declared workloads and sender settings. Lines require adjacent
+runs with matching observed settings at both ends. Incomplete receiver
+metadata leaves standalone points. The chart is not a continuous
+latency monitor or a ranking of equivalent network conditions. Interface
+MTU observations do not measure path MTU.
+
+For overlapping runs on the same pair, a waiting connector takes priority
+over a later queued listener. This keeps single-slot Agents from waiting
+on opposite tests. The original coordination deadlines still apply.
 
 The direct coordinated executor uses installed iperf3 and ss, one-off
 foreground processes, numeric endpoint and optional device binding. It
@@ -5492,6 +5623,64 @@ remain available after raw observation pruning and are not delivery
 eligible. These operations do not authorize notification, route changes,
 automatic repair or failover.
 
+
+### Monitoring cadence and hourly history
+
+Agent-local `telemetry.source_intervals` accepts positive Go duration strings by source.
+For example, `{"node_resources":"15s","backhaul":"2m"}` sets the enabled node
+sampling period and a target duration for one enabled Backhaul sweep. Other
+managed families are `frp`, `stl` and `route`. These settings enable no
+sources. Omitted or invalid individual entries inherit `sample_delay`, with
+diagnostics for invalid input. By default managed reads share one pause
+after each acquisition, independent of the node period. A family override
+spreads one pass across its managed keys. Budget it for real read cost
+and inventory size. Late work is not queued for catch-up. Capability and
+probe schedules retain their own settings. On a connected configuration,
+collection initially waits up to the shortest of one second, the poll
+interval and the sample delay for a first authenticated poll. Offline
+collection then proceeds even without a source clock bound. Previously
+captured evidence stays unchanged. New samples may arrive faster
+than on older builds that slept between unrelated tasks. Check byte budget,
+observed and received times, CPU, storage growth and drops after upgrading.
+
+The Owner socket can stream a projection of one exact retained resource
+by Controller receipt window (RFC3339, inclusive start and exclusive end).
+Use a private destination if exporting. Choose the gap tolerance for actual
+cadence and clock bounds. For example, with the variables set for that installation,
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" -node "$NODE" -resource "$RESOURCE" \
+  -from "$FROM" -until "$UNTIL" -rollup hour -max-gap 90s history
+```
+
+UTC buckets omit empty hours. First/last receipt, last observation, gaps,
+discontinuities and mixed revisions show coverage. Freshness applies to
+the last returned publication. No samples means unknown. Memory, swap and
+root gauges retain measured fractions. CPU and network report counts are
+coverage. Use existing counter analytics for their qualified rates and STL
+interface rates. Work scales with the selected retained window. Prefer
+short windows for busy nodes and export needed summaries before enabling
+raw retention. There is no extra periodic rollup writer or automatic deletion.
+
+Probe success counts include only observed expected responses. The denominator
+includes definite issues and unanswered attempts, excluding local unknowns.
+Elapsed time covers the check. Variation compares adjacent successful checks.
+The ICMP no-reply fraction uses definite single echo outcomes only. These
+statistics cannot establish continuous uptime, wire jitter or path-wide loss.
+Comparable pairs can show sampled interruptions and recoveries, including
+the last recovered receipt span. Missing clock proof, changed identity, gaps
+or unknown results break continuity. Use an explicit sampled policy below
+for durable incident decisions.
+
+Backhaul and FRP can report systemd service IP counters when installed with
+`IPAccounting=yes` and working kernel support. Keep the exact installed
+template and its protected digest paired. Verify both counter properties on
+the running unit after a manager reload. Disabled or unavailable counters
+remain absent. Rate intervals use the same invocation, increasing monotonic
+time and nondecreasing counters. Rates include control, forwarding and IP
+overhead. Never sum opposite endpoints as payload. Local process or STL
+interface transitions are distinct from endpoint response and end-to-end
+delivery. Use a scoped check or a controlled transfer for that evidence.
 
 ### Recurring sampled probe health evaluation
 

@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -62,6 +64,111 @@ func latestPathReadings(runs []controller.PathRunSummary, results map[string][]c
 	return latest
 }
 
+func pathDirectionResult(results []controller.PathDirectionResult, direction string) controller.PathDirectionResult {
+	for _, r := range results {
+		if r.Direction == direction {
+			return r
+		}
+	}
+	return controller.PathDirectionResult{Direction: direction, State: "unknown"}
+}
+
+func pathRTT(us uint64) string {
+	if us == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%.3f ms", float64(us)/1000)
+}
+
+func pathJitter(ms *float64) string {
+	if ms == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%.4g ms", *ms)
+}
+
+func pathLoss(m *evidence.ReceiverMeasurement) string {
+	if m == nil || m.Packets == nil || *m.Packets == 0 || m.LostPackets == nil || *m.LostPackets > *m.Packets {
+		return "—"
+	}
+	return fmt.Sprintf("%.4g%%", 100*float64(*m.LostPackets)/float64(*m.Packets))
+}
+
+type pathTrendPoint struct {
+	ID   string
+	US   uint64
+	X, Y int
+	Join bool
+}
+type pathTrend struct {
+	controller.PathRunDirectionSummary
+	Low, High uint64
+	Samples   []pathTrendPoint
+}
+
+// Newest measured scope per direction on this filtered page. Keep gaps
+// between attempts explicit. Horizontal position is run order, not time.
+func pathLatencyHistory(runs []controller.PathRunSummary, results map[string][]controller.PathDirectionResult) []pathTrend {
+	var trends []pathTrend
+	for _, direction := range []string{"a_to_b", "b_to_a"} {
+		var trend pathTrend
+		var group string
+		var reference *evidence.ReceiverMeasurement
+		var prior int
+		var priorComparable bool
+		for i, run := range runs {
+			if len(trend.Samples) == 16 {
+				break
+			}
+			r := pathDirectionResult(results[run.ID], direction)
+			if r.State != "observed" || r.Receiver == nil || r.SenderMeanRTTUS == 0 || r.RTTGroup == "" {
+				continue
+			}
+			for _, m := range run.Matches {
+				if m.Direction != direction || m.Workload != "tcp" {
+					continue
+				}
+				if group == "" {
+					group = r.RTTGroup
+					reference = r.Receiver
+					trend.PathRunDirectionSummary = m
+					trend.Low = r.SenderMeanRTTUS
+				}
+				if r.RTTGroup != group || m != trend.PathRunDirectionSummary {
+					continue
+				}
+				// Plot an incomplete receiver comparison as a standalone
+				// point only. Do not infer sameness from two missing settings.
+				comparison := evidence.ReceiverParameterComparison(*reference, *r.Receiver)
+				if len(trend.Samples) > 0 && comparison != "matching_parameters" && comparison != "unknown_parameters" {
+					continue
+				}
+				trend.Low = min(trend.Low, r.SenderMeanRTTUS)
+				trend.High = max(trend.High, r.SenderMeanRTTUS)
+				trend.Samples = append(trend.Samples, pathTrendPoint{ID: run.ID, US: r.SenderMeanRTTUS, Join: comparison == "matching_parameters" && i == prior+1 && priorComparable})
+				prior = i
+				priorComparable = len(trend.Samples) == 1 || comparison == "matching_parameters"
+			}
+		}
+		if len(trend.Samples) == 0 {
+			continue
+		}
+		slices.Reverse(trend.Samples)
+		for i := range trend.Samples {
+			pt := &trend.Samples[i]
+			pt.X, pt.Y = 300, 45
+			if len(trend.Samples) > 1 {
+				pt.X = 6 + i*588/(len(trend.Samples)-1)
+			}
+			if trend.High > trend.Low {
+				pt.Y = 78 - int(66*float64(pt.US-trend.Low)/float64(trend.High-trend.Low))
+			}
+		}
+		trends = append(trends, trend)
+	}
+	return trends
+}
+
 func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "path_runs")
 	if !ok {
@@ -82,6 +189,8 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 	}
 	v.Ops.PathRuns = x.Items
 	v.Ops.PathLatest = latestPathReadings(x.Items, results)
+	v.Ops.PathResults = results
+	v.Ops.PathTrends = pathLatencyHistory(x.Items, results)
 	var nodeIDs []string
 	for _, run := range x.Items {
 		nodeIDs = append(nodeIDs, run.Sender, run.Receiver)
@@ -121,10 +230,62 @@ func (p *panel) operationalPathNew(w http.ResponseWriter, r *http.Request, s pan
 	f["f_sender_deps"] = r.URL.Query().Get("resource")
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
+	if prior := r.URL.Query().Get("repeat"); prior != "" {
+		view, err := p.backup.store.PathRun(ctx, prior)
+		if err != nil {
+			p.fail(w, r, v, "path.read", err)
+			return
+		}
+		repeatPathForm(f, view.Intent)
+	}
 	if nodes, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25}); err == nil {
 		v.Ops.Nodes = nodes.Items
 	}
 	p.render(w, r, v, 200)
+}
+
+// Repeat copies editable workload fields only. A new review resolves
+// dependencies under current authority and signs a fresh run identity.
+func repeatPathForm(f map[string]string, run protocol.PathRun) {
+	f["repeat"] = run.ID
+	f["window_seconds"] = fmt.Sprint(run.WindowSeconds)
+	f["mode"] = "both"
+	for _, d := range run.Directions {
+		prefix, mode := "f_", "forward"
+		a, b := d.Sender.Node, d.Receiver.Node
+		if d.Direction == "b_to_a" {
+			prefix, mode = "r_", "reverse"
+			a, b = b, a
+		}
+		if len(run.Directions) == 1 {
+			f["mode"] = mode
+		}
+		f["node_a"], f["node_b"] = a, b
+		f[prefix+"protocol"] = d.Protocol
+		f[prefix+"duration"] = fmt.Sprint(d.DurationSeconds)
+		f[prefix+"port"] = fmt.Sprint(d.Port)
+		f[prefix+"streams"] = fmt.Sprint(d.Streams)
+		f[prefix+"rate"], f[prefix+"payload"] = "", ""
+		if d.Bitrate != nil {
+			f[prefix+"rate"] = fmt.Sprint(*d.Bitrate)
+		}
+		if d.PayloadBytes != nil {
+			f[prefix+"payload"] = fmt.Sprint(*d.PayloadBytes)
+		}
+		if d.Service != nil {
+			f[prefix+"service_entry"] = d.Service.Entry
+			f[prefix+"connector_role"] = d.Service.ConnectorRole
+		}
+		for side, endpoint := range map[string]protocol.PathEndpoint{"sender": d.Sender, "receiver": d.Receiver} {
+			key := prefix + side + "_"
+			f[key+"address"], f[key+"interface"] = endpoint.Address, endpoint.Interface
+			var deps []string
+			for _, dep := range endpoint.Dependencies {
+				deps = append(deps, dep.Resource)
+			}
+			f[key+"deps"] = strings.Join(deps, " ")
+		}
+	}
 }
 
 func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s panelSession) {

@@ -4,6 +4,15 @@ try {
   if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
 } catch (_) {}
 
+// DOMParser treats scripting as disabled. Imported fallback fields would
+// become successful form controls and fallback styles could hide live UI.
+// Direct navigation without scripts still gets the untouched server HTML.
+function parsePanelHTML(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const fallback of doc.querySelectorAll("noscript")) fallback.remove();
+  return doc;
+}
+
 let viewBindings;
 let fieldDescriptionID = 0;
 // Repeated server-rendered rows cannot share a fixed description ID.
@@ -155,42 +164,325 @@ function bindSSHPeerSelection(form, listen, signal) {
   }
 }
 
-// A native disclosure and ordinary buttons remain keyboard/touch operable.
+// Keep the exact submitted text and the script-free datalist fallback.
+// Node pickers with their own paging have already bound their inputs.
+function bindSuggestionPickers(listen, signal) {
+  const template = document.getElementById("suggestion-picker");
+  if (!template) return;
+  const root = template.parentElement;
+  const menu = template.content.querySelector("[data-grant-menu]").cloneNode(true);
+  const results = menu.querySelector("[role=listbox]");
+  const status = menu.querySelector("[role=status]");
+  const more = menu.querySelector("button");
+  const selector = "input[data-choices]";
+  const actions = document.getElementById("access-actions");
+  const operations = document.getElementById("access-operations");
+  const remote = input => input.name==="grant_node" || input.name==="grant_resource";
+  function scope(input) {
+    const operation = input.closest("[data-repeat-row]").querySelector("[name=grant_operation]").value.trim();
+    const option = Array.from(operations.options).find(o=>o.value===operation);
+    return {operation, values:option ? option.dataset.actions.split(" ").filter(Boolean) : null, empty:option?.dataset.allowEmpty==="true"};
+  }
+  function updateAction(action, changed) {
+    const {operation, values} = scope(action);
+    // Never edit persisted grants on load. A changed operation must not
+    // inherit a wildcard or a stale action from the previous selection.
+    if (changed && (action.value==="*" || !operation || (values && !values.includes(action.value)))) action.value = "";
+    const inactive = !operation || values?.length===0;
+    action.placeholder = !operation ? actions.dataset.first : inactive ? actions.dataset.none : actions.dataset.choose;
+    // Keep an empty entry in FormData for every row, including inactive ones.
+    action.readOnly = inactive && !action.value;
+    if (action.readOnly) action.removeAttribute("role");
+    else action.setAttribute("role","combobox");
+    action.dataset.operation = operation;
+  }
+  for (const container of [root, ...Array.from(root.querySelectorAll("template[data-repeat-template]"), t=>t.content)]) {
+    for (const input of container.querySelectorAll("input[list]")) {
+      const id = input.getAttribute("list");
+      if (id==="connection-node-list") continue;
+      input.removeAttribute("list");
+      if (!document.getElementById(id)?.options.length) continue;
+      if (!input.closest("[data-grant-picker]")) {
+        const label = input.closest("label");
+        const holder = document.createElement("div");
+        holder.dataset.choicePicker = "";
+        label.before(holder);
+        holder.append(label);
+        const icons = template.content.querySelector(".suggestion-control").cloneNode(true);
+        input.before(icons);
+        icons.prepend(input);
+      }
+      input.dataset.choices = id;
+      input.autocomplete = "off";
+      input.setAttribute("role","combobox");
+      input.setAttribute("aria-controls",results.id);
+      input.setAttribute("aria-autocomplete","list");
+      input.setAttribute("aria-expanded","false");
+      if (input.name==="grant_action") updateAction(input,false);
+    }
+  }
+  root.append(menu);
+  let field, request, timer, next, active, committing = false;
+  const seen = new Set();
+  function reset() {
+    clearTimeout(timer);
+    request?.abort();
+    active = null;
+    next = "";
+    field?.removeAttribute("aria-activedescendant");
+    results.replaceChildren();
+    seen.clear();
+    status.textContent = "";
+    more.hidden = true;
+  }
+  function close() {
+    reset();
+    field?.setAttribute("aria-expanded","false");
+    field = null;
+    menu.hidden = true;
+    // Keep aria-controls valid even when the last edited row is removed.
+    if (menu.parentElement !== root) root.append(menu);
+  }
+  function add(value, label) {
+    if (seen.has(value)) return;
+    seen.add(value);
+    const option = document.createElement("button");
+    option.type = "button";
+    option.tabIndex = -1;
+    option.id = results.id+"-"+seen.size;
+    option.setAttribute("role","option");
+    option.setAttribute("aria-selected","false");
+    if (value === field.value) option.setAttribute("aria-current","true");
+    option.dataset.value = value;
+    option.dir = "auto";
+    if (!value) option.textContent = label;
+    else if (label && label !== value && value!=="*") {
+      const identifier = document.createElement("small");
+      identifier.dir = "ltr";
+      identifier.textContent = value;
+      option.append(label,identifier);
+    } else option.textContent = value==="*" ? label+" — *" : value;
+    results.append(option);
+  }
+  function highlight(option) {
+    if (!option) return;
+    active?.setAttribute("aria-selected","false");
+    active = option;
+    option.setAttribute("aria-selected","true");
+    field.setAttribute("aria-activedescendant",option.id);
+    option.scrollIntoView({block:"nearest"});
+  }
+  function choose(option) {
+    const input = field;
+    input.value = option.dataset.value;
+    input.focus({preventScroll:true});
+    close();
+    committing = true;
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    committing = false;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+  async function read(query, cursor = "") {
+    const controls = field.closest("[data-repeat-row]");
+    const resources = field.name === "grant_resource";
+    const choices = document.getElementById(field.dataset.choices).options;
+    const action = field.name==="grant_action" ? scope(field) : null;
+    const matches = option => !query || (option.value+" "+option.label).toLowerCase().includes(query.toLowerCase());
+    const wildcard = Array.from(choices).find(o=>o.value==="*" && matches(o));
+    const previous = seen.size;
+    if (action?.empty && !query) add("",actions.dataset.none);
+    if (action?.values) {
+      for (const value of action.values) if (value.includes(query.toLowerCase())) add(value);
+    } else if (!cursor) for (const option of choices) {
+      if (option.value!=="*" && matches(option)) add(option.value,option.label);
+    }
+    let failed = false;
+    if (remote(field) && query !== "*") {
+      const url = new URL(resources ? "/connectivity/services/binding-options" : "/connectivity/connections/node-options", location.origin);
+      const node = controls.querySelector('[name=grant_node]').value.trim();
+      if (resources && node && node !== "*") url.searchParams.set("node",node);
+      if (query) url.searchParams.set("q",query);
+      if (cursor) url.searchParams.set("cursor",cursor);
+      const current = request = new AbortController();
+      status.textContent = menu.dataset.loading;
+      more.disabled = true;
+      try {
+        const response = await fetch(url,{signal:current.signal,cache:"no-store",redirect:"error"});
+        if (!response.ok) throw new Error();
+        const page = await response.json();
+        if (current.signal.aborted) return;
+        for (const item of page.items) {
+          add(resources ? item.resource : item);
+        }
+        next = page.next_cursor || "";
+      } catch {
+        if (current.signal.aborted) return;
+        failed = true;
+      }
+    }
+    if (wildcard && !next && (!action || (action.operation && action.values?.length!==0))) add("*",wildcard.textContent);
+    more.disabled = false;
+    more.hidden = !next;
+    status.textContent = failed ? menu.dataset.failed : seen.size || next ? "" : menu.dataset.empty;
+    if (cursor) {
+      field.focus({preventScroll:true});
+      highlight(results.children[previous]);
+    }
+  }
+  function open(input, filter) {
+    close();
+    if (input.readOnly) return;
+    field = input;
+    const holder = input.closest("[data-grant-picker],[data-choice-picker]");
+    holder.append(menu);
+    const bounds = input.getBoundingClientRect();
+    const box = holder.getBoundingClientRect();
+    const above = innerHeight-bounds.bottom < Math.min(350,innerHeight/2) && bounds.top>innerHeight-bounds.bottom;
+    menu.style.top = above ? "auto" : (bounds.bottom-box.top)+"px";
+    menu.style.bottom = above ? (box.bottom-bounds.top+8)+"px" : "auto";
+    results.setAttribute("aria-label",input.labels[0].textContent.trim());
+    field.setAttribute("aria-expanded","true");
+    menu.hidden = false;
+    const query = filter ? input.value.trim() : "";
+    if (!filter || !remote(input)) read(query);
+    else {
+      status.textContent = menu.dataset.loading;
+      timer = setTimeout(()=>read(query),180);
+    }
+    menu.dataset.query = query;
+  }
+  listen(root,"click",event=>{
+    const input = event.target;
+    if (input.matches(selector)) {
+      if (input === field && !menu.dataset.query) close();
+      else open(input,false);
+    }
+  });
+  listen(root,"input",event=>{
+    if (!committing && event.target.matches(selector)) open(event.target,true);
+  });
+  listen(root,"change",event=>{
+    if (event.target.name!=="grant_operation") return;
+    const action = event.target.closest("[data-repeat-row]").querySelector("[name=grant_action]");
+    updateAction(action,action.dataset.operation!==event.target.value.trim());
+  });
+  listen(root,"keydown",event=>{
+    if (event.isComposing || event.defaultPrevented) return;
+    const input = event.target;
+    if (event.key==="Escape" && field) {
+      event.preventDefault();
+      field.focus({preventScroll:true});
+      close();
+    } else if (input.matches(selector) && !input.readOnly && ["ArrowDown","ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      if (field!==input) open(input,false);
+      if (event.key==="ArrowDown") highlight(active ? active.nextElementSibling : results.firstElementChild);
+      else if (active) highlight(active.previousElementSibling);
+    } else if (event.key==="Enter" && input===field) {
+      event.preventDefault();
+      if (active) choose(active);
+      else close();
+    }
+  });
+  listen(results,"mousedown",event=>event.preventDefault());
+  listen(results,"click",event=>{
+    const option = event.target.closest("[role=option]");
+    if (option && field) choose(option);
+  });
+  listen(more,"click",()=>{ if (next) read(menu.dataset.query,next); });
+  const outside = event=>{
+    if (field && event.target!==field && !menu.contains(event.target)) close();
+  };
+  listen(document,"pointerdown",outside);
+  listen(document,"focusin",outside);
+  listen(root,"submit",close);
+  signal.addEventListener("abort",close,{once:true});
+}
+
+// Node comboboxes and credential disclosures share scoped, cancellable reads.
 // The read endpoint uses current session scope and the existing browse cursor.
 function bindNodePickers(listen, signal) {
+  let closeCurrent;
+  // Keyboard activation has no outside pointerdown. Retain any draft text
+  // while giving the modal sole ownership of Escape.
+  listen(document.getElementById("nav-drawer"),"focusin",()=>closeCurrent?.(false));
   for (const field of document.querySelectorAll("[data-node-picker]")) {
     const value = field.querySelector("input[name]");
     const disclosure = field.querySelector("[data-node-disclosure]");
-    const summary = disclosure.querySelector("summary");
+    const panel = field.querySelector(".node-picker-panel");
     const search = field.querySelector("[data-node-search]");
     const status = field.querySelector("[data-node-status]");
     const results = field.querySelector("[data-node-results]");
     const more = field.querySelector("[data-node-more]");
     const single = field.hasAttribute("data-single-node-picker");
-    const selected = field.querySelector("[data-node-selection]");
     const manual = field.querySelector("[data-node-manual]");
-    const required = value.required;
-    let next = "", serial = 0, timer, request;
-    disclosure.hidden = false;
+    const isOpen = () => single ? !panel.hidden : disclosure.open;
+    const pending = () => search.value !== value.value;
+    let next = "", serial = 0, timer, request, active = -1;
     value.removeAttribute("list");
     if (single) {
-      // Preserve a real named input and its defaultValue for native form
-      // submission, draft detection and no-JS fallback. The enhanced
-      // disclosure is the only visible selection control.
+      // Keep search text out of the request. A named input still provides
+      // exact-ID submission and the native fallback before enhancement.
+      search.defaultValue = value.defaultValue;
+      search.value = value.value;
+      search.required = value.required;
       value.hidden = true;
       value.required = false;
+      search.hidden = false;
       listen(field.querySelector("label"), "click", event => {
         event.preventDefault();
-        disclosure.open = true;
         search.focus();
+        open();
       });
+      listen(search,"focus", () => {
+        if (!pending()) search.select();
+        open();
+      });
+      listen(search,"click", open);
+      listen(search,"invalid", open);
       listen(value.form, "submit", event => {
-        if (required && !value.value.trim() && !event.submitter?.formNoValidate && !value.form.noValidate) {
-          event.preventDefault();
-          disclosure.open = true;
-          search.focus();
-        }
+        // Also protect formnovalidate edit actions and programmatic changes.
+        if (event.defaultPrevented || !pending()) return;
+        event.preventDefault();
+        search.setCustomValidity(field.dataset.pending);
+        search.focus();
+        open();
+        search.reportValidity();
       });
+      listen(document,"pointerdown",event => {
+        if (isOpen() && !field.contains(event.target)) close(false);
+      });
+      listen(document,"keydown",event => {
+        if (event.defaultPrevented || event.key !== "Escape" || event.isComposing || !isOpen()) return;
+        event.preventDefault();
+        close(true);
+      });
+    } else {
+      disclosure.hidden = false;
+    }
+    function reveal() {
+      closeCurrent?.(false);
+      closeCurrent = close;
+      panel.hidden = false;
+      search.setAttribute("aria-expanded","true");
+    }
+    function open() {
+      if (isOpen()) return;
+      reveal();
+      manual.hidden = !pending() || !search.value.trim();
+      read();
+    }
+    function close(restore) {
+      if (restore) {
+        search.value = value.value;
+        search.setCustomValidity("");
+        search.dispatchEvent(new Event("change",{bubbles:true}));
+        search.focus();
+      }
+      reset();
+      if (closeCurrent === close) closeCurrent = undefined;
+      panel.hidden = true;
+      search.setAttribute("aria-expanded","false");
     }
     function cancel() {
       ++serial;
@@ -201,21 +493,24 @@ function bindNodePickers(listen, signal) {
     }
     function reset() {
       cancel();
+      active = -1;
+      search.removeAttribute("aria-activedescendant");
       results.replaceChildren();
       status.textContent = "";
     }
     function select(id) {
       value.value = id;
-      if (single) selected.textContent = id || field.dataset.placeholder;
+      if (single) close(true);
+      else {
+        search.value = "";
+        disclosure.open = false;
+        value.focus();
+      }
       value.dispatchEvent(new Event("input", {bubbles:true}));
       value.dispatchEvent(new Event("change", {bubbles:true}));
-      search.value = "";
-      if (manual) manual.hidden = true;
-      disclosure.open = false;
-      (single ? summary : value).focus();
     }
     async function read(cursor = "") {
-      if (!disclosure.open || signal.aborted) return;
+      if (!isOpen() || signal.aborted) return;
       const current = ++serial;
       request?.abort();
       request = new AbortController();
@@ -223,7 +518,7 @@ function bindNodePickers(listen, signal) {
       if (!cursor) results.replaceChildren();
       status.textContent = field.dataset.loading;
       const url = new URL(field.dataset.nodeOptions, window.location.href);
-      url.searchParams.set("q", search.value.trim());
+      url.searchParams.set("q", single && !pending() ? "" : search.value.trim());
       if (cursor) url.searchParams.set("cursor",cursor);
       try {
         const response = await fetch(url, {
@@ -231,7 +526,7 @@ function bindNodePickers(listen, signal) {
         });
         if (!response.ok || response.redirected) throw new Error("read unavailable");
         const page = await response.json();
-        if (signal.aborted || current !== serial || !disclosure.open) return;
+        if (signal.aborted || current !== serial || !isOpen()) return;
         if (!cursor) results.replaceChildren();
         for (const item of page.items) {
           const id = typeof item === "string" ? item : item.reference;
@@ -241,21 +536,32 @@ function bindNodePickers(listen, signal) {
           button.textContent = typeof item === "string" ? id : id+" — "+item.resource;
           button.dir = "auto";
           if (id === value.value) button.setAttribute("aria-current","true");
+          if (single) {
+            button.id = results.id+"-"+results.childElementCount;
+            button.setAttribute("role","option");
+            button.setAttribute("aria-selected","false");
+            button.tabIndex = -1;
+          }
           results.appendChild(button);
         }
         next = page.next_cursor || "";
         more.hidden = !next;
         status.textContent = results.childElementCount ? "" : field.dataset.empty;
-        if (cursor && page.items.length && (document.activeElement === more || document.activeElement === document.body))
-          results.children[results.childElementCount-page.items.length].focus();
+        if (cursor && page.items.length && (document.activeElement === more || document.activeElement === document.body)) {
+          const first = results.childElementCount-page.items.length;
+          if (single) {
+            search.focus();
+            highlight(first);
+          } else results.children[first].focus();
+        }
       } catch (_) {
-        if (signal.aborted || current !== serial || !disclosure.open) return;
+        if (signal.aborted || current !== serial || !isOpen()) return;
         reset();
         status.textContent = field.dataset.failed;
-        search.focus();
+        if (!single) search.focus();
       }
     }
-    listen(disclosure,"toggle", () => {
+    if (!single) listen(disclosure,"toggle", () => {
       reset();
       if (!disclosure.open) {
         search.value = "";
@@ -266,13 +572,16 @@ function bindNodePickers(listen, signal) {
         if (other !== disclosure) other.open = false;
       // An input can arrive before the asynchronous native toggle
       // event. Never clear a query the operator just typed.
-      if (manual) manual.hidden = !search.value.trim();
       search.focus();
       read();
     });
     listen(search,"input", () => {
       reset();
-      if (manual) manual.hidden = !search.value.trim();
+      if (single) {
+        if (!isOpen()) reveal();
+        search.setCustomValidity(pending() && search.value ? field.dataset.pending : "");
+        manual.hidden = !search.value.trim();
+      }
       status.textContent = field.dataset.loading;
       timer = setTimeout(() => read(), 180);
     });
@@ -284,12 +593,42 @@ function bindNodePickers(listen, signal) {
     if (manual) listen(manual, "click", () => {
       if (search.value.trim()) select(search.value.trim());
     });
-    listen(disclosure,"keydown", event => {
-      if (event.defaultPrevented) return;
+    function highlight(index) {
+      const items = results.children;
+      items[active]?.setAttribute("aria-selected","false");
+      active = index;
+      items[active].setAttribute("aria-selected","true");
+      search.setAttribute("aria-activedescendant",items[active].id);
+      items[active].scrollIntoView({block:"nearest"});
+    }
+    listen(field,"keydown", event => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (single) {
+        if (event.target !== search) return;
+        if (event.key === "Escape" && (isOpen() || pending())) {
+          event.preventDefault();
+          close(true);
+        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          open();
+          const items = results.children;
+          if (!items.length) return;
+          highlight(Math.max(0, Math.min(items.length-1, active+(event.key === "ArrowDown" ? 1 : -1))));
+        } else if (event.key === "Enter") {
+          event.preventDefault();
+          if (active >= 0) select(results.children[active].dataset.nodeChoice);
+          else if (!isOpen()) open();
+          else {
+            reset();
+            read();
+          }
+        }
+        return;
+      }
       if (event.key === "Escape" && disclosure.open) {
         event.preventDefault();
         disclosure.open = false;
-        summary.focus();
+        disclosure.querySelector("summary").focus();
       } else if (event.target === search && event.key === "Enter") {
         event.preventDefault();
         clearTimeout(timer);
@@ -349,6 +688,9 @@ function bindDetailViews(listen) {
   syncDetailViews=hash=>{
     views.forEach(sync=>sync(hash));
     const target=fragmentTarget(hash);
+    // A pushState fragment does not necessarily update CSS :target.
+    const createBackup = document.getElementById("create-backup");
+    if (createBackup) createBackup.dataset.selected = String(target === createBackup);
     if(target instanceof HTMLDetailsElement) target.open=true;
   };
   syncDetailViews(location.hash);
@@ -357,13 +699,148 @@ function bindDetailViews(listen) {
   });
 }
 
+// Only resolved selector values cross the native Configure/Review boundary.
+// The server can reconstruct the exact type from that pair on Back or retry.
+function bindConnectionIntent(form, listen) {
+  const goals = form.querySelector("[data-link-goals]");
+  const path = form.elements.namedItem("connectivity");
+  const transfer = form.elements.namedItem("transfer");
+  if (!goals || !path || !transfer) return;
+  const buttons = [...goals.querySelectorAll("[data-link-goal]")];
+  const conflict = form.querySelector("[data-link-conflict]");
+  const change = conflict.querySelector("[data-link-change]");
+  const revert = conflict.querySelector("[data-link-revert]");
+  const required = form.querySelector("[data-link-engine-required]");
+  const preview = form.querySelector("[data-intent-preview]");
+  const previewPath = () => {
+    if (!preview) return;
+    const selected = key => {
+      const value=form.elements.namedItem(key), search=value.closest("[data-node-picker]").querySelector("[data-node-search]");
+      return search.hidden || search.value===value.value ? value.value : "";
+    };
+    const a=selected("node_a"), b=selected("node_b");
+    preview.hidden=false;
+    for (const [side, value] of [["a", a], ["b", b]]) {
+      const node = preview.querySelector("[data-intent-" + side + "]");
+      node.textContent = value || node.dataset.placeholder;
+    }
+    form.querySelector("[data-intent-same]").hidden=!a || a!==b;
+    preview.querySelector("[data-intent-kind]").textContent=conflict.hidden ?
+      buttons.find(btn=>btn.dataset.linkGoal===goal).querySelector("strong").textContent : "—";
+    preview.querySelector("[data-intent-path]").textContent=path.selectedOptions[0]?.textContent || "—";
+    preview.querySelector("[data-intent-transfer]").textContent=transfer.selectedOptions[0]?.textContent || "—";
+  };
+  listen(form,"input",previewPath);
+  listen(form,"change",previewPath);
+  const candidate = () => {
+    if (path.value === "existing") return "existing";
+    const forward = transfer.value !== "none";
+    return path.value === "new" ? (forward ? "composed" : "private") :
+      (forward ? "direct" : "logical");
+  };
+  let goal = candidate(), acceptedPath = path.value, acceptedTransfer = transfer.value;
+  let lastEngine = "";
+  const refresh = () => {
+    const next = candidate();
+    conflict.hidden = next === goal;
+    required.hidden = transfer.value !== "" || next === "existing";
+    if (required.hidden) transfer.removeAttribute("aria-describedby");
+    else transfer.setAttribute("aria-describedby", required.id);
+    for (const button of buttons) {
+      button.setAttribute("aria-pressed", String(button.dataset.linkGoal === goal));
+      if (button.dataset.linkGoal === next)
+        change.querySelector("span").textContent = button.querySelector("strong").textContent;
+    }
+    if (conflict.hidden) {
+      acceptedPath = path.value;
+      acceptedTransfer = transfer.value;
+      if (acceptedTransfer && acceptedTransfer !== "none") lastEngine = acceptedTransfer;
+    }
+    previewPath();
+    return conflict.hidden && required.hidden;
+  };
+  const apply = (intent, route, engine) => {
+    goal = intent;
+    path.value = route;
+    transfer.value = engine;
+    // Notify the existing draft, mode and navigation bindings as one resolved pair.
+    path.dispatchEvent(new Event("change", {bubbles:true}));
+    transfer.dispatchEvent(new Event("change", {bubbles:true}));
+  };
+  listen(goals, "click", event => {
+    const next = event.target.closest("[data-link-goal]")?.dataset.linkGoal;
+    if (!next) return;
+    if (next === "logical" || next === "private")
+      apply(next, next === "logical" ? "direct" : "new", "none");
+    else if (next === "existing")
+      apply(next, "existing", transfer.value || "none");
+    else
+      apply(next, next === "direct" ? "direct" : "new", transfer.value === "none" ? lastEngine : transfer.value);
+  });
+  listen(change, "click", () => {
+    apply(candidate(), path.value, path.value === "existing" ? transfer.value || "none" : transfer.value);
+    (required.hidden ? goals.querySelector('[aria-pressed="true"]') : transfer).focus();
+  });
+  listen(revert, "click", () => {
+    const field = acceptedPath !== path.value ? path : transfer;
+    apply(goal, acceptedPath, acceptedTransfer);
+    field.focus();
+  });
+  listen(path, "change", refresh);
+  listen(transfer, "change", refresh);
+  listen(window, "pageshow", refresh);
+  // Runs before the busy state, including implicit submission and formnovalidate.
+  listen(form, "submit", event => {
+    if (refresh()) return;
+    event.preventDefault();
+    (conflict.hidden ? transfer : change).focus();
+  });
+  refresh();
+  goals.hidden = false;
+}
+
+// Keep the original input as the only submitted value, including without JS.
+function bindDurationChoices(listen) {
+  for (const field of document.querySelectorAll("[data-duration-options]")) {
+    const input = field.querySelector("input");
+    const select = field.querySelector("select");
+    const preset = field.querySelector("[data-presets]");
+    const manual = input.closest("label");
+    // Go renders whole minutes/hours as 15m0s and 1h0m0s.
+    const duration = input.value.replace(/^(\d+h)0m0s$/, "$1").replace(/^(\d+m)0s$/, "$1");
+    const matching = [...select.options].some(option => option.value === duration);
+    select.value = matching ? duration : "custom";
+    let custom = select.value === "custom" ? input.value : "";
+    const render = () => {
+      manual.hidden = select.value !== "custom";
+      input.required = select.required && !manual.hidden;
+      input.value = manual.hidden ? select.value : custom;
+    };
+    listen(input, "input", () => { custom = input.value; });
+    listen(select, "change", () => {
+      render();
+      input.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    select.disabled = false;
+    preset.hidden = false;
+    render();
+  }
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
+  bindDurationChoices(listen);
   bindFieldDescriptions(document);
+  bindConnectionUpdates(viewBindings.signal);
+  waitForMonitorTargets(viewBindings.signal);
+  for (const card of document.querySelectorAll("[data-fleet-traffic],[data-fleet-metric]"))
+    bindRateChart(card, viewBindings.signal)();
+  bindOverview(document.querySelector("[data-network-overview]"), viewBindings.signal);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
+  bindNodeInventory(listen);
   for(const filters of document.querySelectorAll(".node-filters")) {
     const group=filters.querySelector("[name=group]");
     const role=filters.querySelector("[name=role]");
@@ -378,50 +855,64 @@ function bindPanelView() {
   const options=document.querySelector("[data-install-options]");
   if(options) {
     const mirror=options.querySelector("[name=mirror_url]");
+    const mode=options.querySelector("[name=certificate_expiry_mode]");
     const expiry=options.querySelector("[name=certificate_expiry]");
     const update=()=>{
       options.querySelector("[data-install-values]").textContent=[
         mirror.value ? mirror.labels[0].textContent : "",
-        expiry.value || options.querySelector("#independent-cert-help").textContent
+        mode.value==="date" && expiry.value ? expiry.value+" UTC" : mode.selectedOptions[0].textContent
       ].filter(Boolean).join(" · ");
     };
     listen(options,"input",update);
     update();
   }
-  listen(document.getElementById("theme"),"click", () => {
+  const changeTheme = () => {
     const root = document.documentElement;
     const dark = root.dataset.theme === "dark" || (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
     root.dataset.theme = dark ? "light" : "dark";
     try { localStorage.setItem("nodrix-theme", root.dataset.theme); } catch (_) {}
-  });
+  };
+  listen(document.getElementById("theme"), "click", changeTheme);
+  const localTheme = document.querySelector("[data-settings-theme]");
+  if (localTheme) {
+    localTheme.hidden = false;
+    listen(localTheme, "click", changeTheme);
+  }
   const toggle = document.getElementById("nav-toggle");
   const nav = document.getElementById("navigation");
-  listen(toggle,"click", event => {
-    const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
-    nav.dataset.open = String(open);
-    event.currentTarget.setAttribute("aria-expanded", String(open));
-  });
-  listen(document,"keydown", event => {
-    if (event.defaultPrevented || event.key !== "Escape" || !nav || nav.dataset.open !== "true" ||
-        !matchMedia("(max-width: 800px)").matches) return;
-    const picker = document.querySelector("[data-node-disclosure][open]");
-    if (picker) {
-      event.preventDefault();
-      picker.open = false;
-      picker.querySelector("summary")?.focus();
-      return;
+  const drawer = document.getElementById("nav-drawer");
+  // Move the same authorized links into the modal. With no dialog support
+  // (or no script) the ordinary inline navigation stays available.
+  if (nav && toggle && drawer && typeof drawer.showModal === "function") {
+    const mobile = matchMedia("(max-width: 800px)");
+    function dismiss() {
+      if (drawer.open) drawer.close();
+      if (nav.parentElement === drawer) drawer.after(nav);
+      nav.dataset.open = "false";
+      toggle.setAttribute("aria-expanded","false");
     }
-    event.preventDefault();
-    nav.dataset.open = "false";
-    toggle.setAttribute("aria-expanded", "false");
-    toggle.focus();
-  });
-  // Navigation remains visible when scripts are unavailable or fail before
-  // binding. Only collapse it after the toggle is operational.
-  if (toggle && nav) {
+    listen(toggle,"click", () => {
+      if (!mobile.matches || drawer.open) return;
+      drawer.append(nav);
+      nav.dataset.open = "true";
+      toggle.setAttribute("aria-expanded","true");
+      drawer.showModal();
+    });
+    listen(drawer,"close", () => { if (!drawer.open) dismiss(); });
+    listen(drawer,"click", event => {
+      if (event.target.closest("[data-close-nav],a[href]")) dismiss();
+      if (event.target !== drawer) return;
+      const rect = drawer.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right) dismiss();
+    });
+    listen(mobile,"change",dismiss);
+    viewBindings.signal.addEventListener("abort",dismiss,{once:true});
+    toggle.setAttribute("aria-haspopup","dialog");
+    toggle.setAttribute("aria-controls","nav-drawer");
     toggle.hidden = false;
     nav.dataset.navEnhanced = "true";
   }
+  for (const form of document.querySelectorAll("[data-connection-selection]")) bindConnectionIntent(form, listen);
   for (const form of document.querySelectorAll(".busy-form")) {
     listen(form,"submit", event => {
       if (event.defaultPrevented) return;
@@ -432,9 +923,10 @@ function bindPanelView() {
       message.textContent = form.dataset.working || "";
       form.appendChild(message);
       for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) {
-        // Preserve the native submitter's formaction and action value on
-        // these drafts. dataset.submitted still blocks duplicate submissions.
-        if ((form.hasAttribute("data-connection-selection") || form.hasAttribute("data-service-draft")) && button===event.submitter) continue;
+        // A disabled submitter loses its name/value before native form
+        // serialization (e.g. retirement mode). The form guards repeats.
+        if (button === event.submitter || button.disabled) continue;
+        button.dataset.busyDisabled = "true";
         button.disabled = true;
       }
     });
@@ -444,7 +936,10 @@ function bindPanelView() {
     for (const form of document.querySelectorAll(".busy-form")) {
       if (form.hasAttribute("data-install-outcome-unknown")) continue;
       delete form.dataset.submitted;
-      for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) button.disabled = false;
+      for (const button of form.querySelectorAll("button[data-busy-disabled]")) {
+        button.disabled = false;
+        delete button.dataset.busyDisabled;
+      }
       form.querySelector(".working-msg")?.remove();
     }
   });
@@ -454,6 +949,7 @@ function bindPanelView() {
     if (!preview) continue;
     const update = () => { preview.textContent = select.value ? (select.selectedOptions[0]?.textContent || "") : ""; };
     listen(select,"change", update);
+    listen(window,"pageshow",update);
     update();
   }
 
@@ -486,6 +982,8 @@ function bindPanelView() {
   }
   bindRepeatRows("[data-add-probe-dependency]", "[data-probe-dependency-list]", "[data-probe-dependency-template]", "[data-probe-dependency-row]", "[data-remove-probe-dependency]");
   bindRepeatRows("[data-repeat-add]", "[data-repeat-list]", "[data-repeat-template]", "[data-repeat-row]", "[data-repeat-remove]");
+
+  bindSuggestionPickers(listen, viewBindings.signal);
 
   // Keep the precise RFC3339 value as the sole submitted field. The picker
   // edits UTC directly, independent of the browser's timezone or DST rules.
@@ -610,11 +1108,39 @@ function bindPanelView() {
     });
   }
 
+  // Draft summary only. The signed server review controls actual traffic.
+  for (const form of document.querySelectorAll("[data-nt-form]")) {
+    const summary = form.closest(".nt-editor").querySelector("[data-nt-summary]");
+    const value = name => form.elements.namedItem(name)?.value.trim() || "";
+    const update = () => {
+      for (const side of summary.querySelectorAll("[data-nt-side]")) {
+        const prefix = side.dataset.ntSide + "_";
+        const reverse = prefix === "r_";
+        side.hidden = value("mode") === (reverse ? "forward" : "reverse");
+        const nodes = [value("node_a"),value("node_b")];
+        if (reverse) nodes.reverse();
+        side.querySelector("[data-nt-endpoints]").textContent = nodes.map(n => n || "—").join(" → ");
+        const path = value(prefix + "service_entry") ? summary.dataset.service : summary.dataset.direct;
+        const rate = value(prefix + "rate");
+        const offered = !rate ? summary.dataset.native : /^0+$/.test(rate) ? summary.dataset.unlimited : rate + " bit/s";
+        side.querySelector("[data-nt-work]").textContent = [path, value(prefix + "protocol").toUpperCase(),
+          (value(prefix + "duration") || "—") + " " + summary.dataset.seconds,
+          (value(prefix + "streams") || "—") + " × " + offered].join(" · ");
+      }
+      summary.hidden = false;
+    };
+    listen(form, "change", update);
+    listen(form, "input", update);
+    listen(form, "click", () => queueMicrotask(update));
+    update();
+  }
+
   // This is an unvalidated rendering of the operator's draft, not a
   // Controller preview or a claim that a native path exists.
   for (const form of document.querySelectorAll("[data-service-draft]")) {
     listen(form, "keydown", event => {
       if (event.key === "Enter" && !event.isComposing && event.target instanceof HTMLInputElement &&
+          !event.target.matches('input[data-choices][aria-expanded="true"]') &&
           !["button", "submit", "checkbox", "radio"].includes(event.target.type)) event.preventDefault();
     });
     const preview = form.querySelector("[data-service-preview]");
@@ -632,21 +1158,35 @@ function bindPanelView() {
     const update = () => {
       const rows = [...form.querySelectorAll("[data-repeat-row]")];
       const field = (row, name) => row.querySelector(`[name="${name}"]`)?.value.trim() || "";
-      show("[data-preview-endpoints]", rows.filter(row => row.querySelector('[name="endpoint_id"]')).map(row => {
-        const id = field(row, "endpoint_id"), address = field(row, "endpoint_address");
-        const port = field(row, "endpoint_port"), protocol = field(row, "endpoint_protocol");
-        return [id, address + (port ? ":" + port : ""), protocol].filter(Boolean).join(" · ");
+      const endpoints = rows.filter(row => row.querySelector('[name="endpoint_id"]'));
+      const bindings = rows.filter(row => row.querySelector('[name="binding_selection"]'));
+      const socket = row => {
+        const address = field(row, "endpoint_address"), port = field(row, "endpoint_port");
+        if (!port) return address;
+        const ipv6 = address.includes(":") && !address.startsWith("[");
+        return (ipv6 ? "[" + address + "]" : address) + ":" + port;
+      };
+      for (const role of ["ingress", "destination"]) {
+        show("[data-preview-" + role + "]", endpoints.filter(row => field(row, "endpoint_role") === role)
+          .map(row => field(row, "endpoint_id")).filter(Boolean));
+      }
+      show("[data-preview-endpoints]", endpoints.map(row => {
+        const id = field(row, "endpoint_id"), address = socket(row), protocol = field(row, "endpoint_protocol");
+        if (!id && !address && !protocol && !field(row, "endpoint_role")) return "";
+        const role = row.querySelector('[name="endpoint_role"]').selectedOptions[0]?.textContent;
+        return [role, id, address, protocol].filter(Boolean).join(" · ");
       }).filter(Boolean));
-      show("[data-preview-bindings]", rows.filter(row => row.querySelector('[name="binding_selection"]')).map(row => {
+      const nodes = [];
+      show("[data-preview-bindings]", bindings.map(row => {
         try {
           const s = JSON.parse(field(row, "binding_selection"));
+          nodes.push(s.node);
           return [s.node, s.resource, field(row, "binding_endpoints")].filter(Boolean).join(" · ");
         } catch (_) { return ""; }
       }).filter(Boolean));
       const dependencies = preview.querySelector("[data-preview-dependencies]");
       dependencies.replaceChildren();
-      const endpoints = rows.filter(row => row.querySelector('[name="endpoint_id"]'));
-      const bindings = rows.filter(row => row.querySelector('[name="binding_selection"]'));
+      show("[data-preview-nodes]", nodes);
       const appendText = (parent, text, node = false) => {
         const line = document.createElement("div"), value = document.createElement("bdi");
         if (node) {
@@ -673,8 +1213,7 @@ function bindPanelView() {
           const matching = endpoints.filter(endpoint => endpoint.querySelector('[name="endpoint_id"]').value === id);
           if (!matching.length) appendText(links, id + " · " + preview.dataset.missing, true);
           for (const endpoint of matching) {
-            const address = field(endpoint, "endpoint_address"), port = field(endpoint, "endpoint_port");
-            appendText(links, [id, address + (port ? ":" + port : ""), field(endpoint, "endpoint_protocol")].join(" · "), true);
+            appendText(links, [id, socket(endpoint), field(endpoint, "endpoint_protocol")].join(" · "), true);
           }
         }
         item.appendChild(links);
@@ -719,6 +1258,23 @@ function bindPanelView() {
 
   // The two SSH peers have independent auth choices. Disable inactive
   // secret fields rather than merely hiding them, so they are not sent.
+  // The Controller pins preset instants. Show the same UTC value even
+  // when the workstation uses another time zone or has a skewed clock.
+  for (const select of document.querySelectorAll("select")) {
+    if (!select.querySelector("option[data-utc]")) continue;
+    const hint=document.createElement("small");
+    hint.className="field-help";
+    hint.dir="ltr";
+    hint.setAttribute("aria-live","polite");
+    select.closest("label").append(hint);
+    const refresh=()=>{
+      hint.textContent=select.selectedOptions[0]?.dataset.utc || "";
+      hint.hidden=!hint.textContent;
+    };
+    listen(select,"change",refresh);
+    listen(window,"pageshow",refresh);
+    refresh();
+  }
   for (const section of document.querySelectorAll("[data-auth-when]")) {
     const [name, values] = section.dataset.authWhen.split(":");
     const select = section.closest("form")?.elements.namedItem(name);
@@ -730,6 +1286,7 @@ function bindPanelView() {
       for (const input of section.querySelectorAll("[data-required-when-active]")) input.required = active;
     };
     listen(select,"change", update);
+    listen(window,"pageshow",update);
     update();
   }
 
@@ -765,6 +1322,35 @@ function bindPanelView() {
 
   // Presentation only: the server still receives and validates the same values.
   // Hidden optional controls keep their values when a user switches back.
+  for (const review of document.querySelectorAll(".bk-review")) {
+    const form = review.closest("form"), output = review.querySelector("output");
+    const consent = review.querySelector("[data-active-consent]");
+    if (consent) {
+      const confirm = consent.querySelector("input");
+      const refresh = event => {
+        if (event?.target === confirm) return;
+        confirm.checked = false;
+        consent.hidden = form.elements.paused.checked;
+        confirm.required = !consent.hidden;
+      };
+      refresh();
+      listen(form, "input", refresh);
+      listen(form, "change", refresh);
+    }
+    const describe = () => {
+      if (!review.open) return;
+      const fields = [...form.elements].filter(el => el.name && !el.disabled &&
+        el.type !== "hidden" && el.type !== "submit" && el.labels?.length);
+      output.textContent = fields.map(el => {
+        if (el.type === "checkbox") return el.checked ? el.labels[0].textContent.trim() : "";
+        const value = el.selectedOptions?.[0]?.textContent || el.value;
+        return value ? el.labels[0].firstChild.textContent.trim() + " · " + value : "";
+      }).filter(Boolean).join("\n");
+    };
+    listen(review, "toggle", describe);
+    listen(form, "change", describe);
+    listen(form, "input", describe);
+  }
   for (const section of document.querySelectorAll("[data-display-when]")) {
     const [name, values] = section.dataset.displayWhen.split(":");
     const control = section.closest("form")?.elements.namedItem(name);
@@ -786,38 +1372,6 @@ function bindPanelView() {
   // Both selection and settings now live in the same native POST form:
   // reconfigure carries user values without browser storage or GET URLs.
   for (const form of document.querySelectorAll("[data-connection-selection]")) {
-    // Shortcuts only change the native selectors. Keep the latest transfer
-    // choice when toggling a private link or a metadata-only association.
-    const goals = form.querySelector("[data-link-goals]");
-    const path = form.elements.namedItem("connectivity");
-    const transfer = form.elements.namedItem("transfer");
-    if (goals && path && transfer) {
-      let lastTransfer = "";
-      const syncGoals = () => {
-        const forwards = transfer.value !== "none";
-        if (forwards) lastTransfer = transfer.value;
-        const selected = path.value === "existing" ? "existing" :
-          path.value === "new" ? (forwards ? "composed" : "private") :
-          (forwards ? "direct" : "logical");
-        for (const item of goals.querySelectorAll("[data-link-goal]"))
-          item.setAttribute("aria-pressed", String(item.dataset.linkGoal === selected));
-      };
-      listen(goals, "click", event => {
-        const goal = event.target.closest("[data-link-goal]")?.dataset.linkGoal;
-        if (!goal) return;
-        path.value = goal === "existing" ? "existing" :
-          goal === "private" || goal === "composed" ? "new" : "direct";
-        if (goal === "logical" || goal === "private") transfer.value = "none";
-        else if (goal !== "existing") transfer.value = lastTransfer || transfer.options[1].value;
-        path.dispatchEvent(new Event("change", {bubbles:true}));
-        transfer.dispatchEvent(new Event("change", {bubbles:true}));
-      });
-      listen(path, "change", syncGoals);
-      listen(transfer, "change", syncGoals);
-      listen(window, "pageshow", syncGoals);
-      syncGoals();
-      goals.hidden = false;
-    }
     const configuration = form.querySelector("[data-connection-configuration]");
     const notice = form.querySelector("[data-selection-changed]");
     if (!configuration || !notice) continue;
@@ -893,6 +1447,16 @@ function bindPanelView() {
     notice.hidden=!configuration.hidden;
   }
 }
+// A newly configured draft starts below the path picker. Keep errors,
+// explicit fragments and history restoration in control of their own focus.
+function focusConnectionSettings() {
+  const heading = document.getElementById("connection-settings");
+  if (!heading || location.hash || heading.closest("[hidden]") ||
+      document.querySelector("#panel-error, #operation-notice, #operation-preview")) return false;
+  heading.focus({preventScroll:true});
+  heading.scrollIntoView({block:"start"});
+  return true;
+}
 function focusPanelView() {
   const status = document.getElementById("panel-error") || document.getElementById("operation-notice") || document.getElementById("operation-preview");
   if (status) {
@@ -906,6 +1470,7 @@ function focusPanelView() {
   }
 }
 bindPanelView();
+if (performance.getEntriesByType("navigation")[0]?.type === "navigate") focusConnectionSettings();
 (document.getElementById("panel-error") || document.getElementById("operation-notice") || document.getElementById("operation-preview"))?.focus({preventScroll:false});
 
 // Progressive enhancement of authenticated, canonical read pages only.
@@ -1239,7 +1804,8 @@ function enableReadNavigation() {
       if (live.innerHTML!==incoming.innerHTML)
         live.replaceChildren(...[...incoming.childNodes].map(node=>document.importNode(node,true)));
     };
-    for (const selector of [".topbar","#navigation","#nav-toggle",".skip"]) sync(selector);
+    for (const selector of [".topbar","#navigation","#nav-toggle","#nav-drawer",".skip"]) sync(selector);
+    document.getElementById("nav-drawer").setAttribute("aria-label",next.getElementById("nav-drawer").getAttribute("aria-label"));
     document.getElementById("navigation").dataset.open="false";
     document.getElementById("nav-toggle").setAttribute("aria-expanded","false");
     currentMain().replaceWith(document.importNode(next.getElementById("main"),true));
@@ -1342,9 +1908,9 @@ function enableReadNavigation() {
       const finalURL=new URL(response.url);
       const type=response.headers.get("Content-Type")||"";
       if (finalURL.origin!==location.origin || !type.includes("text/html") || ![200,422].includes(response.status)) throw Error("unconfirmed");
-      const next=new DOMParser().parseFromString(await response.text(),"text/html");
+      const next=parsePanelHTML(await response.text());
       if (installation!==job) return;
-      const required=[".topbar","#navigation","#nav-toggle",".skip","#main"];
+      const required=[".topbar","#navigation","#nav-toggle","#nav-drawer",".skip","#main"];
       if (required.some(selector=>!next.querySelector(selector)) ||
         next.querySelector(".owner-label bdi")?.textContent!==document.querySelector(".owner-label bdi")?.textContent ||
         next.documentElement.lang!==document.documentElement.lang) throw Error("unconfirmed");
@@ -1394,9 +1960,9 @@ function enableReadNavigation() {
         nativeNavigate(response.redirected ? finalURL.href : url,pop);
         return;
       }
-      const next=new DOMParser().parseFromString(await response.text(),"text/html");
+      const next=parsePanelHTML(await response.text());
       if(pending!==job) return;
-      const required=[".topbar","#navigation","#nav-toggle",".skip","#main"];
+      const required=[".topbar","#navigation","#nav-toggle","#nav-drawer",".skip","#main"];
       if(next.body.dataset.panelView!==document.body.dataset.panelView ||
         required.some(selector=>!next.querySelector(selector)) ||
         next.querySelector(".owner-label bdi")?.textContent!==document.querySelector(".owner-label bdi")?.textContent) {
@@ -1413,7 +1979,7 @@ function enableReadNavigation() {
       if (!document.getElementById("panel-error") && !document.getElementById("operation-notice") && !document.getElementById("operation-preview")) {
         const position=pop && scrollPositions.get(activeKey);
         if(position) scrollTo(position);
-        else if(!scrollFragment(finalURL.hash)) scrollTo({top:0,left:0});
+        else if(!scrollFragment(finalURL.hash) && (pop || !focusConnectionSettings())) scrollTo({top:0,left:0});
       }
     } catch(error) {
       if(pending!==job || error.name==="AbortError") return;
@@ -1443,6 +2009,11 @@ function enableReadNavigation() {
     const url=eligibleURL(a.getAttribute("href"));
     if(!url) return;
     event.preventDefault();
+    if(a.hasAttribute("data-refresh-members")) {
+      url.hash="connection-view-members";
+      requestRead(url.href);
+      return;
+    }
     if(url.hash && samePage(activeURL,url.href)) {
       selectFragment(url,!!a.closest("[data-detail-navigation]"));
       return;
@@ -1557,3 +2128,386 @@ function enableReadNavigation() {
   });
 }
 enableReadNavigation();
+
+function overviewPlot(plot, period) {
+  plot.onfocus = plot.onkeydown = null;
+  plot.removeAttribute("tabindex");
+  const end = Math.floor(Number(plot.dataset.end)/60);
+  const start = end - period + 1;
+  const rows = plot.dataset.points.split(";").filter(Boolean)
+    .map(row => row.split(",").map(Number)).filter(row => row[0]>=start && row[0]<=end);
+  if (!plot.dataset.points) return;
+  const output = document.createElement("output");
+  plot.replaceChildren(output);
+  if (!rows.length) {
+    output.textContent = plot.dataset.noSamples;
+    return;
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("aria-hidden","true");
+  plot.prepend(svg);
+  function add(tag, attrs) {
+    const el = document.createElementNS(svg.namespaceURI,tag);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+    svg.append(el);
+    return el;
+  }
+  const percent = plot.hasAttribute("data-percent");
+  const max = percent ? 100 : Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
+  const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
+  const unit = percent ? "%" : ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
+  const span = Math.max(1, plot.clientWidth - 54);
+  const x = t => 48+span*(t-start)/(period-1);
+  const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
+  function label(x,y,value,anchor="start") {
+    add("text",{x,y,"text-anchor":anchor}).textContent=value;
+  }
+  label(0,10,unit);
+  for (const f of [0,.5,1]) {
+    const y = 94-72*f;
+    add("line",{x1:46,x2:x(end),y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
+    label(0,y+3,Number((max*f/scale).toPrecision(3)));
+  }
+  const ticks = Math.min(6, Math.max(2, Math.floor(span / 78)));
+  for(let i=0;i<=ticks;i++) {
+    const t = start + Math.round((period-1)*i/ticks);
+    label(x(t),114,time(t),i===ticks?"end":"middle");
+  }
+  // A change in sample coverage can masquerade as a sudden rate change.
+  const contiguous = (a,b) => a && b && b[0]===a[0]+1 && a.at(-1)===b.at(-1);
+  for(const col of (percent ? [1] : [1,2])) {
+    const color = col===1 ? "var(--series-ingress)" : "var(--series-egress)";
+    let d="";
+    rows.forEach((r,i)=>{
+      const cx=x(r[0]), cy=94-72*r[col]*(percent ? 100 : 8)/max;
+      d+=(contiguous(rows[i-1],r)?"L":"M")+cx+" "+cy;
+      if(!contiguous(rows[i-1],r) && !contiguous(r,rows[i+1]))
+        add("circle",{cx,cy,r:2,fill:color});
+    });
+    add("path",{d,fill:"none",stroke:color,"stroke-width":1.8});
+  }
+  const show = r => {
+    if (percent) {
+      output.textContent=time(r[0])+" UTC · "+(r[1]*100).toFixed(1)+"% · "+r[2]+(r[2]===1?" node":" nodes");
+      return;
+    }
+    output.textContent=time(r[0])+" UTC · ↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit+" · "+r[3]+(r[3]===1?" node":" nodes");
+  };
+  let index=rows.length-1;
+  plot.tabIndex=0;
+  plot.onkeydown=e=>{
+    if(!["ArrowLeft","ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    index=Math.max(0,Math.min(rows.length-1,index+(e.key==="ArrowLeft"?-1:1)));
+    show(rows[index]);
+  };
+  plot.onfocus=()=>{ if (!output.textContent) show(rows[index]); };
+  const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
+  svg.onpointerdown=svg.onpointermove=e=>{
+    const rect=svg.getBoundingClientRect(), pos=e.clientX-rect.left;
+    const minute=start+Math.round((pos-48)*(period-1)/span);
+    if (minute<start || minute>end) return show(rows[index]);
+    if (!byMinute.has(minute)) {
+      output.textContent=time(minute)+" UTC · "+plot.dataset.noSamples;
+      return;
+    }
+    index=byMinute.get(minute);
+    show(rows[index]);
+  };
+  show(rows[index]);
+}
+
+function bindRateChart(root, signal) {
+  let period = 60;
+  let plotWidth = 0;
+  const resize = new ResizeObserver(([entry])=>{
+    const plot = entry.target;
+    if (!plot.isConnected || plotWidth === plot.clientWidth) return;
+    plotWidth = plot.clientWidth;
+    overviewPlot(plot, period);
+  });
+  signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
+  return () => {
+    resize.disconnect();
+    const plot = root.querySelector(".ov-plot");
+    if (!plot || !plot.dataset.points) return;
+    plotWidth = plot.clientWidth;
+    resize.observe(plot);
+    const interval = root.querySelector("[data-period]");
+    if (interval) {
+      interval.value = String(period);
+      interval.hidden = false;
+      interval.onchange = () => {
+        period = Number(interval.value);
+        overviewPlot(plot, period);
+      };
+    }
+    overviewPlot(plot, period);
+  };
+}
+
+function bindOverview(root, signal) {
+  if (!root) return;
+  let current = "connections", paused = false, loading = false;
+  const setupChart = bindRateChart(root, signal);
+  const exceptions = new Set();
+  const filters = new Map();
+  const setup = () => {
+    setupChart();
+    const tools = root.querySelector(".ov-tools");
+    if (!tools) return;
+    tools.hidden = false;
+    const except = tools.querySelector("[data-exceptions]");
+    except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
+    tools.querySelector("[data-clear]").onclick = () => {
+      exceptions.delete(current);
+      search.value = states.value = "";
+      filter();
+    };
+    const search = tools.querySelector("input");
+    const states = tools.querySelector("select");
+    let rows = [];
+    const status = row => row.querySelector(current==="connections"?"td:last-child a":".status")?.textContent.trim() || "";
+    function filter() {
+      const text = search.value.trim().toLowerCase();
+      filters.set(current, [search.value, states.value]);
+      for (const row of rows) {
+        row.hidden = !row.textContent.toLowerCase().includes(text) ||
+          Boolean(states.value && status(row) !== states.value) ||
+          (exceptions.has(current) && ["running","recent"].includes(row.dataset.state));
+      }
+      except.setAttribute("aria-pressed",String(exceptions.has(current)));
+      tools.querySelector("output").textContent = rows.filter(row=>!row.hidden).length+" / "+rows.length;
+      root.querySelector("[data-empty]").hidden = !rows.length || rows.some(row => !row.hidden);
+    }
+    function show(view) {
+      current = view;
+      for (const button of tools.querySelectorAll("[data-view]"))
+        button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      for (const board of root.querySelectorAll("[data-board]")) {
+        board.hidden = board.dataset.board !== view;
+        if (!board.hidden) {
+          rows = [...board.querySelectorAll("tbody tr")];
+          const headers = [...board.querySelectorAll("thead th")];
+          for (const row of rows) {
+            for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
+          }
+          board.classList.add("ov-labelled");
+        }
+      }
+      tools.querySelector(".ov-controls").hidden = !rows.length;
+      const [text, state] = filters.get(view) || ["", ""];
+      search.value = text;
+      states.length = 1;
+      for (const name of new Set([...rows.map(status), state].filter(Boolean))) states.add(new Option(name, name));
+      states.value = state;
+      if (!states.value) states.selectedIndex = 0;
+      filter();
+    }
+    for (const button of tools.querySelectorAll("[data-view]"))
+      button.onclick = () => show(button.dataset.view);
+    search.oninput = states.onchange = filter;
+    show(current);
+  };
+  const refresh = root.querySelector("[data-refresh]");
+  const toggle = root.querySelector("[data-auto]");
+  setup();
+  if (!refresh || !toggle || document.querySelector("#panel-error")) return;
+  refresh.hidden = toggle.hidden = false;
+  toggle.onclick = () => {
+    paused = !paused;
+    toggle.firstElementChild.hidden = paused;
+    toggle.lastElementChild.hidden = !paused;
+  };
+  // Do not take focus from a reader or interfere with a pending selection.
+  const busy = () => paused || document.hidden ||
+    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,[data-overview-recent-operations] details[open]") ||
+    document.querySelector("#nav-drawer[open]");
+  async function update(manual) {
+    if (loading || signal.aborted || (!manual && busy())) return;
+    loading = true;
+    refresh.setAttribute("aria-busy","true");
+    const prev = root.querySelector("[data-retry]");
+    try {
+      const response = await fetch(location.href, {signal, cache:"no-store", redirect:"error"});
+      if (!response.ok) throw Error("read");
+      const doc = parsePanelHTML(await response.text());
+      const next = doc.querySelector("[data-network-overview]");
+      const session = 'form[action="/logout"] input[name="csrf"]';
+      if (!next || doc.querySelector("#panel-error") || !doc.querySelector(session) ||
+          doc.querySelector(session).value !== document.querySelector(session)?.value ||
+          doc.documentElement.lang !== document.documentElement.lang) throw Error("context");
+      if (signal.aborted || !root.isConnected || (!manual && busy())) return;
+      const stamp = next.querySelector(".page-head > div");
+      const incoming = document.createDocumentFragment();
+      const marker = next.querySelector("[data-retry]");
+      for (let el = marker.nextElementSibling; el; el = el.nextElementSibling)
+        incoming.append(document.importNode(el, true));
+      const oldForm = root.querySelector("#overview-link-traffic form");
+      const newForm = incoming.querySelector("#overview-link-traffic form");
+      if (oldForm) {
+        const edited = [...oldForm.elements].some(field => field.tagName === "SELECT"
+          ? [...field.options].some(option => option.selected !== option.defaultSelected && option.value)
+          : field.tagName === "INPUT" && field.value !== field.defaultValue);
+        if (edited) {
+          if (!newForm) throw Error("link selection unavailable");
+          for (const field of newForm.elements) {
+            const old = field.name && oldForm.elements.namedItem(field.name);
+            if (!old) continue;
+            field.value = old.value;
+            if (field.value !== old.value) throw Error("link no longer available");
+          }
+        }
+      }
+      for (const selector of ["#overview-link-traffic", ".ov-extra", "[data-overview-management]",
+          "[data-overview-connections]", "[data-overview-findings]", "[data-overview-capacity]"]) {
+        const previous = root.querySelectorAll(selector + " details");
+        incoming.querySelectorAll(selector + " details").forEach((item, i) => {
+          const old = previous[i];
+          if (old && old.querySelector("summary")?.textContent === item.querySelector("summary")?.textContent)
+            item.open = old.open;
+        });
+      }
+      if (incoming.querySelector(".ov-extra")) incoming.querySelector(".ov-extra").open = root.querySelector(".ov-extra").open;
+      const focusedAction = ["[data-clear]", "[data-exceptions]"].find(sel=>root.querySelector(sel+":focus"));
+      const expanded = new Set([...root.querySelectorAll(".ov-board .sample-summary[open]")].map(d=>d.closest("tr").querySelector("a").href));
+      for (const item of incoming.querySelectorAll(".ov-board .sample-summary"))
+        item.open = expanded.has(item.closest("tr").querySelector("a").href);
+      const focusedTab = root.querySelector("[data-view]:focus")?.dataset.view;
+      root.querySelector(".page-head > div").replaceWith(document.importNode(stamp,true));
+      while (prev.nextElementSibling) prev.nextElementSibling.remove();
+      root.append(incoming);
+      prev.hidden = true;
+      setup();
+      if (focusedAction) root.querySelector(focusedAction)?.focus({preventScroll:true});
+      if (focusedTab) root.querySelector(`[data-view="${focusedTab}"]`)?.focus({preventScroll:true});
+    } catch (_) {
+      if (!signal.aborted) prev.hidden = false;
+    } finally {
+      refresh.removeAttribute("aria-busy");
+      loading = false;
+    }
+  }
+  refresh.onclick = () => update(true);
+  const timer = setInterval(() => update(false),60000);
+  signal.addEventListener("abort", () => clearInterval(timer), {once:true});
+}
+
+function bindNodeInventory(listen) {
+  for (const button of document.querySelectorAll("[data-node-toggle]")) {
+    const row = document.getElementById(button.getAttribute("aria-controls"));
+    const details = row?.querySelector("details");
+    if (!details) continue;
+    const sync = () => {
+      row.hidden = !details.open;
+      button.setAttribute("aria-expanded",String(details.open));
+    };
+    button.hidden = false;
+    listen(button,"click",()=>{ details.open = !details.open; sync(); });
+    listen(details,"toggle",()=>{
+      if (!details.open && row.contains(document.activeElement)) button.focus();
+      sync();
+    });
+    sync();
+  }
+  for (const button of document.querySelectorAll("[data-contact-exceptions]")) {
+    const select = button.form.elements.namedItem("contact");
+    button.hidden = false;
+    const sync = () => button.setAttribute("aria-pressed", String(select.value==="exceptions"));
+    listen(select,"change",sync);
+    listen(window,"pageshow",sync);
+    listen(button,"click",()=>{
+      select.value = select.value==="exceptions" ? "" : "exceptions";
+      sync();
+      button.form.requestSubmit();
+    });
+    sync();
+  }
+}
+
+// Update read-only evidence only. No replacement of forms, navigation,
+// workflow progress, focus or an operator's expanded rows.
+function bindConnectionUpdates(signal) {
+  const notice = document.querySelector("[data-check-error]");
+  if (!notice) return;
+  const session = 'form[action="/logout"] input[name="csrf"]';
+  const selector = "[data-connection-live]";
+  let loading = false;
+  async function update() {
+    if (loading || document.hidden || signal.aborted || !notice.isConnected) return;
+    loading = true;
+    const request = new AbortController();
+    const cancel = () => request.abort();
+    signal.addEventListener("abort", cancel, {once:true});
+    const deadline = setTimeout(cancel, 15000);
+    try {
+      const response = await fetch(location.href, {signal:request.signal,cache:"no-store",redirect:"error"});
+      if (!response.ok) throw Error("read");
+      const doc = parsePanelHTML(await response.text());
+      if (signal.aborted || !notice.isConnected) return;
+      const next = new Map([...doc.querySelectorAll(selector)].map(el=>[el.dataset.connectionLive,el]));
+      const current = [...document.querySelectorAll(selector)];
+      if (doc.querySelector("#panel-error") || !doc.querySelector(session) ||
+          doc.querySelector(session).value !== document.querySelector(session)?.value ||
+          doc.documentElement.lang !== document.documentElement.lang ||
+          current.length !== next.size || current.some(el=>!next.has(el.dataset.connectionLive)))
+        throw Error("context");
+      for (const el of current) {
+        const fresh = next.get(el.dataset.connectionLive);
+        if (!el.isEqualNode(fresh)) {
+          const focused=el.contains(document.activeElement) ? document.activeElement.href : null;
+          el.replaceChildren(...fresh.childNodes);
+          if (focused) [...el.querySelectorAll("a")].find(a=>a.href===focused)?.focus({preventScroll:true});
+        }
+      }
+      notice.hidden = true;
+    } catch (_) {
+      if (!signal.aborted) notice.hidden = false;
+    } finally {
+      clearTimeout(deadline);
+      signal.removeEventListener("abort",cancel);
+      loading = false;
+    }
+  }
+  const timer = setInterval(update,30000);
+  signal.addEventListener("abort",()=>clearInterval(timer),{once:true});
+  document.addEventListener("visibilitychange",update,{signal});
+}
+
+function waitForMonitorTargets(signal) {
+  const waiting=document.querySelector("[data-monitor-wait]");
+  if (!waiting || location.pathname!=="/monitoring/reachability/definitions/new") return;
+  const warning=document.querySelector("[data-monitor-retry]");
+  let delay=2500;
+  async function retry() {
+    if (signal.aborted || !waiting.isConnected) return;
+    if (!document.hidden) {
+      const request=new AbortController();
+      const stop=()=>request.abort();
+      signal.addEventListener("abort",stop,{once:true});
+      const deadline=setTimeout(stop,15000);
+      try {
+        const response=await fetch(location.href,{signal:request.signal,cache:"no-store",redirect:"error"});
+        if (!response.ok) {
+          if (response.status>=400 && response.status<500 && !signal.aborted && waiting.isConnected) { location.reload(); return; }
+          throw Error("monitor read");
+        }
+        const doc=parsePanelHTML(await response.text());
+        if (!doc.querySelector(".monitor-setup")) throw Error("monitor context");
+        if (warning) warning.hidden=true;
+        if (!signal.aborted && waiting.isConnected && !doc.querySelector("[data-monitor-wait]")) {
+          location.reload();
+          return;
+        }
+      } catch (_) {
+        if (!signal.aborted && warning) warning.hidden=false;
+      } finally {
+        signal.removeEventListener("abort",stop);
+        clearTimeout(deadline);
+      }
+    }
+    if (!signal.aborted) timer=setTimeout(retry,delay=Math.min(delay*2,30000));
+  }
+  let timer=setTimeout(retry,delay);
+  signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
+}

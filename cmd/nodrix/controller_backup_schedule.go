@@ -17,6 +17,9 @@ func parseBackupSchedules(raw json.RawMessage) ([]controller.BackupSchedule, err
 		return nil, nil
 	}
 	var configs []struct {
+		AtUTC        string                      `json:"at_utc,omitempty"`
+		Weekday      *time.Weekday               `json:"weekday,omitempty"`
+		Name         string                      `json:"name,omitempty"`
 		Paused       bool                        `json:"paused,omitempty"`
 		ID           string                      `json:"id"`
 		Catalog      string                      `json:"catalog"`
@@ -36,7 +39,7 @@ func parseBackupSchedules(raw json.RawMessage) ([]controller.BackupSchedule, err
 	out := make([]controller.BackupSchedule, 0, len(configs))
 	ids := make(map[string]bool, len(configs))
 	for _, c := range configs {
-		p := controller.BackupSchedule{Paused: c.Paused, ID: c.ID, Catalog: c.Catalog, Interval: time.Duration(c.Interval), Timeout: time.Duration(c.Timeout), HistoryScope: c.HistoryScope,
+		p := controller.BackupSchedule{Name: c.Name, AtUTC: c.AtUTC, Weekday: c.Weekday, Paused: c.Paused, ID: c.ID, Catalog: c.Catalog, Interval: time.Duration(c.Interval), Timeout: time.Duration(c.Timeout), HistoryScope: c.HistoryScope,
 			Native: controller.NativeDumpProfile{Executable: c.Native.Executable, Service: c.Native.Service, ServiceFile: c.Native.ServiceFile}, References: c.References}
 		if err := p.Validate(); err != nil {
 			return nil, err

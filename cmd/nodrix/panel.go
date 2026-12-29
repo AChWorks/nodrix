@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,23 +44,36 @@ type panelSession struct {
 type panelCatalogChoice = controller.RecoveryCatalogSelection
 
 type panelScheduleView struct {
+	Name, Frequency, AtUTC, Weekday       string
+	Clock                                 controller.BackupSchedule
 	ID, Catalog, Interval, Timeout, Scope string
 	Paused                                bool
 	NextDue                               time.Time
 }
 type panelDestinationView struct {
+	Name                                                               string
 	ID, Schedule, Chat, Server, Check, Retry, Timeout, CaptionLanguage string
 	Evidence                                                           controller.TelegramDestinationEvidence
 	PartBytes, MaxBytes                                                uint64
 	Thread, Topic                                                      *int64
 	Paused                                                             bool
 }
+
+// These observations are local to the failed request. The catalog is the
+// source of durable history even when publication fails after a file removal.
+type panelCleanupAttempt struct {
+	ID, State          string
+	ObservedItem       *controller.BackupRetentionItem
+	ObservedCompletion *controller.BackupRetentionCompletion
+}
+
 type panelRetentionView struct {
 	ID, Catalog, Interval, Timeout, Age string
 	Count                               *int
 	Paused                              bool
 }
 type panelPage struct {
+	SessionDuration, SessionInput                          string
 	TelemetryRetention                                     *panelTelemetryRetentionView
 	NodeFleet                                              *controller.NodeFleetSnapshot
 	NodeFleetFailed                                        bool
@@ -67,8 +81,8 @@ type panelPage struct {
 	EngineDiscovery                                        *controller.BrowsePage[controller.MonitoringInstanceDiscovery]
 	EngineDiscoveryNext                                    string
 	EngineDiscoveryFailed                                  bool
-	EngineModes                                            map[engineModeKey]*controller.EngineInstanceMode
-	EngineModesFailed                                      bool
+	InventoryInstances                                     map[inventoryKey]*controller.MonitoringInstance
+	InventoryInstancesFailed                               bool
 	Human                                                  bool
 	ReadNavigation                                         bool
 	HumanView                                              *panelHumanView
@@ -80,8 +94,12 @@ type panelPage struct {
 	ViewState, ViewSignature, FailureStage, FailureClass   string
 	CatalogPath                                            string
 	LanguageEN, LanguageFA                                 string
+	RetentionAge                                           string
 	RetentionDigest, RetentionCutoff, RetentionCount       string
+	CleanupAttempt                                         *panelCleanupAttempt
 	RetentionOperations                                    []controller.BackupRetentionOperation
+	HistoryUnavailable                                     bool
+	StorageIncomplete                                      bool
 	IncompleteImports                                      []string
 	NewSchedule                                            panelScheduleView
 	NewDestination                                         panelDestinationView
@@ -92,6 +110,7 @@ type panelPage struct {
 	Catalog                                                string
 	BackupQuery                                            string
 	CatalogObserved                                        bool
+	RecoveryList                                           panelRecoveryList
 	Overview                                               controller.BackupCatalogOverview
 	LastBackup                                             *controller.BackupEntry
 	Backup                                                 *controller.BackupEntry
@@ -136,18 +155,37 @@ type panel struct {
 	mu          sync.Mutex
 	sessions    map[[32]byte]panelSession
 	lifetime    time.Duration
+	nextPrune   time.Time
 	secure      bool
+}
+
+func panelPrefixFamily(prefix string) string {
+	_, network, err := net.ParseCIDR(prefix)
+	if err != nil {
+		return "—"
+	}
+	if len(network.IP) == net.IPv4len {
+		return "IPv4"
+	}
+	return "IPv6"
 }
 
 func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
+		"dateOptions":                  panelDateOptions,
 		"registrationExpiryForm":       registrationExpiryForm,
 		"sshEndpointView":              sshEndpointView,
 		"pathOfferedBytes":             pathOfferedBytes,
+		"pathResult":                   pathDirectionResult,
+		"pathJitter":                   pathJitter,
+		"pathRTT":                      pathRTT,
+		"pathLoss":                     pathLoss,
 		"pathComparisons":              pathComparisons,
 		"serviceAttachURL":             serviceAttachURL,
 		"serviceEditURL":               serviceEditURL,
 		"serviceBase":                  serviceBase,
+		"serviceRoleKey":               serviceRoleKey,
+		"serviceSocket":                serviceSocket,
 		"serviceEditLink":              serviceEditLink,
 		"serviceAttachLink":            serviceAttachLink,
 		"serviceAttachNewLink":         serviceAttachNewLink,
@@ -163,6 +201,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionHasTransfer":        connectionHasTransfer,
 		"connectionOptions":            func(v ...string) []string { return v },
 		"connectionURL":                connectionURL,
+		"historyFilterDate":            historyFilterDate,
+		"localChecks":                  localChecks,
 		"connectionBase":               connectionBase,
 		"connectionLink":               connectionLink,
 		"connectionServiceURL":         connectionServiceURL,
@@ -205,6 +245,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"policyOpen":                   panelPolicyOpen,
 		"engines":                      nativeOperationEngines,
 		"jobStates":                    func() []string { return []string{"queued", "dispatched", "verified", "rejected", "uncertain"} },
+		"pickerActions":                func() []string { return []string{"inspect", "ensure", "start", "stop", "restart", "remove"} },
 		"opActions":                    nativeOperationActions,
 		"telemetryKind":                protocol.TelemetryKind,
 		"nativeRecordForm":             nativeRecordForm,
@@ -222,12 +263,16 @@ func newPanelTemplate() (*template.Template, error) {
 		"frpSelectionURL":              frpSelectionURL,
 		"payloadText":                  func(b []byte) string { return string(b) },
 		"routeOrder":                   func(index int) int { return index + 1 },
+		"grantActions":                 panelGrantActions,
 		"accessOperationLabel":         panelAccessOperationLabel,
 		"hasAdapterReport":             func(s []string) bool { return s != nil },
 		"providerFlag":                 panelProviderFlag,
 		"engineName":                   func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
+		"prefixFamily":                 panelPrefixFamily,
+		"nativeOptionLabel":            panelNativeOptionLabel,
 		"nodeState":                    panelNodeState,
 		"nodeURL":                      panelNodeURL,
+		"sampleAge":                    panelSampleAge,
 		"nodeName":                     panelNodeName,
 		"pathBitrate":                  panelBitrate,
 		"pathNodeName":                 panelPathNodeName,
@@ -268,16 +313,40 @@ func newPanelTemplate() (*template.Template, error) {
 		"nodePathURL":                  panelNodePathURL,
 		"optionalBytes":                panelOptionalBytes,
 		"percent":                      panelPercent,
-		"capacity":                     capacityValue,
-		"engine":                       panelEngine,
-		"opID":                         diagnostic.NewRequestID,
-		"elapsed":                      func(ns int64) string { return time.Duration(ns).String() },
-		"doctorFields":                 func() []string { return doctorIdentityFields },
-		"humanCanReadProbe":            humanCanReadProbe,
-		"probeDetailURL":               probeDetailURL,
-		"doctorIncidentsURL":           doctorIncidentsURL,
-		"probeKinds":                   func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
-		"probeLayers":                  func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
+		"overviewMbps": func(v *float64) string {
+			if v == nil {
+				return "—"
+			}
+			return fmt.Sprintf("%.3g", *v*8/1e6)
+		},
+		"fleetOrdinal": func(i int) int { return i + 1 },
+		"capacity":     capacityValue,
+		"engine":       panelEngine,
+		"opID":         diagnostic.NewRequestID,
+		"probeDuration": func(ns int64) string {
+			d := time.Duration(ns)
+			if d >= time.Second {
+				return d.Round(time.Millisecond).String()
+			}
+			if d >= time.Millisecond {
+				return d.Round(10 * time.Microsecond).String()
+			}
+			return d.String()
+		},
+		"elapsed":            func(ns int64) string { return time.Duration(ns).String() },
+		"doctorFields":       func() []string { return doctorIdentityFields },
+		"humanCanReadProbe":  humanCanReadProbe,
+		"probeDetailURL":     probeDetailURL,
+		"doctorIncidentsURL": doctorIncidentsURL,
+		"connectionSingleCheck": func(c controller.ConnectionCheck) []controller.ConnectionCheck {
+			return []controller.ConnectionCheck{c}
+		},
+		"monitorIntervals":  func() []string { return []string{"30s", "1m", "5m", "15m"} },
+		"connectionEngines": connectionEngines,
+		"monitorMethods":    func() []string { return monitorMethods },
+		"monitorHint":       monitorHint,
+		"probeKinds":        func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
+		"probeLayers":       func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
 		"probeProtocolFields": func() []string {
 			return []string{"probe_target_id", "probe_bind_address", "probe_interface"}
 		},
@@ -300,12 +369,17 @@ func newPanelTemplate() (*template.Template, error) {
 			}
 			return t.UTC().Format("2006-01-02 15:04:05 UTC")
 		},
-		"scope":          panelHistoryScope,
-		"reportSections": panelReportSections,
-		"backupFailures": panelBackupFailures,
-		"stateGuide":     panelStateGuidance,
-		"failureGuide":   panelFailureGuidance,
-		"findingAction":  panelFindingAction,
+		"scope":            panelHistoryScope,
+		"archiveName":      panelArchiveName,
+		"archiveAvailable": panelArchiveAvailable,
+		"scheduleDays":     func() []string { return []string{"bk_sun", "bk_mon", "bk_tue", "bk_wed", "bk_thu", "bk_fri", "bk_sat"} },
+		"weekdayNumber":    strconv.Atoi,
+		"dayIndex":         func(i int) string { return strconv.Itoa(i) },
+		"reportSections":   panelReportSections,
+		"backupFailures":   panelBackupFailures,
+		"stateGuide":       panelStateGuidance,
+		"failureGuide":     panelFailureGuidance,
+		"findingAction":    panelFindingAction,
 
 		"accessExpiry": panelAccessExpiry,
 		"partCount": func(a controller.BackupDeliveryEntry) uint64 {
@@ -315,7 +389,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/settings.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -357,6 +431,9 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	if origin != nil && origin.Scheme == "https" {
 		p.secure = true
 	}
+	if err = p.initSessions(); err != nil {
+		return nil, err
+	}
 	p.operationalRoutes()
 	p.mux.HandleFunc("GET /v1/node-enrollment/{id}", p.independentExchange)
 	p.mux.HandleFunc("POST /v1/node-enrollment/{id}", p.independentExchange)
@@ -367,6 +444,8 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("GET /login", p.loginPage)
 	p.mux.HandleFunc("POST /login", p.login)
 	p.mux.HandleFunc("POST /logout", p.withSession(p.logout))
+	p.mux.HandleFunc("GET /assets/login.css", p.asset("login.css", "text/css; charset=utf-8"))
+	p.mux.HandleFunc("GET /assets/login.js", p.asset("login.js", "text/javascript; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/connection-no-script.css", p.asset("connection-no-script.css", "text/css; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
@@ -383,11 +462,13 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /storage/preview", p.withOwner(p.retentionPreview))
 	p.mux.HandleFunc("POST /storage/apply", p.withOwner(p.retentionApply))
 	p.mux.HandleFunc("POST /retention", p.withOwner(p.saveRetention))
+	p.mux.HandleFunc("POST /settings/sessions", p.withOwner(p.saveSessionPolicy))
 	p.mux.HandleFunc("GET /settings", p.withOwner(p.settings))
 	p.mux.HandleFunc("GET /settings/access", p.withOwner(p.accessList))
 	p.mux.HandleFunc("GET /settings/access/{id}", p.withOwner(p.accessDetail))
 	p.mux.HandleFunc("POST /settings/access/preview", p.withOwner(p.accessPreview))
 	p.mux.HandleFunc("POST /settings/access/submit", p.withOwner(p.accessSubmit))
+	p.mux.HandleFunc("POST /restore/catalog", p.withOwner(p.importCatalogBackup))
 	p.mux.HandleFunc("GET /restore", p.withOwner(p.restoreHome))
 	p.mux.HandleFunc("POST /restore/import", p.withOwner(p.importBackup))
 	p.mux.HandleFunc("GET /restore/{id}", p.withOwner(p.restoreImport))
@@ -518,6 +599,12 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 	_, _ = rendered.WriteTo(w)
 }
 func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage string, err error) {
+	if v.Page == "storage" && v.BackupStorage == nil && r.Method == http.MethodPost {
+		if v.Catalog == "" && r.URL.Path == "/retention" {
+			_, _ = p.catalog(&v, "")
+		}
+		_ = p.observeStorage(r, &v)
+	}
 	if errors.Is(err, controller.ErrBrowseQuery) {
 		err = diagnostic.Known("operations.query", "validation", controller.ErrBrowseQuery)
 	}
@@ -593,13 +680,17 @@ func (p *panel) session(r *http.Request) (panelSession, bool) {
 	}
 	k := sha256.Sum256([]byte(c.Value))
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	s, ok := p.sessions[k]
-	if ok && !time.Now().Before(s.Expires) {
+	if ok && !s.Expires.After(time.Now()) {
 		delete(p.sessions, k)
+		p.mu.Unlock()
 		return panelSession{}, false
 	}
-	return s, ok
+	p.mu.Unlock()
+	if ok {
+		return s, true
+	}
+	return p.resumeLogin(r, c.Value, k)
 }
 func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	v := p.page(r, panelSession{}, "login")
@@ -640,20 +731,17 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	token := panelToken()
-	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().Add(p.lifetime), Human: human, HumanID: id}
-	p.mu.Lock()
-	now := time.Now()
-	for k, old := range p.sessions {
-		if !now.Before(old.Expires) {
-			delete(p.sessions, k)
-		}
+	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().UTC().Add(p.loginLifetime()), Human: human, HumanID: id}
+	if err := p.startLogin(r, token, s); err != nil {
+		http.Error(w, "Unable to save the login session.", 503)
+		return
 	}
-	if c, e := r.Cookie("nodrix-session"); e == nil {
-		delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+	cookie := &http.Cookie{Name: "nodrix-session", Value: token, Path: "/", HttpOnly: true, Secure: p.secure, SameSite: http.SameSiteLaxMode}
+	if r.PostForm.Get("remember") == "yes" {
+		cookie.Expires = s.Expires
+		cookie.MaxAge = int(time.Until(s.Expires)/time.Second) + 1
 	}
-	p.sessions[sha256.Sum256([]byte(token))] = s
-	p.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: token, Path: "/", HttpOnly: true, Secure: p.secure, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, cookie)
 	p.redirect(w, r, "/")
 }
 
@@ -703,10 +791,14 @@ func (p *panel) logout(w http.ResponseWriter, r *http.Request, s panelSession) {
 	}
 	if c, e := r.Cookie("nodrix-session"); e == nil {
 		p.mu.Lock()
-		delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+		err := p.revokeLogin(sha256.Sum256([]byte(c.Value)))
 		p.mu.Unlock()
+		if err != nil {
+			http.Error(w, "Could not complete sign out. Retry.", 503)
+			return
+		}
 	}
-	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: "", Path: "/", HttpOnly: true, Secure: p.secure, MaxAge: -1, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: "nodrix-session", Value: "", Path: "/", HttpOnly: true, Secure: p.secure, MaxAge: -1, SameSite: http.SameSiteLaxMode})
 	p.redirect(w, r, "/login")
 }
 
@@ -763,6 +855,9 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 		return
 	}
 	v.CatalogObserved = true
+	imports, incomplete, importErr := p.listImports(r.Context())
+	v.RecoveryList = panelCatalogSummary(v.Overview, v.Catalog, imports)
+	v.RecoveryList.Partial = importErr != nil || len(incomplete) > 0
 	for i := range v.Overview.Catalog.Entries {
 		if v.Overview.Catalog.Entries[i].ID == v.Overview.Catalog.LastCompletedID {
 			v.LastBackup = &v.Overview.Catalog.Entries[i]
@@ -773,7 +868,10 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 	if q := strings.ToLower(strings.TrimSpace(v.BackupQuery)); q != "" {
 		var filtered []controller.BackupEntry
 		for _, e := range v.Overview.Catalog.Entries {
-			hay := e.ID + " " + e.State + " " + e.ArtifactState
+			hay := e.ID + " " + e.State + " " + e.ArtifactState + " " + panelArchiveName(v.Lang, e) + " " + panelStatus(v.Lang, e.ArtifactState)
+			if e.Start != nil {
+				hay += " " + e.Start.CreatedAt.Format(time.RFC3339)
+			}
 			if e.Completion != nil && e.Completion.Artifact != nil {
 				hay += " " + e.Completion.Artifact.DatabaseScope + " " + e.Completion.At.Format(time.RFC3339)
 			}
@@ -968,7 +1066,7 @@ func (p *panel) deliver(w http.ResponseWriter, r *http.Request, s panelSession) 
 func (p *panel) fillPolicies(v *panelPage) {
 	v.Schedules, v.Destinations, v.Retention = nil, nil, nil
 	v.ConfigWritable, v.ConfigError = false, ""
-	v.NewSchedule = panelScheduleView{Catalog: p.cfg.Catalog, Scope: string(recovery.FullDatabase)}
+	v.NewSchedule = panelScheduleView{Frequency: "daily", AtUTC: "03:00", Weekday: "1", Catalog: p.cfg.Catalog, Scope: string(recovery.FullDatabase)}
 	v.NewDestination = panelDestinationView{Paused: true, CaptionLanguage: v.Lang}
 	v.NewRetention = panelRetentionView{Catalog: p.cfg.Catalog, Paused: true}
 
@@ -986,19 +1084,29 @@ func (p *panel) fillPolicies(v *panelPage) {
 		v.ConfigError = diagnostic.Describe(e).String()
 	}
 	for _, s := range g.schedules {
-		v.Schedules = append(v.Schedules, panelScheduleView{ID: s.ID, Catalog: s.Catalog, Interval: s.Interval.String(), Timeout: optionalDuration(s.Timeout), Scope: string(s.HistoryScope), Paused: s.Paused})
+		row := panelScheduleView{Name: s.Name, Frequency: "interval", AtUTC: "03:00", Weekday: "1", ID: s.ID, Catalog: s.Catalog, Interval: s.Interval.String(), Timeout: optionalDuration(s.Timeout), Scope: string(s.HistoryScope), Paused: s.Paused}
+		if s.AtUTC != "" {
+			row.Clock = controller.BackupSchedule{ID: s.ID, AtUTC: s.AtUTC, Weekday: s.Weekday, Interval: s.Interval}
+			row.AtUTC = s.AtUTC
+			row.Frequency = "daily"
+			if s.Weekday != nil {
+				row.Frequency = "weekly"
+				row.Weekday = strconv.Itoa(int(*s.Weekday))
+			}
+		}
+		v.Schedules = append(v.Schedules, row)
 	}
 	for _, d := range g.deliveries {
 		sel, e := d.Selection()
 		if e != nil {
 			continue
 		}
-		v.Destinations = append(v.Destinations, panelDestinationView{ID: d.ID, CaptionLanguage: d.Destination.CaptionLanguage, Evidence: sel.Destination, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
+		v.Destinations = append(v.Destinations, panelDestinationView{Name: d.Name, ID: d.ID, CaptionLanguage: d.Destination.CaptionLanguage, Evidence: sel.Destination, Schedule: d.ScheduleID, Chat: sel.Destination.ChatID, Server: sel.Destination.Server, Check: d.CheckInterval.String(), Retry: optionalDuration(d.RetryInterval), Timeout: optionalDuration(d.Timeout), PartBytes: d.Destination.PartBytes, MaxBytes: d.Destination.MaxDocumentBytes, Thread: d.Destination.MessageThreadID, Topic: d.Destination.DirectMessagesTopicID, Paused: d.Paused})
 	}
 	for _, x := range g.retention {
 		age := ""
 		if x.MaxAge != nil {
-			age = x.MaxAge.String()
+			age = retentionAgeLabel(*x.MaxAge)
 		}
 		v.Retention = append(v.Retention, panelRetentionView{x.ID, x.Catalog, x.SweepInterval.String(), optionalDuration(x.Timeout), age, x.MaxArtifacts, x.Paused})
 	}
@@ -1080,16 +1188,32 @@ func (p *panel) schedules(w http.ResponseWriter, r *http.Request, s panelSession
 					completed = &candidate
 				}
 			}
-			if !uncertain && completed != nil && completed.Completion != nil {
-				interval, _ := time.ParseDuration(x.Interval)
-				x.NextDue = completed.Completion.At.Add(interval)
+			if !uncertain {
+				if x.Clock.AtUTC != "" {
+					x.NextDue = x.Clock.NextScheduledTime(cat.Entries, time.Now())
+				} else if completed != nil {
+					interval, _ := time.ParseDuration(x.Interval)
+					x.NextDue = latest.Add(interval)
+				}
 			}
 		}
 	}
 	p.render(w, r, v, http.StatusOK)
 }
 func (p *panel) settings(w http.ResponseWriter, r *http.Request, s panelSession) {
+	p.showSettings(w, r, s, false)
+}
+func (p *panel) showSettings(w http.ResponseWriter, r *http.Request, s panelSession, invalid bool) {
 	v := p.page(r, s, "settings")
+	v.SessionDuration = p.loginLifetime().String()
+	p.takeFlash(r, &v)
+	status := 200
+	if invalid {
+		v.SessionInput = r.PostForm.Get("custom_lifetime")
+		v.LanguageEN, v.LanguageFA = "/settings?lang=en#sessions", "/settings?lang=fa#sessions"
+		v.Error = panelText(v.Lang, "sessions_invalid")
+		status = 422
+	}
 	v.Listen = p.cfg.Listen
 	v.Endpoint = p.cfg.PublicURL
 	v.TLSMode = "local_http"
@@ -1100,7 +1224,7 @@ func (p *panel) settings(w http.ResponseWriter, r *http.Request, s panelSession)
 	} else if p.secure {
 		v.TLSMode = "https_ingress"
 	}
-	p.render(w, r, v, http.StatusOK)
+	p.render(w, r, v, status)
 }
 func (p *panel) storagePage(r *http.Request, s panelSession) panelPage {
 	v := p.page(r, s, "storage")
@@ -1110,29 +1234,42 @@ func (p *panel) storagePage(r *http.Request, s panelSession) panelPage {
 }
 func (p *panel) storage(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v := p.storagePage(r, s)
-	path, selectedErr := p.catalog(&v, r.URL.Query().Get("catalog"))
+	_, selectedErr := p.catalog(&v, r.URL.Query().Get("catalog"))
 	if selectedErr != nil {
 		p.fail(w, r, v, "storage", selectedErr)
 		return
 	}
+	v.RetentionAge = r.URL.Query().Get("age")
+	v.RetentionCount = r.URL.Query().Get("count")
+	if e := p.observeStorage(r, &v); e != nil {
+		p.fail(w, r, v, "storage", e)
+		return
+	}
+	p.render(w, r, v, http.StatusOK)
+}
+
+// Storage observations are independent of a particular cleanup selection.
+// A failed measurement must not overwrite an actionable validation error.
+func (p *panel) observeStorage(r *http.Request, v *panelPage) error {
 	var paths []string
 	for _, c := range v.Catalogs {
 		paths = append(paths, c.Path)
 	}
 	u, e := controller.InspectBackupStorage(r.Context(), paths)
 	v.BackupStorage = &u
-	v.RetentionOperations, selectedErr = controller.ListBackupRetentions(r.Context(), path)
-	e = errors.Join(e, selectedErr)
+	if v.CatalogPath != "" {
+		ops, err := controller.ListBackupRetentions(r.Context(), v.CatalogPath)
+		v.RetentionOperations = ops
+		v.HistoryUnavailable = err != nil
+		e = errors.Join(e, err)
+	}
 	if p.backup != nil {
 		d, err := p.backup.store.InspectStorage(r.Context())
 		v.DatabaseStorage = &d
 		e = errors.Join(e, err)
 	}
-	if e != nil {
-		p.fail(w, r, v, "storage", e)
-		return
-	}
-	p.render(w, r, v, http.StatusOK)
+	v.StorageIncomplete = e != nil
+	return e
 }
 func (p *panel) listImports(ctx context.Context) ([]panelImport, []string, error) {
 	files, err := os.ReadDir(p.cfg.State)

@@ -93,6 +93,24 @@ export async function validateLifecycleBrowser(page, base) {
     }
     await page.setViewportSize({width:390,height:844});
     const canceled = await preview("fa", "start");
+    // Exercise the same busy form handler as named confirmation actions.
+    // Cancel both events locally, leaving the signed draft unsubmitted.
+    await canceled.confirm.check();
+    const captured = await canceled.submit.evaluate(form => {
+        const button = form.querySelector("button.primary");
+        button.name = "mode";
+        button.value = "detach";
+        const values = [];
+        form.addEventListener("submit", event => {
+            if (!event.defaultPrevented) values.push(new FormData(form, event.submitter).get("mode"));
+            event.preventDefault();
+        });
+        form.requestSubmit(button);
+        form.requestSubmit(button);
+        return values;
+    });
+    if (captured.length !== 1 || captured[0] !== "detach")
+        throw Error("busy form lost the selected mode or accepted a duplicate");
     await load(current, "en"); // no submit; server will verify absent job
     const selected = await preview("en", "start");
     await selected.confirm.check();

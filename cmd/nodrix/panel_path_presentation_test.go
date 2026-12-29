@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
-	"github.com/AChWorks/nodrix/internal/evidence"
+	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -74,5 +76,99 @@ func TestPathReviewAndChildReceipts(t *testing.T) {
 				t.Error("receipt detail was not escaped")
 			}
 		})
+	}
+}
+
+func TestRepeatReverseWorkloadKeepsScopeAndNewIdentity(t *testing.T) {
+	rate := uint64(0)
+	d := protocol.PathDirection{Direction: "b_to_a", Protocol: "tcp", Port: 5012, DurationSeconds: 4, Streams: 2, Bitrate: &rate,
+		Sender:   protocol.PathEndpoint{Node: "two", Address: "192.0.2.2", Interface: "eth1"},
+		Receiver: protocol.PathEndpoint{Node: "one", Address: "192.0.2.1"},
+		Service:  &protocol.PathService{Entry: "192.0.2.3:1234", ConnectorRole: "receiver"}}
+	run := protocol.PathRun{ID: "old", PlanID: "old-plan", Revision: 9, WindowSeconds: 15, Directions: []protocol.PathDirection{d}}
+	fields := map[string]string{"run_id": "new", "plan_id": "new-plan", "revision": "1", "r_rate": "1000"}
+	repeatPathForm(fields, run)
+	if fields["node_a"] != "one" || fields["node_b"] != "two" || fields["mode"] != "reverse" {
+		t.Fatal(fields)
+	}
+	got, err := parseNativePathForm(context.Background(), fields, nil)
+	if err != nil || got.ID != "new" || got.PlanID != "new-plan" || got.Revision != 1 || !reflect.DeepEqual(got.Directions, run.Directions) {
+		t.Fatalf("repeat %+v %v", got, err)
+	}
+	run.Directions[0].Bitrate = nil
+	run.Directions[0].Receiver.Dependencies = []protocol.ProbeDependency{{Resource: "stl:one"}, {Resource: "address:two"}}
+	repeatPathForm(fields, run)
+	if fields["r_rate"] != "" || fields["r_receiver_deps"] != "stl:one address:two" {
+		t.Fatal(fields)
+	}
+}
+
+func TestPathTrendDirectionAndGaps(t *testing.T) {
+	m := controller.PathRunDirectionSummary{Sender: "edge", Receiver: "origin", Direction: "a_to_b", Workload: "tcp"}
+	var runs []controller.PathRunSummary
+	one, zero, mss := uint64(1), uint64(0), uint64(1460)
+	var z8 uint8
+	var zf float64
+	w := evidence.IPerfWorkload{Version: "iperf 3.18", Protocol: "TCP", Streams: &one, BlockSize: &one, OmitSeconds: &zf, DurationSeconds: &zf, TargetBytes: &zero, TargetBlocks: &zero, Reverse: &z8, Bidir: &z8, TOS: &z8, TargetBitrate: &zero, FQRate: &zero, SocketBuffer: &zero, TCPMSSDefault: &mss}
+	results := map[string][]controller.PathDirectionResult{}
+	for _, id := range []string{"new", "unrelated", "middle", "old"} {
+		runs = append(runs, controller.PathRunSummary{ID: id, Matches: []controller.PathRunDirectionSummary{m}})
+		group := "selected"
+		if id == "unrelated" {
+			group = "other"
+		}
+		results[id] = []controller.PathDirectionResult{
+			{Direction: "a_to_b", State: "observed", Receiver: &evidence.ReceiverMeasurement{RunID: id, ReportSHA256: id, Workload: w}, SenderMeanRTTUS: 700, RTTGroup: group},
+			{Direction: "b_to_a", State: "observed", Receiver: &evidence.ReceiverMeasurement{}, SenderMeanRTTUS: 800, RTTGroup: "reverse"},
+		}
+	}
+	trends := pathLatencyHistory(runs, results)
+	if len(trends) != 1 || len(trends[0].Samples) != 3 || trends[0].High != 700 || pathRTT(700) != "0.700 ms" || pathRTT(0) != "—" {
+		t.Fatal(trends)
+	}
+	points := trends[0].Samples
+	if points[0].ID != "old" || !points[0].Join || points[1].Join || points[2].ID != "new" {
+		t.Fatal(points)
+	}
+	other := uint64(1360)
+	old := results["old"][0].Receiver
+	old.Workload.TCPMSSDefault = &other
+	if got := pathLatencyHistory(runs, results)[0].Samples; len(got) != 2 || got[0].Join {
+		t.Fatal("changed receiver MSS", got)
+	}
+	old.Workload = w
+	old.Workload.Version = "iperf 3.19"
+	if got := pathLatencyHistory(runs, results)[0].Samples; len(got) != 2 {
+		t.Fatal("changed receiver version", got)
+	}
+	old.Workload = w
+	results["middle"][0].Receiver.Workload.TCPMSSDefault = &zero
+	if got := pathLatencyHistory(runs, results)[0].Samples; len(got) != 3 || got[0].Join {
+		t.Fatal("unknown receiver MSS", got)
+	}
+	jitter := 0.4265260220935513
+	if pathJitter(&jitter) != "0.4265 ms" || pathJitter(nil) != "—" {
+		t.Fatal("jitter precision")
+	}
+	packets, lost := uint64(200), uint64(0)
+	reading := &evidence.ReceiverMeasurement{Packets: &packets, LostPackets: &lost}
+	if pathLoss(reading) != "0%" || pathLoss(nil) != "—" {
+		t.Fatal("missing or zero loss")
+	}
+	lost = 1
+	if pathLoss(reading) != "0.5%" {
+		t.Fatal(pathLoss(reading))
+	}
+	packets = 0
+	if pathLoss(reading) != "—" {
+		t.Fatal("undefined denominator")
+	}
+}
+
+func TestPathGoodputUnitRounding(t *testing.T) {
+	for rate, want := range map[float64]string{999499: "999 kbit/s", 999500: "1 Mbit/s", 999995: "1 Mbit/s", 1000000: "1 Mbit/s", 1049000: "1.05 Mbit/s", 999900000: "1 Gbit/s"} {
+		if got := panelBitrate(rate); got != want {
+			t.Errorf("%g: got %s, want %s", rate, got, want)
+		}
 	}
 }

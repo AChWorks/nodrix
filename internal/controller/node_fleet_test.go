@@ -378,10 +378,14 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != a || monitor.Resources[a] != nil || monitor.Links[a] != nil || monitor.Nodes.NextCursor == "" {
 		t.Fatal("ungranted monitoring data or bad cursor", monitor)
 	}
+	if monitor.Summary.Total != 2 || monitor.Summary.OutsideScope != 1 || len(monitor.Summary.Preview) != 0 {
+		t.Fatalf("wrong scoped summary: %+v", monitor.Summary)
+	}
+	firstCoverage := monitor.Summary.MonitoringFleetCoverage
 	monitorQ.Cursor = monitor.Nodes.NextCursor
 	monitor, e = h.ReadMonitoringFleet(ctx, session, monitorQ)
 	must(e)
-	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != n || monitor.Resources[n] == nil || monitor.Resources[n].Capacity == nil || monitor.Links[n] == nil || monitor.Nodes.NextCursor != "" {
+	if len(monitor.Nodes.Items) != 1 || monitor.Nodes.Items[0].Node != n || monitor.NodeRates[n] != nil || len(monitor.Metrics()[0].Points) != 0 || monitor.Summary.MonitoringFleetCoverage != firstCoverage || monitor.Resources[n] == nil || monitor.Resources[n].Capacity == nil || monitor.Links[n] == nil || monitor.Nodes.NextCursor != "" {
 		t.Fatal("monitoring scoped page mismatch", monitor)
 	}
 	// Re-read current grants without requiring a new login.
@@ -547,7 +551,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 	}
 	presentOnly, e := s.ListResources(ctx, BrowseQuery{Node: n, Search: "frp:present"})
 	must(e)
-	unreadModes, e := h.ReadEngineInstanceModes(ctx, session, presentOnly.Items)
+	unreadModes, e := h.ReadInventoryInstances(ctx, session, presentOnly)
 	must(e)
 	if len(unreadModes) != 0 {
 		t.Fatal("resource grant implied recorded mode/role access", unreadModes)
@@ -566,6 +570,18 @@ func TestNodeFleetPostgres(t *testing.T) {
 	row := limitedInstances.Items[0]
 	if row.Role != "server" || !row.ConnectionsRead || len(row.Connections) != 2 || row.Connections[0].CanDetail || len(limitedInstances.Discovery) != 0 {
 		t.Fatal("independent instance grants not respected", limitedInstances)
+	}
+	inventory, e := h.ReadInventoryInstances(ctx, session, presentOnly)
+	must(e)
+	if len(inventory) != 1 || len(inventory[0].Connections) != 2 || inventory[0].Connections[0].CanDetail || inventory[0].LocalState != row.LocalState {
+		t.Fatal("inventory evidence diverged from granted runtime or associations", inventory)
+	}
+	stale := presentOnly
+	stale.WriterGeneration = "prior-writer"
+	inventory, e = h.ReadInventoryInstances(ctx, session, stale)
+	must(e)
+	if len(inventory) != 0 {
+		t.Fatal("cross-writer runtime attached")
 	}
 	updated = account
 	updated.Revision = diagnostic.NewRequestID()
@@ -636,25 +652,25 @@ func TestNodeFleetPostgres(t *testing.T) {
 	}
 	clientInventory, e := s.ListResources(ctx, BrowseQuery{Node: n, Search: client.Key()})
 	must(e)
-	modes, e := s.ReadEngineInstanceModes(ctx, clientInventory.Items)
+	modes, e := s.ReadInventoryInstances(ctx, clientInventory)
 	must(e)
 	if len(modes) != 1 || modes[0].Mode != "tcp, udp" || modes[0].Role != "client" {
 		t.Fatal("resource page mode projection missing", modes)
 	}
-	modes, e = h.ReadEngineInstanceModes(ctx, session, clientInventory.Items)
+	modes, e = h.ReadInventoryInstances(ctx, session, clientInventory)
 	must(e)
 	if len(modes) != 0 {
 		t.Fatal("resource and diagnosis scope bypassed", modes)
 	}
 	presentInventory, e := s.ListResources(ctx, BrowseQuery{Node: n, Search: "frp:present"})
 	must(e)
-	modes, e = h.ReadEngineInstanceModes(ctx, session, presentInventory.Items)
+	modes, e = h.ReadInventoryInstances(ctx, session, presentInventory)
 	must(e)
 	if len(modes) != 1 || modes[0].Role != "server" {
 		t.Fatal("independently granted resource and diagnosis missing", modes)
 	}
 	presentInventory.Items[0].Fence++
-	modes, e = h.ReadEngineInstanceModes(ctx, session, presentInventory.Items)
+	modes, e = h.ReadInventoryInstances(ctx, session, presentInventory)
 	must(e)
 	if len(modes) != 0 {
 		t.Fatal("mode attached to a different inventory fence", modes)
@@ -680,6 +696,28 @@ func TestNodeFleetPostgres(t *testing.T) {
 		must(e)
 		if contactCounts[state] != 1 || len(p.Nodes.Items) != 1 || p.Nodes.Items[0].Node != id || p.Nodes.NextCursor != "" {
 			t.Fatal("contact filter/count disagreement", state, contactCounts, p.Nodes)
+		}
+	}
+	{
+		// Negative contact selection belongs before scope-aware pagination.
+		exceptions := BrowseQuery{Contact: "exceptions", Limit: 1}
+		first, e := s.ListNodes(ctx, exceptions)
+		must(e)
+		if len(first.Items) != 1 || first.NextCursor == "" || first.Items[0].Node == a {
+			t.Fatal("invalid first contact exception page")
+		}
+		exceptions.Cursor = first.NextCursor
+		second, e := s.ListNodes(ctx, exceptions)
+		must(e)
+		if len(second.Items) != 1 || second.Items[0].Node == a || second.Items[0].Node == first.Items[0].Node {
+			t.Fatal("invalid continuation for contact exceptions")
+		}
+		scoped, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Contact: "exceptions"})
+		must(e)
+		for _, item := range scoped.Nodes.Items {
+			if item.Node == b || item.Node == a {
+				t.Fatal("foreign or recent contact in exceptions")
+			}
 		}
 	}
 	noForeign, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Contact: "stale"})
@@ -1105,6 +1143,11 @@ func TestNodeFleetPostgres(t *testing.T) {
 	if cpuHuman.Nodes[b].CPU != nil {
 		t.Fatal("CPU history exposed without grant", cpuHuman.Nodes[b].CPU)
 	}
+	denied, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Search: b})
+	must(e)
+	if denied.NodeRates[b] != nil {
+		t.Fatal("ungranted monitoring intervals")
+	}
 	updated = account
 	updated.Revision = diagnostic.NewRequestID()
 	updated.Grants = append(append([]AccessGrant{}, account.Grants...), AccessGrant{Operation: "history", Node: b, Resource: protocol.TelemetryNodeResource})
@@ -1114,6 +1157,14 @@ func TestNodeFleetPostgres(t *testing.T) {
 	must(e)
 	if cpuHuman.Nodes[b].CPU == nil || cpuHuman.Nodes[b].CPU.Fraction == nil || *cpuHuman.Nodes[b].CPU.Fraction != .625 {
 		t.Fatal("authorized retained CPU interval missing", cpuHuman.Nodes[b].CPU)
+	}
+	authorized, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Search: b})
+	must(e)
+	if authorized.Resources[b] != nil || len(authorized.Metrics()[1].Points) != 0 || len(authorized.Metrics()[2].Points) != 0 {
+		t.Fatal("history grant exposed capacity series")
+	}
+	if authorized.NodeRates[b] == nil || authorized.Metrics()[0].Count != 1 || *authorized.Metrics()[0].Mean != .625 || len(authorized.Metrics()[0].Points) != 1 {
+		t.Fatal("missing monitoring interval")
 	}
 	// Populate two independent node histories through the real publication
 	// path. A previously received competing acquisition must still arbitrate
@@ -1167,6 +1218,25 @@ func TestNodeFleetPostgres(t *testing.T) {
 		}
 	}
 	must(txPopulated.Rollback(ctx))
+	// A display limit is not a measurement boundary. Use a population
+	// larger than the Overview preview with both present and absent evidence.
+	for i := 0; i < 26; i++ {
+		id := fmt.Sprintf("additional-node-%02d", i)
+		must(s.Register(ctx, protocol.NodeRegistration{Node: id, CertificateSHA256: protocol.Digest([]byte(id)), JoinSHA256: protocol.Digest([]byte(id + "-join")), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+	}
+	start := time.Now()
+	fleet30, e := s.ReadMonitoringFleet(ctx, BrowseQuery{Limit: 8})
+	must(e)
+	t.Logf("fleet summary + 8-row preview: %v", time.Since(start))
+	if fleet30.Summary.Total != 30 || fleet30.Coverage.Total != 8 || len(fleet30.Summary.Preview) != 30 || fleet30.Summary.OutsideScope != 0 || fleet30.Summary.Unqualified < 26 {
+		t.Fatalf("summary inherited preview, revoked node or missing observations: %+v", fleet30.Summary)
+	}
+	filtered, e := s.ReadMonitoringFleet(ctx, BrowseQuery{Limit: 1, Search: "additional-node-"})
+	must(e)
+	if filtered.Summary.Total != 26 || filtered.Summary.MemoryFraction() != nil {
+		t.Fatalf("filter or missing sample lost: %+v", filtered.Summary)
+	}
+
 	t.Log("MONITORING_OPERATIONS_POSTGRES_PASS: exact native FRP readiness and Backhaul component failure, native-only pagination, current record precedence, native cursor isolation, independent authorization, fleet contact aggregate and scoped filters")
 	t.Log("NODE_FLEET_POSTGRES_PASS: batched exact catalog, distinct peers, shared membership, current-fence precedence, scoped counts/addresses/capacity/history and live grant change")
 }

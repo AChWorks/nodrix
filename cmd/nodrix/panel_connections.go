@@ -122,7 +122,7 @@ func (p *panel) fillConnectionTraffic(ctx context.Context, r *http.Request, s pa
 		v.Ops.ConnectionTrafficUnavailable = true
 		return
 	}
-	query := url.Values{"resource": {resource}, "limit": {"25"}}.Encode()
+	query := recentLinkRatesQuery(resource, nil)
 	var rates controller.MonitoringRates
 	var err error
 	if v.Human {
@@ -507,7 +507,7 @@ func (p *panel) operationalConnectionConfirm(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p.flash(r, "connection_detail", "connection_confirmed", plan.WorkflowID)
-	p.redirect(w, r, connectionURL("workflow", plan.WorkflowID))
+	p.redirect(w, r, monitorNext("workflow", plan.WorkflowID, r.PostForm.Get("monitor_method")))
 }
 func (p *panel) operationalConnectionCorrection(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
@@ -580,7 +580,7 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 		kind, key = "workflow", "connection_name_saved"
 	}
 	p.flash(r, "connection_detail", key, change.ID)
-	p.redirect(w, r, connectionURL(kind, change.ID))
+	p.redirect(w, r, monitorNext(kind, change.ID, r.PostForm.Get("monitor_method")))
 }
 func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
 	if s == nil || s.History.Deletion != nil || s.History.Retirement != nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {
@@ -741,4 +741,34 @@ func connectionCapability(node string, r *controller.NodeDiscovery) panelConnect
 		c.Profiles = slices.Compact(c.Profiles)
 	}
 	return c
+}
+
+// Group the already scoped member observations. Never infer peer or
+// end-to-end delivery from a local check or workflow completion.
+type localCheckCount struct {
+	Key   string
+	Count int
+}
+
+func localChecks(rows []controller.ConnectionListMember) []localCheckCount {
+	counts := map[string]int{}
+	for _, row := range rows {
+		key := "net_pending"
+		switch row.State {
+		case "local_ready":
+			key = "net_members"
+		case "local_not_ready":
+			key = "net_failed"
+		case "not_read":
+			key = "net_restricted"
+		}
+		counts[key]++
+	}
+	var out []localCheckCount
+	for _, key := range []string{"net_failed", "net_pending", "net_restricted", "net_members"} {
+		if counts[key] > 0 {
+			out = append(out, localCheckCount{key, counts[key]})
+		}
+	}
+	return out
 }

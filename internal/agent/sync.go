@@ -48,6 +48,8 @@ type Syncer struct {
 	// requests snapshot the authenticated route and never select a route.
 	preferredRoute int
 	activeRoute    atomic.Int64
+	firstPoll      chan struct{}
+	firstPollOnce  sync.Once
 	// An unbuffered opportunity is offered only after a successful
 	// management cycle; absent/busy telemetry never delays the cycle.
 	telemetryReady   chan struct{}
@@ -134,7 +136,7 @@ func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Syncer{j: j, c: c, managementPaths: paths, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
+	return &Syncer{j: j, c: c, managementPaths: paths, handoffReady: make(chan handoffOpportunity), client: managementClient(primary, c.RequestTimeout), alternateClients: alternates, firstPoll: make(chan struct{}), telemetryReady: make(chan struct{}), catalogReady: make(chan probeCatalogTicket, 1), updateReady: make(chan agentUpdateTicket)}, nil
 }
 
 type httpStatus int
@@ -431,7 +433,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	}
 	// An older peer may omit the anchor. Never attach a new poll to an
 	// already acquired or durably buffered observation.
-	s.j.sourceAnchor.Store(&p.SourceAnchor)
+	s.publishPollAnchor(p.SourceAnchor)
 	sem := make(chan struct{}, s.c.Parallelism)
 	var wg sync.WaitGroup
 	var deferredMu sync.Mutex
@@ -635,5 +637,28 @@ func (s *Syncer) Run(ctx context.Context) {
 			return
 		case <-time.After(s.c.PollInterval):
 		}
+	}
+}
+
+func (s *Syncer) publishPollAnchor(anchor protocol.SourceAnchor) {
+	s.j.sourceAnchor.Store(&anchor)
+	if s.firstPoll != nil {
+		s.firstPollOnce.Do(func() { close(s.firstPoll) })
+	}
+}
+
+// AwaitInitialPoll lets the first local acquisition carry an authenticated
+// source clock bound after restart. Never require connectivity to collect,
+// wait on the management path, or retag evidence already captured.
+func (s *Syncer) AwaitInitialPoll(ctx context.Context, delay time.Duration) {
+	if s.firstPoll == nil {
+		return
+	}
+	timer := time.NewTimer(min(time.Second, delay, s.c.PollInterval))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-s.firstPoll:
+	case <-timer.C:
 	}
 }

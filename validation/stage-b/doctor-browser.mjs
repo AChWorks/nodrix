@@ -35,11 +35,30 @@ export async function validateDoctorBrowser(page, base) {
                     actual.dir !== (lang==="fa"?"rtl":"ltr") || actual.theme !== theme ||
                     (lang==="fa" && !actual.font) || !actual.heading)
                     throw Error(JSON.stringify({route,lang,theme,width,status:response.status(),actual}));
+                if (route === doctor) {
+                    const count = await page.locator("[data-doctor-count]").innerText();
+                    if (Number(count) !== await page.locator("[data-doctor-finding]").count())
+                        throw Error("Doctor finding count mismatch");
+                    const valid = await page.locator("[data-doctor-finding]").evaluateAll(rows =>
+                        rows.every(row => {
+                            const links = row.querySelectorAll("a");
+                            return links.length === 1 && links[0].hash &&
+                                document.querySelectorAll(links[0].hash).length === 1;
+                        }));
+                    if (!valid) throw Error("Missing or ambiguous Doctor evidence");
+                    const inspect = page.locator("[data-doctor-finding] a").first();
+                    const target = await inspect.getAttribute("href");
+                    await inspect.click();
+                    await page.locator(target + ":focus").waitFor();
+                    if (await page.locator(target).evaluate(el => getComputedStyle(el).outlineStyle === "none"))
+                        throw Error("Doctor evidence focus is not visible");
+                }
                 matrix.push({lang,theme,width,height,route:route.split("?")[0],status:response.status(),actual});
             }
         }
     }
     await page.goto(base + "/monitoring/reachability?lang=fa");
+    await page.locator('details.mt-advanced > summary').click();
     await page.locator('input[name=source_group]').fill("fixture-region-b");
     await page.locator('form[action="/monitoring/reachability"] button[type=submit]').click();
     await page.waitForURL(u=>u.searchParams.get("source_group")==="fixture-region-b");
@@ -49,7 +68,7 @@ export async function validateDoctorBrowser(page, base) {
         throw Error("filter mismatch");
     await page.goto(base+detail+"?lang=en&receipt_age=1ns");
     const stale = await page.locator("main").innerText();
-    if (!stale.includes("Not qualified as recent") || !stale.includes("Stale"))
+    if (!stale.includes("Freshness unconfirmed") || !stale.includes("Stale"))
         throw Error("missing stale qualification");
     await page.goto(base+doctor+"&lang=fa");
     return {matrix,filter:true,staleView:true,doctor,fixture:base};

@@ -1,6 +1,28 @@
 package main
 
 var panelOnboardingMessages = map[string][2]string{
+	"span_hour":                {"1 hour", "۱ ساعت"},
+	"span_day":                 {"1 day", "۱ روز"},
+	"span_week":                {"7 days", "۷ روز"},
+	"span_month":               {"30 days", "۳۰ روز"},
+	"span_quarter":             {"90 days", "۹۰ روز"},
+	"span_half":                {"180 days", "۱۸۰ روز"},
+	"span_year":                {"365 days", "۳۶۵ روز"},
+	"past_hour":                {"Last hour", "یک ساعت گذشته"},
+	"past_day":                 {"Last 24 hours", "۲۴ ساعت گذشته"},
+	"past_week":                {"Last 7 days", "۷ روز گذشته"},
+	"past_month":               {"Last 30 days", "۳۰ روز گذشته"},
+	"time_range_label":         {"Time range", "بازه زمانی"},
+	"history_any":              {"All available history", "تمام تاریخچه موجود"},
+	"date_custom":              {"Custom range", "بازه دلخواه"},
+	"expiry_label":             {"Expiration", "انقضا"},
+	"cert_issuer_end":          {"Until issuer expires", "تا پایان اعتبار صادرکننده"},
+	"cert_standard":            {"Default · up to 1 year", "پیش‌فرض · حداکثر یک سال"},
+	"cert_finite":              {"A certificate cannot outlast its issuer.", "اعتبار گواهی از اعتبار صادرکننده بیشتر نمی‌شود."},
+	"time_custom_label":        {"Custom date and time (UTC)", "تاریخ و زمان دلخواه (UTC)"},
+	"onboarding_before_start":  {"Before you start", "پیش از شروع"},
+	"onboarding_agent_route":   {"For online enrollment, check that the Agent can reach the Controller. A relay is optional. For a disconnected host, use offline enrollment.", "برای ثبت آنلاین، دسترسی Agent به Controller را بررسی کنید. استفاده از Relay اختیاری است. برای میزبان بدون دسترسی شبکه، ثبت آفلاین را انتخاب کنید."},
+	"onboarding_ssh_trust_tip": {"For SSH, verify the host fingerprint through a trusted channel before entering credentials.", "برای اتصال SSH، پیش از وارد کردن اطلاعات ورود، اثر انگشت میزبان را از یک مسیر مطمئن بررسی کنید."},
 	"onboarding_ssh_certificate_not_yet_valid": {"The SSH target reports a client trust certificate is not yet valid. Check the Controller and Node system clocks, then retry the original installation.", "مقصد SSH گزارش می‌دهد که زمان اعتبار یکی از گواهی‌های اعتماد Client هنوز شروع نشده است. ساعت سیستم Controller و نود را بررسی کنید و سپس همان نصب را دوباره انجام دهید."},
 	"onboarding_ssh_certificate_expired":       {"The SSH target reports a client trust certificate has expired. Check the system clocks and selected certificate validity, then reconcile the original installation.", "مقصد SSH گزارش می‌دهد که اعتبار یکی از گواهی‌های اعتماد Client به پایان رسیده است. ساعت سیستم و اعتبار گواهی انتخاب‌شده را بررسی و همان نصب را بازیابی کنید."},
 

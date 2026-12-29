@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -42,8 +44,38 @@ func catalogRevision(s string) (int64, error) {
 	return v, nil
 }
 
+// Editor projects ordinary labels without changing the signed draft schema.
+// Empty, multiline and duplicate entries remain editable in the full rows.
+type nodeLabelEditor struct {
+	DisplayName, Location string
+	Extra                 []metadataLabelRow
+}
+
+func (d nodeMetadataDraft) Editor() nodeLabelEditor {
+	var edit nodeLabelEditor
+	for _, row := range d.Labels {
+		if row.Value != "" && !strings.ContainsAny(row.Value, "\r\n") {
+			switch {
+			case row.Key == "name" && edit.DisplayName == "":
+				edit.DisplayName = row.Value
+				continue
+			case row.Key == "location" && edit.Location == "":
+				edit.Location = row.Value
+				continue
+			}
+		}
+		edit.Extra = append(edit.Extra, row)
+	}
+	return edit
+}
+
 func readNodeMetadataForm(form url.Values) (*nodeMetadataDraft, error) {
 	d := &nodeMetadataDraft{Writer: form.Get("writer_generation"), Revision: form.Get("expected_revision"), Groups: form["group_id"]}
+	for _, key := range []string{"name", "location"} {
+		if value := form.Get("display_" + key); value != "" {
+			d.Labels = append(d.Labels, metadataLabelRow{key, value})
+		}
+	}
 	keys, values := form["label_key"], form["label_value"]
 	for i, k := range keys {
 		value := ""
@@ -118,7 +150,27 @@ func (p *panel) operationalNodeMetadata(w http.ResponseWriter, r *http.Request, 
 	p.redirect(w, r, "/nodes/"+url.PathEscape(n.Node))
 }
 
-type serviceEndpointRow struct{ ID, Address, Protocol, Port string }
+// Keep unidentified endpoints in their own group, including older records.
+func serviceRoleKey(role string) string {
+	switch role {
+	case "client", "ingress", "origin", "destination":
+		return "service_role_" + role
+	}
+	return "service_role_unspecified"
+}
+
+func serviceSocket(address string, port any) string {
+	p := fmt.Sprint(port)
+	if p == "" || p == "0" {
+		return address
+	}
+	if strings.HasPrefix(address, "[") && strings.HasSuffix(address, "]") {
+		return address + ":" + p
+	}
+	return net.JoinHostPort(address, p)
+}
+
+type serviceEndpointRow struct{ ID, Address, Protocol, Port, Role string }
 type serviceBindingRow struct {
 	Selection controller.InspectSelection
 	Endpoints string
@@ -200,7 +252,7 @@ func retainedServiceDraft(v controller.ServiceView) *serviceDraft {
 		if e.Port != 0 {
 			port = strconv.FormatUint(uint64(e.Port), 10)
 		}
-		d.Endpoints = append(d.Endpoints, serviceEndpointRow{e.ID, e.Address, e.Protocol, port})
+		d.Endpoints = append(d.Endpoints, serviceEndpointRow{e.ID, e.Address, e.Protocol, port, e.Role})
 	}
 	for _, b := range v.Record.Bindings {
 		d.Bindings = append(d.Bindings, serviceBindingRow{b.Selection, strings.Join(b.Endpoints, " ")})
@@ -424,7 +476,14 @@ func (p *panel) operationalServiceEdit(w http.ResponseWriter, r *http.Request, s
 
 // Translate the safe, field-specific Controller validation stages for
 // Owner and Human views alike. Do not reflect arbitrary input or errors.
+func serviceRevisionConflict(stage, class string) bool {
+	return class == "conflict" && stage == "panel.service.save/service.revision"
+}
+
 func serviceValidationKey(stage, class string) string {
+	if serviceRevisionConflict(stage, class) {
+		return "service_revision_changed"
+	}
 	if class != "validation" {
 		return ""
 	}
@@ -434,7 +493,7 @@ func serviceValidationKey(stage, class string) string {
 		return ""
 	}
 	switch field = strings.TrimPrefix(field, prefix); field {
-	case "revision", "id", "name", "collections", "endpoint_id", "endpoint_address", "endpoint_protocol", "endpoint_port", "binding", "binding_endpoint", "path":
+	case "revision", "id", "name", "collections", "endpoint_role", "endpoint_id", "endpoint_address", "endpoint_protocol", "endpoint_port", "binding", "binding_endpoint", "path":
 		return "service_invalid_" + field
 	}
 	return ""
@@ -443,11 +502,15 @@ func serviceValidationKey(stage, class string) string {
 func readServiceForm(form url.Values) (*serviceDraft, error) {
 	d := &serviceDraft{ID: form.Get("service_id"), Name: form.Get("service_name"), Writer: form.Get("writer_generation"), Revision: form.Get("expected_revision"), Retired: form.Get("retired") == "yes", Existing: form.Get("existing") == "yes", Paths: form["path_run_id"]}
 	ids, addresses, protocols, ports := form["endpoint_id"], form["endpoint_address"], form["endpoint_protocol"], form["endpoint_port"]
-	if len(ids) != len(addresses) || len(ids) != len(protocols) || len(ids) != len(ports) {
+	roles, supplied := form["endpoint_role"]
+	if !supplied {
+		roles = make([]string, len(ids))
+	}
+	if len(ids) != len(roles) || len(ids) != len(addresses) || len(ids) != len(protocols) || len(ids) != len(ports) {
 		return d, panelError("service.form", "Incomplete endpoint rows.")
 	}
 	for i, id := range ids {
-		d.Endpoints = append(d.Endpoints, serviceEndpointRow{id, addresses[i], protocols[i], ports[i]})
+		d.Endpoints = append(d.Endpoints, serviceEndpointRow{id, addresses[i], protocols[i], ports[i], roles[i]})
 	}
 	selections, endpoints := form["binding_selection"], form["binding_endpoints"]
 	if len(selections) != len(endpoints) {
@@ -469,7 +532,7 @@ func parseServiceDraft(d *serviceDraft) (controller.ServiceChange, error) {
 		return c, e
 	}
 	for _, r := range d.Endpoints {
-		if r.ID == "" && r.Address == "" && r.Protocol == "" && r.Port == "" {
+		if r.ID == "" && r.Address == "" && r.Protocol == "" && r.Port == "" && r.Role == "" {
 			continue
 		}
 		port := uint64(0)
@@ -479,7 +542,7 @@ func parseServiceDraft(d *serviceDraft) (controller.ServiceChange, error) {
 				return c, panelError("service.endpoint", "Invalid endpoint port.")
 			}
 		}
-		c.Endpoints = append(c.Endpoints, controller.ServiceEndpoint{ID: r.ID, Address: r.Address, Protocol: r.Protocol, Port: uint16(port)})
+		c.Endpoints = append(c.Endpoints, controller.ServiceEndpoint{ID: r.ID, Address: r.Address, Protocol: r.Protocol, Port: uint16(port), Role: r.Role})
 	}
 	for _, b := range d.Bindings {
 		c.Bindings = append(c.Bindings, controller.ServiceBindingSelection{Selection: b.Selection, Endpoints: append([]string{}, strings.Fields(b.Endpoints)...)})

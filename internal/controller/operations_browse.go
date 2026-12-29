@@ -154,7 +154,7 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	if q.Since != "" && q.Until != "" && !since.Before(until) {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
-	if q.Contact != "" && !slices.Contains([]string{"recent", "stale", "unknown", "revoked", "not_enrolled"}, q.Contact) {
+	if q.Contact != "" && !(kind == "nodes" && q.Contact == "exceptions") && !slices.Contains([]string{"recent", "stale", "unknown", "revoked", "not_enrolled"}, q.Contact) {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
 	if q.Role != "" && q.Role != "agent" {
@@ -257,7 +257,9 @@ func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q Br
            WHERE strpos(lower(adapter),lower($3))>0))), false)
        FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id>$2
        AND ($6='' OR m.groups @> ARRAY[$6]::text[])
-       AND ($7='' OR (`+managementContactStateSQL("$1", "$8", "$9")+`)=$7)
+       AND ($7='' OR CASE WHEN $7='exceptions' THEN
+           (`+managementContactStateSQL("$1", "$8", "$9")+`)<>'recent'
+           ELSE (`+managementContactStateSQL("$1", "$8", "$9")+`)=$7 END)
   AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
  ORDER BY id LIMIT $4`, s.writerGeneration, last, q.Search, batchSize, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
 		if err != nil {

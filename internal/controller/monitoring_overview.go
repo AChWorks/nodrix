@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,8 @@ type MonitoringOverview struct {
 	OperationalOverview
 	Connections         []OperationalCount
 	ConnectionLifecycle []OperationalCount
+	ConnectionPreview   []OverviewConnectionTile
+	NodeRates           map[string]*NodeIntervalRates
 	WorkflowProgress    []OperationalCount
 	Services            []OperationalCount
 	Instances           []MonitoringInstanceCount
@@ -25,6 +28,13 @@ type MonitoringOverview struct {
 	Findings            []IncidentDomainReport
 	Fleet               MonitoringFleetPage
 	Links               BrowsePage[ResourceInventory]
+}
+
+// OverviewConnectionTile is a bounded, Owner-only projection of the same
+// recorded lifecycle evidence used for totals. It makes no delivery claim.
+type OverviewConnectionTile struct {
+	Kind, ID, Name, State, Path, Engine string
+	Traffic                             []ConnectionListTraffic
 }
 
 type MonitoringInstanceCount struct {
@@ -95,7 +105,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
 	}
 
-	out.Connections, out.WorkflowProgress, out.ConnectionLifecycle, err = s.overviewConnectionCounts(ctx, tx)
+	err = s.overviewConnectionCounts(ctx, tx, &out)
 	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.connections", err)
 	}
@@ -146,7 +156,11 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.Fleet, err = s.readMonitoringFleetFrom(ctx, tx, at, BrowseQuery{Limit: 8}, nil)
+	out.Fleet, err = s.readMonitoringFleetFrom(ctx, tx, at, BrowseQuery{Limit: 64}, nil)
+	if err != nil {
+		return MonitoringOverview{}, err
+	}
+	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Fleet.Summary.Preview, nil, nil)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
@@ -157,13 +171,17 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 }
 
 // Use the catalog's retirement decision, including verified removals.
-func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx) ([]OperationalCount, []OperationalCount, []OperationalCount, error) {
+func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *MonitoringOverview) error {
 	kinds, progress := map[string]int64{}, map[string]int64{}
 	var members [][]CreationPairMember
+	var tiles []OverviewConnectionTile
 	count := func(c ConnectionSummary, _ []accessPair, selected []CreationPairMember) (bool, error) {
 		if !c.Retired {
 			kinds[c.Kind]++
 			members = append(members, selected)
+			if len(tiles) < 64 {
+				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name, Path: strings.Join(c.Nodes, " ↔ "), Engine: strings.Join(c.Engines, " + ")})
+			}
 			if c.Progress != nil {
 				progress[c.Progress.State]++
 			}
@@ -175,11 +193,20 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx) ([]Oper
 		err = s.visitProjectedWorkflows(ctx, tx, nil, nil, nil, count)
 	}
 	if err != nil {
-		return nil, nil, nil, err
+		return err
 	}
-	lifecycle, err := s.overviewRecordedLifecycle(ctx, tx, members)
+	lifecycle, err := s.overviewRecordedLifecycle(ctx, tx, members, tiles)
 	if err != nil {
-		return nil, nil, nil, err
+		return err
+	}
+	// Owner-only snapshot. Keep endpoint directions separate; summing
+	// members would double-count bytes traversing both peers.
+	rates := make([]ConnectionSummary, len(tiles))
+	if err := s.fillOptionalConnectionListTraffic(ctx, tx, rates, members[:len(tiles)], nil); err != nil {
+		return err
+	}
+	for i := range rates {
+		tiles[i].Traffic = rates[i].Traffic
 	}
 	var connections, workflowProgress []OperationalCount
 	for _, kind := range []string{"group", "workflow"} {
@@ -191,7 +218,8 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx) ([]Oper
 		workflowProgress = append(workflowProgress, OperationalCount{State: state, Count: count})
 	}
 	sort.Slice(workflowProgress, func(i, j int) bool { return workflowProgress[i].State < workflowProgress[j].State })
-	return connections, workflowProgress, lifecycle, nil
+	out.Connections, out.WorkflowProgress, out.ConnectionLifecycle, out.ConnectionPreview = connections, workflowProgress, lifecycle, tiles
+	return nil
 }
 
 // An active ID is the checkpoint's retained unresolved incident. Its

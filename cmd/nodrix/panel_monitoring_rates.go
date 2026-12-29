@@ -12,6 +12,14 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+// Overview and connection detail show the newest receipt page. Scope the
+// window before limiting, leaving the public history default unchanged.
+func recentLinkRatesQuery(resource string, window url.Values) string {
+	q := url.Values{"resource": {resource}, "limit": {"25"}, "order": {"desc"}}
+	monitoringTimeValues(q, window)
+	return q.Encode()
+}
+
 func monitoringRateResource(resource string) bool {
 	kind := protocol.TelemetryKind(resource)
 	return kind == protocol.TelemetryNode || kind == protocol.TelemetrySTL
@@ -30,6 +38,14 @@ func monitoringRateURL(v panelPage, resource, anchor string, samePage bool) stri
 		if t, err := monitoringTime(raw); err == nil && !t.IsZero() {
 			q.Set(k, t.Format(time.RFC3339Nano))
 		}
+	}
+	// Streams and capacity are scoped to this node, independently of
+	// which resource is selected for analysis.
+	if v.Ops.MonitoringCapacityCursor != "" {
+		q.Set("capacity_cursor", v.Ops.MonitoringCapacityCursor)
+	}
+	if v.Ops.MonitoringStreamCursor != "" {
+		q.Set("streams_cursor", v.Ops.MonitoringStreamCursor)
 	}
 	if samePage && v.Ops.MonitoringHistoryCursor != "" {
 		q.Set("history_cursor", v.Ops.MonitoringHistoryCursor)
@@ -104,6 +120,12 @@ func panelBitrate(value float64) string {
 	unit := 0
 	for value >= 1000 && unit < len(units)-1 {
 		value /= 1000
+		unit++
+	}
+	// Three significant digits round 999.5 to 1000. Carry to the next
+	// SI unit before formatting so rates never read as 1e+03 kbit/s.
+	if value >= 999.5 && value < 1000 && unit < len(units)-1 {
+		value = 1
 		unit++
 	}
 	return fmt.Sprintf("%.3g %s", value, units[unit])
@@ -223,6 +245,9 @@ func overviewLinkQuery(r *http.Request) (node, resource string, selected bool, e
 // Monitoring history. No interval is inferred when the fields are empty.
 func overviewTimeQuery(r *http.Request) (url.Values, string, string, error) {
 	raw, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil {
+		err = applyHistoryWindow(raw)
+	}
 	if err != nil {
 		return nil, "", "", controller.ErrBrowseQuery
 	}

@@ -288,6 +288,14 @@ func connectionBackhaulFields(transfer, role string) []backhaulFormField {
 	return backhaulFormFields(mode, role)
 }
 
+func panelNativeOptionLabel(lang, name string) string {
+	key := "native_option_" + name
+	if label := panelText(lang, key); label != key {
+		return label
+	}
+	return name
+}
+
 func backhaulFormFields(mode, role string) []backhaulFormField {
 	var fields []backhaulFormField
 	for _, o := range (protocol.BackhaulOptions{}).Entries(protocol.Backhaul{Role: role, Transport: mode}) {

@@ -50,7 +50,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", Profile: v.Onboarding.Profiles[0].Selection}
 	case "connections_populated":
 		v.Page = "connections"
-		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl"}, Members: 2}}
+		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl", "backhaul"}, Members: 2}}
 	case "path_runs_populated":
 		v.Page = "path_runs"
 		v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
@@ -60,7 +60,18 @@ func panelPresentationFixture(lang, page string) panelPage {
 			Directions: []controller.PathDirectionResult{{Direction: "a_to_b", State: "unknown", Reason: "unmeasured"}}}
 	case "diagnosis_selected":
 		v.Page = "diagnosis"
-		v.Ops.Doctor = &controller.DoctorReport{Selection: controller.InspectSelection{Node: "fixture-node", Resource: "address:one", OperationID: "fixture-op", Source: "central"}, Management: evidence.ManagementHealth{State: "unknown"}}
+		v.Ops.Form["node"], v.Ops.Form["resource"] = "fixture-node", "backhaul:one"
+		setDoctorReport(v.Ops, controller.DoctorReport{
+			Selection:  controller.InspectSelection{Node: "fixture-node", Resource: "backhaul:one", OperationID: "fixture-op", Source: "central"},
+			Present:    true,
+			Management: evidence.ManagementHealth{State: "unknown"},
+			LocalState: "local_not_ready",
+			Findings: []controller.DoctorStep{
+				{Code: "doctor_contact_unqualified", NextCheck: "check_management_separately"},
+				{Code: "doctor_local_fault", NextCheck: "inspect_failed_native_component"},
+				{Code: "doctor_verification_required", NextCheck: "verify_service_after_change"},
+			},
+		})
 	case "settings_management":
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 	case "overview":
@@ -70,13 +81,16 @@ func panelPresentationFixture(lang, page string) panelPage {
 		at, nodes := inventoryPresentationFixture()
 		v.Ops.MonitoringOverview = &controller.MonitoringOverview{
 			OperationalOverview: *v.Ops.Overview,
-			Connections:         []controller.OperationalCount{{State: "group", Count: 5}, {State: "workflow", Count: 2}},
+			Connections:         []controller.OperationalCount{{State: "group", Count: 1}, {State: "workflow", Count: 1}},
+			ConnectionLifecycle: []controller.OperationalCount{{State: "running", Count: 1}, {State: "unknown", Count: 1}},
+			ConnectionPreview:   []controller.OverviewConnectionTile{{Kind: "group", ID: "fixture", Name: "Group", State: "running"}, {Kind: "workflow", ID: "draft", Name: "Workflow", State: "unknown"}},
 			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
 			Contacts:            []controller.OperationalCount{{State: "recent", Count: 3}, {State: "unknown", Count: 1}, {State: "stale", Count: 2}},
 			IncidentDomains:     2,
 			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
 			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
 		}
+		v.Ops.MonitoringOverview.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: 6, Recent: 1, Unqualified: 5}, Preview: nodes}
 	case "overview_empty":
 		v.Page = "overview"
 		v.Ops.Overview.Nodes, v.Ops.Overview.Resources, v.Ops.Overview.Jobs = nil, nil, nil
@@ -115,6 +129,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Page = "monitoring"
 		c := &panelMonitoringCatalog{CanList: true}
 		v.Ops.MonitoringCatalog = c
+		v.Ops.Service = nil // Only service detail owns a selected service.
 		switch page {
 		case "monitoring_connections":
 			c.View = "connections"
@@ -144,9 +159,12 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.Ops.Service = &controller.ServiceView{AsOf: at, Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "fixture-entry", Address: "192.0.2.1", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{binding}, Paths: []controller.ServicePathEvidence{{RunID: "fixture-path", PlanID: "fixture-plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: sel.Node, Resource: sel.Resource, State: "retained_match", Runtime: runtime, RuntimeState: "unknown", RuntimeReason: "local_readiness_unverified"}}}
 		case "monitoring_path_detail":
 			c.View, c.ID = "paths", "fixture-path"
-			d := panelPresentationFixture(lang, "path_detail")
+			d := panelPresentationFixture(lang, "path_detail_retained")
 			v.Ops.PathRun = d.Ops.PathRun
+			v.Ops.Query.Source = "fixture-node"
 			c.Dependency = &protocol.ProbeDependency{Node: "fixture-node", Epoch: "fixture-epoch", Resource: "stl:lnk_11111111111111111111111111111111", Fence: 1, SpecSHA256: protocol.Digest([]byte("fixture-revision"))}
+			raw, _ := json.Marshal(c.Dependency)
+			v.Ops.Query.Dependency = string(raw)
 			c.PathMatches = []string{"a_to_b"}
 		}
 	case "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable":
@@ -189,6 +207,15 @@ func panelPresentationFixture(lang, page string) panelPage {
 		r := monitoringTelemetryFixture()
 		nodes[0].LastRuntime.Telemetry = &r
 		v.Ops.MonitoringNode = &controller.MonitoringNodeSnapshot{Node: nodes[0], Epoch: "fixture-epoch", AsOf: at}
+		v.Ops.Capacity, v.Ops.History = nil, nil
+		for i := 0; i < 5; i++ {
+			received := at.Add(time.Duration(i-5) * time.Minute)
+			used := evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(0.25 + float64(i)/100)}
+			v.Ops.Capacity = append(v.Ops.Capacity, controller.CapacityObservation{
+				ObservedAt: received.Add(-time.Second), ReceivedAt: received, Filesystems: []string{"/"},
+				Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: used, SwapUsed: evidence.CapacityUsage{State: "not_applicable", Reason: "zero_capacity"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: used}}}})
+			v.Ops.History = append(v.Ops.History, controller.TelemetryHistoryRow{ObservedAt: received.Add(-time.Second), ReceivedAt: received, Resource: "node:resources", Payload: []byte(`{"fixture":true}`)})
+		}
 		v.Ops.Query.Node = nodes[0].Node
 		if v.Human {
 			v.HumanView = &panelHumanView{CanMonitoring: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}}
@@ -224,6 +251,11 @@ func panelPresentationFixture(lang, page string) panelPage {
 		} else {
 			v.Ops.MonitoringFleet.Resources["fixture-unknown"] = &controller.NodeFleetResources{NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "no_retained"}}, CapacityAllowed: true}
 			v.Ops.MonitoringFleet.Links["fixture-unknown"] = &controller.MonitoringFleetLink{}
+		}
+		v.Ops.MonitoringFleet.Summary.MonitoringFleetCoverage = controller.MonitoringFleetCoverage{Total: 5, Recent: 1, Unqualified: 4}
+		if v.Human {
+			v.Ops.MonitoringFleet.Summary.Unqualified = 2
+			v.Ops.MonitoringFleet.Summary.OutsideScope = 2
 		}
 	case "nodes", "node", "node_detail_error":
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
@@ -572,7 +604,7 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 			{"connections_populated", "Fixture connection", panelText(lang, "ui_connections_empty")},
 			{"connections", panelText(lang, "ui_connections_empty"), "Fixture connection"},
 			{"path_runs_populated", "fixture-path", ""},
-			{"path_runs", panelText(lang, "no_operational_records"), "fixture-path"},
+			{"path_runs", panelText(lang, "net_no_test"), "fixture-path"},
 			{"path_detail_retained", "fixture-path", ""},
 			{"diagnosis_selected", "fixture-op", ""},
 			{"settings_management", `action="/settings/management"`, ""},
@@ -753,6 +785,8 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	p := panel{template: tpl}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/login.css", p.asset("login.css", "text/css; charset=utf-8"))
+	mux.HandleFunc("GET /assets/login.js", p.asset("login.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := append(append([]string(nil), panelPresentationCases...), "operation_address",
@@ -825,6 +859,29 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 			return
 		}
 		v := panelPresentationFixture(lang, page)
+		// Exercise bounded previews separately from the totals. Synthetic only.
+		if page == "overview" {
+			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
+			if size == 1 || size == 2 || size == 20 || size == 100 {
+				o := v.Ops.MonitoringOverview
+				o.Contacts = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
+				o.Connections = []controller.OperationalCount{{State: "group", Count: int64(size)}}
+				o.ConnectionLifecycle = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
+				o.Fleet.Nodes.Items = nil
+				o.ConnectionPreview = nil
+				for i := 1; i <= min(size, 64); i++ {
+					id := fmt.Sprintf("example-%03d", i)
+					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, protocol.NodeInventory{Node: id, Enrolled: true})
+					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown"})
+				}
+				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items}
+				v.Ops.MonitoringRates = nil
+				v.Ops.OverviewLink = ""
+			}
+		}
+		if (page == "connection_new" || page == "human_connection_new") && r.URL.Query().Get("draft") == "empty" {
+			v.Ops.ConnectionDraft = newPanelConnectionDraft(nil)
+		}
 		// Selected evidence is present only after an explicit scoped selection,
 		// just as it is on the actual Node route.
 		if page == "node" {

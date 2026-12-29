@@ -1,5 +1,12 @@
 // Test the real embedded navigation code against isolated SSR fixtures.
 // This is browser interaction evidence, not Controller or authorization proof.
+async function openNodeEditor(page,node) {
+    const link=page.locator('main a[href="'+node+'#node-metadata"]');
+    const row=await link.evaluate(a=>a.closest("tr.node-evidence").id);
+    await page.locator('button[data-node-toggle][aria-controls="'+row+'"]').click();
+    await link.click();
+}
+
 export async function validateReadNavigationBrowser(page, base) {
     const assert=(condition,message)=>{if(!condition)throw Error(message);};
     const requests=[];
@@ -35,43 +42,56 @@ export async function validateReadNavigationBrowser(page, base) {
 
         await page.goto(base+"/connectivity/connections/new?lang="+lang);
         const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
-        const disclosure=picker.locator("[data-node-disclosure]");
-        const summary=picker.locator("summary"), search=picker.locator("[data-node-search]");
+        const search=picker.locator("[data-node-search]");
+        await search.fill("pending-node");
+        await toggle.focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Escape");
+        await nav.waitFor({state:"hidden"});
+        assert(await search.inputValue()==="pending-node" && await search.getAttribute("aria-expanded")==="false" &&
+            await toggle.evaluate(el=>el===document.activeElement),"drawer Escape lost draft or was intercepted by picker");
+        await search.fill("");
+        const drawer = page.locator("#nav-drawer");
+        const close = drawer.locator("[data-close-nav]");
+        const mainTop = await page.locator("main").evaluate(el=>el.getBoundingClientRect().top);
         await toggle.click();
-        await summary.click();
-        await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
+        const bounds = await drawer.boundingBox();
+        const width = page.viewportSize().width;
+        assert(bounds && bounds.width < width && Math.abs(lang==="fa" ? bounds.x+ bounds.width-width : bounds.x)<1,
+            "drawer not anchored to inline start");
+        assert(await close.evaluate(el=>el===document.activeElement) &&
+            await page.locator("main").evaluate(el=>el.getBoundingClientRect().top)===mainTop,"drawer moved content or failed to focus");
+        await search.focus();
+        assert(!await search.evaluate(el=>el===document.activeElement),"background field focused inside modal");
+        await close.evaluate(el=>el.addEventListener("keydown",event=>{
+            if(event.key==="Escape") event.preventDefault();
+        },{once:true}));
+        await page.keyboard.press("Escape");
+        assert(await nav.isVisible(),"prevented Escape closed navigation");
+        await close.click();
+        assert(!await nav.isVisible(),"close button did not dismiss drawer");
+        await toggle.click();
+        await page.mouse.click(lang==="fa"?2:width-2,100);
+        assert(!await nav.isVisible(),"backdrop did not dismiss drawer");
+        await toggle.click();
+        await page.setViewportSize({width:1024,height:800});
+        await drawer.waitFor({state:"hidden"});
+        assert(await nav.isVisible(),"desktop sidebar missing after resize");
+        await page.setViewportSize({width,height:844});
+        await search.click();
         await search.evaluate(el=>el.addEventListener("keydown",event=>{
             if(event.key==="Escape") event.preventDefault();
         },{once:true}));
         await page.keyboard.press("Escape");
-        assert(await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
-            await search.evaluate(el=>el===document.activeElement),"prevented Escape dismissed picker or navigation");
+        assert(await search.getAttribute("aria-expanded")==="true","prevented Escape dismissed picker");
         await page.keyboard.press("Escape");
-        assert(!await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
-            await toggle.getAttribute("aria-expanded")==="true" &&
-            await summary.evaluate(el=>el===document.activeElement),"Escape did not dismiss picker first");
-        await page.keyboard.press("Escape");
-        assert(!await nav.isVisible() && await toggle.evaluate(el=>el===document.activeElement),
-            "second Escape did not close navigation");
-
-        // An open picker still takes precedence when focus has moved outside it.
-        await toggle.click();
-        await summary.click();
-        await page.waitForFunction(()=>document.activeElement?.matches("[data-node-search]"));
+        assert(await search.getAttribute("aria-expanded")!=="true" &&
+            await search.evaluate(el=>el===document.activeElement),"picker dismissal lost focus");
+        await search.click();
         await toggle.focus();
         await page.keyboard.press("Escape");
-        assert(!await disclosure.evaluate(el=>el.open) && await nav.isVisible() &&
-            await summary.evaluate(el=>el===document.activeElement),"outside Escape did not dismiss picker first");
-        await toggle.focus();
-        await toggle.evaluate(el=>el.addEventListener("keydown",event=>{
-            if(event.key==="Escape") event.preventDefault();
-        },{once:true}));
-        await page.keyboard.press("Escape");
-        assert(await nav.isVisible() && await toggle.getAttribute("aria-expanded")==="true" &&
-            await toggle.evaluate(el=>el===document.activeElement),"prevented Escape closed navigation");
-        await page.keyboard.press("Escape");
-        assert(!await nav.isVisible() && await toggle.evaluate(el=>el===document.activeElement),
-            "Escape did not close navigation after picker dismissal");
+        assert(await search.getAttribute("aria-expanded")!=="true" &&
+            await search.evaluate(el=>el===document.activeElement),"outside Escape did not dismiss picker");
     }
     await page.setViewportSize({width:1440,height:900});
     const desktopRequestStart=requests.length;
@@ -111,7 +131,7 @@ export async function validateReadNavigationBrowser(page, base) {
     await go("/nodes");
     const form=page.locator("main form.inline-form");
     await form.locator('input[name=q]').fill("fixture-search");
-    await form.locator("button").click();
+    await form.locator('button:not([type]),button[type="submit"]').click();
     await page.waitForURL(u=>u.pathname==="/nodes"&&u.searchParams.get("q")==="fixture-search");
     await ready();
     assert(await sameDocument(),"GET filter reloaded document");
@@ -136,7 +156,7 @@ export async function validateReadNavigationBrowser(page, base) {
     await page.locator('select[name=connectivity]').selectOption("direct");
     assert(requests.length===beforeLocal,"local display selection read the server");
     const picker=page.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
-    await picker.locator("summary").click();
+    await picker.locator("[data-node-search]").click();
     await picker.locator("[data-node-search]").fill("unsaved-fixture");
     await picker.locator("[data-node-manual]").click();
     let dialogSeen=false;
@@ -385,7 +405,7 @@ export async function validateFragmentNavigationBrowser(page, base) {
             // retained Node owns local clicks. Cancel and return to its
             // original history entry without rewriting the destination.
             await p.goto(base+"/nodes?lang="+lang);
-            await p.locator('main a[href="'+node+'#node-metadata"]').click();
+            await openNodeEditor(p,node);
             await atNode(lang,"#node-metadata");
             const origin=await state(),count=reads.length;
             await delayed("/nodes",()=>traverse(-1),async()=>{
@@ -495,7 +515,7 @@ export async function validateForeignHistoryBrowser(page,base) {
             const traverse=d=>p.evaluate(d=>{history.go(d);},d);
             await p.goto(listURL); await at(list,"",false,listURL);
             const original=await snap(),start=reads.length;
-            await p.locator('main a[href="'+node+'#node-metadata"]').click();
+            await openNodeEditor(p,node);
             await at(node,"#node-metadata",true);
             const detail=await snap();
             const docRead=reads.at(-1);
@@ -619,7 +639,7 @@ export async function validateRestorationFailureBrowser(page,base,modes=["cancel
                 }
                 await p.goto(listURL);
                 const original=await snap();
-                await p.locator('main a[href="'+node+'#node-metadata"]').click();
+                await openNodeEditor(p,node);
                 await p.waitForFunction(path=>location.pathname===path&&location.hash==="#node-metadata"&&!!document.getElementById("node-metadata"),node);
                 const detail=await snap();
                 await p.evaluate(()=>location.hash="#node-view-resources");
@@ -630,6 +650,8 @@ export async function validateRestorationFailureBrowser(page,base,modes=["cancel
                 await p.locator("#node-metadata").waitFor({state:"visible"});
                 await draft().fill("retain-unrestored-draft");
                 const groupRows=p.locator("#node-metadata form fieldset").first();
+                assert(await p.locator("main noscript :is(input,button,select,link)").count()===0,
+                    "scripted navigation imported no-script controls or styles");
                 if(mode==="draft-remove") {
                     await groupRows.locator("[data-repeat-add]").click();
                     await groupRows.locator('input[name="group_id"]').last().fill("remaining-group-draft");

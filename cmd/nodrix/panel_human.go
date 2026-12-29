@@ -33,6 +33,7 @@ type panelHumanView struct {
 	Base, Back           string
 	Accounts             []controller.HumanAccount
 	Selected             *controller.HumanAccount
+	AccountDraft         *controller.HumanAccount
 	Connections          []controller.LinkedConnection
 	Next, ConnectionNext string
 	Search               string
@@ -65,9 +66,11 @@ type panelHumanView struct {
 // CanEditService matches the existing service draft presentation rule.
 // The native save adapter still authorizes every submitted effect.
 func (v *panelHumanView) CanEditService(view *controller.ServiceView) bool {
-	return v != nil && v.Selected != nil && view != nil &&
-		view.Record.Revision == view.CurrentRevision &&
-		v.Selected.Allows("service_save", "*", "service:"+view.Record.ID, "")
+	return view != nil && view.Record.Revision == view.CurrentRevision && v.CanEditServiceID(view.Record.ID)
+}
+
+func (v *panelHumanView) CanEditServiceID(id string) bool {
+	return v != nil && v.Selected != nil && v.Selected.Allows("service_save", "*", "service:"+id, "")
 }
 
 // A service read does not imply authority to read its retained path run.
@@ -136,7 +139,7 @@ func (p *panel) withHuman(h ownerHandler) http.HandlerFunc {
 			if errors.Is(err, controller.ErrDenied) {
 				if c, e := r.Cookie("nodrix-session"); e == nil {
 					p.mu.Lock()
-					delete(p.sessions, sha256.Sum256([]byte(c.Value)))
+					_ = p.revokeLogin(sha256.Sum256([]byte(c.Value)))
 					p.mu.Unlock()
 				}
 				if r.Method == http.MethodGet {
@@ -372,6 +375,25 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 			return
 		}
 	}
+	// Keep only the editable account fields for correction. A draft is
+	// neither a stored account nor evidence of an observed inventory.
+	var account controller.HumanAccount
+	if f.Get("kind") == "account" {
+		if s.Human != nil {
+			http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
+			return
+		}
+		draft, err := parsePanelAccessDraft(r)
+		if err != nil {
+			p.humanFailure(w, r, v, err)
+			return
+		}
+		account = controller.HumanAccount{ID: id, Grants: draft.Grants, Enabled: f.Get("enabled") == "yes", APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes"}
+		if f.Get("expected_revision") == "" {
+			h.AccountDraft = &account
+			h.Operations, h.Catalogs = p.accessNames, p.catalogs()
+		}
+	}
 	if !protocol.ValidID(id) {
 		p.humanFailure(w, r, v, errors.New("invalid account"))
 		return
@@ -391,16 +413,8 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 	}
 	switch f.Get("kind") {
 	case "account":
-		if s.Human != nil {
-			http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
-			return
-		}
-		var draft panelAccessDraft
-		draft, err = parsePanelAccessDraft(r)
-		if err != nil {
-			break
-		}
-		change := controller.HumanAccountChange{HumanAccount: controller.HumanAccount{ID: id, Revision: rev, Grants: draft.Grants, Enabled: f.Get("enabled") == "yes", APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes"}, ExpectedRevision: expected}
+		change := controller.HumanAccountChange{HumanAccount: account, ExpectedRevision: expected}
+		change.Revision = rev
 		old, e := p.backup.store.ReadHumanAccount(ctx, id)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			err = e
@@ -460,7 +474,12 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 				break
 			}
 		}
-		if expiry := strings.TrimSpace(f.Get("expires_at")); expiry != "" {
+		expiry, expiryErr := accessFormExpiry(f)
+		if expiryErr != nil && f.Get("action") != "revoke" {
+			err = expiryErr
+			break
+		}
+		if expiry != "" {
 			t, e := time.Parse(time.RFC3339Nano, expiry)
 			if e != nil {
 				err = e
@@ -625,7 +644,7 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
 		p.loadEngineDiscovery(ctx, r, &v, s, q)
-		p.loadEngineModes(ctx, &v, s, x.Items)
+		p.loadInventoryInstances(ctx, &v, s, x)
 	case controller.BrowsePage[controller.OperationSummary]:
 		h.Jobs, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 	default:

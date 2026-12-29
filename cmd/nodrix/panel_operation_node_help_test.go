@@ -35,7 +35,7 @@ func TestNativeOperationNodeHelpSSR(t *testing.T) {
 				group = group[:end]
 				for _, want := range []string{
 					`name="node" value="fixture-node" required dir="ltr" aria-describedby="connection-node-help"`,
-					`<details hidden data-node-disclosure><summary aria-labelledby="pick-node-label picked-node" aria-describedby="connection-node-help"`,
+					`aria-controls="choices-node" aria-labelledby="pick-node-label" aria-describedby="connection-node-help"`,
 					`<datalist id="connection-node-list"></datalist>`,
 					`<small class="field-help" id="connection-node-help">` + panelText(lang, "ops_node_picker_help"),
 				} {

@@ -106,22 +106,34 @@ func TestDiscoveryCursorQuerySeparation(t *testing.T) {
 	}
 }
 
-func TestEngineInstanceModePresentation(t *testing.T) {
+func TestInventoryInstancePresentation(t *testing.T) {
 	tpl, err := newPanelTemplate()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, lang := range []string{"en", "fa"} {
-		v := panelPage{Lang: lang, EngineModes: map[engineModeKey]*controller.EngineInstanceMode{
+		v := panelPage{Lang: lang, InventoryInstances: map[inventoryKey]*controller.MonitoringInstance{
 			{"node-a", "frp:one"}: {Node: "node-a", Resource: "frp:one", Mode: "tcp, udp", Role: "client"},
 		}}
-		rows := []controller.ResourceInventory{{Node: "node-a", Resource: "frp:one"}, {Node: "node-b", Resource: "frp:hidden"}}
-		var out bytes.Buffer
-		if err := tpl.ExecuteTemplate(&out, "engine_instance_modes", map[string]any{"page": v, "rows": rows}); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(out.String(), "tcp, udp") || !strings.Contains(out.String(), "client") || strings.Contains(out.String(), "frp:hidden") {
-			t.Fatalf("%s: wrong mode projection: %s", lang, out.String())
+		item := v.InventoryInstances[inventoryKey{"node-a", "frp:one"}]
+		item.ConnectionsRead = true
+		item.Connections = []controller.MonitoringInstanceConnection{{Name: "scoped-name", ID: "private-id", Kind: "workflow"}}
+		item.LocalState = "local_ready"
+		for _, node := range []string{"node-a", "node-b"} {
+			var out bytes.Buffer
+			for _, key := range []string{"inventory_resource", "inventory_runtime"} {
+				if err := tpl.ExecuteTemplate(&out, key, map[string]any{"page": v, "row": controller.ResourceInventory{Node: node, Resource: "frp:one"}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, val := range []string{"tcp, udp", "client", "scoped-name", "local_ready"} {
+				if strings.Contains(out.String(), val) != (node == "node-a") {
+					t.Fatalf("%s: wrong instance evidence: %s", lang, out.String())
+				}
+			}
+			if strings.Contains(out.String(), "private-id") {
+				t.Fatal("connection detail exposed without grant")
+			}
 		}
 	}
 }

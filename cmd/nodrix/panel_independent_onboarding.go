@@ -250,7 +250,7 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		view := page.Onboarding.Independent
 		get := r.PostForm.Get
 		view.ID, view.Node, view.Profile = get("operation"), strings.TrimSpace(get("node")), get("profile")
-		view.RegistrationExpiry, view.CertificateExpiry = get("registration_expiry"), get("certificate_expiry")
+		view.RegistrationExpiry, view.CertificateExpiry = get("registration_expiry"), certificateFormValue(r.PostForm)
 		view.RegistrationExpiryMode = get("registration_expiry_mode")
 		view.ManagementDialAddress = strings.TrimSpace(get("management_dial_address"))
 		if mode == "ssh" {
@@ -267,9 +267,13 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		}
 		fail := func(err error) { p.fail(w, r, page, "onboarding.independent", err) }
 		profileID, rev, valid := strings.Cut(view.Profile, ":")
-		if !diagnostic.ValidRequestID(view.ID) || !protocol.ValidID(view.Node) || !valid ||
+		if !protocol.ValidID(view.Node) {
+			fail(onboardingError("node_id", "Invalid Node ID. Start with a letter or digit and use only ASCII letters, digits, hyphens or underscores."))
+			return
+		}
+		if !diagnostic.ValidRequestID(view.ID) || !valid ||
 			!protocol.ValidID(profileID) || !protocol.ValidDigest(rev) {
-			fail(onboardingError("profile", "select the Node and exact installation profile"))
+			fail(onboardingError("profile", "select the exact installation profile"))
 			return
 		}
 		g, _ := p.backup.snapshot()
@@ -320,7 +324,9 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		if issuer.NotAfter.Before(certEnd) {
 			certEnd = issuer.NotAfter.UTC().Truncate(time.Second)
 		}
-		if view.CertificateExpiry != "" {
+		if view.CertificateExpiry == "issuer" {
+			certEnd = issuer.NotAfter.UTC().Truncate(time.Second)
+		} else if view.CertificateExpiry != "" {
 			selected, e := onboardingUTC(view.CertificateExpiry)
 			if e != nil {
 				fail(e)

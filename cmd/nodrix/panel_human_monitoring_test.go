@@ -257,7 +257,15 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		t.Fatal("missing rate history pagination")
 	}
 	nextURL := html.UnescapeString(string(nextRates[1]))
-	requirePanelText(t, ratesOnly.get("/human/monitoring"+nextURL, 200), "62.5%")
+	// The last page now contains only the oldest sample, which has no
+	// predecessor. No interval may be invented for that first reading.
+	oldest := ratesOnly.get("/human/monitoring"+nextURL, 200)
+	requirePanelText(t, oldest, "fixture-monitor-capacity #1<")
+	excludeConnectionText(t, oldest, "62.5%", "800 bit/s")
+	requirePanelText(t, rates, "fixture-monitor-capacity #26<")
+	// #1 is legitimate predecessor evidence for #2, never a row on page one.
+	requirePanelText(t, rates, "· fixture-monitor-capacity #1<")
+	excludeConnectionText(t, rates, "<bdi>fixture-monitor-capacity #1<")
 	deniedRates := capacityOnly.get(base+"&rates=1", 200)
 	if strings.Contains(string(deniedRates), "data-cpu-estimate") || strings.Contains(string(deniedRates), "eth-monitor-fixture") {
 		t.Fatal("capacity-only grant disclosed rates")

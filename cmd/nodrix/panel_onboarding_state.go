@@ -117,6 +117,10 @@ func saveOnboardingRecord(dir *os.File, record *panelOnboardingRecord) error {
 }
 
 func writeOnboardingJSON(dir *os.File, name string, record any) error {
+	return diagnostic.Wrap("panel.onboarding.receipt_sync", writePanelJSON(dir, name, record))
+}
+
+func writePanelJSON(dir *os.File, name string, record any) error {
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return err
@@ -137,7 +141,7 @@ func writeOnboardingJSON(dir *os.File, name string, record any) error {
 	if err = os.Rename(f.Name(), filepath.Join(path, name)); err != nil {
 		return err
 	}
-	return diagnostic.Wrap("panel.onboarding.receipt_sync", dir.Sync())
+	return dir.Sync()
 }
 
 // Bind the selected registration before any native preparation effects.

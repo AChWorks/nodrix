@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -349,5 +350,75 @@ func TestNodeFleetSupplementPresentation(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), "Example Tehran") || !strings.Contains(b.String(), panelText("en", "node_fleet_unavailable")) || strings.Contains(b.String(), "192.0.2.11/24") {
 		t.Fatal("supplement failure replaced inventory or retained stale data")
+	}
+}
+
+func TestNodeInventoryEvidenceAndFilterScope(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"nodes", "human_nodes"} {
+		v := panelPresentationFixture("en", kind)
+		base := "/nodes"
+		if v.Human {
+			v.HumanView.Query.Group = "fixture-group"
+			base = "/human/nodes"
+		} else {
+			v.Ops.Query.Group = "fixture-group"
+		}
+		var b bytes.Buffer
+		if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		raw := b.String()
+		for _, key := range []string{`class="clear-filters" href="` + base + `"`, `class="node-evidence-grid"`, `data-label="Rx · Mbps"`, `data-label="Tx · Mbps"`, `data-label="Disk usage"`} {
+			if !strings.Contains(raw, key) {
+				t.Fatalf("%s missing %s", kind, key)
+			}
+		}
+		if strings.Contains(raw, "eth-fixture-counters") {
+			t.Fatal("raw observations exposed in inventory")
+		}
+	}
+}
+
+func TestInventorySampleAge(t *testing.T) {
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		sample time.Time
+		want   string
+	}{
+		{time.Time{}, "—"}, {at, "0 s"}, {at.Add(-59 * time.Second), "59 s"},
+		{at.Add(-time.Minute), "1 min"}, {at.Add(-time.Hour), "1 h"},
+		{at.Add(time.Second), "2026-12-29 12:00:01 UTC"},
+	} {
+		if got := panelSampleAge(at, tt.sample); got != tt.want {
+			t.Fatalf("got %q, want %q", got, tt.want)
+		}
+	}
+}
+
+func TestNodeConnectionPreviewLimit(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "node")
+		entry := v.NodeFleet.Nodes["fixture-node"]
+		entry.Connections.Connections = 9
+		for i := 1; i < 8; i++ {
+			item := entry.ConnectionPreview[0]
+			item.ID = fmt.Sprintf("fixture-%d", i)
+			entry.ConnectionPreview = append(entry.ConnectionPreview, item)
+		}
+		var b bytes.Buffer
+		if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(b.String(), "data-node-connection>") != 8 || !strings.Contains(b.String(), fmt.Sprintf(panelText(lang, "node_connection_scope"), 8, 9)) {
+			t.Fatalf("%s preview does not qualify the connection total", lang)
+		}
 	}
 }

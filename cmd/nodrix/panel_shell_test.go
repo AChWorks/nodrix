@@ -17,8 +17,8 @@ func TestPanelShellNavigation(t *testing.T) {
 	groups := map[string][]string{
 		"/overview":                 {"overview", "overview_empty"},
 		"/nodes":                    {"nodes", "node", "node_management", "capabilities", "register", "node_add", "onboarding_new", "onboarding_create", "onboarding_identity_requested"},
-		"/connectivity/connections": {"connectivity", "connections", "connection_new", "connection_detail", "services", "service_edit", "diagnosis", "path_runs", "path_new", "path_detail", "frp_registration"},
-		"/monitoring":               {"monitoring", "monitoring_fleet", "monitoring_collection", "monitoring_retention", "reachability", "probe_detail", "probe_definitions", "probe_definition", "probe_definition_form"},
+		"/connectivity/connections": {"connectivity", "connections", "connection_new", "connection_detail", "services", "service_edit", "path_runs", "path_new", "path_detail", "frp_registration"},
+		"/monitoring":               {"monitoring", "diagnosis", "monitoring_fleet", "monitoring_collection", "monitoring_retention", "reachability", "probe_detail", "probe_definitions", "probe_definition", "probe_definition_form"},
 		"/operations":               {"operations", "job", "operation_new"},
 		"/backups":                  {"backups", "backup", "schedules", "restore", "import", "plan"},
 		"/storage":                  {"storage", "storage_empty"},

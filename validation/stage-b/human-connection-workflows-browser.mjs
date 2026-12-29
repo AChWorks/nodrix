@@ -27,7 +27,7 @@ export async function validateHumanConnectionWorkflowsBrowser(page, base) {
         matrixCount++;
     }
     await page.goto(base+path+"/new"+query+"&lang=en");
-    await page.locator('form[action="/human/connections/preview"] button.primary').first().click();
+    await page.locator('form[action="/human/connections/preview"] button.primary[type=submit]').first().click();
     const group=page.locator('form[action="/human/connections/group/save"]');
     check(await group.count()===1,"logical review missing");
     await page.locator('form.language-form button[lang=fa]').click();
@@ -65,10 +65,10 @@ export async function validateHumanConnectionReuseBrowser(page, base) {
     await page.goto(base+path+"/new?workflow_id=browser-human-reuse&lang=en");
     const choose=page.locator('form[action="/human/connections/new"]');
     { const picker=choose.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_a]')});
-      await picker.locator("summary").click(); await picker.locator("[data-node-search]").fill("fixture-node-a"); await picker.locator("[data-node-manual]").click(); }
+      await picker.locator("[data-node-search]").click(); await picker.locator("[data-node-search]").fill("fixture-node-a"); await picker.locator("[data-node-manual]").click(); }
     { const picker=choose.locator("[data-single-node-picker]").filter({has:page.locator('input[name=node_b]')});
-      await picker.locator("summary").click(); await picker.locator("[data-node-search]").fill("fixture-node-b"); await picker.locator("[data-node-manual]").click(); }
-    await choose.locator('select[name=connectivity]').selectOption("existing");
+      await picker.locator("[data-node-search]").click(); await picker.locator("[data-node-search]").fill("fixture-node-b"); await picker.locator("[data-node-manual]").click(); }
+    await choose.locator('[data-link-goal="existing"]').click();
     await choose.locator('select[name=transfer]').selectOption("none");
     await choose.getByRole("button",{name:"Configure",exact:true}).click();
     await page.waitForURL(u=>u.pathname===path+"/new"&&u.searchParams.get("connectivity")==="existing");
@@ -82,7 +82,7 @@ export async function validateHumanConnectionReuseBrowser(page, base) {
     check(!(await page.locator("main").innerText()).includes("fixture-node-b · address:visible-one"),"foreign choice exposed");
     await choices.first().check();
     await preview.locator('input[name=name]').fill("Browser selected association");
-    await preview.locator("button.primary").click();
+    await preview.locator("button.primary[type=submit]").click();
     const group=page.locator('form[action="/human/connections/group/save"]');
     check(await group.locator('input[name=member]').count()===1,"review member missing");
     check(await group.locator('input[name=member]').getAttribute("value")===selected,"review changed exact selection");

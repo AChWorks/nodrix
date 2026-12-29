@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -147,4 +148,22 @@ func panelNodePathURL(human bool, node, run, cursor string) string {
 		return link + "#node-path-evidence"
 	}
 	return link + "#node-path-runs"
+}
+
+// Ages are relative to the read snapshot. Avoid turning clock skew into a fresh zero.
+func panelSampleAge(at, sample time.Time) string {
+	if sample.IsZero() {
+		return "—"
+	}
+	if at.IsZero() || sample.After(at) {
+		return sample.UTC().Format("2006-01-02 15:04:05 UTC")
+	}
+	age := at.Sub(sample)
+	if age < time.Minute {
+		return fmt.Sprintf("%d s", age/time.Second)
+	}
+	if age < time.Hour {
+		return fmt.Sprintf("%d min", age/time.Minute)
+	}
+	return fmt.Sprintf("%d h", age/time.Hour)
 }

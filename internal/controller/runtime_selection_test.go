@@ -3,6 +3,7 @@ package controller
 import (
 	"testing"
 
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
@@ -61,5 +62,27 @@ func TestRuntimeFrontierSelection(t *testing.T) {
 			}
 			visit(nil, c.rows)
 		})
+	}
+}
+
+func TestRetainedOpenBound(t *testing.T) {
+	s := &Store{epoch: "e", sourceClock: newSourceClock(), retainedAtOpen: retainedOpenBound{
+		at: 10, through: map[retainedStream]int64{{"a", "stream"}: 3},
+	}}
+	for _, tc := range []struct {
+		node, epoch, stream string
+		seq, now, want      int64
+	}{
+		{"a", "e", "stream", 3, 11, 10},
+		{"a", "e", "stream", 4, 11, -1},
+		{"a", "e", "stream", 2, 9, -1},
+		{"b", "e", "stream", 1, 11, -1},
+		{"a", "other", "stream", 1, 11, -1},
+		{"a", "e", "other", 1, 11, -1},
+	} {
+		got := s.runtimePositionAt(retainedScope{tc.node, tc.epoch, "probe:test"}, CounterObservationRef{Stream: tc.stream, Sequence: tc.seq}, evidence.TelemetryIdentity{}, "", tc.now, true)
+		if got.after != tc.want || got.before != -1 {
+			t.Fatal(tc, got)
+		}
 	}
 }

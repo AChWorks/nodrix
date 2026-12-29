@@ -21,6 +21,9 @@ func TestNativeEngineTemplateUsesShippedRoleDefinition(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(raw)
+			if strings.Count(text, "\nIPAccounting=yes\n") != 1 {
+				t.Fatalf("missing per-service IP traffic accounting in %s", c.component)
+			}
 			want := "ExecStart=\":/opt/version dir/$version%%a/engine\" -c \"/var/lib/instance dir/$literal%%N/%i/" + c.config + "\"\n"
 			if !strings.Contains(text, want) || !strings.Contains(text, "User=65534\nGroup=65534\n") {
 				t.Fatal(text)

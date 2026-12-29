@@ -102,7 +102,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	owner.csrf = opsValue(t, owner.get("/settings/users?lang=en", 200), "csrf")
 	ownerResources := owner.get("/connectivity?lang=en", 200)
 	requirePanelText(t, ownerResources, ">Present</span>")
-	requirePanelText(t, ownerResources, "Not observed")
+	requirePanelText(t, ownerResources, "No handback recorded")
 	requirePanelText(t, ownerResources, `action="/connectivity/inspect"`)
 	// Reuse the existing Owner-native catalog regression because both
 	// Owner and human now consume the same metadata/form components.
@@ -118,6 +118,16 @@ func TestNativeHumanPanel(t *testing.T) {
 		appendHumanServiceGrants(f, id, node)
 		appendHumanConnectionGrants(f, node)
 		return f
+	}
+	invalid := form("invalid account", "fixture-node-a", "", pass, false)
+	retry, _ := owner.post("/settings/users/preview", invalid, 422)
+	for _, want := range []string{`name="account" dir="ltr" value="invalid account"`, `name="grant_node" dir="ltr" value="fixture-node-a"`, panelText("en", "account_retry")} {
+		requirePanelText(t, retry, want)
+	}
+	for _, bad := range []string{pass, "$argon2id$", `name="prepared"`, `name="enabled" value="yes" checked`, panelText("en", "human_no_accounts")} {
+		if strings.Contains(string(retry), bad) {
+			t.Fatal("failed account draft returned secret, changed scope or implied stored state")
+		}
 	}
 	submit := func(p *panelTestClient, base, rev string, want int) {
 		t.Helper()
@@ -193,6 +203,12 @@ func TestNativeHumanPanel(t *testing.T) {
 		return p
 	}
 	a, b := login("operator-a"), login("operator-b")
+	resumed := openPanelTestClient(t, ctx, c, m, "")
+	resumed.client.Jar = a.client.Jar
+	resumed.get("/human/settings", 200)
+	resumed.get("/settings", 403)
+	resumed.csrf = opsValue(t, resumed.get("/human/settings", 200), "csrf")
+	resumed.post("/settings/sessions", url.Values{"lifetime": {"720h"}}, 403)
 	if a.csrf == b.csrf || a.csrf == owner.csrf || b.csrf == owner.csrf {
 		t.Fatal("independent sessions have identical confirmation material")
 	}
@@ -293,13 +309,14 @@ func TestNativeHumanPanel(t *testing.T) {
 			requirePanelText(t, resources, "Controller verified intent")
 			requirePanelText(t, resources, "Returned local state")
 			requirePanelText(t, resources, ">Present</span>")
-			requirePanelText(t, resources, "Not observed")
+			requirePanelText(t, resources, "No handback recorded")
 			exclude(resources, "/connectivity/inspect", "/connectivity/diagnosis", "/connectivity/services")
 		}
 		jobs := a.get("/human/jobs?lang="+lang, 200)
 		requirePanelText(t, jobs, "fixture-job-a-visible-one")
 		requirePanelText(t, jobs, "fixture-job-a-visible-two")
-		exclude(jobs, "fixture-job-a-hidden", "fixture-job-b-")
+		requirePanelText(t, jobs, `href="/human/jobs/fixture-job-a-visible-one"`)
+		exclude(jobs, `href="/human/jobs/fixture-job-a-visible-two"`, "fixture-job-a-hidden", "fixture-job-b-")
 		job := a.get("/human/jobs/fixture-job-a-visible-one?lang="+lang, 200)
 		requirePanelText(t, job, "fixture-job-a-visible-one")
 		requirePanelText(t, job, "address:visible-one")
@@ -469,6 +486,9 @@ func TestNativeHumanPanel(t *testing.T) {
 	// Account disable invalidates the human session; installation owner remains independent.
 	body, _ = owner.post("/settings/users/preview", form("operator-a", "fixture-node-b", rev, "", false), 200)
 	submit(owner, "/settings/users", opsValue(t, body, "prepared"), 303)
+	afterDisable := openPanelTestClient(t, ctx, c, m, "")
+	afterDisable.client.Jar = a.client.Jar
+	afterDisable.get("/human/settings", 303)
 	a.get("/human/settings", 303)
 	owner.get("/settings/users", 200)
 	t.Log("NATIVE_HUMAN_PANEL_PASS: shared panel independent sessions, CSRF, owner isolation, account retry, live grants, scoped read and metadata, private credential, channel change and linked expiry/revoke/retry, session invalidation, EN/FA")

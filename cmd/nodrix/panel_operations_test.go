@@ -542,8 +542,18 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, switchFixtureView(t, p, invalidProbe, "fa", 422), "bad")
 	docValues := url.Values{"node": {node}, "resource": {link.Key()}, "source": {"central"}, "operation": {doctorOp}, "fence": {"0"}, "epoch": {epoch}, "writer_generation": {inv.WriterGeneration}}
 	docURL := "/connectivity/diagnosis?" + docValues.Encode()
-	requirePanelText(t, p.get(docURL+"&lang=en", 200), "A required local component was observed not ready.")
-	requirePanelText(t, p.get(docURL+"&lang=en", 200), "Exact declared dependency")
+	if _, err := store.ReadDoctorConnections(ctx, dq.Selection); err != nil {
+		t.Fatal("doctor connection scope", err)
+	}
+	doctorHTML := p.get(docURL+"&lang=en", 200)
+	requirePanelText(t, doctorHTML, "A required local component was observed not ready.")
+	if !bytes.Contains(doctorHTML, []byte(`data-doctor-finding="doctor_local_fault"`)) || !bytes.Contains(doctorHTML, []byte(`id="doctor-runtime"`)) {
+		t.Fatal("missing scoped native finding or evidence")
+	}
+	if bytes.Contains(doctorHTML, []byte(`data-doctor-finding="doctor_verification_required"`)) {
+		t.Fatal("post-change guidance counted as a fault")
+	}
+	requirePanelText(t, doctorHTML, "Exact declared dependency")
 	requirePanelText(t, p.get(docURL+"&lang=fa", 200), "عیب‌یابی و بازیابی")
 	docValues.Set("writer_generation", "stale-writer")
 	p.get("/connectivity/diagnosis?"+docValues.Encode(), 422)
@@ -617,6 +627,39 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	t.Log("NATIVE_PROBE_COMPOSITION_WORKSPACE_PASS exact and missing management records; structured additional dependency form and error recovery")
 	t.Log("NATIVE_PROBE_DEFINITION_WORKSPACE_PASS structured bilingual definition form, exact selected local-only revision, queued Run now, cancellation intent, failed-input language recovery and independent unknown/desired records")
 
+	// Review is read-only. The ordinary inspection submission owns
+	// authority, epoch, record and operation identity checks.
+	p.get("/operations/new/inspect?engine=stl", 422)
+	p.get("/operations/new/inspect?node="+node+"&engine=invalid", 422)
+	targets := p.get("/operations/new/inspect?node="+node+"&engine=stl&q="+link.Instance+"&lang=en", 200)
+	for _, want := range []string{link.Key(), `action="/connectivity/inspect"`, `name="operation" value="` + doctorOp + `"`, `name="lifecycle" value="yes"`} {
+		requirePanelText(t, targets, want)
+	}
+	pick := "/operations/new/inspect?node=" + node + "&engine=stl&q=" + link.Instance + "&intent="
+	p.get(pick+"unknown", 422)
+	p.get(pick+"start&intent=stop", 422)
+	restart := p.get(pick+"restart", 200)
+	requirePanelText(t, restart, `name="intent" value="restart"`)
+	for _, action := range []string{"ensure", "remove"} {
+		draft := p.get(pick+action, 200)
+		requirePanelText(t, draft, `name="instance" value="`+link.Instance+`"`)
+		requirePanelText(t, draft, `value="`+action+`" selected`)
+		if bytes.Contains(draft, []byte(`action="/operations/submit"`)) {
+			t.Fatal("draft skipped review")
+		}
+	}
+	noTargets := p.get("/operations/new/inspect?node="+node+"&engine=backhaul&q="+link.Instance+"&lang=en", 200)
+	if bytes.Contains(noTargets, []byte(`action="/connectivity/inspect"`)) {
+		t.Fatal("wrong engine yielded an action")
+	}
+	trace := p.get("/operations/"+doctorOp+"?lang=en", 200)
+	requirePanelText(t, trace, "op-trace")
+	traced, err := store.Job(ctx, doctorOp)
+	must(err)
+	if traced.CreatedAt.IsZero() || traced.FinishedAt == nil {
+		t.Fatal("missing operation timestamps")
+	}
+	t.Log("OPERATION_TRACE_TARGETS_PASS exact selected member and retained timestamps")
 	requirePanelText(t, p.get("/operations?state=uncertain", 200), "fixture-uncertain")
 	p.get("/operations/fixture-rejected?lang=fa", 200)
 	// Unix owner API plus actual CLI transport; never remote admin.
@@ -1003,6 +1046,10 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 				t.Fatal("child fingerprint mismatch")
 			}
 		}
+		// This replay fixture has no running Agents. Release its pending
+		// place on the same pair before the native browser tests poll.
+		_, err = store.CancelPathRun(ctx, localIntent.ID)
+		must(err)
 		t.Log("OWNER_PATH_PREPARED_PASS real PG and Unix peer; exact dependency, read-only preview, wrong actor rejected, idempotent submit")
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
@@ -1254,7 +1301,12 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		requirePanelText(t, body, "Instance lifecycle")
 		requirePanelText(t, body, "web-life-inspect/lifecycle-preview")
 		requirePanelText(t, body, "web-life-inspect/configuration-preview")
-		edit, _ := p.post(loc+"/configuration-preview?lang=en", url.Values{"id": {"web-config-review"}, "tunnel": {"127.0.0.1:19002"}}, 200)
+		values := nativeConfigurationFormValues(t, body, loc+"/configuration-preview")
+		if id := values.Get("id"); !protocol.ValidID(id) || id == inspection.ID {
+			t.Fatal("edit must use a fresh operation identity", id)
+		}
+		values.Set("tunnel", "127.0.0.1:19002")
+		edit, _ := p.post(loc+"/configuration-preview?lang=en", values, 200)
 		var reviewed protocol.Command
 		must(json.Unmarshal([]byte(opsValue(t, edit, "prepared")), &reviewed))
 		if reviewed.Action != protocol.NativeConfigurationAction || reviewed.ConfigurationApplication == nil || reviewed.ConfigurationApplication.Target.Backhaul.Tunnel != "127.0.0.1:19002" || reviewed.ConfigurationApplication.Target.Backhaul.Credential != instance.Backhaul.Credential {

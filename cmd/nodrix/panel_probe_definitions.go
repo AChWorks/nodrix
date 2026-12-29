@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
@@ -204,6 +205,14 @@ func (p *panel) operationalProbeDefinitionForm(w http.ResponseWriter, r *http.Re
 		return
 	}
 	v.Ops.DraftID = diagnostic.NewRequestID()
+	if r.URL.Query().Get("connection") != "" {
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		if err := p.loadMonitor(ctx, v.Ops, r.URL.Query()); err != nil {
+			p.fail(w, r, v, "monitor.load", err)
+			return
+		}
+	}
 	f := v.Ops.Form
 	f["node"] = r.URL.Query().Get("node")
 	f["probe_kind"], f["probe_layer"], f["probe_interval"] = "tcp", "endpoint", "30s"
@@ -223,6 +232,19 @@ func (p *panel) operationalProbeDefinitionForm(w http.ResponseWriter, r *http.Re
 			return
 		}
 		fillProbeDefinitionForm(v.Ops, row, *d)
+		if m := v.Ops.Monitor; m != nil && (d.Spec.PathRef == nil || d.Spec.PathRef.ID != m.ID || d.Spec.PathRef.Revision != m.Revision) {
+			v.Ops.Monitor = nil
+		}
+	}
+	if v.Ops.Monitor != nil {
+		p.monitorForm(v.Ops, r.URL.Query())
+	} else if !v.Ops.ProbeEditing {
+		// Keep exact input available even if native suggestions cannot be loaded.
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		if nodes, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25}); err == nil {
+			v.Ops.Nodes = nodes.Items
+		}
 	}
 	p.render(w, r, v, 200)
 }
@@ -233,6 +255,9 @@ func parseProbeDefinitionForm(o *panelOperations, r *http.Request) (protocol.Com
 func parseNativeProbeDefinitionForm(o *panelOperations, values url.Values) (protocol.Command, error) {
 	for _, k := range probeDefinitionFields {
 		o.Form[k] = values.Get(k)
+	}
+	if o.Form["probe_interval"] == "custom" {
+		o.Form["probe_interval"] = values.Get("probe_interval_custom")
 	}
 	o.ProbeEditing = values.Get("editing") == "yes"
 	o.DraftID = values.Get("draft_id")
@@ -301,6 +326,10 @@ func (p *panel) operationalProbeDefinitionPreview(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
+	if r.PostForm.Has("connection") {
+		p.monitorPreview(w, r, s, v)
+		return
+	}
 	c, err := parseProbeDefinitionForm(v.Ops, r)
 	if err != nil {
 		p.fail(w, r, v, "probe.definition.validate", diagnostic.Known("probe.definition.validate", "validation", err))
@@ -308,7 +337,10 @@ func (p *panel) operationalProbeDefinitionPreview(w http.ResponseWriter, r *http
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	c, err = p.backup.store.PreviewOperation(ctx, c, "panel-owner:"+p.cfg.Owner)
+	p.previewProbe(ctx, w, r, s, v, c)
+}
+func (p *panel) previewProbe(ctx context.Context, w http.ResponseWriter, r *http.Request, s panelSession, v panelPage, c protocol.Command) {
+	c, err := p.backup.store.PreviewOperation(ctx, c, "panel-owner:"+p.cfg.Owner)
 	if err == nil && v.Ops.ProbeEditing && strconv.FormatInt(c.Fence, 10) != v.Ops.Form["probe_fence"] {
 		err = controller.ErrConflict
 	}
@@ -316,9 +348,15 @@ func (p *panel) operationalProbeDefinitionPreview(w http.ResponseWriter, r *http
 		p.fail(w, r, v, "probe.definition.preview", err)
 		return
 	}
-	v.Page = "operation_new"
+	if v.Ops.Monitor == nil {
+		v.Page = "operation_new"
+	}
 	raw, _ := json.Marshal(c)
-	setPrepared(v.Ops, c, string(raw), operationSignature(s.ViewKey, string(raw)))
+	sig := operationSignature(s.ViewKey, string(raw))
+	if m := v.Ops.Monitor; m != nil {
+		sig = monitorSignature(s.ViewKey, m.Kind, m.Snapshot, string(raw))
+	}
+	setPrepared(v.Ops, c, string(raw), sig)
 	p.render(w, r, v, 200)
 }
 func (p *panel) operationalProbeDefinitionAction(w http.ResponseWriter, r *http.Request, s panelSession) {

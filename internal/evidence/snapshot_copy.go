@@ -61,6 +61,7 @@ func cloneBackhaulSample(v ManagedBackhaulEvidence) ManagedBackhaulEvidence {
 	v.Failure = copyDetails(v.Failure)
 	v.Reading = copyValue(v.Reading)
 	if r := v.Reading; r != nil {
+		r.ServiceTraffic = copyValue(r.ServiceTraffic)
 		r.MainPID = copyValue(r.MainPID)
 		r.Listeners = copyValue(r.Listeners)
 		if r.Listeners != nil {
@@ -286,6 +287,7 @@ func cloneFRPSample(v ManagedFRPEvidence) ManagedFRPEvidence {
 	v.Failure = copyDetails(v.Failure)
 	v.Reading = copyValue(v.Reading)
 	if r := v.Reading; r != nil {
+		r.ServiceTraffic = copyValue(r.ServiceTraffic)
 		r.MainPID = copyValue(r.MainPID)
 		r.Sockets = copyValue(r.Sockets)
 		if r.Sockets != nil {

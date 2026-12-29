@@ -72,6 +72,25 @@ policy edits check the current revision and drain admitted work rather than
 restarting the Controller. Pause stops new admissions, not already-admitted
 native work. Confirm enabled scheduled delivery or cleanup deliberately. For manual cleanup, inspect the exact archive selection and remaining count, then confirm it. Changed file identities or selections require a fresh preview. Existing operation history remains available; removal is not a physical-space reclamation guarantee.
 
+**Data & Storage** measures the Controller database separately from backup files across configured catalogs. The bars compare readings within a table. They do not measure free disk space. Select a single catalog for one-time cleanup or to review its operation history. Only eligible completed local archives are in scope. Telemetry retention has its own settings.
+
+A maximum age accepts whole days (for example `30d`, each day is 24 hours) or an existing duration such as `168h`. The panel stores native durations. Leave an unused limit blank. An archive is selected if it is older than the cutoff **or** falls outside the newest count. Zero can select every eligible file. Review each reason and confirm another usable copy before deletion. Changing limits requires a new preview. Language changes preserve the original cutoff and recheck the selected files.
+
+For automatic cleanup, review the catalog, limits and check interval separately. An enabled policy checks immediately on startup or activation and waits after each run. Save paused to keep automatic cleanup off.
+
+Backups shows observed local file sizes independently of delivery. The
+verification timestamp links to a catalog import receipt. Opening a local
+archive for import or download checks it again. Choose a catalog, local ZIP
+or uploaded ZIP set on Restore, then review the target and writer evidence.
+An import does not switch writers.
+
+Schedules and destinations can have editable display names. Their stable
+IDs still identify the policy and delivery history. Daily and weekly times
+are UTC. A new timed schedule waits for its next slot. Missed slots do not
+accumulate. A custom interval starts immediately for a new active schedule
+and waits the specified duration after each attempt. Use Paused to save a
+draft without scheduling work.
+
 On a prepared recovery destination, the panel can instead start independently:
 
 ```sh

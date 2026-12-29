@@ -8,31 +8,31 @@ import (
 	"github.com/AChWorks/nodrix/internal/controller"
 )
 
-type engineModeKey struct{ node, resource string }
+type inventoryKey struct{ node, resource string }
 
-func (v panelPage) EngineMode(node, resource string) *controller.EngineInstanceMode {
-	return v.EngineModes[engineModeKey{node, resource}]
+func (v panelPage) InventoryInstance(node, resource string) *controller.MonitoringInstance {
+	return v.InventoryInstances[inventoryKey{node, resource}]
 }
 
-func (p *panel) loadEngineModes(ctx context.Context, v *panelPage, s panelSession, rows []controller.ResourceInventory) {
-	if len(rows) == 0 {
+func (p *panel) loadInventoryInstances(ctx context.Context, v *panelPage, s panelSession, page controller.BrowsePage[controller.ResourceInventory]) {
+	if len(page.Items) == 0 {
 		return
 	}
-	var modes []controller.EngineInstanceMode
+	var items []controller.MonitoringInstance
 	var err error
 	if s.Human != nil {
-		modes, err = p.humanAccess.ReadEngineInstanceModes(ctx, *s.Human, rows)
+		items, err = p.humanAccess.ReadInventoryInstances(ctx, *s.Human, page)
 	} else {
-		modes, err = p.backup.store.ReadEngineInstanceModes(ctx, rows)
+		items, err = p.backup.store.ReadInventoryInstances(ctx, page)
 	}
 	if err != nil {
-		v.EngineModesFailed = true
+		v.InventoryInstancesFailed = true
 		return
 	}
-	v.EngineModes = make(map[engineModeKey]*controller.EngineInstanceMode, len(modes))
-	for i := range modes {
-		mode := &modes[i]
-		v.EngineModes[engineModeKey{mode.Node, mode.Resource}] = mode
+	v.InventoryInstances = make(map[inventoryKey]*controller.MonitoringInstance, len(items))
+	for i := range items {
+		item := &items[i]
+		v.InventoryInstances[inventoryKey{item.Node, item.Resource}] = item
 	}
 }
 

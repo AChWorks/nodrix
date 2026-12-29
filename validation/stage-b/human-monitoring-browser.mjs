@@ -50,7 +50,7 @@ export async function validateHumanMonitoringBrowser(page, base) {
     await page.goto(base+monitor+"&lang=en");
     // Select the actual continuation action. The analysis link can also
     // carry history_cursor to retain the selected observations page.
-    const next=key=>page.getByRole("link",{name:"Next page",exact:true})
+    const next=key=>page.getByRole("link",{name:key==="capacity_cursor"?"Older samples":"Older records",exact:true})
         .and(page.locator('main a[href*="'+key+'="]'));
     const goNext=async key=>{
         const link=next(key);
@@ -64,16 +64,22 @@ export async function validateHumanMonitoringBrowser(page, base) {
         assert(await next(key).count()===0,key+" next page not terminal");
         return cursor;
     };
-    await goNext("capacity_cursor");
+    const capacityCursor=await goNext("capacity_cursor");
     const historyCursor=await goNext("history_cursor");
+    assert(new URL(page.url()).searchParams.get("capacity_cursor")===capacityCursor,"lost capacity page");
     const historySection=page.locator("main section.card").filter({
         has:page.getByRole("heading",{name:"Observation history",exact:true})
     });
-    assert(await historySection.locator(".record").count()===1,"history did not reach the final retained sample");
+    assert(await historySection.locator(".sample-history[open] tbody tr").count()===1,"history did not reach the final retained sample");
     const analysis=historySection.getByRole("link",{name:"Analyze counter intervals",exact:true});
     assert(await analysis.count()===1 &&
         new URL(await analysis.getAttribute("href"),page.url()).searchParams.get("history_cursor")===historyCursor,
         "analysis did not preserve the selected history page");
+    await analysis.click();
+    await page.locator("#monitoring-rates").waitFor();
+    const analyzed=new URL(page.url()).searchParams;
+    assert(analyzed.get("capacity_cursor")===capacityCursor && analyzed.get("history_cursor")===historyCursor,
+        "analyzing intervals reset an independent page");
     await page.locator('a[lang=fa]').click();
     assert(await page.locator("html").getAttribute("dir")==="rtl","locale readback failed");
     await page.goto(base+monitor+"&lang=en");
@@ -81,6 +87,7 @@ export async function validateHumanMonitoringBrowser(page, base) {
     await logout();
     await login("operator-stream");
     const response=await page.goto(base+monitor+"&lang=en");
+    await page.locator(".stream-list > summary").click();
     assert(response.status()===200&&(await page.locator("main").innerText()).includes("fixture-monitor-native-stream"),"independent stream read");
     assert(!(await page.locator("main").innerText()).includes("30.0%"),"stream grant implied capacity");
     await logout();

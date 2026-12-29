@@ -41,7 +41,7 @@ func (j *Journal) ConfigureProbeControl(selection *ReachabilitySelection, known,
 		}
 	}
 	j.probeControl.Store(c)
-	j.probeChange.Add(1)
+	j.invalidateProbeSchedule()
 }
 func (j *Journal) SupportsProbeControl() bool {
 	c := j.probeControl.Load()
@@ -124,7 +124,7 @@ func (j *Journal) executeProbeConfiguration(ctx context.Context, tx *sql.Tx, c p
 		s.Fence++
 		s.Local = true
 		r, err := finish("verified", "local monitoring configuration authority admitted", "", m.revision)
-		j.probeChange.Add(1)
+		j.invalidateProbeSchedule()
 		return r, err
 	case "inspect":
 		if foreign {
@@ -160,7 +160,7 @@ func (j *Journal) executeProbeConfiguration(ctx context.Context, tx *sql.Tx, c p
 			observed = "present"
 		}
 		r, err := finish("verified", "returned monitoring configuration authority", observed, m.revision)
-		j.probeChange.Add(1)
+		j.invalidateProbeSchedule()
 		return r, err
 	case "reconcile":
 		return reject("transactional monitoring configuration has no unresolved external effect")
@@ -196,7 +196,7 @@ func (j *Journal) executeProbeConfiguration(ctx context.Context, tx *sql.Tx, c p
 		}
 		r, err := finish("verified", detail, observed, m.revision)
 		// Re-read even after an uncertain local commit outcome.
-		j.probeChange.Add(1)
+		j.invalidateProbeSchedule()
 		return r, err
 	default:
 		return reject("unsupported monitoring configuration operation")
@@ -347,4 +347,12 @@ func (j *Journal) effectiveProbeSelection(ctx context.Context) (*ReachabilitySel
 		}
 	}
 	return out, out.Validate()
+}
+
+func (j *Journal) invalidateProbeSchedule() {
+	j.probeChange.Add(1)
+	select {
+	case j.probeChanged <- struct{}{}:
+	default:
+	}
 }

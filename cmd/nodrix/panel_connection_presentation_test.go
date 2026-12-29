@@ -121,8 +121,25 @@ func TestConnectionPresentationStepsAndEvidence(t *testing.T) {
 			}
 			detail.Evidence.Members[0].Runtime.Candidate = nil
 			got = render(t, page)
-			if strings.Contains(got, panelText(lang, "connection_source_freshness")) || strings.Contains(got, panelText(lang, "connection_freshness_recent")) {
+			// Management contact remains valid independently of a missing runtime observation.
+			if !strings.Contains(got, panelText(lang, "node_contact_recent")) {
+				t.Fatal("lost management contact without runtime observation")
+			}
+			if strings.Contains(got, "<dt>"+panelText(lang, "connection_source_freshness")+"</dt>") ||
+				strings.Contains(got, "<dt>"+panelText(lang, "connection_receipt_freshness")+"</dt>") ||
+				strings.Contains(got, "<dd>"+panelText(lang, "connection_freshness_recent")+"</dd>") {
 				t.Fatal("invented freshness without an observation")
+			}
+			for _, state := range []string{"revoked", "not_enrolled", "unknown", "stale"} {
+				detail.Evidence.Members[0].Management = &evidence.ManagementHealth{State: state, LastContact: &now}
+				key := state
+				if state == "stale" || state == "unknown" {
+					key = "node_contact_" + state
+				}
+				html := render(t, page)
+				if strings.Contains(html, "node_contact_"+state) || !strings.Contains(html, "<dd>"+panelText(lang, key)+" · <bdi>2026-12-01 12:00:00 UTC</bdi></dd>") {
+					t.Fatalf("missing member contact label for %s/%s", lang, state)
+				}
 			}
 		})
 	}

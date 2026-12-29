@@ -27,8 +27,8 @@ type panelPolicyAttempt struct {
 
 func policyAttempt(r *http.Request, section string, current string) *panelPolicyAttempt {
 	fields := map[string][]string{
-		"backup_schedules":        {"catalog_path", "interval", "scope", "paused", "timeout"},
-		"backup_deliveries":       {"schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
+		"backup_schedules":        {"name", "frequency", "at_utc", "weekday", "catalog_path", "interval", "scope", "paused", "timeout"},
+		"backup_deliveries":       {"name", "schedule", "chat", "caption_language", "thread", "topic", "check", "retry", "timeout", "part_bytes", "max_bytes", "official_api", "paused"},
 		"backup_retention":        {"catalog_path", "interval", "timeout", "age", "count", "paused"},
 		telemetryRetentionSection: {"mode", "max_age", "sweep_interval", "batch_rows"},
 	}
@@ -87,6 +87,13 @@ func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSessio
 	var savedID string
 	err := p.backup.apply(p.ctx, r.PostForm.Get("revision"), func(fields map[string]json.RawMessage) error {
 		return updatePolicyRow(fields, section, r.PostForm.Get("id"), func(row map[string]json.RawMessage) error {
+			if (section == "backup_schedules" || section == "backup_deliveries") && r.PostForm.Has("name") {
+				if name := strings.TrimSpace(r.PostForm.Get("name")); name != "" {
+					setPolicy(row, "name", name)
+				} else {
+					delete(row, "name")
+				}
+			}
 			if err := change(row); err != nil {
 				return err
 			}
@@ -117,7 +124,7 @@ func (p *panel) saveSchedule(w http.ResponseWriter, r *http.Request, s panelSess
 			return err
 		}
 		setPolicy(row, "catalog", catalog)
-		if err := setPolicyDuration(row, "interval", "interval", r.PostForm.Get("interval"), false); err != nil {
+		if err := setBackupFrequency(row, r.PostForm); err != nil {
 			return err
 		}
 		setPolicy(row, "history_scope", r.PostForm.Get("scope"))
@@ -244,6 +251,29 @@ func (p *panel) saveDestination(w http.ResponseWriter, r *http.Request, s panelS
 		return nil
 	})
 }
+
+// The form accepts whole days as a convenience. Keep native durations
+// (including explicit zero) intact and guard the conversion before multiplying.
+func retentionAge(value string) (time.Duration, error) {
+	value = strings.TrimSpace(value)
+	if days, ok := strings.CutSuffix(value, "d"); ok {
+		n, err := strconv.ParseUint(days, 10, 64)
+		if err == nil && n <= uint64((1<<63-1)/(24*time.Hour)) {
+			return time.Duration(n) * 24 * time.Hour, nil
+		}
+	} else if d, err := time.ParseDuration(value); err == nil && d >= 0 {
+		return d, nil
+	}
+	return 0, panelError("retention.age", "Enter a nonnegative age such as 30d or 168h.")
+}
+
+func retentionAgeLabel(d time.Duration) string {
+	if d > 0 && d%(24*time.Hour) == 0 {
+		return strconv.FormatInt(int64(d/(24*time.Hour)), 10) + "d"
+	}
+	return d.String()
+}
+
 func (p *panel) saveRetention(w http.ResponseWriter, r *http.Request, s panelSession) {
 	p.editPolicy(w, r, s, "backup_retention", "storage", func(row map[string]json.RawMessage) error {
 		catalog := r.PostForm.Get("catalog_path")
@@ -260,8 +290,14 @@ func (p *panel) saveRetention(w http.ResponseWriter, r *http.Request, s panelSes
 		if err := setPolicyDuration(row, "timeout", "timeout", r.PostForm.Get("timeout"), true); err != nil {
 			return err
 		}
-		if err := setPolicyDuration(row, "max_age", "age", r.PostForm.Get("age"), true); err != nil {
-			return err
+		if value := strings.TrimSpace(r.PostForm.Get("age")); value != "" {
+			d, err := retentionAge(value)
+			if err != nil {
+				return err
+			}
+			setPolicy(row, "max_age", d.String())
+		} else {
+			delete(row, "max_age")
 		}
 		if err := setOptionalInt(row, "max_artifacts", r.PostForm.Get("count")); err != nil {
 			return err
@@ -278,21 +314,23 @@ func (p *panel) retentionPreview(w http.ResponseWriter, r *http.Request, s panel
 		return
 	}
 	v := p.storagePage(r, s)
+	v.RetentionAge = strings.TrimSpace(r.PostForm.Get("age"))
+	v.RetentionCount = strings.TrimSpace(r.PostForm.Get("count"))
 	path, err := p.catalog(&v, r.PostForm.Get("catalog"))
 	if err != nil {
 		p.fail(w, r, v, "retention", err)
 		return
 	}
 	sel := controller.BackupRetentionSelection{}
-	if value := strings.TrimSpace(r.PostForm.Get("age")); value != "" {
-		d, err := time.ParseDuration(value)
-		if err != nil || d < 0 {
-			p.fail(w, r, v, "retention", panelError("retention.age", "Select a nonnegative age such as 168h."))
+	if value := v.RetentionAge; value != "" {
+		d, err := retentionAge(value)
+		if err != nil {
+			p.fail(w, r, v, "retention", err)
 			return
 		}
 		sel.OlderThan = time.Now().UTC().Add(-d)
 	}
-	if value := strings.TrimSpace(r.PostForm.Get("count")); value != "" {
+	if value := v.RetentionCount; value != "" {
 		count, err := strconv.Atoi(value)
 		if err != nil || count < 0 {
 			p.fail(w, r, v, "retention", panelError("retention.count", "Select a nonnegative maximum count."))
@@ -301,23 +339,23 @@ func (p *panel) retentionPreview(w http.ResponseWriter, r *http.Request, s panel
 		sel.MaxArtifacts = &count
 	}
 	res, err := controller.PreviewBackupRetention(r.Context(), path, sel)
-	v.RetentionPreview = &res
 	if err != nil {
 		p.fail(w, r, v, "retention", err)
 		return
 	}
-	v.RetentionDigest = retentionDigest(res)
+
 	if !sel.OlderThan.IsZero() {
 		v.RetentionCutoff = sel.OlderThan.Format(time.RFC3339Nano)
 	}
 	if sel.MaxArtifacts != nil {
 		v.RetentionCount = strconv.Itoa(*sel.MaxArtifacts)
 	}
-	v.RetentionOperations, err = controller.ListBackupRetentions(r.Context(), path)
-	if err != nil {
+	if err := p.observeStorage(r, &v); v.HistoryUnavailable {
 		p.fail(w, r, v, "retention.history", err)
 		return
 	}
+	v.RetentionPreview = &res
+	v.RetentionDigest = retentionDigest(res)
 	p.render(w, r, v, http.StatusOK)
 }
 
@@ -345,39 +383,77 @@ func (p *panel) retentionApply(w http.ResponseWriter, r *http.Request, s panelSe
 		p.fail(w, r, v, "retention.confirm", panelError("retention.confirm", "Confirm the exact preview before deleting archives."))
 		return
 	}
-	sel := controller.BackupRetentionSelection{}
-	if value := r.PostForm.Get("cutoff"); value != "" {
-		sel.OlderThan, err = time.Parse(time.RFC3339Nano, value)
-		if err != nil {
-			p.fail(w, r, v, "retention", err)
-			return
-		}
-	}
-	if value := r.PostForm.Get("count"); value != "" {
-		n, e := strconv.Atoi(value)
-		if e != nil || n < 0 {
-			p.fail(w, r, v, "retention", panelError("retention.count", "Select a nonnegative maximum count."))
-			return
-		}
-		sel.MaxArtifacts = &n
-	}
-	preview, err := controller.PreviewBackupRetention(r.Context(), path, sel)
+	preview, err := checkedRetentionPreview(r, path, r.PostForm.Get("cutoff"), r.PostForm.Get("count"), r.PostForm.Get("digest"))
 	if err != nil {
 		p.fail(w, r, v, "retention", err)
-		return
-	}
-	if r.PostForm.Get("digest") != retentionDigest(preview) {
-		p.fail(w, r, v, "retention.conflict", panelError("retention.conflict", "The preview changed. Review a fresh preview and confirm again."))
 		return
 	}
 	op, err := controller.ExecuteBackupRetention(p.ctx, path, preview)
 	slog.Info("panel retention result", "actor", "panel-owner:"+p.cfg.Owner, "operation_id", op.ID, "state", op.State)
 	if err != nil {
 		if op.ID != "" {
-			v.RetentionOperations = []controller.BackupRetentionOperation{op}
+			v.CleanupAttempt = &panelCleanupAttempt{ID: op.ID, State: op.State, ObservedItem: op.ObservedItem, ObservedCompletion: op.ObservedCompletion}
 		}
 		p.fail(w, r, v, "retention", err)
 		return
 	}
+	p.flash(r, "storage", "ds_completed", op.ID)
 	p.redirect(w, r, "/storage?catalog="+url.QueryEscape(v.Catalog))
+}
+
+func setBackupFrequency(row map[string]json.RawMessage, form url.Values) error {
+	delete(row, "at_utc")
+	delete(row, "weekday")
+	switch form.Get("frequency") {
+	case "", "interval":
+		return setPolicyDuration(row, "interval", "interval", form.Get("interval"), false)
+	case "daily", "weekly":
+		at := form.Get("at_utc")
+		if t, err := time.Parse("15:04", at); err != nil || t.Format("15:04") != at {
+			return panelError("at_utc", "Select the UTC time as HH:MM.")
+		}
+		setPolicy(row, "at_utc", at)
+		interval := "24h"
+		if form.Get("frequency") == "weekly" {
+			d, err := strconv.Atoi(form.Get("weekday"))
+			if err != nil || d < 0 || d > 6 {
+				return panelError("weekday", "Select a weekday.")
+			}
+			setPolicy(row, "weekday", d)
+			interval = "168h"
+		}
+		setPolicy(row, "interval", interval)
+		return nil
+	default:
+		return panelError("frequency", "Choose daily, weekly or a custom interval.")
+	}
+}
+
+// Both a language change and Apply use the original instant. Recomputing a
+// relative age against the new clock could include a different archive.
+func checkedRetentionPreview(r *http.Request, path, cutoff, count, digest string) (controller.BackupRetentionPreview, error) {
+	var zero controller.BackupRetentionPreview
+	var sel controller.BackupRetentionSelection
+	if cutoff != "" {
+		t, err := time.Parse(time.RFC3339Nano, cutoff)
+		if err != nil {
+			return zero, err
+		}
+		sel.OlderThan = t
+	}
+	if count != "" {
+		n, err := strconv.Atoi(count)
+		if err != nil || n < 0 {
+			return zero, panelError("retention.count", "Select a nonnegative maximum count.")
+		}
+		sel.MaxArtifacts = &n
+	}
+	preview, err := controller.PreviewBackupRetention(r.Context(), path, sel)
+	if err != nil {
+		return zero, err
+	}
+	if digest != retentionDigest(preview) {
+		return zero, panelError("retention.conflict", "The preview changed. Review a fresh preview and confirm again.")
+	}
+	return preview, nil
 }

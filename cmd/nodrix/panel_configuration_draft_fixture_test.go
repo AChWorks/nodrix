@@ -321,6 +321,11 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 			body, _ = client.post(languagePath+"?lang="+lang, state, 422)
 			requirePanelText(t, body, `<html lang="`+lang+`"`)
 			requirePanelText(t, body, `name="tunnel" value="not-an-address"`)
+			requirePanelText(t, body, `aria-invalid="true" aria-describedby="native-tunnel-error"`)
+			requirePanelText(t, body, panelText(lang, "edit_tunnel_server"))
+			requirePanelText(t, body, "<h1>"+panelText(lang, "configuration_apply")+"</h1>")
+			requirePanelText(t, body, "<title>NODRIX · "+panelText(lang, "configuration_apply")+"</title>")
+			requirePanelText(t, body, panelText(lang, "configuration_inspected"))
 			requirePanelText(t, body, `name="backend" value="127.0.0.1:29876"`)
 			requirePanelText(t, body, inspection.ID+"/configuration-preview")
 			excludeConnectionText(t, body, "submitted-secret-must-not-render", `name="prepared"`)
@@ -373,6 +378,8 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 			t.Fatal("language switch changed the signed back-to-edit review")
 		}
 		editor, _ := client.post(path+"?lang="+second, back, 200)
+		requirePanelText(t, editor, `<bdi dir="ltr">`+inspection.Resource.Backhaul.Tunnel+`</bdi>`)
+		excludeConnectionText(t, editor, "native-tunnel-error")
 		for _, lang := range []string{first, second} {
 			state := humanCatalogViewValues(t, editor)
 			for _, forbidden := range []string{"submitted-secret-must-not-render", "fixture-token", "Receipt", "Resource"} {

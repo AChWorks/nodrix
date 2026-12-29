@@ -41,6 +41,10 @@ export async function validateHumanPanelBrowser(page, base) {
                     const address=`enter-${human?"human":"owner"}-${scripts?"js":"ssr"}-${lang}.invalid`;
                     await form().locator('[name=service_name]').fill(name);
                     await form().locator('[name=endpoint_address]').first().fill(address);
+                    const role=lang==="en"?"ingress":"destination";
+                    await form().locator('[name=endpoint_role]').first().selectOption(role);
+                    if (scripts) assert((await form().locator("[data-preview-"+role+"]").innerText()).includes(
+                        await form().locator("[name=endpoint_id]").first().inputValue()),"service role preview missing");
                     const postCount=posts;
                     const enter=async selector=>{
                         if (scripts) await form().locator(selector).press("Enter");
@@ -90,6 +94,7 @@ export async function validateHumanPanelBrowser(page, base) {
                     const persisted=read.locator('form[action="'+root+'/save"]');
                     assert(Number(await persisted.locator('[name=expected_revision]').inputValue())===revision+1 &&
                         await persisted.locator('[name=service_name]').inputValue()===name &&
+                        await persisted.locator('[name=endpoint_role]').first().inputValue()===role &&
                         await persisted.locator('[name=endpoint_address]').first().inputValue()===address,
                         "explicit service save missing from readback");
                 }
@@ -150,7 +155,7 @@ export async function validateHumanPanelBrowser(page, base) {
         const form = page.locator('form[action="'+path+'/preview"]');
         for (const side of ["a","b"]) {
             const picker = form.locator("[data-single-node-picker]").filter({has:page.locator("input[name=node_"+side+"]")});
-            await picker.locator("summary").press("Enter");
+            await picker.locator("[data-node-search]").focus();
             const more = picker.locator("[data-node-more]");
             await more.waitFor();
             const target = picker.locator('[data-node-choice="fixture-node-'+side+'"]');
@@ -172,6 +177,48 @@ export async function validateHumanPanelBrowser(page, base) {
     await check(["/settings/users","/settings/users/operator-b","/connectivity","/connectivity/services","/connectivity/services/edit?id=fixture-service-b-one","/connectivity/connections","/connectivity/connections/group/fixture-conn-b-one"]);
     await page.goto(base+"/connectivity?lang=en");
     assert(await page.locator('form[action="/connectivity/inspect"]').count()>0,"shared state view lost Owner inspection action");
+    for (const path of ["/settings/management","/connectivity/services"]) {
+        await page.goto(base+path+"?lang=en");
+        for (const width of [801,1049]) {
+            await page.setViewportSize({width,height:900});
+            const fits=await page.locator("main table[data-adaptive]").evaluate(table=>{
+                const wrap=table.closest(".table-wrap");
+                const rows=[...table.tBodies[0].rows];
+                return rows.length>0 && wrap.scrollWidth<=wrap.clientWidth+1 && rows.every(row=>{
+                    const cells=[...row.cells].filter(td=>td.hasAttribute("data-label"));
+                    const values=cells.map(td=>td.firstElementChild).filter(el=>el?.offsetWidth)
+                        .map(el=>el.getBoundingClientRect().left);
+                    return values.length>=2 && Math.max(...values)-Math.min(...values)<=1 &&
+                        cells.every(td=>td.scrollWidth<=td.clientWidth+1);
+                });
+            });
+            assert(fits,"tablet table alignment "+path+" "+width);
+        }
+    }
+    await page.goto(base+"/settings/users?lang=en");
+    await page.locator('a[href="#add-user"]').click();
+    await page.locator("#add-user [data-repeat-add]").click();
+    const scope = page.locator("#add-user input[name=grant_node]").last();
+    const options = page.locator("#grant-options");
+    const operation = page.locator("#add-user input[name=grant_operation]").last();
+    const resource = page.locator("#add-user input[name=grant_resource]").last();
+    assert(await operation.inputValue()==="" && await scope.inputValue()==="" && await resource.inputValue()==="","new grant not blank");
+    await operation.click();
+    await options.locator('[data-value="resources"]').click();
+    await scope.click();
+    const nextNodes=page.locator("[data-grant-menu] button:not([role=option])");
+    await nextNodes.click();
+    await options.locator("[aria-selected=true]").waitFor();
+    assert(await scope.inputValue()==="" && await options.locator("[aria-selected=true]").count()===1,"paging changed a grant without selection");
+    await scope.fill("fixture-node-b");
+    await options.locator('[data-value="fixture-node-b"]').waitFor();
+    assert(await scope.inputValue()==="fixture-node-b","node suggestion changed a grant");
+    await scope.press("ArrowDown");
+    await scope.press("Enter");
+    await resource.fill("visible-one");
+    await options.locator('[data-value="address:visible-one"]').click();
+    const values=await scope.evaluate(el=>Array.from(new FormData(el.form)).filter(([k])=>k.startsWith("grant_")).map(([,v])=>v));
+    assert(JSON.stringify(values)===JSON.stringify(["resources","fixture-node-b","address:visible-one",""]),"chosen grant differs from submitted scope");
     await page.goto(base+"/settings/users/operator-b?lang=fa");
     const rows = page.locator("[data-repeat-list] [data-repeat-row]");
     const initial = await rows.count();
@@ -237,10 +284,10 @@ export async function validateHumanPanelBrowser(page, base) {
         const table=page.locator("main table");
         const revealJobID=async()=>{
             if(path!=="/human/jobs")return;
-            const disclosure=table.locator("tbody tr td:first-child details");
+            const disclosure=table.locator("tbody tr[data-operation-row] td details");
             assert(await disclosure.count()===1 && !await disclosure.evaluate(d=>d.open),"job ID not folded");
             await disclosure.locator("summary").click();
-            assert(await disclosure.locator("bdi").isVisible(),"job ID inaccessible");
+            assert(await disclosure.locator(":scope > bdi").isVisible(),"job ID inaccessible");
         };
         await revealJobID();
         assert((await table.innerText()).includes(first)&&!(await table.innerText()).includes(second),"wrong first scoped row");
@@ -265,7 +312,7 @@ export async function validateHumanPanelBrowser(page, base) {
     const verifiedRow=page.locator("main tbody tr").filter({hasText:"address:visible-one"});
     const pendingRow=page.locator("main tbody tr").filter({hasText:"address:visible-two"});
     assert((await verifiedRow.locator('td[data-label="Controller verified intent"] .status').innerText())==="Present","verified retained intent missing");
-    assert((await verifiedRow.locator('td[data-label="Returned local state"]').innerText()).includes("Not observed"),"native observation inferred from Controller intent");
+    assert((await verifiedRow.locator('td[data-label="Returned local state"]').innerText()).includes("No handback recorded"),"authority handback inferred from Controller intent");
     assert((await pendingRow.locator('td[data-label="Controller verified intent"]').innerText()).includes("Not observed"),"pending admission presented as verified intent");
     assert(await page.locator('main form[method="post"],main a[href^="/connectivity/"]').count()===0,"Owner action exposed in human state display");
     await page.goto(base+"/human/jobs?lang=en");
@@ -412,6 +459,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.waitForURL("**/human/settings");
     connection=await openConnection();
     await connection.locator('select[name=action]').selectOption("edit");
+    await connection.locator('select[name=access_expiry_mode]').selectOption("date");
     await connection.locator('input[name=expires_at]').fill("2020-01-01T00:00:00Z");
     await connection.locator("button").click();
     await review.locator('input[name=confirm]').check();

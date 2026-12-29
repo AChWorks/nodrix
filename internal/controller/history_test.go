@@ -25,6 +25,8 @@ func TestHistoryQueryScopeAndCursor(t *testing.T) {
 		t.Fatal(got, after, limit, err)
 	}
 	for _, tc := range []struct{ node, epoch, raw string }{
+		{"node-a", "epoch-a", q.Encode() + "&order=desc"},
+		{"node-a", "epoch-a", "order=bad"},
 		{"node-b", "epoch-a", q.Encode()},
 		{"node-a", "epoch-b", q.Encode()},
 		{"node-a", "epoch-a", q.Encode() + "&from=2026-11-01T00%3A00%3A00Z"},

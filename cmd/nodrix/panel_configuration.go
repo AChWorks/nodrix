@@ -14,9 +14,10 @@ import (
 )
 
 type nativeEditDraft struct {
-	Resource protocol.Resource
-	Values   url.Values
-	Mappings []map[string]string
+	Resource    protocol.Resource
+	Values      url.Values
+	Mappings    []map[string]string
+	TunnelError string
 }
 
 func configurationAvailable(j controller.Job) bool {
@@ -326,6 +327,13 @@ func (p *panel) configurationDraftFailure(w http.ResponseWriter, r *http.Request
 		return
 	}
 	v.Page = "native_configuration_draft"
+	if b := j.Command.Resource.Backhaul; b != nil && v.Ops.NativeEdit != nil {
+		check := *b
+		check.Tunnel = r.PostForm.Get("tunnel")
+		if !check.ValidTunnelEndpoint() {
+			v.Ops.NativeEdit.TunnelError = panelText(v.Lang, "edit_tunnel_"+b.Role)
+		}
+	}
 	signConfigurationLanguageDraft(s, &v, j, human, false)
 	if human {
 		f := localCatalogFailure(err)
@@ -334,7 +342,11 @@ func (p *panel) configurationDraftFailure(w http.ResponseWriter, r *http.Request
 	} else {
 		// Some parser diagnostics include submitted field names. Keep those
 		// out of the response while preserving the classified error.
-		err = diagnostic.WithDetail("configuration.input", "validation", panelText(v.Lang, "human_catalog_invalid"), err)
+		detail := panelText(v.Lang, "human_catalog_invalid")
+		if v.Ops.NativeEdit != nil && v.Ops.NativeEdit.TunnelError != "" {
+			detail = v.Ops.NativeEdit.TunnelError
+		}
+		err = diagnostic.WithDetail("configuration.input", "validation", detail, err)
 		p.fail(w, r, v, "configuration.preview", err)
 	}
 }

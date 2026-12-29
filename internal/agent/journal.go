@@ -42,6 +42,7 @@ type Journal struct {
 	counterSeries    sync.Map // sampled managed STL resource -> *linkCounterLineage
 	probeControl     atomic.Pointer[probeControlConfig]
 	probeChange      atomic.Uint64
+	probeChanged     chan struct{}
 	sourceAnchor     atomic.Pointer[protocol.SourceAnchor] // last authenticated poll, sampled before acquisition
 }
 type resourceState struct {
@@ -66,7 +67,7 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	if e != nil {
 		return nil, e
 	}
-	j := &Journal{path: path, db: db, lock: lock, node: node, epoch: epoch, locks: map[string]*held{}}
+	j := &Journal{probeChanged: make(chan struct{}, 1), path: path, db: db, lock: lock, node: node, epoch: epoch, locks: map[string]*held{}}
 	j.publishAdapters(adapters)
 	if e = j.init(ctx); e != nil {
 		j.Close()

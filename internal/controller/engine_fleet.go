@@ -138,23 +138,22 @@ func monitoringInstanceRecordedModeRole(r protocol.Resource) (string, string) {
 	return mode, role
 }
 
-// Instance modes follow the same diagnosis grant and current-writer record
-// precedence as Monitoring. The supplied keys are the already paged
-// inventory, not a request to enumerate additional resources.
-type EngineInstanceMode struct {
-	Node, Resource, Mode, Role string
+// ReadInventoryInstances enriches only the native keys on an already
+// paged resource list. Recheck grants and record identity in this second
+// snapshot. A changed record must not supply evidence for an older row.
+func (s *Store) ReadInventoryInstances(ctx context.Context, page BrowsePage[ResourceInventory]) ([]MonitoringInstance, error) {
+	return s.readInventoryInstances(ctx, page, nil)
 }
 
-func (s *Store) ReadEngineInstanceModes(ctx context.Context, rows []ResourceInventory) ([]EngineInstanceMode, error) {
-	return s.readEngineInstanceModes(ctx, rows, nil)
+func (h *HumanAccess) ReadInventoryInstances(ctx context.Context, session HumanAccessSession, page BrowsePage[ResourceInventory]) ([]MonitoringInstance, error) {
+	return h.store.readInventoryInstances(ctx, page, &session)
 }
 
-func (h *HumanAccess) ReadEngineInstanceModes(ctx context.Context, session HumanAccessSession, rows []ResourceInventory) ([]EngineInstanceMode, error) {
-	return h.store.readEngineInstanceModes(ctx, rows, &session)
-}
-
-func (s *Store) readEngineInstanceModes(ctx context.Context, rows []ResourceInventory, session *HumanAccessSession) ([]EngineInstanceMode, error) {
-	tx, _, err := beginBrowse(ctx, s)
+func (s *Store) readInventoryInstances(ctx context.Context, page BrowsePage[ResourceInventory], session *HumanAccessSession) ([]MonitoringInstance, error) {
+	if page.Epoch != s.epoch || page.WriterGeneration != s.writerGeneration {
+		return nil, nil
+	}
+	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
 		return nil, err
 	}
@@ -172,62 +171,27 @@ func (s *Store) readEngineInstanceModes(ctx context.Context, rows []ResourceInve
 		p := a.principal(b, nil)
 		principal = &p
 	}
-	var keys []accessPair
 	seen := make(map[accessPair]bool)
-	expected := make(map[accessPair]ResourceInventory)
-	for _, row := range rows {
+	var selected []ResourceInventory
+	for _, row := range page.Items {
 		k := accessPair{row.Node, row.Resource}
-		if seen[k] || (protocol.TelemetryKind(row.Resource) != protocol.TelemetrySTL &&
-			protocol.TelemetryKind(row.Resource) != protocol.TelemetryBackhaul &&
-			protocol.TelemetryKind(row.Resource) != protocol.TelemetryFRP) {
+		switch protocol.TelemetryKind(row.Resource) {
+		case protocol.TelemetrySTL, protocol.TelemetryBackhaul, protocol.TelemetryFRP:
+		default:
 			continue
 		}
-		if principal != nil && (!principal.allows("resources", row.Node, row.Resource, "") ||
-			!principal.allows("diagnosis", row.Node, row.Resource, "")) {
+		if seen[k] || (principal != nil && (!principal.allows("resources", row.Node, row.Resource, "") ||
+			!principal.allows("diagnosis", row.Node, row.Resource, ""))) {
 			continue
 		}
 		seen[k] = true
-		keys = append(keys, k)
-		expected[k] = row
+		selected = append(selected, row)
 	}
-	var out []EngineInstanceMode
-	if len(keys) > 0 {
-		records, e := tx.Query(ctx, "SELECT a.node,a.resource,a.fence,n.writer_generation,"+currentResourceRecordFields+currentResourceRecordTables+
-			`JOIN nodes n ON n.id=a.node JOIN jsonb_to_recordset($1::jsonb) AS k(node text,resource text) ON k.node=a.node AND k.resource=a.resource`, keys)
-		if e != nil {
-			return nil, e
-		}
-		for records.Next() {
-			var node, resource, writer string
-			var fence int64
-			var record currentResourceRecord
-			if e = records.Scan(&node, &resource, &fence, &writer, &record.spec, &record.present, &record.source, &record.operation, &record.localAuthority); e != nil {
-				records.Close()
-				return nil, e
-			}
-			if writer != s.writerGeneration || record.present == nil || record.source == "" {
-				continue
-			}
-			row := expected[accessPair{node, resource}]
-			snapshot := row.CentralDesired
-			if record.source == "returned" {
-				snapshot = row.ReturnedState
-			}
-			if row.Fence != fence || snapshot == nil || snapshot.Fence != fence || snapshot.OperationID != record.operation || snapshot.Present != *record.present {
-				continue
-			}
-			spec, e := record.resource(resource)
-			if e != nil {
-				records.Close()
-				return nil, e
-			}
-			mode, role := monitoringInstanceRecordedModeRole(spec)
-			out = append(out, EngineInstanceMode{Node: node, Resource: resource, Mode: mode, Role: role})
-		}
-		records.Close()
-		if e = records.Err(); e != nil {
-			return nil, e
-		}
+	page.Items = selected
+	result, err := s.nativeInstanceEvidence(ctx, tx, at, page, principal, false)
+	if err != nil {
+		return nil, err
 	}
-	return out, diagnostic.Wrap("engine.instance_modes.commit", tx.Commit(ctx))
+	items := slices.DeleteFunc(result.Items, func(r MonitoringInstance) bool { return r.Selection == nil })
+	return items, diagnostic.Wrap("engine.inventory.commit", tx.Commit(ctx))
 }

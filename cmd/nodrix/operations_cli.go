@@ -18,6 +18,7 @@ import (
 )
 
 type opsOptions struct {
+	rollup, maxGap                                                                             string
 	address, replacement                                                                       string
 	group, serviceRevision                                                                     string
 	runID                                                                                      string
@@ -296,6 +297,8 @@ func (o opsOptions) request(action string) (string, string, error) {
 				add("resource", o.resource)
 				add("stream", o.stream)
 				add("basis", o.basis)
+				add("rollup", o.rollup)
+				add("max_gap", o.maxGap)
 			}
 			return get("/v1/nodes/" + node + "/telemetry/" + action)
 		}
@@ -387,6 +390,8 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.from, "from", "", "RFC3339 inclusive start")
 	f.StringVar(&o.until, "until", "", "RFC3339 exclusive end")
 	f.StringVar(&o.stream, "stream", "", "telemetry stream")
+	f.StringVar(&o.rollup, "rollup", "", "history: hour for scoped hourly summaries")
+	f.StringVar(&o.maxGap, "max-gap", "", "history rollup: maximum interval qualifying consecutive samples")
 	f.StringVar(&o.basis, "basis", "", "received or observed")
 	f.StringVar(&o.sourceGroup, "source-group", "", "retained source group")
 	f.StringVar(&o.targetGroup, "target-group", "", "retained target group")

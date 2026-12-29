@@ -209,7 +209,7 @@ func TestPanelDirectTLSCertificateLifecycle(t *testing.T) {
 	for _, cookie := range resp.Cookies() {
 		if cookie.Name == "nodrix-session" {
 			found = true
-			if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+			if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
 				t.Fatal("direct TLS session attributes")
 			}
 		}

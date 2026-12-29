@@ -54,11 +54,27 @@ type NodeFleetObservation struct {
 	Source    *evidence.SourceFreshness
 	Receipt   *evidence.ReceiptFreshness
 }
+
+// Fresh requires both observation and receipt freshness for the same unique sample.
+func (o NodeFleetObservation) Fresh() bool {
+	return o.Selection.State == "unique_retained" && o.Source != nil && o.Source.State == "recent" && o.Receipt != nil && o.Receipt.State == "recent"
+}
+
+// CurrentRates uses the same authorized history scan as CPU. Never expose the
+// source history or treat a capacity grant alone as a history grant.
+func (e *NodeFleetEntry) CurrentRates() *NodeIntervalRates {
+	if e == nil || e.CPU == nil || !e.CPU.Fresh() {
+		return nil
+	}
+	return e.CPU.rates
+}
+
 type NodeFleetDiscovery struct {
 	NodeFleetObservation
 	Report *evidence.CapabilityEvidence
 }
 type NodeFleetResources struct {
+	head CounterObservationRef
 	NodeFleetObservation
 	Capacity                        *CapacityObservation
 	CapacityAllowed, HistoryAllowed bool
@@ -96,6 +112,7 @@ func fleetResources(r retainedResult, capacity, history bool) *NodeFleetResource
 	out.ObservedAt = sample.ObservedAt
 	if capacity {
 		ref := r.candidate.Reference
+		out.head = ref
 		v := capacityObservation(sample, evidence.ObservationRef{Stream: ref.Stream, Sequence: ref.Sequence, ReceivedAt: ref.ReceivedAt})
 		out.Capacity = &v
 	}
@@ -257,7 +274,8 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 		}
 	}
 	// Inventory needs the same independently authorized capacity gauge as
-	// detail. History remains detail-only and separately authorized.
+	// detail. Raw history fields remain detail-only. Inventory interval estimates
+	// require independent history authorization.
 	resources, e := s.readFleetResources(ctx, tx, at, nodes, principal, detail)
 	if e != nil {
 		return NodeFleetSnapshot{}, e

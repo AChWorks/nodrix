@@ -104,7 +104,7 @@ func TestOperationsListAndTaskChoices(t *testing.T) {
 				if page == "human_jobs" {
 					base = "/human/jobs"
 				}
-				if !strings.Contains(body, base+"?state=uncertain") || !strings.Contains(body, "<details><summary>"+panelText(lang, "operation_id")+"</summary>") {
+				if !strings.Contains(body, base+"?state=uncertain") || !strings.Contains(body, `<details><summary aria-label="`+panelText(lang, "operation_id")+" · fixture-op") || !strings.Contains(body, `<bdi class="mono">fixture-op</bdi></details>`) {
 					t.Errorf("%s missing filter or operation ID disclosure", page)
 				}
 				if page == "human_jobs" && strings.Contains(body, `href="/human/nodes/fixture-node"`) {

@@ -121,3 +121,41 @@ func TestFleetCPUStreamDistinctHistories(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeInventorySharesQualifiedRates(t *testing.T) {
+	a, b := monitoringTestNode(1, "boot-a"), monitoringTestNode(2, "boot-a")
+	b.StartedAt = a.StartedAt.Add(10 * time.Second)
+	b.ObservedAt = a.ObservedAt.Add(10 * time.Second)
+	_, src := monitoringTestSource(t, protocol.TelemetryNodeResource, []evidence.NodeResourceEvidence{a, b}, []int{1, 11}, nil)
+	head, _ := src.Reference(1)
+	inventory := &NodeIntervalRates{At: head.ReceivedAt}
+	chart := &NodeIntervalRates{At: head.ReceivedAt, History: make(map[int64]OverviewMinute)}
+	for _, r := range []*NodeIntervalRates{inventory, chart} {
+		if _, err := fleetCPUProjection(t.Context(), src, head, r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Down == nil || *r.Down <= 0 || r.Up == nil || *r.Up != 0 {
+			t.Fatalf("missing rate or lost observed zero: %+v", r)
+		}
+	}
+	if inventory.History != nil || len(chart.History) != 1 || *chart.Down != *inventory.Down {
+		t.Fatal("inventory and chart projection differ")
+	}
+	e := &NodeFleetEntry{}
+	if e.CurrentRates() != nil {
+		t.Fatal("missing history scope")
+	}
+	e.CPU = &NodeFleetCPU{rates: inventory, NodeFleetObservation: NodeFleetObservation{Selection: RetainedSelection{State: "unique_retained"}, Source: &evidence.SourceFreshness{State: "recent"}, Receipt: &evidence.ReceiptFreshness{State: "recent"}}}
+	if e.CurrentRates() != inventory {
+		t.Fatal("fresh rates missing")
+	}
+	e.CPU.Source.State = "stale"
+	if e.CurrentRates() != nil {
+		t.Fatal("stale source")
+	}
+	e.CPU.Source.State = "recent"
+	e.CPU.Receipt.State = "stale"
+	if e.CurrentRates() != nil {
+		t.Fatal("stale receipt")
+	}
+}

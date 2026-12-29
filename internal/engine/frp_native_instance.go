@@ -110,6 +110,11 @@ func (i frpNativeInstance) readback(ctx context.Context, advisory bool) (Observa
 	if err != nil {
 		return fail("unit_identity_unverified", err)
 	}
+	// Timestamp near the counter read. Attach only after ownership checks.
+	var traffic *ServiceTraffic
+	if advisory {
+		traffic = readServiceTraffic(p)
+	}
 	s.unit = p
 	s.reading.UnitActiveState, s.reading.UnitFileState = p["ActiveState"], p["UnitFileState"]
 	proof, err := readNativeRemoval(i.identity, i.dir, 0, i.layout)
@@ -168,6 +173,9 @@ func (i frpNativeInstance) readback(ctx context.Context, advisory bool) (Observa
 	if err = verifyProcess(); err != nil {
 		return fail("process_identity_unverified", err)
 	}
+	if advisory && s.reading.ProcessState == "verified" {
+		s.reading.ServiceTraffic = traffic
+	}
 	ready := p["ActiveState"] == "active" && p["UnitFileState"] == "enabled" && s.pid > 0
 	if i.role == "server" && s.pid > 0 && (ready || advisory) {
 		if i.registrationClaim != "" && advisory {
@@ -185,6 +193,7 @@ func (i frpNativeInstance) readback(ctx context.Context, advisory bool) (Observa
 		// Recheck the exact process after obtaining its socket inventory.
 		if err = i.service.pidOwns(s.pid, i.dir); err != nil {
 			s.reading.ProcessState = "unknown"
+			s.reading.ServiceTraffic = nil
 			return fail("process_identity_changed", err)
 		}
 		if s.registrationStart != "" {
