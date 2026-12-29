@@ -173,6 +173,11 @@ func TestOfflineRecoveryReconciliation(t *testing.T) {
 	if err != nil || r.ReferenceState != "declared_unverified" || r.SourceConnectionInput != "private_archived_dsn" || r.SourceCatalogState != "unavailable" || r.Target != nil {
 		t.Fatal("offline source report", err)
 	}
+	missing := r.Source
+	missing.Snapshot.Dependencies = nil
+	if _, err := previewControllerRecoveryMaterial(ctx, missing, m, recoveryReconciliationInput{}); err == nil {
+		t.Fatal("missing recovery inventory reached destination preview")
+	}
 	for _, scope := range []string{"database_connection", "database_catalog", "database_occupancy", "deployment", "management_server_tls", "management_client_tls", "native_database_client", "ca_signing", "writer_authority"} {
 		recoveryFindingFor(t, r, scope, "unresolved")
 	}
