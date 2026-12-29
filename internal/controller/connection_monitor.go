@@ -13,6 +13,7 @@ import (
 // A configured application response is scoped to its initiating node and
 // endpoint. It cannot establish the route traversed or reverse initiation.
 type ConnectionCheck struct {
+	Editable   bool      `json:"editable,omitempty"`
 	Node       string    `json:"node"`
 	ID         string    `json:"id"`
 	Kind       string    `json:"kind"`
@@ -21,11 +22,22 @@ type ConnectionCheck struct {
 }
 
 func matchesConnectionCheck(row ConnectionSummary, group []CreationPairMember, node string, spec protocol.NativeProbeSpec) bool {
-	if row.Retired || spec.PathRef == nil || spec.PathRef.ID != row.ID || spec.PathRef.Revision != strconv.FormatInt(row.Revision, 10) || spec.Layer != "application" {
+	if row.Retired || spec.PathRef == nil || spec.PathRef.ID != row.ID || spec.PathRef.Revision != strconv.FormatInt(row.Revision, 10) {
 		return false
 	}
 	switch spec.Kind {
 	case "http", "https", "udp_echo", "dns":
+		if spec.Layer != "application" {
+			return false
+		}
+	case "icmp":
+		if spec.Layer != "overlay" {
+			return false
+		}
+	case "tcp", "tls":
+		if spec.Layer != "endpoint" {
+			return false
+		}
 	default:
 		return false
 	}
@@ -61,6 +73,11 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 	}
 	def := v.Configuration.Effective
 	c.Kind = def.Spec.Kind
+	c.Editable = v.ConfigurationState != "unknown" && v.Configuration.State == "managed" && !v.Configuration.LocalAuthority
+	if v.ConfigurationState == "paused" && def.Paused {
+		c.State = "monitor_paused"
+		return c
+	}
 	p := v.RetainedProbe
 	if v.ConfigurationState != "scheduled" || v.Composition == nil || v.Composition.State != "exact_records" || p == nil || p.Observation == nil || p.Source == nil {
 		return c
@@ -103,6 +120,14 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 	switch v.State {
 	case "response_observed":
 		c.State = "delivery_reply"
+		switch c.Kind {
+		case "icmp":
+			c.State = "monitor_ping_ok"
+		case "tcp":
+			c.State = "monitor_tcp_ok"
+		case "tls":
+			c.State = "monitor_tls_ok"
+		}
 	case "response_issue_observed":
 		c.State = "delivery_issue"
 	case "response_unconfirmed":

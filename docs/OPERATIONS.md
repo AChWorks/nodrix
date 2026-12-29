@@ -4528,10 +4528,30 @@ application delivery. The read does not enqueue probes or effects.
 
 ### Connection application checks
 
+In the owner panel, choose Monitoring during New Connection review or
+open Set up monitoring on an existing connection. Set up later preserves
+the connection-only workflow. The optional next step waits for current
+records. A blocked setup links back to the connection. Pick an entry or
+direction, check the destination, change the method or interval as needed,
+then review and confirm the signed check. Saving a connection never
+implicitly submits a measurement. The review binds the exact plan snapshot
+and has a separate confirmation action. The job receipt, scheduled collection
+and latest response are separate states.
+
+Private links suggest ICMP to the overlay peer. Backhaul and FRP suggest
+TCP or UDP echo on a forwarding entry. Combined paths offer both. UDP echo
+requires a compatible responder. Wildcard addresses and dynamic ports need
+a concrete destination. For purely logical associations use an independent
+endpoint check in Reachability. Edit definition changes a managed check
+including its pause setting. Manage check opens the native record and
+its actions. Local-file ownership still requires explicit adoption of the
+exact definition before a controller edit.
+
 Enable the relevant Agent telemetry sources (`stl_links`, `backhaul_runtime`,
 `frp_runtime`) for local runtime evidence. For a safe, operator-selected
 endpoint use the existing scheduled reachability configuration above.
-Set `layer` to `application` and choose HTTP(S) with an expected status,
+For manual configuration, use `overlay` for ICMP, `endpoint` for TCP or TLS,
+or set `layer` to `application` and choose HTTP(S) with an expected status,
 DNS or UDP echo as appropriate for that endpoint. Supply `path.id` and
 `path.revision` (decimal string) from the active connection, and
 `dependencies` for every selected member with its exact node, epoch,
@@ -4541,8 +4561,8 @@ payloads to arbitrary customer services. No target is automatically created.
 
 The owner connection list and detail read the current catalogs and
 qualified measurements in the existing snapshot. Scoped connection access
-does not grant access to probe reports. The reported response identifies
-an application check at the shown time. It cannot identify every hop,
+does not grant access to probe reports. The reported result identifies
+the selected protocol and the check time. It cannot identify every hop,
 validate unrelated mappings or prove user throughput. A successful local
 bind, TCP handshake or byte counter cannot substitute for the expected
 response. A source age upper bound over three configured intervals suppresses

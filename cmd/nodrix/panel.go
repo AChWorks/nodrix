@@ -289,8 +289,13 @@ func newPanelTemplate() (*template.Template, error) {
 		"humanCanReadProbe":  humanCanReadProbe,
 		"probeDetailURL":     probeDetailURL,
 		"doctorIncidentsURL": doctorIncidentsURL,
-		"probeKinds":         func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
-		"probeLayers":        func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
+		"connectionSingleCheck": func(c controller.ConnectionCheck) []controller.ConnectionCheck {
+			return []controller.ConnectionCheck{c}
+		},
+		"monitorMethods": func() []string { return monitorMethods },
+		"monitorHint":    monitorHint,
+		"probeKinds":     func() []string { return []string{"icmp", "tcp", "udp_echo", "tls", "http", "https", "dns"} },
+		"probeLayers":    func() []string { return []string{"reachability", "underlay", "overlay", "endpoint", "application"} },
 		"probeProtocolFields": func() []string {
 			return []string{"probe_target_id", "probe_bind_address", "probe_interface"}
 		},

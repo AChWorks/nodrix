@@ -507,7 +507,7 @@ func (p *panel) operationalConnectionConfirm(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p.flash(r, "connection_detail", "connection_confirmed", plan.WorkflowID)
-	p.redirect(w, r, connectionURL("workflow", plan.WorkflowID))
+	p.redirect(w, r, monitorNext("workflow", plan.WorkflowID, r.PostForm.Get("monitor_method")))
 }
 func (p *panel) operationalConnectionCorrection(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
@@ -580,7 +580,7 @@ func (p *panel) operationalConnectionGroupSave(w http.ResponseWriter, r *http.Re
 		kind, key = "workflow", "connection_name_saved"
 	}
 	p.flash(r, "connection_detail", key, change.ID)
-	p.redirect(w, r, connectionURL(kind, change.ID))
+	p.redirect(w, r, monitorNext(kind, change.ID, r.PostForm.Get("monitor_method")))
 }
 func connectionCanRetry(s *controller.CreationOwnerStatus, owner string) bool {
 	if s == nil || s.History.Deletion != nil || s.History.Retirement != nil || s.Plan.Origin != "panel-owner" || s.Plan.Actor != "panel-owner:"+owner {

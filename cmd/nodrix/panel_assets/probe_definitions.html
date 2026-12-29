@@ -51,3 +51,43 @@
 {{end}}
 
 {{define "probe_extra_dependency"}}<fieldset data-probe-dependency-row><legend>{{t .lang "probe_dependency_component"}}</legend><div class="two-col">{{range $k := (extraDependencyFields)}}<label>{{t $.lang $k}}<input dir="ltr" name="extra_{{$k}}" value="{{index $.row $k}}" autocomplete="off"></label>{{end}}</div><button type="button" data-remove-probe-dependency>{{template "panel_icon" "remove"}}{{t .lang "probe_remove_dependency"}}</button></fieldset>{{end}}
+
+{{define "monitor_pick"}}
+<label>{{t .lang "monitoring"}}<span class="select-control"><select name="monitor_method">
+<option value="">{{t .lang "monitor_later"}}</option><option value="auto">{{t .lang "monitor_suggest"}} · {{t .lang (printf "monitor_kind_%s" .hint)}}</option>
+{{range monitorMethods}}<option value="{{.}}">{{t $.lang (printf "monitor_kind_%s" .)}}</option>{{end}}
+</select>{{template "panel_icon" "chevron-down"}}</span></label><small class="sub">{{t .lang "monitor_suggest"}} · {{t .lang (printf "monitor_kind_%s" .hint)}}. {{t .lang "monitor_next"}}</small>
+{{end}}
+
+{{define "monitor_setup"}}
+{{$m:=.Ops.Monitor}}{{$f:=.Ops.Form}}
+<div class="page-head"><a class="back-link" href="{{$m.Back}}">{{template "panel_icon" "chevron-right"}}<bdi>{{$m.Name}}</bdi></a><h1>{{t .Lang "monitoring"}}</h1></div>
+<section class="card monitor-setup">
+{{if or $m.Blocked (and $m.Pending .Error)}}<p>{{t .Lang "monitor_blocked"}}</p><a class="button" href="{{$m.Back}}">{{t .Lang "connection_detail"}}</a>{{else if or $m.Pending (not $m.Targets)}}<p role="status" {{if not .Error}}data-monitor-wait{{end}}>{{t .Lang "monitor_wait"}}</p><p hidden data-monitor-retry role="status">{{t .Lang "monitor_retry"}}</p><div class="context-actions"><a class="button" href="{{$m.Back}}">{{t .Lang "connection_detail"}}</a><a class="button primary" href="/monitoring/reachability/definitions/new?association={{$m.Kind}}&amp;connection={{$m.ID}}&amp;method={{$m.Method}}">{{t .Lang "refresh"}}</a></div>
+{{else if .Ops.Prepared}}
+{{with .Ops.Prepared}}<h2>{{t $.Lang "review_operation"}}</h2><p><bdi>{{.Node}} · {{.Resource.Instance}}</bdi></p>
+{{with .Resource.Probe}}<dl><dt>{{t $.Lang "probe_kind"}}</dt><dd>{{t $.Lang (printf "monitor_kind_%s" .Spec.Kind)}}</dd><dt>{{t $.Lang "probe_destination"}}</dt><dd><bdi>{{.Spec.Address}}{{if .Spec.Port}} · {{.Spec.Port}}{{end}}</bdi></dd>{{with .Spec.Host}}<dt>{{t $.Lang "probe_host"}}</dt><dd><bdi>{{.}}</bdi></dd>{{end}}{{with .Spec.Path}}<dt>{{t $.Lang "probe_http_path"}}</dt><dd><bdi>{{.}}</bdi></dd>{{end}}{{with .Spec.ExpectedStatus}}<dt>{{t $.Lang "probe_expected_status"}}</dt><dd>{{.}}</dd>{{end}}{{with .Spec.DNSQuery}}<dt>{{t $.Lang "probe_dns_query"}}</dt><dd>{{.}}</dd>{{end}}<dt>{{t $.Lang "probe_interval"}}</dt><dd>{{.Interval}}{{if .Paused}} · {{t $.Lang "monitor_paused"}}{{end}}</dd></dl>{{end}}
+<details><summary>{{t $.Lang "details"}}</summary><pre dir="ltr">{{$.Ops.ResourceJSON}}</pre></details>
+<form method="post" action="/monitoring/reachability/definitions/confirm" data-monitor-confirm class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="prepared" value="{{$.Ops.PreparedJSON}}"><input type="hidden" name="signature" value="{{$.Ops.Signature}}">
+<input type="hidden" name="monitor_association" value="{{$m.Kind}}"><input type="hidden" name="snapshot" value="{{$m.Snapshot}}">
+<label class="check"><input type="checkbox" required name="confirm" value="yes">{{t $.Lang "confirm_operation"}}</label><div class="context-actions"><button type="submit" name="monitor_action" value="edit" formnovalidate>{{t $.Lang "connection_back_edit"}}</button><button type="submit" name="monitor_action" value="save" class="primary">{{t $.Lang "monitor_save"}}</button></div></form>{{end}}
+{{else}}
+{{if .Ops.ProbeEditing}}<h2>{{t .Lang "probe_edit"}}</h2>{{else}}<h2>{{t .Lang "monitor_add"}}</h2>
+{{if gt (len $m.Targets) 1}}<div class="context-actions">{{range $i,$a:=$m.Targets}}<a class="button" {{if eq $i $m.Target}}aria-current="true"{{end}} href="/monitoring/reachability/definitions/new?association={{$m.Kind}}&amp;connection={{$m.ID}}&amp;target={{$i}}&amp;method={{$m.Method}}"><bdi>{{$a.Node}} · {{$a.Method}} · {{$a.Address}}{{if $a.Port}}:{{$a.Port}}{{if gt $a.EndPort $a.Port}}–{{$a.EndPort}}{{end}}{{end}}</bdi></a>{{end}}</div>{{end}}
+{{with index $m.Targets $m.Target}}<p class="sub">{{t $.Lang "monitor_suggest"}} · {{t $.Lang (printf "monitor_kind_%s" .Method)}}</p>{{end}}{{end}}
+{{if not $m.Dependencies}}<p class="sub">{{t .Lang "monitor_independent"}}</p>{{end}}
+<form class="fields busy-form" method="post" action="/monitoring/reachability/definitions/preview" data-working="{{t .Lang "working"}}">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="association" value="{{$m.Kind}}"><input type="hidden" name="connection" value="{{$m.ID}}"><input type="hidden" name="target" value="{{$m.Target}}"><input type="hidden" name="snapshot" value="{{$m.Snapshot}}"><input type="hidden" name="draft_id" value="{{.Ops.DraftID}}">
+{{if .Ops.ProbeEditing}}<input type="hidden" name="editing" value="yes"><input type="hidden" name="previous_revision" value="{{index $f "previous_revision"}}"><input type="hidden" name="probe_fence" value="{{index $f "probe_fence"}}">{{end}}
+<div class="two-col"><label>{{t .Lang "monitor_from"}}{{if .Ops.ProbeEditing}}<input readonly name="node" value="{{index $f "node"}}">{{else}}<span class="select-control"><select name="node" required>{{range $m.Nodes}}<option {{if eq . (index $f "node")}}selected{{end}} value="{{.}}">{{.}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span>{{end}}</label>
+<label>{{t .Lang "probe_kind"}}<span class="select-control"><select name="probe_kind">{{range monitorMethods}}<option value="{{.}}" {{if eq . (index $f "probe_kind")}}selected{{end}}>{{t $.Lang (printf "monitor_kind_%s" .)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label></div>
+<p class="sub" data-display-when="probe_kind:tcp,tls,icmp">{{t .Lang "monitor_transport"}}</p><p class="sub" data-display-when="probe_kind:udp_echo">{{t .Lang "monitor_echo"}}</p>
+<div class="two-col">{{template "ops_field" (dict "page" . "key" "probe_address" "required" true)}}{{template "ops_field" (dict "page" . "key" "probe_port" "when" "probe_kind:tcp,udp_echo,tls,http,https,dns")}}
+{{template "ops_field" (dict "page" . "key" "probe_host" "when" "probe_kind:tls,http,https,dns")}}{{template "ops_field" (dict "page" . "key" "probe_http_path" "when" "probe_kind:http,https" "placeholder" "/")}}{{template "ops_field" (dict "page" . "key" "probe_expected_status" "when" "probe_kind:http,https")}}
+<label data-display-when="probe_kind:dns" data-omit-when-hidden>{{t .Lang "probe_dns_query"}}<select name="probe_dns_query"><option>A</option><option {{if eq (index $f "probe_dns_query") "AAAA"}}selected{{end}}>AAAA</option></select></label>
+<label>{{t .Lang "probe_interval"}}<input name="probe_interval" list="monitor-intervals" value="{{index $f "probe_interval"}}" required><datalist id="monitor-intervals"><option value="30s"><option value="1m"><option value="5m"><option value="15m"></datalist></label>
+<label>{{t .Lang "monitor_id"}}<input name="instance" value="{{index $f "instance"}}" required {{if .Ops.ProbeEditing}}readonly{{end}}></label></div>
+<label class="check"><input type="checkbox" name="probe_paused" value="yes" {{if eq (index $f "probe_paused") "yes"}}checked{{end}}>{{t .Lang "probe_schedule_paused"}}</label>
+<p class="sub">{{t .Lang "monitor_authorized"}}</p>
+<button class="primary">{{t .Lang "review_operation"}}</button></form>{{end}}</section>
+{{end}}

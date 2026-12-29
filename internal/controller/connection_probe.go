@@ -1,0 +1,150 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"net/netip"
+	"strconv"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
+)
+
+// ConnectionProbePlan contains only data needed to set up a check. Neither
+// engine credentials nor a serialized native configuration leave this read.
+type ConnectionProbePlan struct {
+	Kind, ID, Name, Revision string
+	Nodes                    []string
+	Dependencies             []protocol.ProbeDependency
+	Targets                  []ConnectionProbeTarget
+	Pending, Blocked         bool
+}
+type ConnectionProbeTarget struct {
+	Node, Address, Method string
+	Port, EndPort         uint16
+}
+
+func (p *ConnectionProbePlan) add(node, address string, port, end uint16, method string) {
+	if a, err := protocol.ParseProbeAddress(address); err != nil || a.IsUnspecified() {
+		address = ""
+	}
+	p.Targets = append(p.Targets, ConnectionProbeTarget{node, address, method, port, end})
+}
+
+func (p *ConnectionProbePlan) targets(records []protocol.Resource) {
+	var server, bind string
+	var clients []protocol.FRPProxy
+	for i, r := range records {
+		node := p.Dependencies[i].Node
+		if b := r.Backhaul; b != nil {
+			for _, m := range b.PortMappings() {
+				a, end, err := m.Interval()
+				if err != nil {
+					continue
+				}
+				method := "tcp"
+				if b.Transport == "udp" {
+					method = "udp_echo"
+				}
+				p.add(node, a.Addr().String(), a.Port(), end, method)
+				if b.UDP && method == "tcp" {
+					p.add(node, a.Addr().String(), a.Port(), end, "udp_echo")
+				}
+			}
+		}
+		if f := r.FRP; f != nil {
+			if f.Server != nil {
+				if server != "" {
+					server = "-"
+				} else {
+					server = node
+					bind = f.Server.EffectiveProxyBind()
+				}
+			}
+			if f.Client != nil {
+				clients = append(clients, f.Client.Proxies...)
+			}
+		}
+	}
+	if protocol.ValidID(server) {
+		for _, proxy := range clients {
+			m := "tcp"
+			if proxy.Protocol == "udp" {
+				m = "udp_echo"
+			}
+			p.add(server, bind, proxy.RemotePort, proxy.RemotePort, m)
+		}
+	}
+	for i, r := range records {
+		if l := r.Link; l != nil {
+			address := l.Peer
+			if a, err := netip.ParsePrefix(address); err == nil {
+				address = a.Addr().String()
+			}
+			p.add(p.Dependencies[i].Node, address, 0, 0, "icmp")
+		}
+	}
+	if len(p.Targets) == 0 {
+		for _, node := range p.Nodes {
+			p.add(node, "", 0, 0, "tcp")
+		}
+	}
+}
+
+// Owner-only panel workflow. Wait for verified membership before binding
+// a probe. Review the same snapshot again on form submission.
+func (s *Store) ReadConnectionProbePlan(ctx context.Context, kind, id string) (ConnectionProbePlan, error) {
+	var p ConnectionProbePlan
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return p, err
+	}
+	defer tx.Rollback(ctx)
+	d, members, err := s.connectionFrom(ctx, tx, ConnectionSelection{Kind: kind, ID: id})
+	if err != nil {
+		return p, err
+	}
+	if d.Retired {
+		return p, ErrConflict
+	}
+	p = ConnectionProbePlan{Kind: kind, ID: id, Name: d.Name, Revision: strconv.FormatInt(d.Revision, 10), Nodes: d.Nodes}
+	if d.Progress != nil && d.Progress.State != "complete" {
+		switch d.Progress.State {
+		case "pending", "ready", "waiting_handoff", "running", "queued", "dispatched":
+			p.Pending = true
+		default:
+			p.Blocked = true
+		}
+		return p, nil
+	}
+	var records []protocol.Resource
+	for _, m := range members {
+		if err = s.readPairMemberRecord(ctx, tx, &m); err != nil {
+			return p, err
+		}
+		if m.RecordState != "retained_match" {
+			p.Blocked = true
+			p.Dependencies = nil
+			return p, nil
+		}
+		sel := m.Selection
+		rec, err := s.readInspectionRecordFrom(ctx, tx, sel)
+		if err != nil {
+			return p, err
+		}
+		dep := protocol.ProbeDependency{Node: sel.Node, Resource: sel.Resource, Fence: sel.Fence, Epoch: sel.Epoch}
+		raw, err := json.Marshal(rec.Spec)
+		if err != nil {
+			return p, err
+		}
+		dep.SpecSHA256 = protocol.Digest(raw)
+		if dep.Validate() != nil {
+			p.Dependencies = nil
+			records = nil
+			break
+		}
+		p.Dependencies = append(p.Dependencies, dep)
+		records = append(records, rec.Spec)
+	}
+	p.targets(records)
+	return p, tx.Commit(ctx)
+}

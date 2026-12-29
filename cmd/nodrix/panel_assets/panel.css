@@ -1082,3 +1082,8 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 .delivery-check bdi:first-child { font-weight: 600; }
 .delivery_reply { color: var(--accent); }
 .delivery_http_absent, .delivery_issue, .delivery_no_reply, [data-check-error] { color: var(--danger); }
+
+.monitor-setup { max-inline-size: 52rem; margin-inline: auto; overflow-wrap:anywhere }
+.monitor-setup .context-actions { flex-wrap:wrap; margin-block: 1rem }
+.monitor-setup [aria-current=true] { border-color:var(--accent);color:var(--accent) }
+.monitor-setup .button { white-space:normal; max-inline-size:100% }

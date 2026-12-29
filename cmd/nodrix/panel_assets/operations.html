@@ -212,7 +212,7 @@
 {{else if eq .Page "probe_detail"}}{{template "probe_detail" .}}
 {{else if eq .Page "probe_definitions"}}{{template "probe_definitions" .}}
 {{else if eq .Page "probe_definition"}}{{template "probe_definition" .}}
-{{else if eq .Page "probe_definition_form"}}{{template "probe_definition_form" .}}
+{{else if eq .Page "probe_definition_form"}}{{if .Ops.Monitor}}{{template "monitor_setup" .}}{{else}}{{template "probe_definition_form" .}}{{end}}
 {{else if eq .Page "diagnosis"}}{{template "diagnosis" .}}
 {{else if eq .Page "frp_registration"}}{{template "frp_registration" .}}
 {{else if eq .Page "path_runs"}}{{template "path_runs" .}}

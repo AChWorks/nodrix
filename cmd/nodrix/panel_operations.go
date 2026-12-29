@@ -62,6 +62,7 @@ type panelOperations struct {
 	ProbeDefinition                             *controller.ProbeDefinitionRow
 	ProbeActions                                []panelProbeAction
 	ProbeEditing                                bool
+	Monitor                                     *panelMonitorSetup
 	ProbeDependencyRows                         []map[string]string
 	ProbePage                                   *controller.ProbePage
 	Probe                                       *controller.ProbeReport
@@ -178,6 +179,7 @@ func (p *panel) operationalRoutes() {
 		{"GET /monitoring/reachability/definitions/new", p.operationalProbeDefinitionForm},
 		{"GET /monitoring/reachability/definitions/{node}/{id}", p.operationalProbeDefinition},
 		{"GET /monitoring/reachability/definitions/{node}/{id}/edit", p.operationalProbeDefinitionForm},
+		{"POST /monitoring/reachability/definitions/confirm", p.monitorConfirm},
 		{"POST /monitoring/reachability/definitions/preview", p.operationalProbeDefinitionPreview},
 		{"POST /monitoring/reachability/definitions/{node}/{id}/action", p.operationalProbeDefinitionAction},
 		{"POST /operations/{id}/cancel-measurement", p.operationalCancelMeasurement},

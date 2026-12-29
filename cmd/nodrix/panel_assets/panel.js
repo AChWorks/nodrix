@@ -558,6 +558,7 @@ function bindPanelView() {
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
   bindFieldDescriptions(document);
   bindConnectionUpdates(viewBindings.signal);
+  waitForMonitorTargets(viewBindings.signal);
   bindOverview(document.querySelector("[data-network-overview]"), viewBindings.signal);
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
@@ -640,7 +641,7 @@ function bindPanelView() {
       for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) {
         // Preserve the native submitter's formaction and action value on
         // these drafts. dataset.submitted still blocks duplicate submissions.
-        if ((form.hasAttribute("data-connection-selection") || form.hasAttribute("data-service-draft")) && button===event.submitter) continue;
+        if ((form.hasAttribute("data-connection-selection") || form.hasAttribute("data-service-draft") || form.hasAttribute("data-monitor-confirm")) && button===event.submitter) continue;
         button.disabled = true;
       }
     });
@@ -2073,7 +2074,11 @@ function bindConnectionUpdates(signal) {
         throw Error("context");
       for (const el of current) {
         const fresh = next.get(el.dataset.connectionLive);
-        if (!el.isEqualNode(fresh)) el.replaceChildren(...fresh.childNodes);
+        if (!el.isEqualNode(fresh)) {
+          const focused=el.contains(document.activeElement) ? document.activeElement.href : null;
+          el.replaceChildren(...fresh.childNodes);
+          if (focused) [...el.querySelectorAll("a")].find(a=>a.href===focused)?.focus({preventScroll:true});
+        }
       }
       notice.hidden = true;
     } catch (_) {
@@ -2087,4 +2092,42 @@ function bindConnectionUpdates(signal) {
   const timer = setInterval(update,30000);
   signal.addEventListener("abort",()=>clearInterval(timer),{once:true});
   document.addEventListener("visibilitychange",update,{signal});
+}
+
+function waitForMonitorTargets(signal) {
+  const waiting=document.querySelector("[data-monitor-wait]");
+  if (!waiting || location.pathname!=="/monitoring/reachability/definitions/new") return;
+  const warning=document.querySelector("[data-monitor-retry]");
+  let delay=2500;
+  async function retry() {
+    if (signal.aborted || !waiting.isConnected) return;
+    if (!document.hidden) {
+      const request=new AbortController();
+      const stop=()=>request.abort();
+      signal.addEventListener("abort",stop,{once:true});
+      const deadline=setTimeout(stop,15000);
+      try {
+        const response=await fetch(location.href,{signal:request.signal,cache:"no-store",redirect:"error"});
+        if (!response.ok) {
+          if (response.status>=400 && response.status<500 && !signal.aborted && waiting.isConnected) { location.reload(); return; }
+          throw Error("monitor read");
+        }
+        const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+        if (!doc.querySelector(".monitor-setup")) throw Error("monitor context");
+        if (warning) warning.hidden=true;
+        if (!signal.aborted && waiting.isConnected && !doc.querySelector("[data-monitor-wait]")) {
+          location.reload();
+          return;
+        }
+      } catch (_) {
+        if (!signal.aborted && warning) warning.hidden=false;
+      } finally {
+        signal.removeEventListener("abort",stop);
+        clearTimeout(deadline);
+      }
+    }
+    if (!signal.aborted) timer=setTimeout(retry,delay=Math.min(delay*2,30000));
+  }
+  let timer=setTimeout(retry,delay);
+  signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
 }
