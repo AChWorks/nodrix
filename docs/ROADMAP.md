@@ -38,6 +38,10 @@ Prioritize operator-visible end-to-end outcomes. Do not treat historical Stages 
 ### Scope
 #### Installation and onboarding
 
+- Include optional [managed TCP relays](OPERATIONS.md#managed-management-relay)
+  and [Agent client renewal](AGENT-RENEWAL.md) for R1. Additional relay methods
+  are future work. Public ingress and firewall automation are outside this scope.
+
 - Complete the supported one-line Controller installer and separate short Agent install/join workflow, including automatic normal installation readiness for SSH-assisted onboarding. Preserve manual/existing/offline enrollment, identity and authenticated management (direct/outbound and existing authorized alternatives). Reuse compatible prerequisites; install only actual missing ones. Retain existing guided SSH bootstrap (including chosen credentials/jump host), manual/offline enrollment, verified official/mirror/local-file acquisition, independent node/engine updates and manual rollback alternatives. After enrollment use the authenticated Agent channel, not a competing SSH executor. Management, traffic and acquisition are independent. Verify actual selected runtime and supported host prerequisites; no fixed version/OS ceilings or forced upgrades. Provide safe default IP/port dashboard access and optional domain/valid HTTPS during or after install. Preserve trusted ingress/certificates and direct TLS/ACME; expanded CA challenge-method and renewal qualification remains later scope.
 
 #### Engines and resource lifecycle

@@ -345,7 +345,12 @@ Before Stable, every NODRIX Preview is installed afresh. A prior Preview's
 database, installation profile, launcher and data are not migration inputs.
 No command automatically deletes, resets or upgrades an existing database.
 
-Controller schema 31/32 and Agent Journal 28/29 encode the ordinary/recovered
+A restored Controller clears the archived client renewal selection. Re-establish
+a trusted local issuer explicitly before expecting automated [Agent client
+renewal](AGENT-RENEWAL.md). Preserve each Agent’s protected credential state
+with its journal and keep the original identity material available.
+
+Controller schema 33/34 and Agent Journal 28/29 encode the ordinary/recovered
 writer distinction, with complete current layouts. Telemetry uses schema 5.
 Ordinary operations do not modify the schema marker. Current-format backup
 and independent staging preserve identity, exact pending operations, claims,
