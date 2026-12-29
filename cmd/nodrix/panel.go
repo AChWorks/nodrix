@@ -204,6 +204,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionOptions":            func(v ...string) []string { return v },
 		"connectionURL":                connectionURL,
 		"historyFilterDate":            historyFilterDate,
+		"connectionPairGroups":         connectionPairGroups,
 		"localChecks":                  localChecks,
 		"connectionBase":               connectionBase,
 		"connectionLink":               connectionLink,
@@ -618,6 +619,9 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	if row := backhaulEntryRow(err); row > 0 {
 		v.EntryRow = row
 		v.Error = row.message(v.Lang)
+	}
+	if key := connectionBatchError(d.Stage, d.Class); key != "" {
+		v.Error = panelText(v.Lang, key)
 	}
 	if connectionExistingEndpointMissing(d.Stage, d.Class) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")

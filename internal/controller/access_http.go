@@ -121,7 +121,7 @@ func (s *Store) callAccessPrincipal(ctx context.Context, id string, p accessPrin
 	if p.human != nil {
 		attrs = append(attrs, "channel", p.human.Channel, "connection", p.human.Connection, "account", p.human.Account)
 	}
-	if !p.hasOperation(op.Name) {
+	if !p.hasOperation(accessGrantOperation(op.Name)) {
 		code, out := accessResultError(id, accessDenied(), false)
 		slog.Warn("application access denied", attrs...)
 		return code, out

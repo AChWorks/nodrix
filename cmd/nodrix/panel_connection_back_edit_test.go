@@ -498,6 +498,7 @@ func TestPanelConnectionBackEditPostgres(t *testing.T) {
 				t.Fatal("save did not retain edited association")
 			}
 		})
+		t.Run(role.name+"/batch", func(t *testing.T) { testConnectionBatchPanel(t, ctx, store, role.client, role.base, nodes, role.human) })
 	}
 	t.Run("owner/row-language-capabilities", func(t *testing.T) {
 		pair := []string{"language-capability-a", "language-capability-b"}

@@ -57,10 +57,12 @@ type ConnectionSuggestions struct {
 }
 
 type connectionPlanningNode struct {
-	view     ConnectionSuggestionNode
-	network  *engine.ConnectionNetwork
-	prefixes []netip.Prefix
-	binds    []string
+	// Optional identity index for batch review. Suggestions need only the claims.
+	resources map[string]bool
+	view      ConnectionSuggestionNode
+	network   *engine.ConnectionNetwork
+	prefixes  []netip.Prefix
+	binds     []string
 	// Local authority may have unreported stopped/pending intent. A
 	// suggestion based on a snapshot is never a certificate of availability.
 	managedComplete bool
@@ -166,6 +168,9 @@ func (n *connectionPlanningNode) addPrefix(raw string) {
 	}
 }
 func (n *connectionPlanningNode) addResource(r protocol.Resource) {
+	if n.resources != nil {
+		n.resources[r.Key()] = true
+	}
 	if l := r.Link; l != nil {
 		n.addPrefix(l.Local)
 		n.addPrefix(l.Peer)

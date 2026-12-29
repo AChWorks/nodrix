@@ -29,6 +29,9 @@ type panelConnectionCapability struct {
 	Discovery   *controller.NodeDiscovery `json:"-"`
 }
 type panelConnectionDraft struct {
+	Retries                        map[int]batchRetry
+	Batch                          *controller.CreationBatchReview
+	BatchResult                    *controller.CreationBatchResult
 	Values                         url.Values
 	Nodes                          []protocol.NodeInventory
 	Choices                        []panelConnectionChoice
@@ -454,25 +457,15 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	rowAction := r.PostForm.Get("row_action")
-	r.PostForm.Del("row_action")
-	d := newPanelConnectionDraft(r.PostForm)
-	var rowErr error
-	if rowAction != "" && !d.SelectionChanged {
-		rowErr = editConnectionRows(d.Values, rowAction)
-		d = newPanelConnectionDraft(d.Values)
-	}
-	d.Values.Del("csrf")
-	editDraft := d.Values.Get("edit_draft") == "yes"
-	d.Values.Del("edit_draft")
+	d, editing, apply, rowErr := postedConnectionDraft(r.PostForm, true)
 	v.Ops.ConnectionDraft = d
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	if editDraft || rowAction != "" || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+	if editing || strings.HasSuffix(r.URL.Path, "/suggest") {
 		if err := p.fillConnectionDraft(ctx, d); err != nil {
 			d.AdvisoryIncomplete = true
 		}
-		p.fillConnectionSuggestions(ctx, s, d, !editDraft && (rowAction == "" || d.SelectionChanged))
+		p.fillConnectionSuggestions(ctx, s, d, apply)
 		if rowErr != nil {
 			p.fail(w, r, v, "connections.preview", rowErr)
 			return
@@ -480,16 +473,30 @@ func (p *panel) operationalConnectionPreview(w http.ResponseWriter, r *http.Requ
 		p.render(w, r, v, http.StatusOK)
 		return
 	}
-	selection, err := connectionFormDraft(d.Values)
-	if err == nil && !connectionHasEffects(selection) {
-		// An existing-only association is metadata, not an invented native job.
-		group := connectionGroupDraft(selection, p.backup.store.WriterGeneration())
-		d.Group = &group
-	} else if err == nil {
-		var review controller.CreationOwnerReview
-		review, err = p.backup.store.PreviewPanelCreationPair(ctx, selection, p.cfg.Owner)
+	var err error
+	if d.Values.Has(stagedPath) {
+		var draft controller.CreationBatchDraft
+		draft, err = d.batchDraft()
 		if err == nil {
-			err = preparePanelConnection(d, review, s)
+			var review controller.CreationBatchReview
+			review, err = p.backup.store.PreviewPanelCreationBatch(ctx, draft, p.cfg.Owner)
+			if err == nil {
+				err = d.prepareBatch(review, s, "")
+			}
+		}
+	} else {
+		var selection controller.PairCreationDraft
+		selection, err = connectionFormDraft(d.Values)
+		if err == nil && !connectionHasEffects(selection) {
+			// An existing-only association is metadata, not an invented native job.
+			group := connectionGroupDraft(selection, p.backup.store.WriterGeneration())
+			d.Group = &group
+		} else if err == nil {
+			var review controller.CreationOwnerReview
+			review, err = p.backup.store.PreviewPanelCreationPair(ctx, selection, p.cfg.Owner)
+			if err == nil {
+				err = preparePanelConnection(d, review, s)
+			}
 		}
 	}
 	if err != nil {
@@ -512,6 +519,29 @@ func (p *panel) operationalConnectionConfirm(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	raw, sig := r.PostForm.Get("prepared"), r.PostForm.Get("signature")
+	if r.PostForm.Get("batch") == "yes" {
+		d := &panelConnectionDraft{Raw: raw, Signature: sig}
+		if !d.verifyBatch(s) {
+			p.fail(w, r, v, "connections.confirm", connectionFormError("Review the exact paths again."))
+			return
+		}
+		v.Ops.ConnectionDraft = d
+		if r.PostForm.Get("confirm") != "yes" {
+			p.fail(w, r, v, "connections.confirm", connectionFormError("Confirm the reviewed paths."))
+			return
+		}
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		result, err := p.backup.store.ConfirmPanelCreationBatch(ctx, *d.Batch, p.cfg.Owner)
+		if err != nil {
+			d.Outcome = submissionOutcome(err)
+			p.fail(w, r, v, "connections.confirm", err)
+			return
+		}
+		d.setBatchResult(&result, s)
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
 	var review controller.CreationOwnerReview
 	if !hmac.Equal([]byte(operationSignature(s.ViewKey, "connection\x00"+raw)), []byte(sig)) || json.Unmarshal([]byte(raw), &review) != nil {
 		p.fail(w, r, v, "connections.confirm", connectionFormError("Review the exact connection again."))

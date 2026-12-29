@@ -229,7 +229,7 @@ func (s *Store) previewDelegatedCorrection(ctx context.Context, p accessPrincipa
 	return s.previewHumanCreationFrom(ctx, tx, draft, p.actor(), p.creationOrigin(), p.AuthorityGeneration, p.human, plans, history)
 }
 
-func (s *Store) confirmDelegatedCreation(ctx context.Context, p accessPrincipal, v CreationOwnerReview) (CreationPlanRecord, error) {
+func (s *Store) checkedDelegatedReview(p accessPrincipal, v CreationOwnerReview) (CreationPlanRecord, error) {
 	plan := v.Plan
 	if plan.Origin != p.creationOrigin() || plan.Actor != p.actor() || plan.AuthorityGeneration != p.AuthorityGeneration ||
 		plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration {
@@ -257,6 +257,18 @@ func (s *Store) confirmDelegatedCreation(ctx context.Context, p accessPrincipal,
 	if err != nil {
 		return CreationPlanRecord{}, err
 	}
+	return plan, nil
+}
+
+func (s *Store) confirmDelegatedCreation(ctx context.Context, p accessPrincipal, v CreationOwnerReview) (CreationPlanRecord, error) {
+	plan, err := s.checkedDelegatedReview(p, v)
+	if err != nil {
+		return CreationPlanRecord{}, err
+	}
+	return s.admitDelegatedCreation(ctx, p, plan)
+}
+
+func (s *Store) admitDelegatedCreation(ctx context.Context, p accessPrincipal, plan CreationPlanRecord) (CreationPlanRecord, error) {
 	return s.confirmCreationPlanWithAccess(ctx, plan, func(_ context.Context, stage CreationPlannedStage) error {
 		return p.creationStage("creation_confirm", stage, true)
 	}, &p)
@@ -340,6 +352,22 @@ func (p accessPrincipal) authorizeCreationStatus(plans []retainedCreationPlan, h
 func (s *Store) registerAccessCreation(reg accessRegistry) error {
 	return errors.Join(
 		s.registerAccessConnections(reg),
+		addAccess(reg, "creation_batch_preview", "Review independent paths to one Node B. Uses creation_pair_preview grants on each path.", "all selected pairs, commands and dependencies", false, func(ctx context.Context, p accessPrincipal, d CreationBatchDraft) (CreationBatchReview, error) {
+			return s.previewBatchWithInventory(ctx, d, &p, func(d PairCreationDraft) (CreationOwnerReview, error) {
+				draft, err := d.submission()
+				if err != nil {
+					return CreationOwnerReview{}, err
+				}
+				return s.previewDelegatedCreation(ctx, p, draft, "creation_pair_preview")
+			})
+		}),
+		addAccess(reg, "creation_batch_confirm", "Confirm reviewed paths independently under creation_confirm grants. Inspect each result, then use creation_status for actual execution.", "all selected pairs, commands and dependencies", true, func(ctx context.Context, p accessPrincipal, v CreationBatchReview) (CreationBatchResult, error) {
+			return confirmCreationBatch(ctx, v, func(r CreationOwnerReview) (CreationPlanRecord, error) {
+				return s.checkedDelegatedReview(p, r)
+			}, func(plan CreationPlanRecord) (CreationPlanRecord, error) {
+				return s.admitDelegatedCreation(ctx, p, plan)
+			})
+		}),
 		addAccess(reg, "creation_preview", "Review exact remaining native stages; no native effects.", "all selected commands and dependencies", false, func(ctx context.Context, p accessPrincipal, v CreationPlanSubmission) (CreationOwnerReview, error) {
 			return s.previewDelegatedCreation(ctx, p, v, "creation_preview")
 		}),

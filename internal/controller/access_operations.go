@@ -720,7 +720,19 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 	return reg, errors.Join(errs...)
 }
 
-// AccessOperationNames is the exact shared catalog used by HTTP/MCP.
+// Batch calls compose existing grants. They cannot widen a grant or
+// require a separate privilege to perform the same reviewed operations.
+func accessGrantOperation(name string) string {
+	switch name {
+	case "creation_batch_preview":
+		return "creation_pair_preview"
+	case "creation_batch_confirm":
+		return "creation_confirm"
+	}
+	return name
+}
+
+// AccessOperationNames returns grant names from the shared HTTP/MCP catalog.
 // Owner interfaces use it for suggestions, not a second allowlist.
 func (s *Store) AccessOperationNames() ([]string, error) {
 	reg, err := s.accessOperations(nil)
@@ -729,7 +741,9 @@ func (s *Store) AccessOperationNames() ([]string, error) {
 	}
 	names := make([]string, 0, len(reg))
 	for name := range reg {
-		names = append(names, name)
+		if accessGrantOperation(name) == name {
+			names = append(names, name)
+		}
 	}
 	slices.Sort(names)
 	return names, nil

@@ -50,6 +50,7 @@ type panelHumanView struct {
 	CanMonitorIncidents                                        bool
 	CanServices, CanServiceSave, CanConnections                bool
 	CanConnectionNew, CanConnectionSave, CanConnectionCorrect  bool
+	CanReadWorkflow                                            bool
 	Epoch, WriterGeneration                                    string
 	Nodes                                                      []protocol.NodeInventory
 	Resources                                                  []controller.ResourceInventory
@@ -189,6 +190,9 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 	}
 	for _, g := range a.Grants {
 		// These are navigation hints only, including action-scoped grants.
+		if g.Operation == "creation_status" || g.Operation == "connection_detail" || g.Operation == "*" {
+			v.CanReadWorkflow = true
+		}
 		if g.Operation == "creation_pair_preview" || g.Operation == "*" {
 			v.CanConnectionNew = true
 		}

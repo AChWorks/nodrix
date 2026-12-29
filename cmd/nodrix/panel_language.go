@@ -132,6 +132,9 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 	if key := serviceValidationKey(v.FailureStage, v.FailureClass); key != "" {
 		v.Error = panelText(v.Lang, key)
 	}
+	if key := connectionBatchError(v.FailureStage, v.FailureClass); key != "" {
+		v.Error = panelText(v.Lang, key)
+	}
 	if connectionExistingEndpointMissing(v.FailureStage, v.FailureClass) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")
 	}

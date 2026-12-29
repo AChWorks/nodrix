@@ -107,6 +107,8 @@ func prepareHumanConnection(d *panelConnectionDraft, review controller.CreationO
 // view, never scoped list or capability observations. Current account
 // revision protects presentation, not the native confirmation contract.
 type humanConnectionView struct {
+	Batch                                   bool                            `json:",omitempty"`
+	BatchResult                             *controller.CreationBatchResult `json:",omitempty"`
 	AccountRevision                         string
 	Values                                  url.Values
 	Raw, Signature, ReviewRevision, Outcome string
@@ -137,7 +139,7 @@ func (p *panel) renderHumanConnection(w http.ResponseWriter, r *http.Request, s 
 		setHumanCatalogFailure(&v, failure)
 	}
 	if d != nil && (failure == nil || status != http.StatusForbidden) && fresh.Selected.Revision == revision {
-		if d.Review == nil && d.Group == nil && d.Values != nil {
+		if d.Review == nil && d.Batch == nil && d.Group == nil && d.Values != nil {
 			ctx, cancel := p.operationContext(r)
 			p.fillHumanConnectionDraft(ctx, s, d)
 			if d.Suggestions == nil {
@@ -146,7 +148,7 @@ func (p *panel) renderHumanConnection(w http.ResponseWriter, r *http.Request, s 
 			cancel()
 		}
 		v.Ops.ConnectionDraft = d
-		view := humanConnectionView{AccountRevision: revision, Values: d.Values, Raw: d.Raw, Signature: d.Signature, ReviewRevision: d.ReviewRevision, Outcome: d.Outcome, Group: d.Group, Failure: failure}
+		view := humanConnectionView{Batch: d.Batch != nil, BatchResult: d.BatchResult, AccountRevision: revision, Values: d.Values, Raw: d.Raw, Signature: d.Signature, ReviewRevision: d.ReviewRevision, Outcome: d.Outcome, Group: d.Group, Failure: failure}
 		if raw, err := json.Marshal(view); err == nil && s.ViewKey != "" && (view.Values != nil || view.Raw != "" || view.Group != nil) {
 			v.ViewState = string(raw)
 			v.ViewSignature = viewSignature(s.ViewKey, "human-connection:"+v.ViewState)
@@ -176,7 +178,13 @@ func (p *panel) humanConnectionLanguage(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	d := &panelConnectionDraft{Values: view.Values, Group: view.Group, Raw: view.Raw, Signature: view.Signature, ReviewRevision: view.ReviewRevision, Outcome: view.Outcome}
-	if view.Raw != "" {
+	if view.Batch {
+		if !d.verifyBatch(s) {
+			http.Error(w, panelText(panelLang(r), "selection_changed"), http.StatusBadRequest)
+			return true
+		}
+		d.setBatchResult(view.BatchResult, s)
+	} else if view.Raw != "" {
 		var review controller.CreationOwnerReview
 		if !hmac.Equal([]byte(humanConnectionSignature(s, view.ReviewRevision, view.Raw)), []byte(view.Signature)) || json.Unmarshal([]byte(view.Raw), &review) != nil {
 			http.Error(w, panelText(panelLang(r), "selection_changed"), http.StatusBadRequest)
@@ -199,28 +207,37 @@ func (p *panel) humanConnectionPreview(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	revision := v.HumanView.Selected.Revision
-	rowAction := r.PostForm.Get("row_action")
-	r.PostForm.Del("row_action")
-	d := newPanelConnectionDraft(r.PostForm)
-	var rowErr error
-	if rowAction != "" && !d.SelectionChanged && v.HumanView.CanConnectionNew {
-		rowErr = editConnectionRows(d.Values, rowAction)
-		d = newPanelConnectionDraft(d.Values)
-	}
-	d.Values.Del("csrf")
-	editDraft := d.Values.Get("edit_draft") == "yes"
-	d.Values.Del("edit_draft")
-	if editDraft || rowAction != "" || strings.HasSuffix(r.URL.Path, "/suggest") || d.SelectionChanged {
+	d, editing, apply, rowErr := postedConnectionDraft(r.PostForm, v.HumanView.CanConnectionNew)
+	if editing || strings.HasSuffix(r.URL.Path, "/suggest") {
 		if !v.HumanView.CanConnectionNew {
 			p.renderHumanConnection(w, r, s, v, nil, &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied"}, revision)
 			return
 		}
 		ctx, cancel := p.operationContext(r)
-		p.fillConnectionSuggestions(ctx, s, d, !editDraft && (rowAction == "" || d.SelectionChanged))
+		p.fillConnectionSuggestions(ctx, s, d, apply)
 		cancel()
 		var failure *humanCatalogFailure
 		if rowErr != nil {
 			failure = localCatalogFailure(rowErr)
+		}
+		p.renderHumanConnection(w, r, s, v, d, failure, revision)
+		return
+	}
+	if d.Values.Has(stagedPath) {
+		draft, err := d.batchDraft()
+		var failure *humanCatalogFailure
+		if err != nil {
+			failure = localCatalogFailure(err)
+		} else {
+			ctx, cancel := p.operationContext(r)
+			review, failed := humanCatalogCall[controller.CreationBatchReview](p, ctx, s, "creation_batch_preview", draft)
+			cancel()
+			failure = failed
+			if failure == nil {
+				if err = d.prepareBatch(review, s, revision); err != nil {
+					failure = localCatalogFailure(err)
+				}
+			}
 		}
 		p.renderHumanConnection(w, r, s, v, d, failure, revision)
 		return
@@ -257,6 +274,30 @@ func (p *panel) humanConnectionConfirm(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	raw, sig, rev := r.PostForm.Get("prepared"), r.PostForm.Get("signature"), r.PostForm.Get("review_revision")
+	if r.PostForm.Get("batch") == "yes" {
+		d := &panelConnectionDraft{Raw: raw, Signature: sig, ReviewRevision: rev}
+		if !d.verifyBatch(s) {
+			p.renderHumanConnection(w, r, s, v, nil, localCatalogFailure(connectionFormError("Review the exact paths again.")), rev)
+			return
+		}
+		if r.PostForm.Get("confirm") != "yes" {
+			p.renderHumanConnection(w, r, s, v, d, localCatalogFailure(connectionFormError("Confirm the reviewed paths.")), rev)
+			return
+		}
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		result, failure := humanCatalogCall[controller.CreationBatchResult](p, ctx, s, "creation_batch_confirm", *d.Batch)
+		if failure == nil {
+			d.setBatchResult(&result, s)
+		} else {
+			d.Outcome = "submission_rejected"
+			if failure.Outcome == "submission_unknown" {
+				d.Outcome = "submission_uncertain"
+			}
+		}
+		p.renderHumanConnection(w, r, s, v, d, failure, rev)
+		return
+	}
 	var review controller.CreationOwnerReview
 	if s.ViewKey == "" || rev == "" || !hmac.Equal([]byte(humanConnectionSignature(s, rev, raw)), []byte(sig)) || json.Unmarshal([]byte(raw), &review) != nil {
 		p.renderHumanConnection(w, r, s, v, nil, localCatalogFailure(connectionFormError("Review the exact connection again.")), rev)

@@ -54,6 +54,11 @@ func creationHumanAuthorizer(origin, actor string, local func(uint32) bool, pane
 }
 
 type CreationOwnerReview struct {
+	// Advisory only. Never use these client-echoed findings for admission.
+	InventoryIncomplete bool `json:"inventory_incomplete,omitempty"`
+	ExistingResource    bool `json:"existing_resource,omitempty"`
+	AddressOverlap      bool `json:"address_overlap,omitempty"`
+
 	Plan                       CreationPlanRecord    `json:"plan"`
 	Digest                     string                `json:"digest"`
 	BindFindings               []CreationBindFinding `json:"bind_findings,omitempty"`
@@ -260,6 +265,14 @@ func (s *Store) confirmOwnerCreation(ctx context.Context, v CreationOwnerReview,
 }
 
 func (s *Store) confirmHumanCreation(ctx context.Context, v CreationOwnerReview, actor, origin string, authorize CreationStageAuthorizer) (CreationPlanRecord, error) {
+	plan, err := s.checkedHumanReview(v, actor, origin)
+	if err != nil {
+		return CreationPlanRecord{}, err
+	}
+	return s.confirmCreationPlan(ctx, plan, authorize)
+}
+
+func (s *Store) checkedHumanReview(v CreationOwnerReview, actor, origin string) (CreationPlanRecord, error) {
 	plan := v.Plan
 	if plan.Origin != origin || plan.Actor != actor || plan.Epoch != s.epoch || plan.WriterGeneration != s.writerGeneration {
 		return CreationPlanRecord{}, creationConflict("review_identity")
@@ -268,11 +281,7 @@ func (s *Store) confirmHumanCreation(ctx context.Context, v CreationOwnerReview,
 	if err != nil {
 		return CreationPlanRecord{}, err
 	}
-	plan, err = decodeCreationPlan(raw, v.Digest, plan.WorkflowID, plan.Revision)
-	if err != nil {
-		return CreationPlanRecord{}, err
-	}
-	return s.confirmCreationPlan(ctx, plan, authorize)
+	return decodeCreationPlan(raw, v.Digest, plan.WorkflowID, plan.Revision)
 }
 
 // Read-only operator projection. Ready means eligible from receipt history,
