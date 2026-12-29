@@ -44,9 +44,16 @@ fleet-wide utilization or live availability is inferred. Select a retained STL
 resource on Overview to display its exact qualified ingress/egress history
 chart for the newest 25 receipts in the selected window, with an
 independent evaluation time and a link to full history. Connection detail
-uses the newest 25 receipts and qualifies the selected native revision. The
-default Overview does not scan link history. With no STL choices, the
-summary shows unavailable memory as a fraction of total memory on nodes
+uses the newest 25 receipts and qualifies the selected native revision.
+
+The preview limits apply to what you see. Even with no chart selected,
+Overview can read the full retained link history for eligible STL members
+of the displayed connections to calculate directional rates. Overview
+and Monitoring also read retained node observations across matching
+pages for fleet coverage. As history grows, check response time and
+database load before increasing refresh frequency.
+
+With no STL choices, the summary shows unavailable memory as a fraction of total memory on nodes
 with recent usable samples. The node list also shows retained disk usage.
 Search and status filters apply to the displayed preview (up to 64
 connections or 64 nodes). Follow the catalog links for the
@@ -496,6 +503,14 @@ Saved SSH credentials are opt-in
 the Controller. Agent artifacts in the generated default profile are
 the selected same-platform executable; use a separately verified
 profile for another architecture.
+
+When updating a Controller, check which Agent version the installation
+profile selects for new enrollments. The profile pins an artifact
+independently of the running Controller and enrolled Agents. Verify its
+source, byte count and SHA-256 against the intended build. For offline
+installation, also compare the executable in the downloaded bundle
+with that build. Preserve deliberately selected versions and any
+material needed for outstanding invitations.
 
 Compatible local PostgreSQL is reused. If its administrator account is
 absent on an APT host, the command can request ordinary native PostgreSQL

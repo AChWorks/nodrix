@@ -85,6 +85,8 @@ The ordinary generated Agent profile prepares the selected supported engine on f
 
 The download above installs **Preview 4**. It includes the guided installer and updated operator panel and supports fresh installation, independent enrollment, managed engine preparation and scoped monitoring. Deferred engines and DNS/CDN functionality remain outside R1.
 
+The development branch includes [the panel and monitoring changes in #99](https://github.com/AChWorks/nodrix/pull/99). The [isolated installation results](https://github.com/AChWorks/nodrix/pull/99#issuecomment-8193746674) cover that development build. Running the bootstrap above still selects Preview 4.
+
 The [Preview 4 installation test](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7801430148) verified SSH enrollment and Backhaul TCP forwarding with preconfigured adapters. Earlier [isolated lab checks](https://github.com/AChWorks/nodrix/pull/95) covered SSH installation and retry, a panel-created Backhaul TCP connection between two Agents, scoped access, and Full and Compact recovery. The [operator guide](docs/OPERATIONS.md#connections-in-web-and-interactive-console-r1-development) explains how to verify forwarding. Field evaluation and final Owner acceptance remain open.
 
 Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
