@@ -355,16 +355,27 @@ type stlOperationEvidence struct {
 	CredentialProvision string `json:"credential_provision,omitempty"`
 }
 
-func (r stlResult) guardedNoEffect(id string) bool {
+func (r stlResult) conflictWithoutMutation(id string) bool {
 	if !r.MachineDecoded || r.Schema != 1 || r.Error.Code != "conflict" || r.Error.ObjectID != id ||
 		r.Error.Evidence == nil || r.Outcome != "unconfirmed" || !r.ReconciliationRequired ||
 		(len(r.PartialResult) != 0 && string(r.PartialResult) != "null") {
 		return false
 	}
 	e := r.Error.Evidence
-	return r.Error.Reason == "saved_link_precondition_failed" && e.Stage == "preflight" &&
-		e.HostMutation == "not_attempted" && e.DesiredState == "no_commit_attempted" &&
+	return e.HostMutation == "not_attempted" && e.DesiredState == "no_commit_attempted" &&
 		e.Rollback == "not_required" && e.CredentialProvision == ""
+}
+
+func (r stlResult) guardedNoEffect(id string) bool {
+	return r.conflictWithoutMutation(id) && r.Error.Reason == "saved_link_precondition_failed" && r.Error.Evidence.Stage == "preflight"
+}
+
+// A guarded plain Ensure may pass the saved-intent check but conflict
+// during planning. Never infer absence of side effects from the reason alone.
+func (r stlResult) rejectedCreatePlan(id string) bool {
+	return r.conflictWithoutMutation(id) && r.Error.Operation == "link_ensure" &&
+		r.Error.Reason == "rejected_before_host_apply" && r.Error.Evidence.Stage == "plan" &&
+		!r.Changed && !r.Removed && r.Operation == "" && r.ID == ""
 }
 
 func (s STL) callSelected(ctx context.Context, input []byte, id, operation string, p *STLSavedPrecondition, args ...string) (stlResult, error) {
@@ -380,6 +391,9 @@ func (s STL) callSelected(ctx context.Context, input []byte, id, operation strin
 		return stlResult{}, NoEffect(err)
 	}
 	r, err := s.call(ctx, input, append(args, guard...)...)
+	if err != nil && ctx.Err() == nil && operation == "ensure" && p.ExpectedAbsent && r.rejectedCreatePlan(id) {
+		return r, NoEffect(errors.New("STL link plan conflicts with existing settings; inspect the native link and correct the selection before retrying"))
+	}
 	if err != nil && ctx.Err() == nil && r.guardedNoEffect(id) {
 		return r, NoEffect(errors.New("STL saved intent changed; reconcile the selected operation"))
 	}

@@ -68,10 +68,11 @@ type stlResult struct {
 	IPIP  stlNativeStatus `json:"ipip_state"`
 	L2TP  stlNativeStatus `json:"l2tpv3_state"`
 	Error struct {
-		Code     string                `json:"code"`
-		Reason   string                `json:"reason_code"`
-		ObjectID string                `json:"object_id"`
-		Evidence *stlOperationEvidence `json:"evidence"`
+		Operation string                `json:"operation"`
+		Code      string                `json:"code"`
+		Reason    string                `json:"reason_code"`
+		ObjectID  string                `json:"object_id"`
+		Evidence  *stlOperationEvidence `json:"evidence"`
 	} `json:"error"`
 }
 

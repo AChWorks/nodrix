@@ -225,3 +225,25 @@ func TestReleasedSTLProviderCapabilities(t *testing.T) {
 		t.Log("STL_LEGACY_PROVIDER_DISCOVERY_UNKNOWN_PASS no version-based operation restriction")
 	}
 }
+
+func TestSTLRejectedCreatePlan(t *testing.T) {
+	const raw = `{"schema_version":1,"error":{"code":"conflict","operation":"link_ensure","object_id":"` + providerFixtureID + `","reason_code":"rejected_before_host_apply","evidence":{"stage":"plan","host_mutation":"not_attempted","desired_state":"no_commit_attempted","rollback":"not_required"}},"outcome":"unconfirmed","reconciliation_required":true}`
+	check := func(s string) bool {
+		var r stlResult
+		r.MachineDecoded = json.Unmarshal([]byte(s), &r) == nil
+		return r.rejectedCreatePlan(providerFixtureID)
+	}
+	if !check(raw) {
+		t.Fatal("guarded conflict before apply should permit correction")
+	}
+	for _, change := range [][2]string{
+		{providerFixtureID, providerSiblingID}, {"link_ensure", "link_remove"}, {"plan", "apply"}, {"not_attempted", "unknown"}, {"no_commit_attempted", "committed"}, {"not_required", "attempted"},
+		{`"stage":`, `"credential_provision":"attempted","stage":`},
+		{`"error":`, `"partial_result":{},"error":`}, {`"error":`, `"changed":true,"error":`},
+		{`"evidence":`, `"missing":`}, {"rejected_before_host_apply", "saved_link_precondition_failed"},
+	} {
+		if check(strings.Replace(raw, change[0], change[1], 1)) {
+			t.Errorf("uncertain evidence accepted: %s", change[0])
+		}
+	}
+}
