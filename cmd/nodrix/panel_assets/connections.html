@@ -309,6 +309,8 @@
 <div class="delivery-check {{.State}}"><strong>{{t $.page.Lang .State}}</strong>{{if not .ObservedAt.IsZero}}<small class="sub">{{t $.page.Lang "observed_at"}} <bdi>{{date .ObservedAt}}</bdi></small>{{end}}</div>
 <div class="check-origin"><bdi>{{t $.page.Lang (printf "monitor_kind_%s" .Kind)}}</bdi>{{with .HTTPStatus}} <bdi>HTTP {{.}}</bdi>{{end}} · <bdi>{{.ID}}</bdi></div>
 <div class="path-target" dir="ltr"><bdi>{{.Node}}</bdi>{{with .Target}} <span>→</span> <bdi>{{.}}</bdi>{{end}}</div>
+{{with .SourceLocation}}{{if or .Group .Country .Network .ASN}}<div class="check-origin">{{t $.page.Lang "probe_origin"}}{{template "probe_location" (dict "location" . "lang" $.page.Lang)}}</div>{{end}}{{end}}
+{{with .TargetLocation}}{{if or .Group .Country .Network .ASN}}<div class="check-origin">{{t $.page.Lang "probe_destination"}}{{template "probe_location" (dict "location" . "lang" $.page.Lang)}}</div>{{end}}{{end}}
 <div class="check-origin">{{with .Layer}}{{t $.page.Lang (printf "probe_layer_%s" .)}} · {{end}}{{with .ObserverState}}{{t $.page.Lang "path_observer_contact"}} <strong>{{t $.page.Lang (printf "cap_state_%s" .)}}</strong>{{end}}</div>
 {{if and .Reason (ne .Reason "success")}}<div class="sub">{{t $.page.Lang (printf "path_reason_%s" .Reason)}}</div>{{end}}
 {{with .LastFailureAt}}<small class="sub" data-last-failure>{{t $.page.Lang "path_last_failure"}} <bdi>{{date .}}</bdi></small>{{end}}

@@ -46,6 +46,9 @@ func TestDeliveryCheckFreshnessAndFailure(t *testing.T) {
 	p := &ProbeReport{Qualified: true, Source: &evidence.SourceFreshness{State: "recent", UpperAge: &age}, Observation: &evidence.ProbeEvidence{}}
 	d := protocol.ProbeDefinition{Interval: "10s", Spec: protocol.NativeProbeSpec{Kind: "http"}}
 	v := ConfiguredProbeHealth{Configuration: &protocol.ProbeConfiguration{Effective: &d}, ConfigurationState: "scheduled", Composition: &ProbeCompositionReport{State: "exact_records"}, RetainedProbe: p}
+	p.Observation.ConfigurationOrigin = v.Configuration.EffectiveOrigin()
+	p.Observation.ConfigurationRevision = v.Configuration.EffectiveRevision()
+	p.Observation.SpecSHA256 = d.Spec.Revision()
 	check := func(want string) {
 		t.Helper()
 		if got := projectCheck(v, nil); got.State != want {
@@ -69,6 +72,13 @@ func TestDeliveryCheckFreshnessAndFailure(t *testing.T) {
 	check("delivery_http_absent")
 	v.Reason = "measurement_configuration_mismatch"
 	check("delivery_unknown")
+	p.Observation.SpecSHA256 = protocol.Digest([]byte("previous target"))
+	p.Source.State = "stale"
+	if c := projectCheck(v, nil); c.State != "delivery_unknown" || c.Reason != "configuration_unqualified" || !c.ObservedAt.IsZero() {
+		t.Fatal(c)
+	}
+	p.Observation.SpecSHA256 = d.Spec.Revision()
+	p.Source.State = "recent"
 	v.State = "response_observed"
 	v.Composition.State = "unresolved"
 	check("delivery_unknown")

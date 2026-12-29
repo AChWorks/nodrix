@@ -4712,7 +4712,9 @@ Connections and Monitoring read the same current path snapshot. Compare
 Agent contact, local engine state, reciprocal control sockets where
 supported, and each configured test separately. The application, endpoint
 and overlay summaries cover visible checks only. Mixed results require
-inspection by initiating node, target, method and time. Public reachability
+inspection by initiating node, target, method and time. Source and target
+location labels come from the check definition when supplied. They do not
+verify geography or the route taken. Public reachability
 remains unmeasured here. A missing observer, paused schedule or changed
 dependency gives no current verdict about the target. Timeouts and an
 open socket without an HTTP response are unconfirmed. A refusal or an

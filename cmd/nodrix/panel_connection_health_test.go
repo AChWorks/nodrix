@@ -32,7 +32,7 @@ func TestConnectionHealthProjection(t *testing.T) {
 				row.Nodes = []string{"fixture-node", "fixture-peer"}
 				row.Health = &controller.ConnectionHealth{Application: "mixed", Endpoint: "observed", Overlay: "unmeasured", Public: "unmeasured"}
 				row.Checks = []controller.ConnectionCheck{
-					{Node: row.Nodes[0], ID: "failed-http", Kind: "https", Target: "[2001:db8::1]:443", Layer: "application", State: "delivery_issue", Reason: "unexpected_response", HTTPStatus: 503, ObserverState: "recent", ObservedAt: failure, LastFailureAt: &failure, Editable: true},
+					{Node: row.Nodes[0], ID: "failed-http", SourceLocation: evidence.ProbeLocation{Country: "IR", Network: "fixture-provider", ASN: 64512}, TargetLocation: evidence.ProbeLocation{Group: "fixture-exit"}, Kind: "https", Target: "[2001:db8::1]:443", Layer: "application", State: "delivery_issue", Reason: "unexpected_response", HTTPStatus: 503, ObserverState: "recent", ObservedAt: failure, LastFailureAt: &failure, Editable: true},
 					{Node: row.Nodes[1], ID: "recovered-http", Kind: "http", Target: "192.0.2.2:8080", Layer: "application", State: "delivery_reply", Reason: "success", ObserverState: "recent", ObservedAt: recovery, LastFailureAt: &failure, RecoveredAt: &recovery},
 					{Node: row.Nodes[1], ID: "observer-missing", Kind: "http", Target: "192.0.2.2:8888", Layer: "application", State: "delivery_unknown", Reason: "observer_unavailable", ObserverState: "stale"},
 				}
@@ -67,7 +67,7 @@ func TestConnectionHealthProjection(t *testing.T) {
 						check(body, `data-connection-live="list-`)
 						continue
 					}
-					check(body, `data-connection-live="checks-`, "data-path-diagnosis", "[2001:db8::1]:443", "HTTP 503", "2026-12-10 10:11:12 UTC", "2026-12-10 10:12:12 UTC", panelText(lang, "path_reason_observer_unavailable"), panelText(lang, "path_agent_contact"), panelText(lang, "path_public"))
+					check(body, `data-connection-live="checks-`, "data-path-diagnosis", "[2001:db8::1]:443", "HTTP 503", "IR fixture-provider AS64512", "fixture-exit", "2026-12-10 10:11:12 UTC", "2026-12-10 10:12:12 UTC", panelText(lang, "path_reason_observer_unavailable"), panelText(lang, "path_agent_contact"), panelText(lang, "path_public"))
 					if strings.Count(body, "data-last-failure") != 2 || strings.Count(body, "data-recovered") != 1 || strings.Count(body, "data-path-check") != 3 {
 						t.Fatal("check timestamps or scope changed")
 					}

@@ -14,19 +14,21 @@ import (
 // A configured application response is scoped to its initiating node and
 // endpoint. It cannot establish the route traversed or reverse initiation.
 type ConnectionCheck struct {
-	Layer         string     `json:"layer"`
-	Target        string     `json:"target"`
-	Reason        string     `json:"reason"`
-	ObserverState string     `json:"observer_state"`
-	HTTPStatus    int        `json:"http_status,omitempty"`
-	LastFailureAt *time.Time `json:"last_failure_at,omitempty"`
-	RecoveredAt   *time.Time `json:"recovered_at,omitempty"`
-	Editable      bool       `json:"editable,omitempty"`
-	Node          string     `json:"node"`
-	ID            string     `json:"id"`
-	Kind          string     `json:"kind"`
-	State         string     `json:"state"`
-	ObservedAt    time.Time  `json:"observed_at"`
+	SourceLocation protocol.ProbeLocation `json:"source_location,omitzero"`
+	TargetLocation protocol.ProbeLocation `json:"target_location,omitzero"`
+	Layer          string                 `json:"layer"`
+	Target         string                 `json:"target"`
+	Reason         string                 `json:"reason"`
+	ObserverState  string                 `json:"observer_state"`
+	HTTPStatus     int                    `json:"http_status,omitempty"`
+	LastFailureAt  *time.Time             `json:"last_failure_at,omitempty"`
+	RecoveredAt    *time.Time             `json:"recovered_at,omitempty"`
+	Editable       bool                   `json:"editable,omitempty"`
+	Node           string                 `json:"node"`
+	ID             string                 `json:"id"`
+	Kind           string                 `json:"kind"`
+	State          string                 `json:"state"`
+	ObservedAt     time.Time              `json:"observed_at"`
 }
 
 func matchesConnectionCheck(row ConnectionSummary, group []CreationPairMember, node string, spec protocol.NativeProbeSpec) bool {
@@ -88,6 +90,7 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 		return c
 	}
 	def := v.Configuration.Effective
+	c.SourceLocation, c.TargetLocation = def.Spec.SourceLocation, def.Spec.TargetLocation
 	c.Kind, c.Layer, c.Target = def.Spec.Kind, def.Spec.Layer, def.Spec.Address
 	if def.Spec.Port != 0 {
 		c.Target = net.JoinHostPort(c.Target, strconv.Itoa(int(def.Spec.Port)))
@@ -125,13 +128,11 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 	if p == nil || p.Observation == nil || p.Source == nil {
 		return c
 	}
-	if v.Reason == "measurement_configuration_mismatch" {
+	if !sameProbeDefinition(v.Configuration, p.Observation) {
 		c.Reason = "configuration_unqualified"
 		return c
 	}
-	if sameProbeDefinition(v.Configuration, p.Observation) {
-		c.ObservedAt = p.Observation.ObservedAt
-	}
+	c.ObservedAt = p.Observation.ObservedAt
 	if p.Source.State == "stale" {
 		c.State, c.Reason = "delivery_stale", "stale"
 		return c
@@ -149,7 +150,6 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 		c.State, c.Reason = "delivery_stale", "stale"
 		return c
 	}
-	c.ObservedAt = p.Observation.ObservedAt
 	if noHTTP {
 		c.State, c.Reason = "delivery_http_absent", "response_absent"
 		return c
