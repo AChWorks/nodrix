@@ -218,7 +218,7 @@ var panelMessages = map[string][2]string{
 	"expired":                    {"Expired", "منقضی"},
 	"retired_writer":             {"Prior writer — reissue required", "Writer قبلی — نیاز به صدور مجدد"},
 
-	"next_due":                   {"Next due from the last completed attempt (UTC)", "موعد بعدی بر اساس آخرین تلاش پایان‌یافته (UTC)"},
+	"next_due":                   {"Next due (UTC)", "موعد بعدی (UTC)"},
 	"remaining_completed":        {"Remaining completed archives", "تعداد پشتیبان‌های تکمیل‌شده باقی‌مانده"},
 	"confirm_cleanup":            {"Delete exactly the listed local archives; keep all operation records. Verify another usable copy if needed.", "فقط فایل‌های محلی فهرست‌شده حذف شوند و سوابق عملیات باقی بمانند. در صورت نیاز نسخه سالم دیگری را بررسی کنید."},
 	"apply_cleanup":              {"Apply confirmed cleanup", "اجرای پاک‌سازی تأییدشده"},

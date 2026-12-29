@@ -1053,7 +1053,7 @@ func (p *panel) fillPolicies(v *panelPage) {
 	for _, s := range g.schedules {
 		row := panelScheduleView{Name: s.Name, Frequency: "interval", AtUTC: "03:00", Weekday: "1", ID: s.ID, Catalog: s.Catalog, Interval: s.Interval.String(), Timeout: optionalDuration(s.Timeout), Scope: string(s.HistoryScope), Paused: s.Paused}
 		if s.AtUTC != "" {
-			row.Clock = controller.BackupSchedule{AtUTC: s.AtUTC, Weekday: s.Weekday, Interval: s.Interval}
+			row.Clock = controller.BackupSchedule{ID: s.ID, AtUTC: s.AtUTC, Weekday: s.Weekday, Interval: s.Interval}
 			row.AtUTC = s.AtUTC
 			row.Frequency = "daily"
 			if s.Weekday != nil {

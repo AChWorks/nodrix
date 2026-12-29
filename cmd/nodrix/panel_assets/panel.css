@@ -1422,7 +1422,15 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .bk-review summary.button,#create-backup .primary { width:fit-content; }
 .bk-detail :is(form,dl,dd),.bk-restore form,.bk-schedules .fields { min-width:0; }
 #create-backup,#backup-list { scroll-margin-block-start:6rem; }
-#create-backup:not(:target) { display:none; }
+#create-backup:not([data-selected]):not(:target),#create-backup[data-selected=false] { display:none; }
+.bk-detail .actions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); }
+.bk-detail .actions form { margin:0; }
+.bk-detail .actions .button,.bk-detail .actions form { width:auto; }
+.bk-restore .context-actions { margin:0; }
+.bk-schedules .record > summary bdi { overflow-wrap:anywhere; }
+.bk-schedules .record .mono { font-size:.85rem; overflow-wrap:anywhere; }
+.bk-list td:last-child .context-actions { gap:var(--s2); }
+.bk-list .toolbar form { align-items:end; }
 .bk-restore .op-progress li::before { background:var(--muted); }
 @media (max-width:900px) { .bk-metrics { grid-template-columns:minmax(0,1fr); } }
 @media (min-width:1000px) {

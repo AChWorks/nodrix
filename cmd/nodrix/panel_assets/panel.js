@@ -453,6 +453,9 @@ function bindDetailViews(listen) {
   syncDetailViews=hash=>{
     views.forEach(sync=>sync(hash));
     const target=fragmentTarget(hash);
+    // A pushState fragment does not necessarily update CSS :target.
+    const createBackup = document.getElementById("create-backup");
+    if (createBackup) createBackup.dataset.selected = String(target === createBackup);
     if(target instanceof HTMLDetailsElement) target.open=true;
   };
   syncDetailViews(location.hash);

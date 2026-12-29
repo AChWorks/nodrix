@@ -399,7 +399,18 @@ func TestPanelRecoveryScheduleControls(t *testing.T) {
 	}
 	v := panelReviewFixture("en", "schedules")
 	v.ConfigWritable = true
-	v.Schedules = []panelScheduleView{{ID: "retained", Name: sched[0].Name, Clock: sched[0], Frequency: "weekly", AtUTC: "03:15", Weekday: "6"}}
+	other := sched[0]
+	other.ID = "other"
+	manager := &backupManager{current: backupGeneration{schedules: append(sched, other)}}
+	pp := panel{backup: manager}
+	pp.fillPolicies(&v)
+	v.ConfigWritable = true
+	v.Destinations = []panelDestinationView{{ID: "visible-delivery", Schedule: "retained"}, {ID: "disabled-delivery", Schedule: "retained", Paused: true}}
+	now := time.Date(2026, 12, 26, 2, 15, 0, 0, time.UTC)
+	history := []controller.BackupEntry{{Schedule: &controller.BackupScheduleAttempt{ScheduleID: "retained", At: now.Add(time.Hour)}}}
+	if v.Schedules[0].Clock.NextScheduledTime(history, now).Sub(now) != 169*time.Hour || v.Schedules[1].Clock.NextScheduledTime(history, now).Sub(now) != time.Hour {
+		t.Fatal("displayed clock lost schedule identity")
+	}
 	tpl, err := newPanelTemplate()
 	if err != nil {
 		t.Fatal(err)
@@ -410,6 +421,16 @@ func TestPanelRecoveryScheduleControls(t *testing.T) {
 	}
 	for _, expected := range []string{"Night &lt;east&gt;", "Saturday", `value="6" selected`, `value="03:15"`} {
 		requirePanelText(t, b.Bytes(), expected)
+	}
+	reviews := strings.Split(b.String(), `<details class="bk-review">`)
+	if len(reviews) < 3 {
+		t.Fatal("missing review")
+	}
+	for i, id := range []string{"retained", "other"} {
+		block, _, _ := strings.Cut(reviews[i+1], "</details>")
+		if !strings.Contains(block, id) || strings.Contains(block, "disabled-delivery") || strings.Contains(block, "visible-delivery") != (i == 0) {
+			t.Fatal("review must identify exact active deliveries", id)
+		}
 	}
 	form.Set("weekday", "7")
 	if setBackupFrequency(fields, form) == nil {

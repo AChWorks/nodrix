@@ -85,6 +85,13 @@ func (p BackupSchedule) nextClock(after time.Time) (time.Time, bool) {
 // timestamp after wall-clock regression cannot postpone a local schedule
 // indefinitely. Subsequent waits use Go's monotonic duration timer.
 func backupScheduleDelay(entries []BackupEntry, p BackupSchedule, now time.Time) (time.Duration, bool) {
+	return scheduleDelayForSlot(entries, p, now, time.Time{})
+}
+
+// Keep the slot that woke a catalog retry. A successful read at 03:00:01
+// must not postpone the 03:00 attempt by another day. Existing admissions
+// still win, including incomplete ones.
+func scheduleDelayForSlot(entries []BackupEntry, p BackupSchedule, now, slot time.Time) (time.Duration, bool) {
 	var last time.Time
 	for _, e := range entries {
 		if e.Schedule == nil || e.Schedule.ScheduleID != p.ID {
@@ -99,6 +106,9 @@ func backupScheduleDelay(entries []BackupEntry, p BackupSchedule, now time.Time)
 		}
 	}
 	if next, ok := p.nextClock(now); ok {
+		if !slot.IsZero() && last.Before(slot) && !now.Before(slot) && now.Sub(slot) < p.Interval {
+			return 0, false
+		}
 		// If the clock moved backward, avoid repeating a recorded slot.
 		if last.After(now) && last.Before(now.Add(p.Interval)) {
 			next, _ = p.nextClock(last)
@@ -157,6 +167,7 @@ func runBackupScheduleUntil(ctx, stop context.Context, p BackupSchedule, create 
 	}
 	// Recover once, retrying unavailable catalog reads at the operator's
 	// interval. Ordinary successive attempts need no catalog rescan.
+	slot, _ := p.nextClock(time.Now())
 	for ctx.Err() == nil && stop.Err() == nil {
 		catalog, err := ListBackupCatalog(ctx, p.Catalog)
 		if ctx.Err() != nil {
@@ -164,7 +175,9 @@ func runBackupScheduleUntil(ctx, stop context.Context, p BackupSchedule, create 
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "backup schedule catalog unavailable", append([]any{"schedule", p.ID}, diagnostic.Describe(err).Attrs()...)...)
-			if !backupScheduleWait(stop, p.nextDelay(time.Now())) {
+			now := time.Now()
+			slot, _ = p.nextClock(now)
+			if !backupScheduleWait(stop, p.nextDelay(now)) {
 				return
 			}
 			continue
@@ -178,7 +191,7 @@ func runBackupScheduleUntil(ctx, stop context.Context, p BackupSchedule, create 
 		if invalid != 0 {
 			slog.WarnContext(ctx, "backup schedule history partially unavailable", "schedule", p.ID, "invalid_schedule_records", invalid)
 		}
-		delay, regressed := backupScheduleDelay(catalog.Entries, p, time.Now())
+		delay, regressed := scheduleDelayForSlot(catalog.Entries, p, time.Now(), slot)
 		if regressed {
 			slog.WarnContext(ctx, "backup schedule clock regressed", "schedule", p.ID)
 		}

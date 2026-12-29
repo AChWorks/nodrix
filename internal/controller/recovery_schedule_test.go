@@ -373,6 +373,16 @@ func TestCalendarBackupSlots(t *testing.T) {
 	if d, regressed := backupScheduleDelay(entries, p, now); !regressed || d != 169*time.Hour {
 		t.Fatal("duplicate slot after clock regression", d)
 	}
+	slot := now.Add(time.Hour)
+	if d, _ := scheduleDelayForSlot(entries, p, slot.Add(time.Second), slot); d == 0 {
+		t.Fatal("replayed admission during recovery")
+	}
+	if d, _ := scheduleDelayForSlot(nil, p, slot.Add(time.Second), slot); d != 0 {
+		t.Fatal("skipped recovered slot", d)
+	}
+	if d, _ := scheduleDelayForSlot(nil, p, slot.Add(8*24*time.Hour), slot); d != 6*24*time.Hour {
+		t.Fatal("replayed expired slot", d)
+	}
 	entries[0].Schedule.At = now.Add(-40 * 24 * time.Hour)
 	if !p.NextScheduledTime(entries, now).Equal(now.Add(time.Hour)) {
 		t.Fatal("unexpected catch-up")
