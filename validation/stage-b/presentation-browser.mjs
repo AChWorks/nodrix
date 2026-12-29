@@ -304,12 +304,24 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 if (name==="settings") {
                     const local=page.locator("[data-settings-theme]");
                     const toggle=page.locator("#theme");
-                    const dark=()=>page.evaluate(()=>document.documentElement.dataset.theme==="dark");
-                    const before=await dark();
+                    const readTheme=async()=>{
+                        const result=await page.evaluate(()=>{
+                            const selected=document.documentElement.dataset.theme;
+                            const dark=selected ? selected==="dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+                            const icons=[...document.querySelectorAll("#theme,[data-settings-theme]")].map(btn=>
+                                [...btn.querySelectorAll(".icon-sun,.icon-moon")].filter(g=>getComputedStyle(g).display!=="none")
+                                    .map(g=>g.getAttribute("class")).join(" "));
+                            return {dark,icons};
+                        });
+                        if(result.icons.length!==2 || result.icons.some(icon=>icon!==(result.dark?"icon-sun":"icon-moon")))
+                            failures.push({lang,width,issue:"theme icons",result});
+                        return result.dark;
+                    };
+                    const before=await readTheme();
                     await local.click();
-                    if (await dark()===before) failures.push({lang,width,issue:"settings theme"});
+                    if (await readTheme()===before) failures.push({lang,width,issue:"settings theme"});
                     await toggle.click();
-                    if (await dark()!==before) failures.push({lang,width,issue:"shared theme"});
+                    if (await readTheme()!==before) failures.push({lang,width,issue:"shared theme"});
                     if (await page.locator('main a[href^="/settings"]').count()!==4)
                         failures.push({lang,width,issue:"duplicate settings navigation"});
                 }

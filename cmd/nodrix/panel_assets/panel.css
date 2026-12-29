@@ -178,12 +178,12 @@ button .panel-icon,.button .panel-icon { width: var(--control-icon); height: var
   font-weight: 700; box-shadow: var(--control-shadow);
 }
 #theme { min-width: var(--compact-control-height); }
-#theme .icon-sun { display: none; }
-:root[data-theme=dark] #theme .icon-moon { display: none; }
-:root[data-theme=dark] #theme .icon-sun { display: inline; }
+:is(#theme,[data-settings-theme]) .icon-sun { display: none; }
+:root[data-theme=dark] :is(#theme,[data-settings-theme]) .icon-moon { display: none; }
+:root[data-theme=dark] :is(#theme,[data-settings-theme]) .icon-sun { display: inline; }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme=light]) #theme .icon-moon { display: none; }
-  :root:not([data-theme=light]) #theme .icon-sun { display: inline; }
+  :root:not([data-theme=light]) :is(#theme,[data-settings-theme]) .icon-moon { display: none; }
+  :root:not([data-theme=light]) :is(#theme,[data-settings-theme]) .icon-sun { display: inline; }
 }
 .layout { display: grid; grid-template-columns: 220px minmax(0,1fr); min-height: calc(100vh - var(--header-height)); align-items: start; }
 aside { background: var(--surface); border-inline-end: 1px solid var(--line); padding: var(--s5) var(--s3); display: flex; flex-direction: column; gap: var(--s5); }

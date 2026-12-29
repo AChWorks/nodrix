@@ -240,7 +240,7 @@ var panelMessages = map[string][2]string{
 	"access_op_creation_pair_preview": {"Review connection creation", "بررسی ایجاد اتصال"},
 	"access_op_operation_preview":     {"Review native operation", "بررسی عملیات بومی"},
 	"access_op_operation_submit":      {"Submit native operation", "ارسال عملیات بومی"},
-	"settings_sections_help":          {"Review the browser endpoint and manage sign-in sessions.", "نماهای پشتیبانی‌شده تنظیمات و دسترسی را باز کنید. گردآوری برای هر نود و نگهداری در تنظیمات جداگانه تنظیم می‌شود."},
+	"settings_sections_help":          {"Review the browser endpoint and manage sign-in sessions.", "نشانی پنل را بررسی و نشست‌های ورود را مدیریت کنید."},
 	"settings_collection":             {"Node collection", "گردآوری نود"},
 
 	"access_add_grant":           {"Add grant", "افزودن مجوز"},
