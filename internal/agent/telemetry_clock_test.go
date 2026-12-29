@@ -189,3 +189,38 @@ func TestCollectionClockDefaultBudget(t *testing.T) {
 		c.timing.defaultNext = time.Time{}
 	}
 }
+
+func TestCollectionClockFirstPoll(t *testing.T) {
+	for _, initial := range []protocol.SourceAnchor{"", "authenticated"} {
+		s := &Syncer{j: &Journal{}, firstPoll: make(chan struct{}), c: SyncConfig{PollInterval: time.Hour}}
+		ready := make(chan struct{})
+		go func() { s.AwaitInitialPoll(context.Background(), time.Hour); close(ready) }()
+		s.publishPollAnchor(initial)
+		select {
+		case <-ready:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("did not wake after poll")
+		}
+		c := &TelemetryCollector{j: s.j}
+		first := c.sourceAnchor()
+		s.publishPollAnchor("next")
+		if first != initial || c.sourceAnchor() != "next" {
+			t.Fatal("incorrect poll association")
+		}
+	}
+	s := &Syncer{j: &Journal{}, firstPoll: make(chan struct{}), c: SyncConfig{PollInterval: time.Hour}}
+	for _, cancelled := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		delay := 10 * time.Millisecond
+		if cancelled {
+			cancel()
+			delay = time.Hour
+		}
+		start := time.Now()
+		s.AwaitInitialPoll(ctx, delay)
+		cancel()
+		if d := time.Since(start); d > 500*time.Millisecond || (!cancelled && d < delay) || s.j.sourceAnchor.Load() != nil {
+			t.Fatal("offline startup", d)
+		}
+	}
+}

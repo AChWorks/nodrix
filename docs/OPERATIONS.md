@@ -5591,7 +5591,11 @@ diagnostics for invalid input. By default managed reads share one pause
 after each acquisition, independent of the node period. A family override
 spreads one pass across its managed keys. Budget it for real read cost
 and inventory size. Late work is not queued for catch-up. Capability and
-probe schedules retain their own settings. New samples may arrive faster
+probe schedules retain their own settings. On a connected configuration,
+collection initially waits up to the shortest of one second, the poll
+interval and the sample delay for a first authenticated poll. Offline
+collection then proceeds even without a source clock bound. Previously
+captured evidence stays unchanged. New samples may arrive faster
 than on older builds that slept between unrelated tasks. Check byte budget,
 observed and received times, CPU, storage growth and drops after upgrading.
 

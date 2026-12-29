@@ -644,6 +644,9 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 				}
 				wg.Go(func() { syncer.RunTelemetry(ctx, spool) })
 			}
+			if syncer != nil {
+				syncer.AwaitInitialPoll(ctx, time.Duration(tc.SampleDelay))
+			}
 			collector.RunObserved(ctx, status)
 			wg.Wait()
 			return
