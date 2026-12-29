@@ -232,6 +232,7 @@ function bindNodePickers(listen, signal) {
       if (restore) {
         search.value = value.value;
         search.setCustomValidity("");
+        search.dispatchEvent(new Event("change",{bubbles:true}));
         search.focus();
       }
       reset();
@@ -463,6 +464,25 @@ function bindConnectionIntent(form, listen) {
   const change = conflict.querySelector("[data-link-change]");
   const revert = conflict.querySelector("[data-link-revert]");
   const required = form.querySelector("[data-link-engine-required]");
+  const preview = form.querySelector("[data-intent-preview]");
+  const previewPath = () => {
+    if (!preview) return;
+    const selected = key => {
+      const value=form.elements.namedItem(key), search=value.closest("[data-node-picker]").querySelector("[data-node-search]");
+      return search.hidden || search.value===value.value ? value.value : "";
+    };
+    const a=selected("node_a"), b=selected("node_b");
+    preview.hidden=false;
+    preview.querySelector("[data-intent-a]").textContent=a || "—";
+    preview.querySelector("[data-intent-b]").textContent=b || "—";
+    preview.querySelector("[data-intent-same]").hidden=!a || a!==b;
+    preview.querySelector("[data-intent-kind]").textContent=conflict.hidden ?
+      buttons.find(btn=>btn.dataset.linkGoal===goal).querySelector("strong").textContent : "—";
+    preview.querySelector("[data-intent-path]").textContent=path.selectedOptions[0]?.textContent || "—";
+    preview.querySelector("[data-intent-transfer]").textContent=transfer.selectedOptions[0]?.textContent || "—";
+  };
+  listen(form,"input",previewPath);
+  listen(form,"change",previewPath);
   const candidate = () => {
     if (path.value === "existing") return "existing";
     const forward = transfer.value !== "none";
@@ -480,13 +500,14 @@ function bindConnectionIntent(form, listen) {
     for (const button of buttons) {
       button.setAttribute("aria-pressed", String(button.dataset.linkGoal === goal));
       if (button.dataset.linkGoal === next)
-        change.querySelector("span").textContent = button.textContent;
+        change.querySelector("span").textContent = button.querySelector("strong").textContent;
     }
     if (conflict.hidden) {
       acceptedPath = path.value;
       acceptedTransfer = transfer.value;
       if (acceptedTransfer && acceptedTransfer !== "none") lastEngine = acceptedTransfer;
     }
+    previewPath();
     return conflict.hidden && required.hidden;
   };
   const apply = (intent, route, engine) => {

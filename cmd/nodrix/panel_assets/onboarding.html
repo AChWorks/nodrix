@@ -382,12 +382,15 @@
 <fieldset class="date-fields" data-auth-when="certificate_expiry_mode:date"><label>{{t .Lang "time_custom_label"}}<input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" step="any" dir="ltr" value="{{if and $custom (ne .expiry "date")}}{{(registrationExpiryForm "date" .expiry).Date}}{{end}}" data-required-when-active></label></fieldset>
 <small id="independent-cert-help" class="field-help">{{t .Lang "cert_finite"}}</small></div>{{end}}
 
-{{define "history_dates"}}
+{{define "history_select"}}
 <label>{{t .Lang "time_range_label"}}<span class="select-control"><select name="history_window">
 <option value="past_hour">{{t .Lang "past_hour"}}</option><option value="past_day">{{t .Lang "past_day"}}</option><option value="past_week">{{t .Lang "past_week"}}</option><option value="past_month">{{t .Lang "past_month"}}</option>
-<option value="all" {{if not (or .Ops.MonitoringFrom .Ops.MonitoringUntil)}}selected{{end}}>{{t .Lang "history_any"}}</option>
-<option value="date" {{if or .Ops.MonitoringFrom .Ops.MonitoringUntil}}selected{{end}}>{{t .Lang "date_custom"}}</option>
+<option value="all" {{if not (.custom)}}selected{{end}}>{{t .Lang "history_any"}}</option>
+<option value="date" {{if .custom}}selected{{end}}>{{t .Lang "date_custom"}}</option>
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{end}}
+{{define "history_dates"}}
+{{template "history_select" (dict "Lang" .Lang "custom" (or .Ops.MonitoringFrom .Ops.MonitoringUntil))}}
 <fieldset class="date-fields" data-auth-when="history_window:date"><div class="two-col">
 <label>{{t .Lang "monitoring_from"}}<input type="datetime-local" step="any" name="from" value="{{.Ops.MonitoringFrom}}" dir="ltr"></label>
 <label>{{t .Lang "monitoring_until"}}<input type="datetime-local" step="any" name="until" value="{{.Ops.MonitoringUntil}}" dir="ltr"></label>

@@ -218,6 +218,9 @@ func (p *panel) livePage(w http.ResponseWriter, r *http.Request, s panelSession,
 }
 func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil && kind == "path_runs" && values.Has("history_window") {
+		err = applyPathWindow(values)
+	}
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
 	attempted := controller.BrowseQuery{Node: values.Get("node"), Engine: values.Get("engine"), State: values.Get("state"), Search: values.Get("q"), Group: values.Get("group"), Cursor: values.Get("cursor"), Dependency: values.Get("dependency"), Contact: values.Get("contact"), Role: values.Get("role"), Source: values.Get("source"), Destination: values.Get("destination"), Direction: values.Get("direction"), Workload: values.Get("workload"), Since: values.Get("since"), Until: values.Get("until")}

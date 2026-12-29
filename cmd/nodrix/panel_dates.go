@@ -105,3 +105,49 @@ func applyHistoryWindow(q url.Values) error {
 		return nil
 	}
 }
+
+// Network Tests filters creation time. Keep the exact native since/until
+// pair for paging and the scoped catalog, just as for Monitoring receipts.
+func applyPathWindow(v url.Values) error {
+	if v.Has("from") || len(v["since"]) > 1 {
+		return controller.ErrBrowseQuery
+	}
+	v["from"] = v["since"]
+	delete(v, "since")
+	if err := applyHistoryWindow(v); err != nil {
+		return err
+	}
+	if v.Has("from") {
+		v["since"] = v["from"]
+		v.Del("from")
+	}
+	for _, key := range []string{"since", "until"} {
+		if v.Get(key) == "" {
+			v.Del(key)
+			continue
+		}
+		at, err := monitoringTime(v.Get(key))
+		if err != nil {
+			return err
+		}
+		v.Set(key, at.Format(time.RFC3339Nano))
+	}
+	return nil
+}
+
+type pathDateInput struct {
+	Value string
+	Text  bool
+}
+
+func pathFilterDate(value string) pathDateInput {
+	if value == "" {
+		return pathDateInput{}
+	}
+	at, err := monitoringTime(value)
+	// datetime-local silently clears sub-millisecond precision.
+	if err != nil || at.Year() < 1 || at.Year() > 9999 || at.Nanosecond()%int(time.Millisecond) != 0 {
+		return pathDateInput{value, true}
+	}
+	return pathDateInput{at.Format("2006-01-02T15:04:05.999"), false}
+}

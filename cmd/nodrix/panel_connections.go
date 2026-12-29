@@ -742,3 +742,33 @@ func connectionCapability(node string, r *controller.NodeDiscovery) panelConnect
 	}
 	return c
 }
+
+// Group the already scoped member observations. Never infer peer or
+// end-to-end delivery from a local check or workflow completion.
+type localCheckCount struct {
+	Key   string
+	Count int
+}
+
+func localChecks(rows []controller.ConnectionListMember) []localCheckCount {
+	counts := map[string]int{}
+	for _, row := range rows {
+		key := "net_pending"
+		switch row.State {
+		case "local_ready":
+			key = "net_members"
+		case "local_not_ready":
+			key = "net_failed"
+		case "not_read":
+			key = "net_restricted"
+		}
+		counts[key]++
+	}
+	var out []localCheckCount
+	for _, key := range []string{"net_failed", "net_pending", "net_restricted", "net_members"} {
+		if counts[key] > 0 {
+			out = append(out, localCheckCount{key, counts[key]})
+		}
+	}
+	return out
+}

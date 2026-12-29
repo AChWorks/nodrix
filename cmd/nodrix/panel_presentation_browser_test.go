@@ -580,7 +580,7 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 			{"connections_populated", "Fixture connection", panelText(lang, "ui_connections_empty")},
 			{"connections", panelText(lang, "ui_connections_empty"), "Fixture connection"},
 			{"path_runs_populated", "fixture-path", ""},
-			{"path_runs", panelText(lang, "no_operational_records"), "fixture-path"},
+			{"path_runs", panelText(lang, "net_no_test"), "fixture-path"},
 			{"path_detail_retained", "fixture-path", ""},
 			{"diagnosis_selected", "fixture-op", ""},
 			{"settings_management", `action="/settings/management"`, ""},

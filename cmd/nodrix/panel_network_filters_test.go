@@ -167,3 +167,45 @@ func TestNetworkComparisonRequiresMatchingReceiverParameters(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkHistoryWindow(t *testing.T) {
+	for _, tc := range []struct {
+		query   string
+		invalid bool
+	}{
+		{"history_window=past_hour&source=a&destination=b", false},
+		{"history_window=date&since=2026-12-28T23:55&until=2026-12-29T00:55", false},
+		{"history_window=date&since=2026-12-28T23:55&until=2026-12-28T22:55", true},
+		{"history_window=all&since=x&since=y", true},
+		{"history_window=all&from=ignored", true},
+	} {
+		q, err := opQuery(httptest.NewRequest("GET", "/?"+tc.query, nil), "path_runs")
+		if (err != nil) != tc.invalid {
+			t.Fatal(tc, err)
+		}
+		if err == nil {
+			a, _ := monitoringTime(q.Since)
+			b, _ := monitoringTime(q.Until)
+			if b.Sub(a).Hours() != 1 || strings.Contains(nextBrowse(q, "cursor"), "history_window") {
+				t.Fatal(q)
+			}
+		}
+	}
+}
+func TestScopedConnectionLocalChecks(t *testing.T) {
+	counts := localChecks([]controller.ConnectionListMember{{State: "local_ready"}, {State: "not_read"}, {State: "unknown"}, {State: "local_not_ready"}, {State: "unknown"}})
+	if len(counts) != 4 || counts[1].Key != "net_pending" || counts[1].Count != 2 || len(localChecks(nil)) != 0 {
+		t.Fatal(counts)
+	}
+}
+
+func TestNetworkTimePrecision(t *testing.T) {
+	for _, raw := range []string{"2026-12-29T01:02:03.123456789Z", "invalid"} {
+		if got := pathFilterDate(raw); !got.Text || got.Value != raw {
+			t.Fatal(got)
+		}
+	}
+	if got := pathFilterDate("2026-12-29T01:02:03.123+01:00"); got.Text || got.Value != "2026-12-29T00:02:03.123" {
+		t.Fatal(got)
+	}
+}
