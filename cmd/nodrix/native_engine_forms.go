@@ -168,9 +168,12 @@ func parseBackhaulMappings(v url.Values) ([]protocol.BackhaulMapping, error) {
 		return nil, nativeFormError("Incomplete Backhaul mapping row.")
 	}
 	var mappings []protocol.BackhaulMapping
-	for _, row := range rows {
+	for i, row := range rows {
 		if row["entry"] == "" && row["end_port"] == "" && row["backend"] == "" {
 			continue
+		}
+		if row["entry"] == "" {
+			return nil, nativeFormError(fmt.Sprintf("Backhaul mapping row %d needs an Entry address and port or a port number.", i+1))
 		}
 		end, err := nativeFormPort(row["end_port"])
 		if err != nil {
