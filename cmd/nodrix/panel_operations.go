@@ -200,6 +200,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /connectivity/path-qualification/{id}/cancel", p.operationalPathCancel},
 		{"GET /operations", p.operationalJobs},
 		{"GET /operations/new", p.operationalDraft},
+		{"GET /operations/new/inspect", p.operationTargets},
 		{"POST /operations/preview", p.operationalPreview},
 		{"POST /operations/submit", p.operationalSubmit},
 		{"POST /operations/{id}/lifecycle-preview", p.operationalLifecyclePreview},
@@ -403,12 +404,7 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 		p.fail(w, r, v, "connectivity", err)
 		return
 	}
-	v.Ops.Query = q
-	v.Ops.ReadComplete = true
-	v.Ops.Resources = x.Items
-	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
-	v.Ops.AsOf = x.AsOf
-	v.Ops.Next = nextBrowse(q, x.NextCursor)
+	v.Ops.setResourcePage(x)
 	p.loadEngineDiscovery(ctx, r, &v, s, q)
 	p.loadInventoryInstances(ctx, &v, s, x)
 	p.render(w, r, v, 200)
@@ -816,6 +812,37 @@ func (p *panel) operationalInspect(w http.ResponseWriter, r *http.Request, s pan
 	}
 	p.flash(r, "job", "operation_queued", sel.ID)
 	p.redirect(w, r, "/operations/"+url.PathEscape(sel.ID))
+}
+
+// The picker reviews retained targets only. Each inspection goes through
+// the existing exact-record handler, and lifecycle changes still require
+// a verified inspection and a separately confirmed preview.
+func (p *panel) operationTargets(w http.ResponseWriter, r *http.Request, s panelSession) {
+	v, ok := p.livePage(w, r, s, "operation_new")
+	if !ok {
+		return
+	}
+	q, err := opQuery(r, "resources")
+	v.Ops.Query, v.Ops.Form["node"] = q, q.Node
+	if err != nil || !protocol.ValidID(q.Node) || (q.Engine != "stl" && q.Engine != "frp" && q.Engine != "backhaul") {
+		p.fail(w, r, v, "operations.targets", controller.ErrBrowseQuery)
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	x, err := p.backup.store.ListResources(ctx, q)
+	if err != nil {
+		p.fail(w, r, v, "operations.targets", err)
+		return
+	}
+	v.Ops.setResourcePage(x)
+	p.render(w, r, v, http.StatusOK)
+}
+
+func (o *panelOperations) setResourcePage(x controller.BrowsePage[controller.ResourceInventory]) {
+	o.Resources, o.AsOf, o.ReadComplete = x.Items, x.AsOf, true
+	o.Epoch, o.WriterGeneration = x.Epoch, x.WriterGeneration
+	o.Next = nextBrowse(o.Query, x.NextCursor)
 }
 
 func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panelSession) {

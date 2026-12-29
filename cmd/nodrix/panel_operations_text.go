@@ -1,6 +1,27 @@
 package main
 
 var panelOperationMessages = map[string][2]string{
+	"op_history":          {"Request and result history", "تاریخچهٔ درخواست‌ها و نتایج"},
+	"op_target":           {"Target", "هدف"},
+	"op_stage":            {"Stage", "مرحله"},
+	"op_saved":            {"Request recorded", "درخواست ثبت شد"},
+	"op_wait":             {"Awaiting Agent result", "در انتظار نتیجهٔ Agent"},
+	"op_pending":          {"Awaiting dispatch", "در انتظار ارسال"},
+	"op_result":           {"Result", "نتیجه"},
+	"op_trace":            {"Trace", "ردیابی"},
+	"op_actor":            {"Actor", "درخواست‌کننده"},
+	"op_created":          {"Requested (UTC)", "زمان درخواست (UTC)"},
+	"op_scope":            {"Selected resource only", "فقط روی منبع انتخاب‌شده"},
+	"op_native":           {"Native action", "عملیات بومی"},
+	"op_before":           {"Before execution", "پیش از اجرا"},
+	"op_before_help":      {"Check the version, capabilities, ownership and dependencies on the selected node. A running process alone cannot verify delivery.", "نسخه، قابلیت، مالکیت و وابستگی‌ها را روی نود انتخابی بررسی کنید. اجرای پردازش به‌تنهایی تحویل سرویس را ثابت نمی‌کند."},
+	"op_manage":           {"Inspect first. A verified inspection shows the available actions, including start, stop and restart where supported.", "ابتدا وضعیت را بررسی کنید. پس از تأیید بررسی، عملیات مجاز از جمله شروع، توقف و راه‌اندازی مجدد نمایش داده می‌شوند."},
+	"op_find":             {"Resource name or ID", "نام یا شناسهٔ منبع"},
+	"op_choose":           {"Select the exact record to inspect", "رکورد دقیق را برای بررسی انتخاب کنید"},
+	"op_cancel_requested": {"Cancellation requested. Check the final receipt.", "درخواست لغو ثبت شد. رسید نهایی را بررسی کنید."},
+	"op_technical":        {"Technical detail", "جزئیات فنی"},
+	"op_search":           {"Operation ID or resource", "شناسهٔ عملیات یا منبع"},
+
 	"inventory_display_name":             {"Display name", "نام نمایشی"},
 	"node_method_heading":                {"Installation method", "روش نصب"},
 	"node_id_hint":                       {"Start with a letter or digit. Use A–Z, a–z, 0–9, hyphens or underscores. The ID cannot be renamed.", "شناسه با حرف انگلیسی یا عدد شروع شود و فقط شامل حروف انگلیسی، عدد، خط تیره یا زیرخط باشد. شناسه تغییر نمی‌کند."},

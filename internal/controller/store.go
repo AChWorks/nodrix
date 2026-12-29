@@ -914,6 +914,10 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 }
 
 type Job struct {
+	// Owner trace uses timestamps read with the job. Keep existing API
+	// and scoped human projections unchanged.
+	CreatedAt       time.Time         `json:"-"`
+	FinishedAt      *time.Time        `json:"-"`
 	Command         protocol.Command  `json:"command"`
 	State           string            `json:"state"`
 	Receipt         *protocol.Receipt `json:"receipt,omitempty"`
@@ -927,7 +931,7 @@ func (s *Store) Job(ctx context.Context, id string) (Job, error) {
 func readJob(ctx context.Context, reader rowReader, id string) (Job, error) {
 	var j Job
 	var b []byte
-	e := reader.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested)
+	e := reader.QueryRow(ctx, "SELECT command,state,receipt,cancel_requested,created_at,finished_at FROM jobs WHERE id=$1", id).Scan(&j.Command, &j.State, &b, &j.CancelRequested, &j.CreatedAt, &j.FinishedAt)
 	if e != nil {
 		return j, diagnostic.Wrap("job.read", e)
 	}

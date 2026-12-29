@@ -627,6 +627,26 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	t.Log("NATIVE_PROBE_COMPOSITION_WORKSPACE_PASS exact and missing management records; structured additional dependency form and error recovery")
 	t.Log("NATIVE_PROBE_DEFINITION_WORKSPACE_PASS structured bilingual definition form, exact selected local-only revision, queued Run now, cancellation intent, failed-input language recovery and independent unknown/desired records")
 
+	// Review is read-only. The ordinary inspection submission owns
+	// authority, epoch, record and operation identity checks.
+	p.get("/operations/new/inspect?engine=stl", 422)
+	p.get("/operations/new/inspect?node="+node+"&engine=invalid", 422)
+	targets := p.get("/operations/new/inspect?node="+node+"&engine=stl&q="+link.Instance+"&lang=en", 200)
+	for _, want := range []string{link.Key(), `action="/connectivity/inspect"`, `name="operation" value="` + doctorOp + `"`, `name="lifecycle" value="yes"`} {
+		requirePanelText(t, targets, want)
+	}
+	noTargets := p.get("/operations/new/inspect?node="+node+"&engine=backhaul&q="+link.Instance+"&lang=en", 200)
+	if bytes.Contains(noTargets, []byte(`action="/connectivity/inspect"`)) {
+		t.Fatal("wrong engine yielded an action")
+	}
+	trace := p.get("/operations/"+doctorOp+"?lang=en", 200)
+	requirePanelText(t, trace, "op-trace")
+	traced, err := store.Job(ctx, doctorOp)
+	must(err)
+	if traced.CreatedAt.IsZero() || traced.FinishedAt == nil {
+		t.Fatal("missing operation timestamps")
+	}
+	t.Log("OPERATION_TRACE_TARGETS_PASS exact selected member and retained timestamps")
 	requirePanelText(t, p.get("/operations?state=uncertain", 200), "fixture-uncertain")
 	p.get("/operations/fixture-rejected?lang=fa", 200)
 	// Unix owner API plus actual CLI transport; never remote admin.
