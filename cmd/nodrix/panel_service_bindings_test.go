@@ -310,9 +310,10 @@ func TestServiceRevisionGuidance(t *testing.T) {
 		if viewFailureGuidance(v) != panelText(lang, "service_revision_help") || serviceValidationKey(v.FailureStage, v.FailureClass) != "service_revision_changed" {
 			t.Fatal("revision conflict needs service guidance")
 		}
-		v.FailureStage = "panel.service.save/service.binding"
+		v.FailureStage = "panel.service.save/service.writer"
+		v.FailureClass = "denied"
 		if viewFailureGuidance(v) != panelText(lang, "ops_guidance_authority") || serviceValidationKey(v.FailureStage, v.FailureClass) != "" {
-			t.Fatal("binding conflict mislabeled as a revision conflict")
+			t.Fatal("writer denial mislabeled as a revision conflict")
 		}
 	}
 }

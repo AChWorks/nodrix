@@ -128,6 +128,20 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 		t.Fatal("implicit UI submission saved service", e, unchanged)
 	}
 	sf.Set("draft_action", "save")
+	// A stale resource also yields service.revision while the service itself
+	// is current. The panel must not assume that another editor saved a change.
+	original := sf.Get("binding_selection")
+	staleSelection, err := parseServiceAttach(original)
+	if err != nil || staleSelection == nil {
+		t.Fatal("missing test selection", err)
+	}
+	staleSelection.Epoch = "old-epoch"
+	sf.Set("binding_selection", selectionJSON(*staleSelection))
+	outdated, _ := p.post("/connectivity/services/save?lang=en", sf, 422)
+	requirePanelText(t, outdated, panelText("en", "service_revision_changed"))
+	requirePanelText(t, outdated, panelText("en", "service_revision_help"))
+	requirePanelText(t, outdated, `name="expected_revision" value="1"`)
+	sf.Set("binding_selection", original)
 	p.post("/connectivity/services/save", sf, 303)
 	sf.Set("service_name", "Stale draft")
 	failed, _ = p.post("/connectivity/services/save", sf, 422)
@@ -135,6 +149,7 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	localized = switchFixtureView(t, p, failed, "fa", 422)
 	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
 	requirePanelText(t, localized, "Stale draft")
+	requirePanelText(t, localized, panelText("fa", "service_revision_help"))
 	historical := p.get(loc+"&revision=1&lang=en", 200)
 	requirePanelText(t, historical, "Fixture service")
 	if strings.Contains(string(historical), `action="/connectivity/services/save"`) {
