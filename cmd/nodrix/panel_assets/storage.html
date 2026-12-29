@@ -1,6 +1,14 @@
 {{define "storage_view"}}
-<div class="page-head section-head"><div><h1>{{t .Lang "storage"}}</h1><p class="lead">{{t .Lang "ds_intro"}}</p></div>{{if not .RetentionPreview}}<a class="button primary" href="#cleanup-preview">{{t .Lang "cleanup_preview"}}</a>{{end}}</div>
+<div class="page-head section-head"><div><h1>{{t .Lang "storage"}}</h1><p class="lead">{{t .Lang "ds_intro"}}</p></div>{{if not .RetentionPreview}}<a class="button primary" href="#cleanup-preview">{{t .Lang "ds_target"}}</a>{{end}}</div>
 {{if .StorageIncomplete}}<p class="alert">{{t .Lang "partial"}}</p>{{end}}
+{{with .CleanupAttempt}}
+<section class="card ds-attempt">
+<h2>{{t $.Lang "ds_attempt"}}</h2>
+<p><bdi class="mono">{{.ID}}</bdi> · {{status $.Lang .State}}</p>
+{{with .ObservedItem}}<p><bdi class="mono">{{.BackupID}}</bdi> · {{status $.Lang .State}} · <bdi>{{date .At}}</bdi></p>{{end}}
+{{with .ObservedCompletion}}<p>{{status $.Lang .State}} · <bdi>{{date .At}}</bdi></p>{{end}}
+<p class="sub">{{t $.Lang "ds_observed"}}</p></section>
+{{end}}
 {{template "storage_preview" .}}
 <div class="bk-metrics"><div class="card metric"><span>{{t $.Lang "database_size"}}</span>{{with and .DatabaseStorage .DatabaseStorage.DatabaseBytes}}<strong><bdi>{{storageBytes .}}</bdi></strong><small><bdi>{{.}} B</bdi></small>{{else}}<strong>{{t $.Lang "unknown"}}</strong>{{end}}</div>
 <div class="card metric"><span>{{t .Lang "ui_archives"}} · {{t .Lang "apparent"}}</span>
@@ -15,7 +23,7 @@
 <div class="table-wrap"><table{{if gt $max 0}} aria-describedby="database-storage-scale"{{end}}><thead><tr><th>{{t $.Lang "category"}}</th><th>{{t $.Lang "size"}}</th><th>{{t $.Lang "ds_missing"}}</th></tr></thead><tbody>
 {{range .Categories}}<tr><td data-label="{{t $.Lang "category"}}">{{t $.Lang .Category}}</td><td data-label="{{t $.Lang "size"}}"><div class="storage-reading">{{if and (eq .ObservedRelations 0) (gt .UnobservedRelations 0)}}{{t $.Lang "unknown"}}{{else}}<bdi>{{storageBytes .ObservedBytes}}</bdi>{{if ge .ObservedBytes 1000}}<small class="sub"><bdi>{{.ObservedBytes}} B</bdi></small>{{end}}{{if gt .ObservedRelations 0}}{{template "storage_meter" (dict "value" .ObservedBytes "max" $max)}}{{end}}{{end}}</div></td><td data-label="{{t $.Lang "ds_missing"}}">{{.UnobservedRelations}}</td></tr>{{end}}
 </tbody></table></div>
-<p class="sub">{{t $.Lang "ds_relations"}}</p></section>{{end}}
+<p class="sub">{{t $.Lang "ds_relations"}}</p>{{if not $.Offline}}<div class="context-actions"><a href="/monitoring/retention">{{t $.Lang "monitoring_retention"}}</a></div>{{end}}</section>{{end}}
 {{with .BackupStorage}}<section class="card" data-storage-scope="backup">
 <div class="section-head"><h2>{{t $.Lang "backups_storage"}}</h2>{{if not .FinishedAt.IsZero}}<small class="sub">{{t $.Lang "observed_at"}}: <bdi>{{date .FinishedAt}}</bdi></small>{{end}}</div>
 {{$max := 0}}{{range .Categories}}{{if gt .ObservedFiles 0}}{{if gt .ApparentBytes $max}}{{$max = .ApparentBytes}}{{end}}{{if gt .AllocatedBytes $max}}{{$max = .AllocatedBytes}}{{end}}{{end}}{{end}}
@@ -24,10 +32,10 @@
 {{$partial := .Partial}}<div class="table-wrap"><table class="storage-backup-comparison"{{if gt $max 0}} aria-describedby="backup-storage-scale"{{end}}><thead><tr><th>{{t $.Lang "category"}}</th><th>{{t $.Lang "apparent"}}</th><th>{{t $.Lang "allocated"}}</th></tr></thead><tbody>
 {{range .Categories}}<tr><td data-label="{{t $.Lang "category"}}">{{if eq .Kind "archives"}}{{t $.Lang "ui_archives"}}{{else if eq .Kind "ambiguous"}}{{t $.Lang "ui_ambiguous"}}{{else}}{{t $.Lang .Kind}}{{end}}<small class="sub">{{t $.Lang "ds_files"}} · {{.ObservedFiles}}</small></td><td data-label="{{t $.Lang "apparent"}}">{{template "backup_storage_reading" (dict "lang" $.Lang "partial" $partial "files" .ObservedFiles "value" .ApparentBytes "max" $max)}}</td><td data-label="{{t $.Lang "allocated"}}">{{template "backup_storage_reading" (dict "lang" $.Lang "partial" $partial "files" .ObservedFiles "value" .AllocatedBytes "max" $max)}}</td></tr>{{end}}
 </tbody></table></div>
-<p class="sub">{{t $.Lang "ds_usage"}}</p></section>{{end}}
+<p class="sub">{{t $.Lang "ds_usage"}}</p><div class="context-actions"><a href="/backups?catalog={{$.Catalog}}">{{t $.Lang "ds_view"}}</a></div></section>{{end}}
 </div>
 <div class="ds-stack">
-{{if not .RetentionPreview}}<section id="cleanup-preview" tabindex="-1" class="card"><div class="section-head"><h2>{{t .Lang "ds_manual"}}</h2><a href="/backups?catalog={{.Catalog}}">{{t .Lang "ds_view"}}</a></div>
+{{if not .RetentionPreview}}<section id="cleanup-preview" tabindex="-1" class="card"><div class="section-head"><h2>{{t .Lang "ds_manual"}}</h2></div>
 <form method="post" action="/storage/preview" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "ds_age"}}<input name="age" value="{{.RetentionAge}}" dir="ltr" placeholder="30d"></label><label>{{t .Lang "ds_keep"}}<input name="count" value="{{.RetentionCount}}" type="number" min="0"></label><small class="sub">{{t .Lang "ds_rules"}}</small><button class="primary">{{t .Lang "preview"}}</button></form>
 </section>{{end}}
 <section class="card"><h2>{{t .Lang "ds_policies"}}</h2><p class="sub">{{t .Lang "ds_policy_hint"}}</p>
@@ -35,14 +43,14 @@
 {{template "config_state" .}}
 {{range .Retention}}<details class="record" {{if policyOpen $ "backup_retention" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi>{{.Catalog}}</bdi><span>{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></summary>
 <small class="sub">{{t $.Lang "id"}} · <bdi class="mono">{{.ID}}</bdi></small>
-<p>{{t $.Lang "ds_sweep"}} · <bdi>{{.Interval}}</bdi>{{if .Age}} · {{t $.Lang "ds_old"}} <bdi>{{.Age}}</bdi>{{end}}{{with .Count}} · {{t $.Lang "ds_keep"}} <bdi>{{.}}</bdi>{{end}}</p>
+<p>{{t $.Lang "ds_every"}} · <bdi>{{.Interval}}</bdi>{{if .Age}} · {{t $.Lang "ds_old"}} <bdi>{{.Age}}</bdi>{{end}}{{with .Count}} · {{t $.Lang "ds_keep"}} <bdi>{{.}}</bdi>{{end}}</p>
 {{template "retention_form" (dict "page" $ "row" .)}}</details>{{end}}
 {{if .ConfigWritable}}<details class="record" {{if policyOpen . "backup_retention" ""}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "new_retention"}}</summary>{{template "retention_form" (dict "page" . "row" .NewRetention)}}</details>{{end}}</section>
-{{if not .Offline}}<a href="/monitoring/retention">{{t .Lang "monitoring_retention"}}</a>{{end}}
+
 <section class="card"><h2>{{t .Lang "cleanup_activity"}}</h2>
 {{if gt (len .Catalogs) 1}}<form method="get" action="/storage" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button>{{t .Lang "show"}}</button></form>
 {{else}}<small class="sub"><bdi>{{.CatalogPath}}</bdi></small>{{end}}
-{{range .RetentionOperations}}<details class="record"><summary>{{template "panel_icon" "chevron-right"}}{{with .Start}}<bdi>{{date .CreatedAt}}</bdi>{{else}}<bdi>{{.ID}}</bdi>{{end}}<span>{{status $.Lang .State}}</span></summary><p><bdi class="mono">{{.ID}}</bdi></p>{{range .Items}}<p><bdi class="mono">{{.BackupID}}</bdi> · {{status $.Lang .State}}</p>{{end}}{{with .Completion}}{{with .Failure}}<p><bdi>{{.Stage}} · {{.Class}}</bdi></p>{{end}}{{end}}</details>{{else}}<p>{{if or .StorageIncomplete (not .CatalogPath) .Error}}{{t .Lang "unknown"}}{{else}}{{t .Lang "ds_empty"}}{{end}}</p>{{end}}</section>
+{{range .RetentionOperations}}<details class="record"><summary>{{template "panel_icon" "chevron-right"}}{{with .Start}}<bdi>{{date .CreatedAt}}</bdi>{{else}}<bdi>{{.ID}}</bdi>{{end}}<span>{{status $.Lang .State}}</span></summary><p><bdi class="mono">{{.ID}}</bdi></p>{{range .Items}}<p><bdi class="mono">{{.BackupID}}</bdi> · {{status $.Lang .State}}</p>{{end}}{{with .Completion}}{{with .Failure}}<p><bdi>{{.Stage}} · {{.Class}}</bdi></p>{{end}}{{end}}</details>{{else}}<p>{{if or .HistoryUnavailable (not .CatalogPath)}}{{t .Lang "unknown"}}{{else}}{{t .Lang "ds_empty"}}{{end}}</p>{{end}}</section>
 </div></div>
 {{end}}
 
@@ -54,7 +62,7 @@
 {{if $.RetentionCutoff}} · {{t $.Lang "ds_before"}} <bdi>{{date .Selection.OlderThan}}</bdi> (<bdi>{{$.RetentionAge}}</bdi>){{end}}
 {{if $.RetentionCount}} · {{t $.Lang "ds_keep"}} <bdi>{{$.RetentionCount}}</bdi>{{end}}</p>
 <div class="ds-totals"><strong>{{t $.Lang "candidate_count"}}: {{len .Candidates}}</strong>
-<strong>{{t $.Lang "candidate_bytes"}}: <bdi>{{bytes .CandidateBytes}}</bdi> · <bdi>{{.CandidateBytes}} B</bdi></strong>
+<strong>{{t $.Lang "candidate_bytes"}}: <bdi>{{bytes .CandidateBytes}}</bdi>{{if ge .CandidateBytes 1000}} · <bdi>{{.CandidateBytes}} B</bdi>{{end}}</strong>
 <strong>{{t $.Lang "remaining_completed"}}: {{.RemainingCompleted}}</strong></div>
 {{if .Candidates}}
 {{if eq .RemainingCompleted 0}}<p class="alert">{{t $.Lang "ds_all"}}</p>{{end}}
@@ -63,7 +71,7 @@
 <tbody>{{range .Candidates}}<tr>
 <td data-label="{{t $.Lang "ds_archive"}}"><div><a href="/backups/{{.ID}}?catalog={{$.Catalog}}">{{scope $.Lang .Artifact.DatabaseScope}}</a><small class="sub"><bdi class="mono">{{.ID}}</bdi></small></div></td>
 <td data-label="{{t $.Lang "created"}}"><bdi>{{date .CompletedAt}}</bdi></td>
-<td data-label="{{t $.Lang "size"}}"><div><bdi>{{bytes .Artifact.Bytes}}</bdi><small class="sub"><bdi>{{.Artifact.Bytes}} B</bdi></small></div></td>
+<td data-label="{{t $.Lang "size"}}"><div><bdi>{{bytes .Artifact.Bytes}}</bdi>{{if ge .Artifact.Bytes 1000}}<small class="sub"><bdi>{{.Artifact.Bytes}} B</bdi></small>{{end}}</div></td>
 <td data-label="{{t $.Lang "ds_reason"}}">{{if .OlderThan}}{{t $.Lang "ds_old"}}{{end}}{{if and .OlderThan .ExcessCount}} · {{end}}{{if .ExcessCount}}{{t $.Lang "ds_excess"}}{{end}}</td></tr>{{end}}</tbody></table></div>
 <p class="sub">{{t $.Lang "ds_limit"}}</p>
 {{else}}<p>{{t $.Lang "ds_none"}}</p>{{end}}

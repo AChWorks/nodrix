@@ -58,6 +58,15 @@ type panelDestinationView struct {
 	Thread, Topic                                                      *int64
 	Paused                                                             bool
 }
+
+// These observations are local to the failed request. The catalog is the
+// source of durable history even when publication fails after a file removal.
+type panelCleanupAttempt struct {
+	ID, State          string
+	ObservedItem       *controller.BackupRetentionItem
+	ObservedCompletion *controller.BackupRetentionCompletion
+}
+
 type panelRetentionView struct {
 	ID, Catalog, Interval, Timeout, Age string
 	Count                               *int
@@ -87,7 +96,9 @@ type panelPage struct {
 	LanguageEN, LanguageFA                                 string
 	RetentionAge                                           string
 	RetentionDigest, RetentionCutoff, RetentionCount       string
+	CleanupAttempt                                         *panelCleanupAttempt
 	RetentionOperations                                    []controller.BackupRetentionOperation
+	HistoryUnavailable                                     bool
 	StorageIncomplete                                      bool
 	IncompleteImports                                      []string
 	NewSchedule                                            panelScheduleView
@@ -1230,9 +1241,10 @@ func (p *panel) observeStorage(r *http.Request, v *panelPage) error {
 	}
 	u, e := controller.InspectBackupStorage(r.Context(), paths)
 	v.BackupStorage = &u
-	if v.CatalogPath != "" && v.RetentionOperations == nil {
+	if v.CatalogPath != "" {
 		ops, err := controller.ListBackupRetentions(r.Context(), v.CatalogPath)
 		v.RetentionOperations = ops
+		v.HistoryUnavailable = err != nil
 		e = errors.Join(e, err)
 	}
 	if p.backup != nil {

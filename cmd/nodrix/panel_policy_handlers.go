@@ -350,12 +350,10 @@ func (p *panel) retentionPreview(w http.ResponseWriter, r *http.Request, s panel
 	if sel.MaxArtifacts != nil {
 		v.RetentionCount = strconv.Itoa(*sel.MaxArtifacts)
 	}
-	v.RetentionOperations, err = controller.ListBackupRetentions(r.Context(), path)
-	if err != nil {
+	if err := p.observeStorage(r, &v); v.HistoryUnavailable {
 		p.fail(w, r, v, "retention.history", err)
 		return
 	}
-	_ = p.observeStorage(r, &v)
 	v.RetentionPreview = &res
 	v.RetentionDigest = retentionDigest(res)
 	p.render(w, r, v, http.StatusOK)
@@ -394,7 +392,7 @@ func (p *panel) retentionApply(w http.ResponseWriter, r *http.Request, s panelSe
 	slog.Info("panel retention result", "actor", "panel-owner:"+p.cfg.Owner, "operation_id", op.ID, "state", op.State)
 	if err != nil {
 		if op.ID != "" {
-			v.RetentionOperations = []controller.BackupRetentionOperation{op}
+			v.CleanupAttempt = &panelCleanupAttempt{ID: op.ID, State: op.State, ObservedItem: op.ObservedItem, ObservedCompletion: op.ObservedCompletion}
 		}
 		p.fail(w, r, v, "retention", err)
 		return

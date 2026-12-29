@@ -290,6 +290,14 @@ func panelFailureGuidance(lang, stage, class string) string {
 	}
 	key := "guidance_inspect"
 	switch {
+	case strings.HasSuffix(stage, "panel.retention.age"):
+		key = "ds_bad_age"
+	case strings.HasSuffix(stage, "panel.retention.count"):
+		key = "ds_bad_count"
+	case strings.HasSuffix(stage, "panel.retention.conflict"), strings.HasSuffix(stage, "recovery.retention.selection"):
+		key = "ds_changed"
+	case strings.HasSuffix(stage, "panel.retention.confirm"):
+		key = "ds_confirm"
 	case strings.Contains(stage, "settings.uncertain") || strings.Contains(stage, "settings.publication"):
 		key = "guidance_config_uncertain"
 	case strings.Contains(stage, "settings.conflict"):

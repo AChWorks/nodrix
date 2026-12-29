@@ -16,6 +16,7 @@ import (
 // key is server-side and disappears with the existing session.
 type storageLanguageView struct {
 	Catalog, Age, Count, Cutoff, Digest string
+	Attempt                             *panelCleanupAttempt
 }
 
 type languageView struct {
@@ -50,7 +51,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 	}
 	var storage *storageLanguageView
 	if v.Page == "storage" && r.Method == http.MethodPost {
-		storage = &storageLanguageView{v.Catalog, v.RetentionAge, v.RetentionCount, v.RetentionCutoff, v.RetentionDigest}
+		storage = &storageLanguageView{v.Catalog, v.RetentionAge, v.RetentionCount, v.RetentionCutoff, v.RetentionDigest, v.CleanupAttempt}
 	}
 	if v.Ops == nil && v.PolicyAttempt == nil && v.Access == nil && storage == nil {
 		return
@@ -137,8 +138,14 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		if v.PolicyAttempt == nil {
 			p.fillPolicies(&v)
 		}
-		v.RetentionAge, v.RetentionCount = a.Age, a.Count
+		v.RetentionAge, v.RetentionCount, v.CleanupAttempt = a.Age, a.Count, a.Attempt
 		path, err := p.catalog(&v, a.Catalog)
+		if err == nil {
+			if e := p.observeStorage(r, &v); v.HistoryUnavailable && a.Digest != "" {
+				p.fail(w, r, v, "retention.history", e)
+				return
+			}
+		}
 		if err == nil && a.Digest != "" {
 			preview, e := checkedRetentionPreview(r, path, a.Cutoff, a.Count, a.Digest)
 			if e != nil {
@@ -151,7 +158,6 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 			p.fail(w, r, v, "storage", err)
 			return
 		}
-		_ = p.observeStorage(r, &v)
 	}
 	if p.backup != nil && v.Ops != nil {
 		if v.Page == "path_new" && v.Ops.PathPrepared != nil {

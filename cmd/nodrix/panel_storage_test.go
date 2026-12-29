@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"github.com/AChWorks/nodrix/internal/controller"
 	"html"
 	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,8 +58,38 @@ func TestPanelStoragePreviewLanguage(t *testing.T) {
 			if field(raw, "view_state") != field(translated, "view_state") {
 				t.Fatal("language change replaced preview cutoff or identity")
 			}
+		} else if !bytes.Contains(translated, []byte(panelText("fa", "ds_bad_age"))) {
+			t.Fatal("age validation lacked localized correction")
 		} else if field(translated, "age") != tc.age || field(translated, "count") != "0" {
 			t.Fatal("lost invalid draft")
+		}
+	}
+}
+
+func TestPanelStorageAttemptSeparateFromHistory(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelReviewFixture(lang, "storage")
+		v.RetentionOperations = []controller.BackupRetentionOperation{{ID: "prior-run", State: controller.RetentionCompleted}}
+		v.CleanupAttempt = &panelCleanupAttempt{ID: "attempt-id", State: controller.RetentionPreparing}
+		for _, publication := range []bool{false, true} {
+			if publication {
+				v.CleanupAttempt.ObservedItem = &controller.BackupRetentionItem{BackupID: "observed-file", State: controller.RetentionRemoved}
+			}
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			attempt, history, found := strings.Cut(b.String(), panelText(lang, "cleanup_activity"))
+			if !found || !strings.Contains(attempt, "attempt-id") || strings.Contains(attempt, "observed-file") != publication || strings.Contains(history, "attempt-id") || !strings.Contains(history, "prior-run") {
+				t.Error("failed attempt replaced durable activity or lost observed result")
+			}
+		}
+		if panelFailureGuidance(lang, "panel.settings/panel.retention.age", "configuration") != panelText(lang, "ds_bad_age") {
+			t.Error("wrong policy guidance")
 		}
 	}
 }

@@ -3,6 +3,15 @@ package main
 // Complete localized interface messages. Native diagnostic codes and
 // independently observed identifiers remain their original values.
 var panelMessages = map[string][2]string{
+	"ds_bad_age":   {"For maximum age, enter whole days such as 30d or a nonnegative duration such as 168h.", "برای حداکثر سن، تعداد روز کامل مانند 30d یا مدت غیرمنفی مانند 168h وارد کنید."},
+	"ds_bad_count": {"Enter a whole number of backups to keep, zero or more.", "برای تعداد پشتیبان‌هایی که نگه می‌دارید، صفر یا عدد صحیح مثبت وارد کنید."},
+	"ds_changed":   {"The archive selection changed. Preview the current files and confirm the new list.", "فهرست آرشیوها تغییر کرد. پیش‌نمایش تازه بگیرید و فهرست جدید را بررسی و تأیید کنید."},
+	"ds_confirm":   {"Confirm the selected cleanup before proceeding.", "پیش از ادامه، پاک‌سازی انتخاب‌شده را تأیید کنید."},
+	"ds_attempt":   {"Failed cleanup attempt", "تلاش ناموفق برای پاک‌سازی"},
+	"ds_observed":  {"Observed during this attempt. Check the recorded history and files before retrying.", "این نتیجه در همین تلاش مشاهده شد. پیش از تلاش دوباره، سوابق ثبت‌شده و فایل‌ها را بررسی کنید."},
+	"ds_target":    {"Choose cleanup limits", "انتخاب حدود پاک‌سازی"},
+	"ds_every":     {"Check interval", "فاصلهٔ بررسی"},
+
 	"ds_intro":        {"Compare database and backup storage. Preview local archive cleanup before deleting files.", "حجم پایگاه داده و پشتیبان‌ها را مقایسه کنید و پیش از حذف، نتیجهٔ پاک‌سازی را ببینید."},
 	"ds_manual":       {"One-time cleanup", "پاک‌سازی یک‌باره"},
 	"ds_policies":     {"Automatic cleanup", "پاک‌سازی خودکار"},

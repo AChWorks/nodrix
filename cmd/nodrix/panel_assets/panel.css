@@ -1446,7 +1446,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .ds-grid .record > summary { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s2); }
 .ds-grid .record > summary span { margin-inline-start:auto; }
 .ds-grid .record > summary bdi { min-width:0; flex:1 1 11rem; }
-.ds-grid .mono,.ds-preview,.ds-preview td { overflow-wrap:anywhere; }
+.ds-grid .mono,.ds-attempt,.ds-preview,.ds-preview td { overflow-wrap:anywhere; }
 .ds-grid .bk-review summary,.ds-preview button { width:fit-content; }
 .ds-grid .section-head,.ds-preview .section-head { flex-wrap:wrap; }
 .ds-preview .context-actions { margin:0; }
