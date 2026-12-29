@@ -310,3 +310,16 @@ func TestNativeSTLFormPolicyApplicability(t *testing.T) {
 		})
 	}
 }
+
+func TestBackhaulEntryCorrection(t *testing.T) {
+	v := url.Values{"entry": {"", ""}, "end_port": {"", ""}, "backend": {"", "127.0.0.1:18888"}}
+	if _, err := parseBackhaulMappings(v); err == nil || !strings.Contains(err.Error(), "row 2") || !strings.Contains(err.Error(), "Entry") {
+		t.Fatalf("missing field guidance: %v", err)
+	}
+	v["entry"][1] = "19942"
+	v["backend"][1] = ""
+	m, err := parseBackhaulMappings(v)
+	if err != nil || len(m) != 1 || m[0].Bind != "19942" || m[0].Backend != "" {
+		t.Fatalf("blank row or optional destination changed: %v %v", m, err)
+	}
+}

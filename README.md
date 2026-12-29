@@ -43,7 +43,11 @@ from the trusted NODRIX repository:
 bash -c 's=$(curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh) && test -n "$s" && exec bash -c "$s" -- "$@"' --
 ```
 
-The installer detects the local server IP automatically. Leave the domain
+The bootstrap detects the local server IP automatically. If it rejects a
+domain, address, port, HTTPS method or certificate path, correct that
+field at the next prompt. Ctrl+D cancels at an input prompt. Declining
+the certificate authority terms stops setup before installation.
+Leave the domain
 empty for direct IP HTTPS on port 7788. For a domain, select its public HTTPS port (default 443) and an HTTPS method.
 Automatic TLS is the recommended default for public port 443 when DNS
 and public TCP 443 reach the server; it requires explicit acceptance of

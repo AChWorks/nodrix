@@ -162,14 +162,37 @@ var plainSTLOptionFields = []string{"mtu_mode", "mtu_bytes", "tx_queue_mode", "t
 
 var backhaulMappingFields = []string{"entry", "end_port", "backend"}
 
+// Carry only the row number across presentation boundaries. Arbitrary
+// parser diagnostics may include submitted data and must stay private.
+type missingBackhaulEntry int
+
+func (row missingBackhaulEntry) message(lang string) string {
+	return fmt.Sprintf(panelText(lang, "backhaul_missing_entry"), int(row))
+}
+
+func (row missingBackhaulEntry) Error() string { return row.message("en") }
+
+func backhaulEntryRow(err error) missingBackhaulEntry {
+	var row missingBackhaulEntry
+	errors.As(err, &row)
+	return row
+}
+
+func needsBackhaulEntry(entry, end, backend string) bool {
+	return entry == "" && (end != "" || backend != "")
+}
+
 func parseBackhaulMappings(v url.Values) ([]protocol.BackhaulMapping, error) {
 	rows, complete := nativeFormRows(v, backhaulMappingFields)
 	if !complete {
 		return nil, nativeFormError("Incomplete Backhaul mapping row.")
 	}
 	var mappings []protocol.BackhaulMapping
-	for _, row := range rows {
-		if row["entry"] == "" && row["end_port"] == "" && row["backend"] == "" {
+	for i, row := range rows {
+		if needsBackhaulEntry(row["entry"], row["end_port"], row["backend"]) {
+			return nil, diagnostic.Known("native.form", "validation", missingBackhaulEntry(i+1))
+		}
+		if row["entry"] == "" {
 			continue
 		}
 		end, err := nativeFormPort(row["end_port"])

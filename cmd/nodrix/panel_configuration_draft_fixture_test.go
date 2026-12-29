@@ -310,6 +310,21 @@ func testNativeConfigurationDrafts(t *testing.T, ctx context.Context, store *con
 		t.Helper()
 		before, err := store.ListJobs(ctx, controller.BrowseQuery{Node: inspection.Node, Limit: 100})
 		must(err)
+		partial := form(id)
+		partial.Set("tunnel", "127.0.0.1:19002")
+		partial["entry"][1] = ""
+		rejected, _ := client.post(path+"?lang="+first, partial, 422)
+		requirePanelText(t, rejected, missingBackhaulEntry(2).message(first))
+		rejected, _ = client.post(languagePath+"?lang="+second, humanCatalogViewValues(t, rejected), 422)
+		requirePanelText(t, rejected, missingBackhaulEntry(2).message(second))
+		retained := nativeConfigurationFormValues(t, rejected, path)
+		for _, key := range []string{"entry", "end_port", "backend", "tunnel"} {
+			if !reflect.DeepEqual(retained[key], partial[key]) {
+				t.Fatalf("invalid row lost %s: %v", key, retained[key])
+			}
+		}
+		retained["entry"][1] = "127.0.0.1:19006"
+		client.post(path+"?lang="+first, retained, 200)
 		body, _ := client.post(path+"?lang="+first, form(id), 422)
 		for _, lang := range []string{second, first} {
 			state := humanCatalogViewValues(t, body)

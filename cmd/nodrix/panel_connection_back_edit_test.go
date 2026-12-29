@@ -271,9 +271,22 @@ func TestPanelConnectionBackEditPostgres(t *testing.T) {
 						v["proxy_backend"] = []string{"127.0.0.1:18888", "127.0.0.1:18889"}
 						v["proxy_port"] = []string{"19942", "19943"}
 					} else {
-						v["entry"] = []string{"192.0.2.11:19942", second}
+						v["entry"] = []string{"192.0.2.11:19942", ""}
 						v["end_port"] = []string{"", ""}
 						v["backend"] = []string{"127.0.0.1:18888", "127.0.0.1:18889"}
+						rejected, _ := role.client.post(role.base+"/preview?lang="+lang, v, 422)
+						for _, text := range []string{missingBackhaulEntry(2).message(lang), v.Get("entry"), v.Get("backend"), v["backend"][1], "Retained &amp; &#34;draft&#34;"} {
+							requirePanelText(t, rejected, text)
+						}
+						excludeConnectionText(t, rejected, `name="prepared"`)
+						languagePath := "/view-language"
+						if role.human {
+							languagePath = "/human/catalog-language"
+						}
+						other := map[string]string{"fa": "en", "en": "fa"}[lang]
+						translated, _ := role.client.post(languagePath+"?lang="+other, humanCatalogViewValues(t, rejected), 422)
+						requirePanelText(t, translated, missingBackhaulEntry(2).message(other))
+						v["entry"][1] = second
 					}
 					// This is the native implicit submission: no submitter value.
 					reviewPage, _ := role.client.post(role.base+"/preview?lang="+lang, v, 200)

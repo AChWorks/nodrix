@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -52,6 +53,7 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 			v.Del(k)
 		}
 		for i := 0; i < n; i++ {
+			row := url.Values{}
 			for _, k := range keys {
 				current := ""
 				if i < len(old) {
@@ -61,7 +63,10 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 				if e != nil {
 					return e
 				}
-				v.Add(k, x)
+				row.Set(k, x)
+			}
+			if err := c.appendConnectionRow(v, row, keys); err != nil {
+				return err
 			}
 		}
 		return nil

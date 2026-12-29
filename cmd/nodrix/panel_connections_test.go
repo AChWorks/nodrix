@@ -137,6 +137,38 @@ func TestExistingConnectionEndpointGuidance(t *testing.T) {
 	}
 }
 
+func TestOperatorBackhaulEntryRecovery(t *testing.T) {
+	for _, lang := range []string{"en", "fa"} {
+		for _, answer := range []string{"/back\n", "\n19945\nno\n"} {
+			v := connectionFixtureForm()
+			v.Set("name", "Keep selections")
+			before := v.Encode()
+			var out bytes.Buffer
+			c := &operatorConsole{ctx: context.Background(), in: bufio.NewReader(strings.NewReader("yes\n\n19947\n\n" + answer)), out: &out, lang: lang}
+			err := c.connectionRows(v, backhaulMappingFields)
+			if !strings.Contains(out.String(), missingBackhaulEntry(2).message(lang)) {
+				t.Fatal(out.String())
+			}
+			if strings.HasPrefix(answer, "/back") {
+				if !errors.Is(err, errConsoleBack) || v.Encode() != before {
+					t.Fatal("cancel mutated selection", err)
+				}
+				continue
+			}
+			want, _ := url.ParseQuery(before)
+			want.Add("entry", "19945")
+			want.Add("end_port", "19947")
+			want.Add("backend", "")
+			if err != nil || want.Encode() != v.Encode() {
+				t.Fatal("row recovery", err, v)
+			}
+			if _, err = c.connectionDraftForReview(v); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestOperatorExistingConnectionEndpointRecovery(t *testing.T) {
 	for _, lang := range []string{"en", "fa"} {
 		for _, transfer := range []string{"backhaul:tcp", "frp"} {

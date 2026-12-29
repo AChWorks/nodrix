@@ -73,6 +73,7 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	EntryRow                                               missingBackhaulEntry
 	SessionDuration, SessionInput                          string
 	TelemetryRetention                                     *panelTelemetryRetentionView
 	NodeFleet                                              *controller.NodeFleetSnapshot
@@ -612,6 +613,10 @@ func (p *panel) fail(w http.ResponseWriter, r *http.Request, v panelPage, stage 
 	v.Error = d.String()
 	if key := serviceValidationKey(d.Stage, d.Class); key != "" {
 		v.Error = panelText(v.Lang, key)
+	}
+	if row := backhaulEntryRow(err); row > 0 {
+		v.EntryRow = row
+		v.Error = row.message(v.Lang)
 	}
 	if connectionExistingEndpointMissing(d.Stage, d.Class) {
 		v.Error = panelText(v.Lang, "connection_existing_endpoint_missing")

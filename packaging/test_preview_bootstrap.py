@@ -151,7 +151,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
             finally:
                 os._exit(127)
         output = b""
-        sent = 0
+        sent = consumed = 0
         status = None
         try:
             deadline = time.monotonic() + 10
@@ -167,8 +167,10 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
                 output += data
                 if sent < len(choices):
                     prompt, answer = choices[sent]
-                    if prompt in output:
-                        os.write(fd, answer + b"\n")
+                    at = output.find(prompt, consumed)
+                    if at != -1:
+                        consumed = at + len(prompt)
+                        os.write(fd, b"\x04" if answer is None else answer + b"\n")
                         sent += 1
             # PTY EOF/EIO can arrive before the child has actually exited.
             # Wait only until the same deadline and always reap on failure.
@@ -211,10 +213,31 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
     def test_nonstandard_port_requires_real_ingress_selection(self):
         out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
                                 (b"Public HTTPS port", b"8443"),
-                                (b"HTTPS method", b"1")],
+                                (b"HTTPS method", b"1"), (b"HTTPS method", None)],
                                [b"Automatic TLS requires public TCP 443"], success=False)
         self.assertNotIn(b"LAUNCH", out)
         self.assertFalse(self.log.exists())
+
+    def test_correct_only_invalid_input(self):
+        out = self.interactive([
+            (b"Dashboard domain", b"https://wrong.example"),
+            (b"Dashboard domain", b"panel.example.test"),
+            (b"No unambiguous local IP", b"127.0.0.1"),
+            (b"No unambiguous local IP", b"192.0.2.9"),
+            (b"Public HTTPS port", b"65536"),
+            (b"Public HTTPS port", b"8443"),
+            (b"HTTPS method", b"1"),
+            (b"HTTPS method", b"9"),
+            (b"HTTPS method", b"3"),
+            (b"Certificate (absolute file path)", b"cert.pem"),
+            (b"Certificate (absolute file path)", b"/tmp/my cert.pem"),
+            (b"Private key (absolute file path)", b"key.pem"),
+            (b"Private key (absolute file path)", b"/tmp/key.pem")],
+            [b"LAUNCH 192.0.2.9", b"LAUNCH https://panel.example.test:8443",
+             b"LAUNCH /tmp/my cert.pem", b"LAUNCH /tmp/key.pem"],
+            FIXTURE_ROUTE="unavailable")
+        self.assertEqual(out.count(b"LAUNCH -ip"), 1)
+        self.assertNotIn(b"LAUNCH -accept-acme-terms", out)
 
     def test_domain_tls_declined_never_installs(self):
         out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
@@ -263,7 +286,7 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
             with self.subTest(method=method):
                 out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
                                         (b"Public HTTPS port", b"8443"),
-                                        (b"HTTPS method", method)],
+                                        (b"HTTPS method", method), (b"HTTPS method", None)],
                                        [b"Select a listed HTTPS method"], success=False)
                 self.assertNotIn(b"LAUNCH", out)
                 self.assertFalse(self.log.exists())
@@ -273,16 +296,17 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
                                 (b"Public HTTPS port", b"443"),
                                 (b"HTTPS method", b"3"),
                                 (b"Certificate (absolute file path)", b"cert.pem"),
-                                (b"Private key (absolute file path)", b"/etc/example/key.pem")],
+                                (b"Certificate (absolute file path)", None)],
                                [b"Select absolute certificate and key paths"], success=False)
         self.assertNotIn(b"LAUNCH", out)
         self.assertFalse(self.log.exists())
 
     def test_invalid_domain_and_port_do_not_install(self):
-        self.interactive([(b"Dashboard domain", b"https://panel.example.test")],
+        self.interactive([(b"Dashboard domain", b"https://panel.example.test"),
+                          (b"Dashboard domain", None)],
                          [b"Enter a DNS hostname"], success=False)
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
-                          (b"Public HTTPS port", b"99999")],
+                          (b"Public HTTPS port", b"99999"), (b"Public HTTPS port", None)],
                          [b"Select a valid TCP port"], success=False)
         self.assertFalse(self.log.exists())
 
