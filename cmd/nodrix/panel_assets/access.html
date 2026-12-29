@@ -78,9 +78,9 @@
 <label>{{t .lang "access_expiry"}}<input name="expires_at" value="{{.expiry}}" placeholder="2027-01-01T00:00:00Z" dir="ltr"></label>
 </fieldset>{{end}}
 {{define "access_choices"}}
-<datalist id="access-operations">{{range .operations}}<option value="{{.}}">{{accessOperationLabel $.lang .}}</option>{{end}}<option value="*">{{t .lang "grant_all_operations"}}</option></datalist>
-<datalist id="access-nodes"><option value="*">{{t .lang "grant_all_nodes"}}</option></datalist>
-<datalist id="access-resources">{{range .catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}<option value="*">{{t .lang "grant_all_resources"}}</option></datalist>
+<datalist id="access-operations">{{range .operations}}<option value="{{.}}">{{accessOperationLabel $.lang .}}</option>{{end}}<option value="*">{{t .lang "access_all_operations"}}</option></datalist>
+<datalist id="access-nodes"><option value="*">{{t .lang "access_all_nodes"}}</option></datalist>
+<datalist id="access-resources">{{range .catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}<option value="*">{{t .lang "access_all_resources"}}</option></datalist>
 <div hidden data-grant-menu class="node-picker-panel" data-loading="{{t .lang "nav_loading"}}" data-empty="{{t .lang "grant_empty"}}" data-failed="{{t .lang "grant_unavailable"}}">
 <small class="sub" role="status"></small>
 <div class="node-picker-results" id="grant-options" role="listbox"></div>

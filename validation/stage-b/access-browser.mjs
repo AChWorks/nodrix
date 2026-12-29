@@ -55,7 +55,11 @@ export async function validateAccessBrowser(page, base) {
     await page.waitForFunction(()=>{const m=document.querySelector("[data-grant-menu]");return m.querySelector("[role=status]").textContent===m.dataset.failed;});
     await node.press("Escape");
     await resource.click();
-    await options.locator('[data-value^="backup_catalog:"]').click();
+    const catalog=options.locator('[data-value^="backup_catalog:"]');
+    await catalog.waitFor();
+    if(!await catalog.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1))
+        throw Error("long grant choice clipped");
+    await catalog.click();
     if(await operation.inputValue()!=="recovery_backup"||await node.inputValue()!=="manual-id"||
         await resource.inputValue()!=="backup_catalog:"+"a".repeat(64)||
         await rows.first().locator("[name=grant_operation]").inputValue()!=="nodes")
@@ -67,6 +71,32 @@ export async function validateAccessBrowser(page, base) {
     await operation.click();
     await operation.press("Escape");
     if(await options.isVisible()||await operation.inputValue()!=="nodes")throw Error("escape changed a grant");
+    await node.click();
+    await options.locator('[data-value="*"]').click();
+    if(await node.inputValue()!=="*"||await resource.inputValue()!=="backup_catalog:"+"a".repeat(64))
+        throw Error("explicit wildcard escaped its field");
+    // A late reply for another row must never populate the current list.
+    const endpoint="**/connectivity/connections/node-options*";
+    let release;
+    const pending=new Promise(resolve=>{ release=resolve; });
+    const slow=async route=>{
+        await pending;
+        await route.fulfill({json:{items:["stale-node"]}});
+    };
+    await page.route(endpoint,slow);
+    try {
+        const requested=page.waitForRequest(endpoint);
+        await node.click();
+        await requested;
+        await rows.first().locator("[name=grant_operation]").click();
+    } finally {
+        release();
+        await page.unroute(endpoint,slow);
+    }
+    await options.locator('[data-value="nodes"]').waitFor();
+    if(await options.locator('[data-value="stale-node"]').count()||await node.inputValue()!=="*")
+        throw Error("stale suggestion crossed grant rows");
+    await rows.first().locator("[name=grant_operation]").press("Escape");
     await rows.last().locator("[data-repeat-remove]").click();
     if(await rows.count()!==initial||!await page.locator("[data-repeat-add]").evaluate(e=>document.activeElement===e))throw Error("remove row / focus failed");
     if(errors.length)throw Error(JSON.stringify(errors));

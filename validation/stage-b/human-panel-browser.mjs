@@ -205,6 +205,11 @@ export async function validateHumanPanelBrowser(page, base) {
     assert(await operation.inputValue()==="" && await scope.inputValue()==="" && await resource.inputValue()==="","new grant not blank");
     await operation.click();
     await options.locator('[data-value="resources"]').click();
+    await scope.click();
+    const nextNodes=page.locator("[data-grant-menu] button:not([role=option])");
+    await nextNodes.click();
+    await options.locator("[aria-selected=true]").waitFor();
+    assert(await scope.inputValue()==="" && await options.locator("[aria-selected=true]").count()===1,"paging changed a grant without selection");
     await scope.fill("fixture-node-b");
     await options.locator('[data-value="fixture-node-b"]').waitFor();
     assert(await scope.inputValue()==="fixture-node-b","node suggestion changed a grant");

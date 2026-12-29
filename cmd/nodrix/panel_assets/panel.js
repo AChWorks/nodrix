@@ -218,7 +218,12 @@ function bindGrantPicker(listen, signal) {
     if (value === field.value) option.setAttribute("aria-current","true");
     option.dataset.value = value;
     option.dir = "auto";
-    option.textContent = label && label !== value ? label+" — "+value : value;
+    if (label && label !== value && value!=="*") {
+      const identifier = document.createElement("small");
+      identifier.dir = "ltr";
+      identifier.textContent = value;
+      option.append(label,identifier);
+    } else option.textContent = value==="*" ? label+" — *" : value;
     results.append(option);
   }
   function highlight(option) {
@@ -265,8 +270,7 @@ function bindGrantPicker(listen, signal) {
         const page = await response.json();
         if (current.signal.aborted) return;
         for (const item of page.items) {
-          if (resources) add(item.resource);
-          else add(item);
+          add(resources ? item.resource : item);
         }
         next = page.next_cursor || "";
       } catch {
