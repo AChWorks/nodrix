@@ -1,8 +1,18 @@
 package main
 
 var panelConnectionMessages = map[string][2]string{
+	"net_pair":                                  {"Nodes", "نودها"},
+	"net_engine":                                {"Engine", "موتور"},
+	"net_connection":                            {"Connection", "اتصال"},
+	"net_config":                                {"Configuration", "تنظیمات"},
+	"net_endpoints":                             {"Endpoints", "دو سر اتصال"},
+	"net_guidance":                              {"Guidance", "راهنما"},
+	"net_review":                                {"Review the settings below. If you change the nodes or path, apply the selection changes before reviewing.", "تنظیمات را بررسی کنید. تغییرات انتخاب را پیش از بازبینی اعمال کنید."},
+	"net_delivery":                              {"Delivery evidence", "شواهد تحویل"},
+	"net_test":                                  {"Active test", "آزمون فعال"},
+	"net_scope":                                 {"Measurement scope", "دامنه آزمون"},
 	"net_preview":                               {"Path preview", "پیش‌نمایش مسیر"},
-	"net_intent":                                {"Proposed configuration only. Review both nodes before applying changes.", "پیش‌نمایش تنظیمات. هر دو نود را پیش از اعمال بررسی کنید."},
+	"net_intent":                                {"Select two different nodes, then choose Configure. You can review the plan before applying changes.", "پیش‌نمایش تنظیمات. هر دو نود را پیش از اعمال بررسی کنید."},
 	"net_evidence":                              {"Local readiness", "آمادگی محلی"},
 	"net_guide":                                 {"How to read these results", "راهنمای نتایج"},
 	"net_members":                               {"Local checks passed", "بررسی محلی موفق"},
@@ -246,11 +256,11 @@ var panelConnectionMessages = map[string][2]string{
 
 	"connections":                       {"Connections", "اتصالات"},
 	"connection_new":                    {"New connection", "اتصال جدید"},
-	"connection_new_help":               {"Select two nodes and choose a direct, existing or new network path. NODRIX coordinates the required configuration and operations on both sides.", "دو نود را انتخاب کنید و مسیر مستقیم، موجود یا جدید را مشخص کنید. NODRIX تنظیمات و عملیات لازم در هر دو سمت را هماهنگ می‌کند."},
+	"connection_new_help":               {"Select two nodes and choose how to connect them.", "دو نود را انتخاب کنید و مسیر مستقیم، موجود یا جدید را مشخص کنید. NODRIX تنظیمات و عملیات لازم در هر دو سمت را هماهنگ می‌کند."},
 	"connection_detail":                 {"Connection details", "جزئیات اتصال"},
 	"human_connections_help":            {"Browse authorized retained connections. Member evidence and workflow history are read separately.", "اتصال‌های ثبت‌شده و مجاز را مرور کنید. شواهد اعضا و تاریخچهٔ گردش‌کار جداگانه خوانده می‌شوند."},
 	"connection_next_stage":             {"Next recorded stage", "مرحلهٔ بعدی ثبت‌شده"},
-	"connections_help":                  {"Create and organize connections between two nodes. Manage the individual members of each connection here.", "اتصال‌های بین دو نود را ایجاد و سازمان‌دهی کنید و اجزای هر اتصال را در همین بخش به‌صورت مستقل مدیریت کنید."},
+	"connections_help":                  {"Manage paths between nodes.", "اتصال‌های بین دو نود را ایجاد و سازمان‌دهی کنید و اجزای هر اتصال را در همین بخش به‌صورت مستقل مدیریت کنید."},
 	"connection_members":                {"Members", "اعضا"},
 	"connection_retired":                {"Retired association", "ارتباط منطقی بازنشسته"},
 	"connection_group":                  {"Logical association", "ارتباط منطقی"},

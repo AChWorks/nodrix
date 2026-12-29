@@ -992,19 +992,13 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 .service-actions p { flex:1 1 16rem; }
 .service-editor .service-layout { gap:20px; }
 .intent-layout { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); align-items:start; }
-.intent-layout [data-link-goals] { padding:0; border:0; }
-.intent-layout [data-link-goals] .two-col { grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:10px; }
-.intent-layout [data-link-goal] { gap:10px; min-height:68px; padding:12px; white-space:normal; }
+.intent-layout [data-link-goal] { gap:10px; min-height:76px; padding:12px; white-space:normal; }
 [data-link-goal] svg { color:var(--accent); flex:none; }
 [data-link-goal] small { display:block; margin-block-start:4px; color:var(--muted); font-weight:400; }
 .intent-pair { display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:10px; padding:16px 10px; background:var(--sub); border-radius:10px; text-align:center; font-weight:600; }
 .intent-pair svg { color:var(--accent); }
 .intent-preview :is(bdi,dd) { overflow-wrap:anywhere; }
-.intent-preview dl { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); }
 .intent-preview dd { text-align:end; }
-@media(min-width:1120px) {
-  .intent-layout:has(.intent-preview:not([hidden])) { grid-template-columns:minmax(0,1.85fr) minmax(305px,1fr); }
-}
 @media(max-width:800px) {
   .tabs.network-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0; padding:4px; }
   .network-nav a { text-align:center; padding:6px; }
@@ -1015,4 +1009,66 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
   .network-list td:has(.member-evidence[open])::before { display:none; }
   .network-list .link-node { text-align:end; }
   .service-editor .service-layout { display:grid; grid-template-columns:minmax(0,1fr); }
+}
+
+/* Connectivity workspace */
+main.focused-page > .connection-draft { max-inline-size:none; }
+.intent-stack { display:grid; gap:16px; min-width:0; }
+.intent-layout [data-link-goals].card { padding:18px; border:1px solid var(--line); background:var(--surface); min-inline-size:0; margin:0; }
+.intent-layout [data-link-goals] legend { float:inline-start; width:100%; padding:0; margin:0 0 14px; font-size:1rem; font-weight:650; }
+.intent-layout [data-link-goals] .two-col { clear:both; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.intent-stack .card { margin:0; }
+.intent-stack h2 { font-size:1rem; }
+.intent-stack .fields > button { justify-self:end; }
+.intent-pair { background:none; padding:12px 0; }
+.intent-pair bdi { display:block; margin-top:5px; }
+.intent-pair > div { min-width:0; }
+.intent-pair > svg { width:24px; }
+.intent-preview dl { display:grid; grid-template-columns:1fr 1.4fr; gap:0; }
+.intent-preview :is(dt,dd) { padding-block:12px; border-top:1px solid var(--line); margin:0; }
+.intent-preview section + section p { padding:12px; border-radius:8px; background:var(--sub); margin:0; }
+.network-nav a[aria-current=page] { background:transparent; }
+.network-list .network-filters { gap:10px; align-items:center; }
+.network-list .network-filters > label { max-inline-size:12rem; flex:1 1 9rem; }
+.network-list .network-filters > label:has(input[type=search]) { max-inline-size:16rem; flex-basis:13rem; }
+.network-list .net-label,main:has(> .connection-draft) > .connection-steps { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.network-list .network-filters :is(input,select,button) { min-height:38px; height:38px; }
+.network-list .network-filters :is(.inventory-size,.clear-filters) { align-self:center; }
+.network-list > .sub { font-size:.8rem; }
+.local-check { display:inline-flex; align-items:center; gap:4px; border-radius:6px; background:var(--sub); padding:3px 7px; }
+.local-check::before { content:""; background:currentColor; width:6px; height:6px; border-radius:50%; }
+@media(min-width:1000px) {
+ .intent-layout:has(.intent-preview:not([hidden])) { grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr); }
+ .network-list .link-node { display:inline; }
+ .network-list .link-node + .link-node::before { content:" ↔ "; color:var(--muted); }
+ .network-list > .table-wrap { margin-inline:-16px; border-inline:0; border-radius:0; }
+ .network-list > .table-wrap :is(td,th) { padding:12px 16px; text-align:start; }
+}
+@media(max-width:650px) {
+ .intent-layout [data-link-goals] .two-col { grid-template-columns:1fr; }
+ .intent-layout [data-link-goal] { min-height:62px; }
+ .network-list .network-filters > label,.network-list .network-filters > label:has(input[type=search]) { max-inline-size:none; flex-basis:100%; }
+ .network-list .network-filters :is(input,select,button) { min-height:44px; }
+}
+.intent-layout:has([data-link-goals][hidden]) .intent-number { display:none; }
+.network-columns { display:grid; align-items:start; gap:16px; grid-template-columns:minmax(0,1fr); }
+.network-columns > * { min-width:0; overflow-wrap:anywhere; }
+.net-reading { display:flex; gap:8px; flex-wrap:wrap; justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-block:12px; }
+.service-editor [data-service-preview] { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px; }
+@media(min-width:1050px) {
+ .network-columns { grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr); }
+ .network-columns > section:only-child { grid-column:1/-1; }
+ main.focused-page > .service-editor.card { max-inline-size:none; }
+ .service-editor .service-layout { grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr); }
+}
+main aside.intent-stack { padding:0; background:transparent; border:0; }
+.intent-pair > div { position:relative; }
+.intent-pair > div::after { content:""; position:absolute; inset-block-start:10px; inset-inline-start:calc(50% + 16px); inset-inline-end:0; border-top:1px solid var(--accent); }
+.intent-pair > div:last-child::after { inset-inline-start:0; inset-inline-end:calc(50% + 16px); }
+.resource-actions .context-actions { margin-top:8px; gap:8px; }
+.resource-actions > summary { color:var(--accent); font-weight:600; }
+.resource-actions[open] { text-align:start; overflow-wrap:anywhere; }
+@media(min-width:1000px) {
+ .network-list td:has(.resource-actions) { min-width:13rem; }
+ .network-list td:has(.resource-actions[open]) { width:34%; }
 }

@@ -13,7 +13,7 @@ var panelPathMessages = map[string][2]string{
 	"path_history":                   {"Path measurements", "تاریخچه اندازه‌گیری مسیر"},
 	"path_new":                       {"New network test", "آزمون جدید شبکه"},
 	"path_detail":                    {"Workload results", "نتایج آزمایش مسیر"},
-	"path_history_help":              {"Directed TCP/UDP workloads with independently correlated receiver evidence. Finished jobs do not imply successful measurement.", "آزمایش‌های جهت‌دار TCP/UDP با شواهد مستقل گیرنده. پایان عملیات لزوماً به معنای اندازه‌گیری موفق نیست."},
+	"path_history_help":              {"Active TCP and UDP measurements between nodes.", "آزمایش‌های جهت‌دار TCP/UDP با شواهد مستقل گیرنده. پایان عملیات لزوماً به معنای اندازه‌گیری موفق نیست."},
 	"path_run_id":                    {"Run ID", "شناسه آزمایش"},
 	"path_pair":                      {"Node pair", "جفت نود"},
 	"path_plan":                      {"Plan ID", "شناسه برنامه"},
