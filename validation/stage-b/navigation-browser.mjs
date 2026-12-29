@@ -1,5 +1,12 @@
 // Test the real embedded navigation code against isolated SSR fixtures.
 // This is browser interaction evidence, not Controller or authorization proof.
+async function openNodeEditor(page,node) {
+    const link=page.locator('main a[href="'+node+'#node-metadata"]');
+    const row=await link.evaluate(a=>a.closest("tr.node-evidence").id);
+    await page.locator('button[data-node-toggle][aria-controls="'+row+'"]').click();
+    await link.click();
+}
+
 export async function validateReadNavigationBrowser(page, base) {
     const assert=(condition,message)=>{if(!condition)throw Error(message);};
     const requests=[];
@@ -124,7 +131,7 @@ export async function validateReadNavigationBrowser(page, base) {
     await go("/nodes");
     const form=page.locator("main form.inline-form");
     await form.locator('input[name=q]').fill("fixture-search");
-    await form.locator("button").click();
+    await form.locator('button:not([type]),button[type="submit"]').click();
     await page.waitForURL(u=>u.pathname==="/nodes"&&u.searchParams.get("q")==="fixture-search");
     await ready();
     assert(await sameDocument(),"GET filter reloaded document");
@@ -398,7 +405,7 @@ export async function validateFragmentNavigationBrowser(page, base) {
             // retained Node owns local clicks. Cancel and return to its
             // original history entry without rewriting the destination.
             await p.goto(base+"/nodes?lang="+lang);
-            await p.locator('main a[href="'+node+'#node-metadata"]').click();
+            await openNodeEditor(p,node);
             await atNode(lang,"#node-metadata");
             const origin=await state(),count=reads.length;
             await delayed("/nodes",()=>traverse(-1),async()=>{
@@ -508,7 +515,7 @@ export async function validateForeignHistoryBrowser(page,base) {
             const traverse=d=>p.evaluate(d=>{history.go(d);},d);
             await p.goto(listURL); await at(list,"",false,listURL);
             const original=await snap(),start=reads.length;
-            await p.locator('main a[href="'+node+'#node-metadata"]').click();
+            await openNodeEditor(p,node);
             await at(node,"#node-metadata",true);
             const detail=await snap();
             const docRead=reads.at(-1);
@@ -632,7 +639,7 @@ export async function validateRestorationFailureBrowser(page,base,modes=["cancel
                 }
                 await p.goto(listURL);
                 const original=await snap();
-                await p.locator('main a[href="'+node+'#node-metadata"]').click();
+                await openNodeEditor(p,node);
                 await p.waitForFunction(path=>location.pathname===path&&location.hash==="#node-metadata"&&!!document.getElementById("node-metadata"),node);
                 const detail=await snap();
                 await p.evaluate(()=>location.hash="#node-view-resources");
@@ -643,6 +650,8 @@ export async function validateRestorationFailureBrowser(page,base,modes=["cancel
                 await p.locator("#node-metadata").waitFor({state:"visible"});
                 await draft().fill("retain-unrestored-draft");
                 const groupRows=p.locator("#node-metadata form fieldset").first();
+                assert(await p.locator("main noscript :is(input,button,select,link)").count()===0,
+                    "scripted navigation imported no-script controls or styles");
                 if(mode==="draft-remove") {
                     await groupRows.locator("[data-repeat-add]").click();
                     await groupRows.locator('input[name="group_id"]').last().fill("remaining-group-draft");

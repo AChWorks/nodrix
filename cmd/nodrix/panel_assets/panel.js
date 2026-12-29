@@ -4,6 +4,15 @@ try {
   if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
 } catch (_) {}
 
+// DOMParser treats scripting as disabled. Imported fallback fields would
+// become successful form controls and fallback styles could hide live UI.
+// Direct navigation without scripts still gets the untouched server HTML.
+function parsePanelHTML(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const fallback of doc.querySelectorAll("noscript")) fallback.remove();
+  return doc;
+}
+
 let viewBindings;
 let fieldDescriptionID = 0;
 // Repeated server-rendered rows cannot share a fixed description ID.
@@ -1548,7 +1557,7 @@ function enableReadNavigation() {
       const finalURL=new URL(response.url);
       const type=response.headers.get("Content-Type")||"";
       if (finalURL.origin!==location.origin || !type.includes("text/html") || ![200,422].includes(response.status)) throw Error("unconfirmed");
-      const next=new DOMParser().parseFromString(await response.text(),"text/html");
+      const next=parsePanelHTML(await response.text());
       if (installation!==job) return;
       const required=[".topbar","#navigation","#nav-toggle","#nav-drawer",".skip","#main"];
       if (required.some(selector=>!next.querySelector(selector)) ||
@@ -1600,7 +1609,7 @@ function enableReadNavigation() {
         nativeNavigate(response.redirected ? finalURL.href : url,pop);
         return;
       }
-      const next=new DOMParser().parseFromString(await response.text(),"text/html");
+      const next=parsePanelHTML(await response.text());
       if(pending!==job) return;
       const required=[".topbar","#navigation","#nav-toggle","#nav-drawer",".skip","#main"];
       if(next.body.dataset.panelView!==document.body.dataset.panelView ||
@@ -1799,7 +1808,7 @@ function overviewPlot(plot, period) {
   const x = t => 48+span*(t-start)/(period-1);
   const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
   function label(x,y,value,anchor="start") {
-    add("text",{x,y,"font-size":11,fill:"currentColor","text-anchor":anchor}).textContent=value;
+    add("text",{x,y,"text-anchor":anchor}).textContent=value;
   }
   label(0,10,unit);
   for (const f of [0,.5,1]) {
@@ -1813,7 +1822,7 @@ function overviewPlot(plot, period) {
     label(x(t),114,time(t),i===ticks?"end":"middle");
   }
   for(const col of [1,2]) {
-    const color = col===1 ? "#159c89" : "#577acd";
+    const color = col===1 ? "var(--series-ingress)" : "var(--series-egress)";
     let d="";
     rows.forEach((r,i)=>{
       const cx=x(r[0]), cy=94-72*r[col]*8/max;
@@ -1956,7 +1965,7 @@ function bindOverview(root, signal) {
     try {
       const response = await fetch(location.href, {signal, cache:"no-store", redirect:"error"});
       if (!response.ok) throw Error("read");
-      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const doc = parsePanelHTML(await response.text());
       const next = doc.querySelector("[data-network-overview]");
       const session = 'form[action="/logout"] input[name="csrf"]';
       if (!next || doc.querySelector("#panel-error") || !doc.querySelector(session) ||
@@ -2068,7 +2077,7 @@ function bindConnectionUpdates(signal) {
     try {
       const response = await fetch(location.href, {signal:request.signal,cache:"no-store",redirect:"error"});
       if (!response.ok) throw Error("read");
-      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const doc = parsePanelHTML(await response.text());
       if (signal.aborted || !notice.isConnected) return;
       const next = new Map([...doc.querySelectorAll(selector)].map(el=>[el.dataset.connectionLive,el]));
       const current = [...document.querySelectorAll(selector)];
@@ -2117,7 +2126,7 @@ function waitForMonitorTargets(signal) {
           if (response.status>=400 && response.status<500 && !signal.aborted && waiting.isConnected) { location.reload(); return; }
           throw Error("monitor read");
         }
-        const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+        const doc=parsePanelHTML(await response.text());
         if (!doc.querySelector(".monitor-setup")) throw Error("monitor context");
         if (warning) warning.hidden=true;
         if (!signal.aborted && waiting.isConnected && !doc.querySelector("[data-monitor-wait]")) {

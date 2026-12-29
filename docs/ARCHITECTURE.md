@@ -606,6 +606,29 @@ Extend the current Store projections and embedded SSR components for the
 a workflow, not a new endpoint. Keep Controller and Agent responsibilities,
 native adapters and existing job, claim, receipt and recovery paths intact.
 
+**Shared panel presentation.** The embedded [panel stylesheet](../cmd/nodrix/panel_assets/panel.css)
+owns type, spacing, action icons, input sizes and chart colors. Extend the
+shared rule or component before introducing a page-specific style. A view
+owns its layout and data density. Document any necessary local exception
+with the reason and exercise it in the [browser checks](../validation/stage-b/README.md).
+
+- Use one page title, section headings for cards and group headings for
+  nested content. Use a fieldset and legend for related inputs. Keep actions
+  and state descriptions specific to the operation. Follow the same naming
+  for the same task across Owner and delegated views.
+- Use the existing fields or inline form layout. Let the parent own gaps.
+  Keep the label, control and associated help or error together in a field
+  or field group. Link the hint with aria-describedby. Use the common
+  select wrapper for presets and keep custom values and no-script paths.
+- Use the shared check label and align the input with the first line of
+  even a wrapped description. Links styled as buttons and native buttons
+  share one control layout. Keep SVG artwork centered in its viewBox.
+- Use the same ingress and egress colors for series and keys across themes.
+  Preserve chart aspect ratios, numeric labels, units, sample gaps and
+  accessible alternatives. Allow space for the formatted extrema.
+- Login retains its separately approved composition. CLI and TUI do not
+  load browser styles.
+
 **Read scope.** Resolve the principal before computing rows, totals, filters,
 graphs or links. The Owner overview and scoped human reads have different
 entry points. Keep their grants separate. Derive counts and drill-downs from

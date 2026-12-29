@@ -2024,7 +2024,12 @@ loopback listener. Run `validatePanelPresentationBrowser(page, base)` from
 `presentation-browser.mjs` in an isolated Playwright browser, and run `validateReadNavigationBrowser(page, base)` from `navigation-browser.mjs` in a separate isolated browser. After both pass, create only the printed completion marker. Optional `{parts:N,part:i}` partitions the matrix for
 parallel isolated runs. This checks EN/FA, both themes, 320/390/800/1440 px widths,
 headings, visible control names, overflow, navigation hover and keyboard behavior,
-and the recovery detail disclosure and confirmation contract. No login, production
+checkbox first-line alignment, action icon geometry, chart axes and legend colors,
+and the recovery detail disclosure and confirmation contract. The first part
+also measures rendered pixels for a labeled Refresh action and a confirmation
+checkbox in light and dark themes. Inspect representative installed screens
+and expand nested forms as well. A centered element box alone cannot detect
+an unbalanced SVG path or an off-center font baseline. No login, production
 data, native execution or POST action is installed. Existing feature-specific
 browser/operation tests still own their interaction and authorization contracts;
 this shared fixture is not exhaustive accessibility certification or user research.

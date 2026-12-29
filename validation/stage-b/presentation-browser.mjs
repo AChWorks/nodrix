@@ -55,6 +55,38 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     }
                     // Compare meaningful vertical relationships rather than
                     // imposing one universal gap on dense data or inline rows.
+                    // Measure the rendered component, including wrapped labels.
+                    const rootStyle=getComputedStyle(document.documentElement);
+                    const size=key=>parseFloat(rootStyle.getPropertyValue(key));
+                    const center=el=>{const r=el.getBoundingClientRect(); return r.top+r.height/2;};
+                    for (const input of document.querySelectorAll("main label.check > input:is([type=checkbox],[type=radio])")) {
+                        if (!visible(input)) continue;
+                        const label=input.parentElement, firstLine=label.getBoundingClientRect().top+parseFloat(getComputedStyle(label).lineHeight)/2;
+                        if (Math.abs(center(input)-firstLine)>1 || Math.abs(input.getBoundingClientRect().width-size("--check-size"))>1)
+                            geometry.push({control:input.name,issue:"check first line",delta:center(input)-firstLine});
+                    }
+                    for (const icon of document.querySelectorAll("main :is(button,.button) > svg.panel-icon")) {
+                        if (!visible(icon)) continue;
+                        const action=icon.parentElement;
+                        if (Math.abs(center(icon)-center(action))>1 || Math.abs(icon.getBoundingClientRect().width-size("--control-icon"))>1)
+                            geometry.push({control:action.tagName,issue:"action icon",delta:center(icon)-center(action)});
+                    }
+                    for (const plot of document.querySelectorAll(".ov-plot svg,.capacity-trend svg")) {
+                        if (!visible(plot)) continue;
+                        const m=plot.getScreenCTM();
+                        if (!m || Math.abs(m.a-m.d)>.01) geometry.push({issue:"distorted chart"});
+                        const bounds=plot.viewBox.baseVal;
+                        for(const text of plot.querySelectorAll(".capacity-trend-axis text")) {
+                            const r=text.getBBox();
+                            if(r.x<bounds.x-0.5 || r.x+r.width>bounds.x+bounds.width+0.5)
+                                geometry.push({issue:"chart axis outside plot",x:r.x,label:text.textContent});
+                        }
+                        const keys=plot.closest(".summary-card")?.querySelectorAll(".ov-rates strong");
+                        if (keys?.length===2) plot.querySelectorAll("path").forEach((line,i)=>{
+                            if (!keys[i] || getComputedStyle(line).stroke!==getComputedStyle(keys[i]).color)
+                                geometry.push({issue:"chart legend",i});
+                        });
+                    }
                     const contentFlow = [];
                     for (const parent of document.querySelectorAll("main .card:not(.metric,.summary-card),main .record:not([data-repeat-row],.section-head),main details[open]")) {
                         if (!visible(parent)) continue;
@@ -119,6 +151,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             }
         }
     }
+    if (!selection.part && !selection.names) await validatePanelControlInk(page,base);
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
         await checkNodePickerRetry(page, base, lang);
@@ -1092,6 +1125,49 @@ export async function checkOverviewDensity(page, base) {
                 if (overflow || rows!==shown || tiles!==shown || scope!==Number(size>shown))
                     throw Error(JSON.stringify({size,width,tab,overflow,rows,tiles,scope}));
             }
+        }
+    }
+}
+
+// Flex alignment alone cannot detect an off-center font baseline or SVG path.
+export async function validatePanelControlInk(page, base) {
+    await page.setViewportSize({width:1440,height:900});
+    await page.goto(base+"?case=connection_detail&lang=en");
+    await page.evaluate(()=>document.fonts.ready);
+    await page.mouse.move(0,0);
+    for (const theme of ["light","dark"]) {
+        await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
+        for (const [selector,mark] of [[".path-panel .button","svg"],["label.check:has(input[name=confirm])","input"]]) {
+            const control=page.locator(selector).first();
+            const box=await control.evaluate((e,mark)=>{
+                const r=e.getBoundingClientRect(), m=e.querySelector(mark).getBoundingClientRect();
+                const style=getComputedStyle(e);
+                return {x:m.x-r.x,end:m.right-r.left,gap:parseFloat(style.columnGap),height:r.height};
+            },mark);
+            const bytes=await control.screenshot({scale:"css",animations:"disabled"});
+            const centers=await page.evaluate(async ({bytes,box,theme})=>{
+                const bitmap=await createImageBitmap(new Blob([new Uint8Array(bytes)],{type:"image/png"}));
+                const canvas=document.createElement("canvas");
+                const w=canvas.width=bitmap.width,h=canvas.height=bitmap.height;
+                const ctx=canvas.getContext("2d");
+                ctx.drawImage(bitmap,0,0);
+                bitmap.close();
+                const pixels=ctx.getImageData(0,0,w,h).data;
+                function center(start,end) {
+                    let top=h,bottom=-1;
+                    for(let y=2;y<h-2;y++)for(let x=Math.max(0,Math.floor(start));x<Math.min(w,Math.ceil(end));x++){
+                        const green=pixels[(y*w+x)*4+1];
+                        if(theme==="light"?green<185:green>100) {
+                            top=Math.min(top,y); bottom=Math.max(bottom,y);
+                        }
+                    }
+                    return bottom<0?null:(top+bottom+1)/2;
+                }
+                return [center(box.x,box.end),center(box.end+box.gap-1,w-5)];
+            },{bytes:[...bytes],box,theme});
+            // Allow one CSS pixel plus rounding at fractional screenshot edges.
+            if(centers.includes(null)||Math.abs(centers[0]-centers[1])>1.5)
+                throw Error(JSON.stringify({selector,theme,centers,box}));
         }
     }
 }
