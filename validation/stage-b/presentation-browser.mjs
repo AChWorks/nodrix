@@ -154,6 +154,18 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     if (!selection.part && !selection.names) await validatePanelControlInk(page,base);
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
+        await page.goto(url("monitoring_retention",lang));
+        const duration = page.locator("[data-duration-options]").filter({has:page.locator("input[name=max_age]")});
+        const preset = duration.locator("select"), custom = duration.locator("input");
+        if (await preset.inputValue() !== "720h" || await custom.isVisible())
+            failures.push({lang,issue:"whole-hour retention must match a preset"});
+        await preset.selectOption("custom");
+        await custom.fill("90h");
+        await preset.selectOption("168h");
+        const submittedAge = await preset.evaluate(el=>new FormData(el.form).getAll("max_age"));
+        await preset.selectOption("custom");
+        if (submittedAge.join(",")!=="168h" || await custom.inputValue()!=="90h")
+            failures.push({lang,issue:"duration submission or custom value lost"});
         for (const kind of ["monitoring_fleet","human_monitoring_fleet"]) {
             await page.goto(url(kind,lang));
             const form = page.locator("#monitoring-fleet form.network-filters");

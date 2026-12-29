@@ -14,7 +14,7 @@
 <p>{{t $.Lang "telemetry_retention_drain"}}</p>
 <form method="post" action="/monitoring/retention" class="fields busy-form" data-working="{{t $.Lang "working"}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="revision" value="{{$.Revision}}"><input type="hidden" name="mode" value="enable">
-<div class="two-col"><label>{{t $.Lang "telemetry_retention_max_age"}}<input name="max_age" dir="ltr" required placeholder="720h" value="{{policyField $ "telemetry_retention" "" "max_age" .MaxAge}}"></label><label>{{t $.Lang "telemetry_retention_interval"}}<input name="sweep_interval" dir="ltr" required placeholder="1h" value="{{policyField $ "telemetry_retention" "" "sweep_interval" .SweepInterval}}"></label></div>
+<div class="two-col">{{template "monitor_duration_choice" (dict "lang" $.Lang "key" "max_age" "label" "telemetry_retention_max_age" "choices" (connectionOptions "24h" "168h" "720h" "2160h") "required" true "value" (policyField $ "telemetry_retention" "" "max_age" .MaxAge) "placeholder" "720h")}}{{template "monitor_duration_choice" (dict "lang" $.Lang "key" "sweep_interval" "label" "telemetry_retention_interval" "choices" (connectionOptions "15m" "30m" "1h" "6h" "24h") "required" true "value" (policyField $ "telemetry_retention" "" "sweep_interval" .SweepInterval) "placeholder" "1h")}}</div>
 <label>{{t $.Lang "telemetry_retention_batch"}}<input name="batch_rows" type="number" min="1" required dir="ltr" placeholder="1000" value="{{policyField $ "telemetry_retention" "" "batch_rows" .BatchRows}}"></label>
 <p class="alert">{{t $.Lang "telemetry_retention_warning"}}</p>
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t $.Lang "telemetry_retention_confirm"}}</label>

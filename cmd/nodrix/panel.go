@@ -280,10 +280,20 @@ func newPanelTemplate() (*template.Template, error) {
 			}
 			return fmt.Sprintf("%.3g", *v*8/1e6)
 		},
-		"fleetOrdinal":       func(i int) int { return i + 1 },
-		"capacity":           capacityValue,
-		"engine":             panelEngine,
-		"opID":               diagnostic.NewRequestID,
+		"fleetOrdinal": func(i int) int { return i + 1 },
+		"capacity":     capacityValue,
+		"engine":       panelEngine,
+		"opID":         diagnostic.NewRequestID,
+		"probeDuration": func(ns int64) string {
+			d := time.Duration(ns)
+			if d >= time.Second {
+				return d.Round(time.Millisecond).String()
+			}
+			if d >= time.Millisecond {
+				return d.Round(10 * time.Microsecond).String()
+			}
+			return d.String()
+		},
 		"elapsed":            func(ns int64) string { return time.Duration(ns).String() },
 		"doctorFields":       func() []string { return doctorIdentityFields },
 		"humanCanReadProbe":  humanCanReadProbe,

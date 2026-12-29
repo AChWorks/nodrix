@@ -118,6 +118,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Page = "monitoring"
 		c := &panelMonitoringCatalog{CanList: true}
 		v.Ops.MonitoringCatalog = c
+		v.Ops.Service = nil // Only service detail owns a selected service.
 		switch page {
 		case "monitoring_connections":
 			c.View = "connections"
@@ -147,9 +148,12 @@ func panelPresentationFixture(lang, page string) panelPage {
 			v.Ops.Service = &controller.ServiceView{AsOf: at, Record: controller.ServiceRecord{ID: "svc", Revision: 1, ServiceDocument: controller.ServiceDocument{Name: "Fixture service", Endpoints: []controller.ServiceEndpoint{{ID: "fixture-entry", Address: "192.0.2.1", Protocol: "tcp", Port: 443}}, Bindings: []controller.ServiceBinding{binding}, Paths: []controller.ServicePathEvidence{{RunID: "fixture-path", PlanID: "fixture-plan", Revision: 1}}}}, CurrentRevision: 1, Bindings: []controller.ServiceBindingState{{Node: sel.Node, Resource: sel.Resource, State: "retained_match", Runtime: runtime, RuntimeState: "unknown", RuntimeReason: "local_readiness_unverified"}}}
 		case "monitoring_path_detail":
 			c.View, c.ID = "paths", "fixture-path"
-			d := panelPresentationFixture(lang, "path_detail")
+			d := panelPresentationFixture(lang, "path_detail_retained")
 			v.Ops.PathRun = d.Ops.PathRun
+			v.Ops.Query.Source = "fixture-node"
 			c.Dependency = &protocol.ProbeDependency{Node: "fixture-node", Epoch: "fixture-epoch", Resource: "stl:lnk_11111111111111111111111111111111", Fence: 1, SpecSHA256: protocol.Digest([]byte("fixture-revision"))}
+			raw, _ := json.Marshal(c.Dependency)
+			v.Ops.Query.Dependency = string(raw)
 			c.PathMatches = []string{"a_to_b"}
 		}
 	case "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable":

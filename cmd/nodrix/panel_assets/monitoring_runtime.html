@@ -23,11 +23,11 @@
 </div>
 <p class="sub">{{with nodeContact $.node $.epoch $.at}}{{t $.lang "last_contact"}}: <span class="status s-{{.}}">{{t $.lang (printf "node_contact_%s" .)}}</span> · {{end}}{{t $.lang "telemetry_reported_at"}}: <bdi>{{date .ReceivedAt}}</bdi></p>
 {{with $r.Settings}}
-<h3>{{t $.lang "telemetry_loaded_settings"}}</h3>
+<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.lang "telemetry_loaded_settings"}}</summary>
 <dl><dt>{{t $.lang "telemetry_sample_delay"}}</dt><dd><bdi>{{.SampleDelay}}</bdi></dd><dt>{{t $.lang "telemetry_sample_timeout"}}</dt><dd><bdi>{{.SampleTimeout}}</bdi></dd><dt>{{t $.lang "telemetry_buffer_budget"}}</dt><dd><bdi>{{.BufferBytes}} B</bdi></dd>{{if .CapabilityInterval}}<dt>{{t $.lang "telemetry_capability_interval"}}</dt><dd><bdi>{{.CapabilityInterval}}</bdi></dd>{{end}}</dl>
 <p class="sub">{{t $.lang "telemetry_settings_notice"}}</p>
 <h3>{{t $.lang "telemetry_selected_sources"}}</h3>
-<dl>{{range telemetrySourceRows .Sources}}<dt>{{t $.lang .Label}}</dt><dd>{{t $.lang (printf "telemetry_source_%s" .State)}}</dd>{{end}}</dl>
+<dl>{{range telemetrySourceRows .Sources}}<dt>{{t $.lang .Label}}</dt><dd>{{t $.lang (printf "telemetry_source_%s" .State)}}</dd>{{end}}</dl></details>
 {{end}}
 {{else}}<p data-telemetry-runtime="unknown" class="empty">{{t .lang "telemetry_report_unknown"}}</p>{{end}}
 </section>

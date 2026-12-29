@@ -238,6 +238,13 @@ func (p *panel) operationalProbeDefinitionForm(w http.ResponseWriter, r *http.Re
 	}
 	if v.Ops.Monitor != nil {
 		p.monitorForm(v.Ops, r.URL.Query())
+	} else if !v.Ops.ProbeEditing {
+		// Keep exact input available even if native suggestions cannot be loaded.
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		if nodes, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25}); err == nil {
+			v.Ops.Nodes = nodes.Items
+		}
 	}
 	p.render(w, r, v, 200)
 }

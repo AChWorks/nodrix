@@ -84,7 +84,12 @@ do not imply that a later file change has been loaded.
 
 Use the **Connections**, **Services** and **Monitor path results** Monitoring tabs
 to browse the existing catalogs, filter by node or search, and select exact
-evidence. Connection detail separates membership and admission from
+evidence. In Connections, setup completion describes the workflow. Local
+runtime is displayed separately. Owners also see the endpoint check and
+observation time when available. Open **View observation** to inspect its
+source, destination, freshness and outcome. A response covers that target
+at that time. It does not identify the route or verify every member.
+Connection detail separates membership and admission from
 current-fence records, retained local runtime, authenticated management,
 peer/payload status and source/receipt freshness. For an eligible STL
 resource, open the exact rate history: ingress and egress use the same
@@ -117,7 +122,7 @@ does not establish packet traversal or continuous availability; actual
 payload results remain separate receiver-qualified evidence. The path
 catalog keeps its aggregate list and independent exact-run access checks.
 
-**Native engines** in Monitoring lists independently managed STL, Backhaul
+**Tunnels & Engines** in Monitoring lists independently managed STL, Backhaul
 and FRP authority keys, not just members of named Connections. The native
 family, node, search and access-scope filters apply before pagination. A
 bounded batch selects exact current-fence records and their qualified

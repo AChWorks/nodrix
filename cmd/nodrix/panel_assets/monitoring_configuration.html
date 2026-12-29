@@ -29,10 +29,10 @@
 <form method="post" action="/monitoring/nodes/{{.Node}}/collection" class="fields"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="review"><input type="hidden" name="expected" value="{{.Expected}}">
 {{template "telemetry_source_select" (dict "lang" $.Lang "label" "telemetry_configuration_mode" "key" "mode" "value" (index .Fields "mode"))}}
 <p class="sub">{{t $.Lang "telemetry_configuration_modes"}}</p>
-<div class="two-col"><label>{{t $.Lang "telemetry_sample_delay"}}<input name="sample_delay" dir="ltr" value="{{index .Fields "sample_delay"}}" placeholder="5s"></label><label>{{t $.Lang "telemetry_sample_timeout"}}<input name="sample_timeout" dir="ltr" value="{{index .Fields "sample_timeout"}}" placeholder="3s"></label></div>
+<div class="two-col">{{template "monitor_duration_choice" (dict "lang" $.Lang "key" "sample_delay" "label" "telemetry_sample_delay" "choices" (connectionOptions "2s" "5s" "10s" "30s" "1m") "required" false "value" (index .Fields "sample_delay") "placeholder" "5s")}}{{template "monitor_duration_choice" (dict "lang" $.Lang "key" "sample_timeout" "label" "telemetry_sample_timeout" "choices" (connectionOptions "1s" "2s" "3s" "5s") "required" false "value" (index .Fields "sample_timeout") "placeholder" "3s")}}</div>
 <label>{{t $.Lang "telemetry_buffer_budget"}} (B)<input name="buffer_bytes" type="number" min="1" dir="ltr" value="{{index .Fields "buffer_bytes"}}"></label>
 <h3>{{t $.Lang "telemetry_selected_sources"}}</h3><div class="two-col">{{range telemetrySourceFields}}{{template "telemetry_source_select" (dict "lang" $.Lang "label" .Label "key" .Key "value" (index $v.Fields .Key))}}{{end}}</div>
-<label>{{t $.Lang "telemetry_capability_interval"}}<input name="capability_interval" dir="ltr" value="{{index .Fields "capability_interval"}}" placeholder="10m"></label>
+{{template "monitor_duration_choice" (dict "lang" $.Lang "key" "capability_interval" "label" "telemetry_capability_interval" "choices" (connectionOptions "5m" "10m" "15m" "30m" "1h") "required" false "value" (index .Fields "capability_interval") "placeholder" "10m")}}
 <p class="sub">{{t $.Lang "telemetry_configuration_sources_help"}}</p>
 <div class="context-actions"><button class="primary">{{t $.Lang "telemetry_configuration_review"}}</button></div></form>
 {{else}}<p>{{t $.Lang "telemetry_configuration_unavailable"}}</p>{{end}}</section>

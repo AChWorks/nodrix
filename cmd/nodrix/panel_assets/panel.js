@@ -561,10 +561,39 @@ function bindConnectionIntent(form, listen) {
   goals.hidden = false;
 }
 
+// Keep the original input as the only submitted value, including without JS.
+function bindDurationChoices(listen) {
+  for (const field of document.querySelectorAll("[data-duration-options]")) {
+    const input = field.querySelector("input");
+    const select = field.querySelector("select");
+    const preset = field.querySelector("[data-presets]");
+    const manual = input.closest("label");
+    // Go renders whole minutes/hours as 15m0s and 1h0m0s.
+    const duration = input.value.replace(/^(\d+h)0m0s$/, "$1").replace(/^(\d+m)0s$/, "$1");
+    const matching = [...select.options].some(option => option.value === duration);
+    select.value = matching ? duration : "custom";
+    let custom = select.value === "custom" ? input.value : "";
+    const render = () => {
+      manual.hidden = select.value !== "custom";
+      input.required = select.required && !manual.hidden;
+      input.value = manual.hidden ? select.value : custom;
+    };
+    listen(input, "input", () => { custom = input.value; });
+    listen(select, "change", () => {
+      render();
+      input.dispatchEvent(new Event("change", {bubbles:true}));
+    });
+    select.disabled = false;
+    preset.hidden = false;
+    render();
+  }
+}
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
+  bindDurationChoices(listen);
   bindFieldDescriptions(document);
   bindConnectionUpdates(viewBindings.signal);
   waitForMonitorTargets(viewBindings.signal);
