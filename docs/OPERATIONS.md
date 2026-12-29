@@ -3334,6 +3334,19 @@ not prove independent one-way traffic. No reply is not proof of a down node.
 Contact, local runtime requirements, probe outcome, and freshness are
 separate. Probe elapsed time includes the entire attempt; it is not wire RTT.
 
+**Doctor** opens an exact resource revision. Its findings include uncertain
+coverage and the linked attempts on this page. Inspect opens the supporting
+evidence. Declared membership and paired-node links are context only.
+Repair review requires an eligible current observation and the existing
+permission. Viewing the report or preview never submits a repair.
+
+After a host reboot, old clock stamps cannot establish current freshness.
+At startup the Controller reads the accepted sequence of each stream in
+its epoch once. A verified poll after this read can establish that a new
+acquisition follows those retained samples. This does not refresh them.
+Until fresh evidence establishes order, expect partial or unknown results.
+A delayed publication outside the snapshot still needs independent proof.
+
 Add optional definitions inside Agent `telemetry.reachability`, for example
 (the addresses/labels below are illustrative; use only authorized destinations):
 

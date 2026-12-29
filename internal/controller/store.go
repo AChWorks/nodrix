@@ -34,6 +34,7 @@ type Store struct {
 	epoch                    string
 	writerGeneration         string
 	sourceClock              *sourceClock
+	retainedAtOpen           retainedOpenBound
 	creationCleanupAuthority atomic.Pointer[creationCleanupAuthority]
 }
 
@@ -66,6 +67,9 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 		return nil, diagnostic.Wrap("controller.database.initialize", e)
 	}
 	s.sourceClock = s.openSourceClock(ctx)
+	if err := s.captureRetainedBound(ctx); err != nil {
+		slog.WarnContext(ctx, "retained ordering bound unavailable", diagnostic.Describe(err).Attrs()...)
+	}
 	// Provider IO holds a transaction to fence external effects. Budget
 	// these invocations against actual pool capacity, leaving management
 	// headroom even when all notification workers are busy. A single-

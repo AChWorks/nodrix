@@ -36,9 +36,46 @@ type RuntimeSelection struct {
 // Expected specification/fence qualifies the result, never filters history.
 type retainedScope struct{ Node, Epoch, Resource string }
 
-// A missing or unqualified elapsed bound is -1, not zero. Only the
-// shared qualified HMAC clock domain and authenticated serial collector
-// positions provide order; publication and wall-clock order do not.
+// AcceptTelemetry commits each publication and advances the stream's
+// accepted sequence atomically. Retries below that frontier cannot add
+// missing samples. Thus every retained position covered by this snapshot
+// was already committed by the boot-clock reading taken AFTER the scan.
+// This is an upper bound for ordering only, never a freshness stamp.
+type retainedStream struct{ node, stream string }
+type retainedOpenBound struct {
+	through map[retainedStream]int64
+	at      int64
+}
+
+func (s *Store) captureRetainedBound(ctx context.Context) error {
+	if s.sourceClock == nil {
+		return nil
+	}
+	rows, err := s.db.Query(ctx, `SELECT node,stream,accepted_sequence FROM telemetry_streams WHERE epoch=$1 AND accepted_sequence>0`, s.epoch)
+	if err != nil {
+		return diagnostic.Wrap("runtime_selection.open_streams", err)
+	}
+	defer rows.Close()
+	through := make(map[retainedStream]int64)
+	for rows.Next() {
+		var k retainedStream
+		var seq int64
+		if err := rows.Scan(&k.node, &k.stream, &seq); err != nil {
+			return diagnostic.Wrap("runtime_selection.scan_stream", err)
+		}
+		through[k] = seq
+	}
+	if err := rows.Err(); err != nil {
+		return diagnostic.Wrap("runtime_selection.read_streams", err)
+	}
+	if at, ok := s.sourceClock.now(); ok && at >= 0 {
+		s.retainedAtOpen = retainedOpenBound{through: through, at: at}
+	}
+	return nil
+}
+
+// A missing or unqualified elapsed bound is -1, not zero. Publication
+// order and wall-clock timestamps alone do not prove acquisition order.
 type runtimePosition struct {
 	ref           CounterObservationRef
 	order         protocol.RuntimeOrder
@@ -145,7 +182,7 @@ func (f *runtimeFrontier) add(p runtimePosition) {
 // selectHead keeps only one position per collector incarnation, plus
 // aggregate bounds for the unordered cohort. To prove a head across
 // different incarnations, its pre-acquisition anchor must strictly
-// follow every other cohort's verified receipt. This is deliberately
+// follow every other cohort's proven upper bound. This is deliberately
 // sufficient rather than exhaustive: overlapping bounds and missing
 // proofs cannot be ordered by arrival. Linear in cohorts, not pairwise.
 func (f runtimeFrontier) selectHead() (p runtimePosition, state, reason string) {
@@ -222,6 +259,11 @@ func (s *Store) runtimePositionAt(e retainedScope, ref CounterObservationRef, id
 	before, after := s.sourceClockBounds(q, id.SourceAnchor, receipt)
 	if after != nil && *after <= now {
 		p.after = *after
+	} else if b := s.retainedAtOpen; before == nil && after == nil && b.at <= now && e.Epoch == s.epoch &&
+		ref.Sequence > 0 && ref.Sequence <= b.through[retainedStream{e.Node, ref.Stream}] {
+		// After a reboot, old stamps cannot verify. A new acquisition
+		// must still have a verified start strictly after this bound.
+		p.after = b.at
 	}
 	if before != nil && *before <= now && (p.after < 0 || *before <= p.after) {
 		p.before = *before

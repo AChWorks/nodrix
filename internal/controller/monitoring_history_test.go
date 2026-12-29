@@ -168,11 +168,11 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 	if v := read(); len(v.Hours) != 0 || v.LastSourceFreshness != "unknown" {
 		t.Fatal("expected empty", v)
 	}
-	for i := int64(1); i <= 3; i++ {
+	publish := func(i int64, series string) {
 		poll, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"frp"}, ResourceFeatures: protocol.ResourceFeatures()})
 		must(e)
 		now := time.Now().UTC()
-		v := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: node, Epoch: s.epoch, Resource: p.Resource(), StartedAt: now, ObservedAt: now, SourceAnchor: poll.SourceAnchor, RuntimeOrder: protocol.RuntimeOrder{Series: "series", Sequence: uint64(i)}}, Spec: p, SpecSHA256: p.Revision(), Stage: "connect", Outcome: "success", Reason: "observed_response", Connected: true, LocalEndpoint: "127.0.0.1:2345"}
+		v := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: node, Epoch: s.epoch, Resource: p.Resource(), StartedAt: now, ObservedAt: now, SourceAnchor: poll.SourceAnchor, RuntimeOrder: protocol.RuntimeOrder{Series: series, Sequence: uint64(i)}}, Spec: p, SpecSHA256: p.Revision(), Stage: "connect", Outcome: "success", Reason: "observed_response", Connected: true, LocalEndpoint: "127.0.0.1:2345"}
 		if i == 2 {
 			v.Outcome, v.Reason, v.Connected = "timeout", "attempt_deadline", false
 		}
@@ -181,6 +181,9 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 		route, feature := protocol.ObservationCompatibility(raw)
 		_, e = s.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: s.epoch, Stream: "stream", Sequence: i, LastSequence: i, PayloadSHA256: protocol.Digest(raw)}, Observation: raw, TypedRouteAttachment: route, ResourceFeature: feature})
 		must(e)
+	}
+	for i := int64(1); i <= 3; i++ {
+		publish(i, "series")
 	}
 	check := func(v MonitoringHistory) {
 		t.Helper()
@@ -222,6 +225,19 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 	check(old)
 	if old.LastSourceFreshness != "unknown" || old.Hours[len(old.Hours)-1].Probe.Recoveries != 0 {
 		t.Fatal("trusted a different clock domain", old)
+	}
+	// Model a new boot at reopen. A read of the accepted frontier can
+	// bound old publications, but cannot make any of them fresh.
+	report, e := s.ReadProbe(ctx, node, p.ID, DefaultDiscoveryPolicy())
+	must(e)
+	if report.Qualified || report.Source == nil || report.Source.State != "unknown" {
+		t.Fatal("old sample became current across a clock change", report)
+	}
+	publish(4, "restarted")
+	report, e = s.ReadProbe(ctx, node, p.ID, DefaultDiscoveryPolicy())
+	must(e)
+	if !report.Qualified || report.Selection.RetainedCount != 4 || report.Reference.Sequence != 4 {
+		t.Fatal("fresh post-reopen poll did not supersede retained observations", report.Selection)
 	}
 }
 
