@@ -412,6 +412,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.waitForURL("**/human/settings");
     connection=await openConnection();
     await connection.locator('select[name=action]').selectOption("edit");
+    await connection.locator('select[name=access_expiry_mode]').selectOption("date");
     await connection.locator('input[name=expires_at]').fill("2020-01-01T00:00:00Z");
     await connection.locator("button").click();
     await review.locator('input[name=confirm]').check();
