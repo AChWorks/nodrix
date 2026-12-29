@@ -118,6 +118,11 @@ func TestManagedRelayPostgres(t *testing.T) {
 	status("unavailable")
 	poll(node, "", spec.Fingerprint(), true)
 	status("ready")
+	_, err = s.db.Exec(ctx, `UPDATE nodes SET last_seen=now()-interval '2 days',agent_runtime=jsonb_set(agent_runtime,'{received_at}',to_jsonb(now()-interval '2 days')) WHERE id=$1`, node)
+	must(err)
+	status("unavailable")
+	poll(node, "", spec.Fingerprint(), true)
+	status("ready")
 	if enqueue("stale", "remove", "wrong") == nil {
 		t.Fatal("stale revision admitted")
 	}
@@ -151,4 +156,20 @@ func TestManagedRelayPostgres(t *testing.T) {
 	must(s.AcceptReceipt(ctx, node, receipt))
 	status("removed")
 	t.Log("MANAGED_RELAY_POSTGRES_PASS")
+}
+
+func TestManagedRelayIndependentRecovery(t *testing.T) {
+	paths := map[string]protocol.ManagementPathSelection{"a": {Primary: "relay-b:443"}, "b": {Primary: "relay-a:443"}}
+	providers := map[string]string{"relay-a:443": "a", "relay-b:443": "b"}
+	if !relayCycle("a", paths, providers) {
+		t.Fatal("closed dependency cycle omitted")
+	}
+	paths["b"] = protocol.ManagementPathSelection{Primary: "relay-a:443", Alternates: []string{"other.example:443"}}
+	if relayCycle("a", paths, providers) {
+		t.Fatal("independent external recovery ignored")
+	}
+	paths["b"] = protocol.ManagementPathSelection{}
+	if relayCycle("a", paths, providers) {
+		t.Fatal("direct recovery ignored")
+	}
 }
