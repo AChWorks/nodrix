@@ -314,9 +314,9 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 	v.Ops.MonitoringOverview = &x
 	v.Ops.Jobs = x.RecentJobs
 	v.Ops.AsOf = x.AsOf
-	// Read only the explicitly selected historical resource. The ordinary
-	// Overview request never scans link history. This projection has its
-	// own observation time and retains all native rate qualification.
+	// The snapshot above can already include rates for eligible STL members.
+	// Only the separate history chart needs an explicit resource selection.
+	// It has its own observation time and native rate qualification.
 	node, resource, selected, err := overviewLinkQuery(r)
 	if err != nil {
 		p.fail(w, r, v, "overview.link", err)
