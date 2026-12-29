@@ -23,7 +23,12 @@ func TestConnectionHealthLayers(t *testing.T) {
 	def := protocol.ProbeDefinition{Spec: protocol.NativeProbeSpec{Kind: "http", Layer: "application", Address: "2001:db8::1", Port: 8080}}
 	v := ConfiguredProbeHealth{Node: "a", Management: evidence.ManagementHealth{State: "stale"}, Configuration: &protocol.ProbeConfiguration{Effective: &def}}
 	c := projectCheck(v, nil)
-	if c.Target != "[2001:db8::1]:8080" || c.Node != "a" || c.Reason != "observer_unavailable" || checkSignal(c) != "unknown" {
+	if c.Target != "[2001:db8::1]:8080" || c.Node != "a" || c.Reason != "contact_unverified" || checkSignal(c) != "unknown" {
+		t.Fatal(c)
+	}
+	v.Management.State = "unknown"
+	v.Management.Reason = "controller_clock_regressed_or_inconsistent"
+	if c = projectCheck(v, nil); c.Reason != "contact_unverified" || checkSignal(c) != "unknown" {
 		t.Fatal(c)
 	}
 	v.Management.State = "recent"
@@ -93,4 +98,34 @@ func TestConnectionHistoryGrant(t *testing.T) {
 	if canReadCheckHistory(nil, v, c) {
 		t.Fatal("old definition")
 	}
+}
+
+func TestConnectionObserverFailures(t *testing.T) {
+	d := protocol.ProbeDefinition{Spec: protocol.NativeProbeSpec{ID: "observer", Kind: "icmp", Layer: "overlay", Address: "10.0.0.2"}, Interval: "10s"}
+	cfg := &protocol.ProbeConfiguration{Effective: &d}
+	o := &evidence.ProbeEvidence{SpecSHA256: d.Spec.Revision(), ConfigurationOrigin: cfg.EffectiveOrigin(), ConfigurationRevision: cfg.EffectiveRevision(), Outcome: "unavailable", Stage: "binding", Reason: "source_binding_unavailable"}
+	age := time.Second
+	p := &ProbeReport{Qualified: true, Observation: o, Source: &evidence.SourceFreshness{State: "recent", UpperAge: &age}}
+	v := ConfiguredProbeHealth{Management: evidence.ManagementHealth{State: "recent"}, ConfigurationState: "scheduled", Configuration: cfg, Composition: &ProbeCompositionReport{State: "exact_records"}, RetainedProbe: p}
+	check := func(reason, signal string) {
+		t.Helper()
+		v.State, v.Reason = classifyConfiguredProbe(cfg, *p)
+		c := projectCheck(v, nil)
+		if c.ObserverState != "recent" || c.Reason != reason || checkSignal(c) != signal || c.LastFailureAt != nil || c.RecoveredAt != nil {
+			t.Fatal(c)
+		}
+	}
+	check("observer_binding_failed", "unknown")
+	age = 31 * time.Second
+	check("stale", "stale")
+	age = time.Second
+	p.Qualified = false
+	check("measurement_unavailable", "unknown")
+	p.Qualified = true
+	o.Stage, o.Reason = "prepare", "ping_unavailable"
+	check("observer_tool_unavailable", "unknown")
+	o.Outcome = "canceled"
+	check("canceled", "unknown")
+	p.Observation = nil
+	check("measurement_unavailable", "unknown")
 }

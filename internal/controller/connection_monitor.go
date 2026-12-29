@@ -95,8 +95,8 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 	if def.Spec.Port != 0 {
 		c.Target = net.JoinHostPort(c.Target, strconv.Itoa(int(def.Spec.Port)))
 	}
-	if c.ObserverState == "stale" || c.ObserverState == "unknown" {
-		c.Reason = "observer_unavailable"
+	if c.ObserverState != "" && c.ObserverState != "recent" {
+		c.Reason = "contact_unverified"
 	}
 	c.Editable = v.ConfigurationState != "unknown" && v.Configuration.State == "managed" && !v.Configuration.LocalAuthority
 	if v.ConfigurationState == "paused" && def.Paused {
@@ -137,10 +137,7 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 		c.State, c.Reason = "delivery_stale", "stale"
 		return c
 	}
-	// A connected socket with no HTTP response is distinct from a
-	// collector failure. Only classify it after configuration qualification.
-	noHTTP := v.Reason == "measurement_acquisition_unavailable" && p.Qualified && p.Observation.Reason == "http_response_unavailable" && p.Observation.Connected
-	if v.State == "unknown" && !noHTTP {
+	if !p.Qualified {
 		return c
 	}
 	interval, err := time.ParseDuration(def.Interval)
@@ -150,8 +147,20 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 		c.State, c.Reason = "delivery_stale", "stale"
 		return c
 	}
-	if noHTTP {
-		c.State, c.Reason = "delivery_http_absent", "response_absent"
+	// Only a recent, qualified attempt can establish a local collection
+	// problem. Missing contact alone says nothing about a target.
+	if v.State == "unknown" {
+		o := p.Observation
+		switch {
+		case v.Reason == "measurement_acquisition_unavailable" && o.Reason == "http_response_unavailable" && o.Connected:
+			c.State, c.Reason = "delivery_http_absent", "response_absent"
+		case o.Outcome == "unavailable" && o.Stage == "binding":
+			c.Reason = "observer_binding_failed"
+		case o.Outcome == "unavailable" && o.Reason == "ping_unavailable":
+			c.Reason = "observer_tool_unavailable"
+		case o.Outcome == "canceled":
+			c.Reason = "canceled"
+		}
 		return c
 	}
 	c.HTTPStatus = p.Observation.HTTPStatus

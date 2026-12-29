@@ -4715,8 +4715,10 @@ and overlay summaries cover visible checks only. Mixed results require
 inspection by initiating node, target, method and time. Source and target
 location labels come from the check definition when supplied. They do not
 verify geography or the route taken. Public reachability
-remains unmeasured here. A missing observer, paused schedule or changed
-dependency gives no current verdict about the target. Timeouts and an
+remains unmeasured here. Unverified observer contact, a paused
+schedule or a changed dependency gives no current verdict about the
+target. A fresh local binding failure or missing ping utility identifies an
+observer problem even with recent authenticated contact. Timeouts and an
 open socket without an HTTP response are unconfirmed. A refusal or an
 unexpected response is a problem observed by that check.
 
