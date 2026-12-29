@@ -12,7 +12,7 @@ import (
 func TestCredentialIssuerRequiresCurrentVerifiedChain(t *testing.T) {
 	now := time.Now()
 	leaf := &x509.Certificate{Raw: []byte("leaf"), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), Subject: pkix.Name{CommonName: "node-a"}}
-	ca := &x509.Certificate{Raw: []byte("issuer"), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}
+	ca := &x509.Certificate{Raw: []byte("issuer"), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(2 * time.Hour)}
 	request := &http.Request{TLS: &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}, VerifiedChains: [][]*x509.Certificate{{leaf, ca}}}}
 	issuer := &ClientIssuer{Certificate: ca, Issue: func(string, *x509.Certificate, *x509.CertificateRequest) ([][]byte, error) { return nil, nil }}
 	if !issuer.managed(request, "node-a") || issuer.managed(request, "node-b") {

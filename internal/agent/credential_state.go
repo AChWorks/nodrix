@@ -44,18 +44,18 @@ func (m *clientMaterial) pair() (tls.Certificate, error) {
 	if len(m.Chain) == 0 {
 		return tls.Certificate{}, errCredential
 	}
+	for _, der := range m.Chain[1:] {
+		if _, err := x509.ParseCertificate(der); err != nil {
+			return tls.Certificate{}, errCredential
+		}
+	}
 	leaf, err := x509.ParseCertificate(m.Chain[0])
 	if err != nil || leaf.IsCA {
 		return tls.Certificate{}, errCredential
 	}
-	key, err := x509.ParsePKCS8PrivateKey(m.Key)
-	signer, ok := key.(crypto.Signer)
-	if err != nil || !ok {
-		return tls.Certificate{}, errCredential
-	}
-	public, err := x509.MarshalPKIXPublicKey(signer.Public())
-	if err != nil || !bytes.Equal(public, leaf.RawSubjectPublicKeyInfo) {
-		return tls.Certificate{}, errCredential
+	signer, err := m.signer(leaf.RawSubjectPublicKeyInfo)
+	if err != nil {
+		return tls.Certificate{}, err
 	}
 	return tls.Certificate{Certificate: m.Chain, PrivateKey: signer, Leaf: leaf}, nil
 }
@@ -103,6 +103,15 @@ func loadCredential(journal, node, epoch string, base tls.Certificate) (*clientC
 		state.dirty = true
 		if !state.matches(p.WriterGeneration) {
 			return nil, base, errCredential
+		}
+		if len(p.CSR) > 0 {
+			csr, err := x509.ParseCertificateRequest(p.CSR)
+			if err != nil || csr.CheckSignature() != nil || csr.Subject.CommonName != node {
+				return nil, base, errCredential
+			}
+			if _, err := state.Pending.signer(csr.RawSubjectPublicKeyInfo); err != nil {
+				return nil, base, err
+			}
 		}
 		if len(state.Pending.Chain) > 0 {
 			if _, err = state.Pending.pair(); err != nil {
@@ -173,6 +182,11 @@ func EffectiveClientChain(journal, node, epoch string, base tls.Certificate) ([]
 	if err != nil {
 		return nil, err
 	}
+	for _, der := range pair.Certificate {
+		if _, err := x509.ParseCertificate(der); err != nil {
+			return nil, errCredential
+		}
+	}
 	return pair.Certificate, nil
 }
 
@@ -182,4 +196,17 @@ func (c *clientCredential) matches(writer string) bool {
 		revision.Previous = c.Request.Previous
 	}
 	return c.Request.CredentialRevision == revision
+}
+
+func (m *clientMaterial) signer(spki []byte) (crypto.Signer, error) {
+	key, err := x509.ParsePKCS8PrivateKey(m.Key)
+	signer, ok := key.(crypto.Signer)
+	if err != nil || !ok {
+		return nil, errCredential
+	}
+	public, err := x509.MarshalPKIXPublicKey(signer.Public())
+	if err != nil || !bytes.Equal(public, spki) {
+		return nil, errCredential
+	}
+	return signer, nil
 }

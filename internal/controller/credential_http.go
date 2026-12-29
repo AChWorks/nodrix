@@ -41,7 +41,7 @@ func (i *ClientIssuer) managed(r *http.Request, node string) bool {
 		return false
 	}
 	leaf := verifiedClient(r, i.Certificate)
-	return leaf != nil && !leaf.IsCA && leaf.Subject.CommonName == node
+	return leaf != nil && !leaf.IsCA && leaf.Subject.CommonName == node && i.Certificate.NotAfter.After(leaf.NotAfter)
 }
 
 func (s *Store) registerCredentialRemote(m *http.ServeMux, timeout time.Duration, issuer *ClientIssuer) {
@@ -77,7 +77,9 @@ func (s *Store) registerCredentialRemote(m *http.ServeMux, timeout time.Duration
 			s.sendError(w, r, ErrDenied)
 			return
 		}
-		if e := s.proveCredential(ctx, protocol.Digest(leaf.Raw), p); e != nil {
+		proofCtx, stop := context.WithDeadline(ctx, leaf.NotAfter)
+		defer stop()
+		if e := s.proveCredential(proofCtx, protocol.Digest(leaf.Raw), p); e != nil {
 			s.sendError(w, r, e, identityAttrs(p.Node, "", "")...)
 			return
 		}

@@ -204,6 +204,9 @@ func (s *Store) Register(ctx context.Context, r protocol.NodeRegistration) error
 		return e
 	}
 	defer tx.Rollback(ctx)
+	if e = s.lockCurrentWriter(ctx, tx); e != nil {
+		return e
+	}
 	if e = s.registerFrom(ctx, tx, r); e != nil {
 		return e
 	}

@@ -188,6 +188,11 @@ func testCredentialPG(t *testing.T, ctx context.Context, store *controller.Store
 	stale := recovery
 	stale.Previous = oldID
 	post(stale, 409)
+	abandoned := recovery
+	abandoned.Next = protocol.Digest([]byte("previous manual selection"))
+	post(abandoned, 200)
+	post(recovery, 409)
+	recovery.Supersede = abandoned.Next
 	post(recovery, 200)
 	post(recovery, 200)
 	check(next, true)
@@ -201,7 +206,11 @@ func testCredentialPG(t *testing.T, ctx context.Context, store *controller.Store
 	stale = recovery
 	stale.Previous = recovery.Next
 	stale.Next = next
+	stale.Supersede = ""
 	post(stale, 409)
+	pending := stale
+	pending.Next = protocol.Digest(pair(153, time.Now().Add(-time.Minute)).Certificate[0])
+	post(pending, 200)
 	if e := store.Revoke(ctx, node); e != nil {
 		t.Fatal(e)
 	}
@@ -210,6 +219,7 @@ func testCredentialPG(t *testing.T, ctx context.Context, store *controller.Store
 		t.Fatal("revoked replay", e)
 	}
 	post(recovery, 403)
+	check(pending.Next, false)
 }
 
 func credentialOwnerClient(t *testing.T, store *controller.Store, node string) func(protocol.CredentialRecovery, int) {
@@ -230,12 +240,13 @@ func credentialOwnerClient(t *testing.T, store *controller.Store, node string) f
 		return new(net.Dialer).DialContext(ctx, "unix", socket)
 	}}}
 	t.Cleanup(c.CloseIdleConnections)
+	url := "http://localhost/v1/nodes/" + node + "/credential"
 	return func(r protocol.CredentialRecovery, status int) {
 		raw, e := json.Marshal(r)
 		if e != nil {
 			t.Fatal(e)
 		}
-		resp, e := c.Post("http://localhost/v1/nodes/"+node+"/credential", "application/json", bytes.NewReader(raw))
+		resp, e := c.Post(url, "application/json", bytes.NewReader(raw))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -243,5 +254,61 @@ func credentialOwnerClient(t *testing.T, store *controller.Store, node string) f
 		if resp.StatusCode != status {
 			t.Fatalf("expected owner result %d got %d", status, resp.StatusCode)
 		}
+		if status == 200 {
+			res, e := c.Get(url)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer res.Body.Close()
+			var readback protocol.CredentialProof
+			if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&readback) != nil || readback != r.CredentialProof {
+				t.Fatal("owner readback differs")
+			}
+		}
+	}
+}
+
+func TestCredentialPersistenceAndScheduling(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.db")
+	base := httptest.NewTLSServer(http.NotFoundHandler())
+	defer base.Close()
+	pair := base.TLS.Certificates[0]
+	c, _, e := loadCredential(path, "node-a", "epoch-a", pair)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = c.prepare(""); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.save(); e != nil {
+		t.Fatal(e)
+	}
+	if st, e := os.Stat(c.path); e != nil || st.Mode().Perm() != 0600 {
+		t.Fatal("private key file permissions", e)
+	}
+	if _, _, e = loadCredential(path, "node-a", "epoch-b", pair); !errors.Is(e, errCredential) {
+		t.Fatal("wrong epoch admitted", e)
+	}
+	if _, _, e = loadCredential(path, "node-a", "epoch-a", pair); e != nil {
+		t.Fatal(e)
+	}
+	c.Pending.Key = []byte("invalid")
+	if e = c.save(); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = loadCredential(path, "node-a", "epoch-a", pair); !errors.Is(e, errCredential) {
+		t.Fatal("damaged pending key admitted", e)
+	}
+	if e = os.Chmod(c.path, 0644); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = loadCredential(path, "node-a", "epoch-a", pair); !errors.Is(e, errCredential) {
+		t.Fatal("public credential state admitted", e)
+	}
+	now := time.Now()
+	c.leaf = &x509.Certificate{NotBefore: now, NotAfter: now.Add(90 * time.Second)}
+	s := Syncer{credential: c, c: SyncConfig{PollInterval: time.Hour}}
+	if d := s.nextSyncDelay(); d <= 0 || d > time.Minute {
+		t.Fatal("long poll skipped renewal window", d)
 	}
 }

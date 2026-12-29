@@ -83,7 +83,7 @@ func reserveCredential(ctx context.Context, tx pgx.Tx, proof protocol.Credential
 
 func (s *Store) offerCredential(ctx context.Context, issuer *ClientIssuer, old *x509.Certificate, r protocol.CredentialRequest) (protocol.CredentialOffer, error) {
 	out := protocol.CredentialOffer{CredentialRevision: r.CredentialRevision}
-	if issuer == nil || issuer.Issue == nil || old == nil || r.Previous != protocol.Digest(old.Raw) || old.Subject.CommonName != r.Node || old.IsCA || old.CheckSignatureFrom(issuer.Certificate) != nil {
+	if issuer == nil || issuer.Certificate == nil || issuer.Issue == nil || old == nil || r.Previous != protocol.Digest(old.Raw) || old.Subject.CommonName != r.Node || old.IsCA || old.CheckSignatureFrom(issuer.Certificate) != nil {
 		return out, ErrDenied
 	}
 	csr, err := x509.ParseCertificateRequest(r.CSR)
@@ -109,6 +109,9 @@ func (s *Store) offerCredential(ctx context.Context, issuer *ClientIssuer, old *
 		out.Chain, err = issuer.Issue(r.Node, old, csr)
 		if err != nil {
 			return err
+		}
+		if len(out.Chain) < 2 {
+			return ErrConflict
 		}
 		raw, err := json.Marshal(out.Chain)
 		if err != nil {

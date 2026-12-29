@@ -105,6 +105,7 @@ func (s *Syncer) proveCredential(ctx context.Context) error {
 	// The candidate was durably stored before proof. A failed local
 	// promotion can always retry the exact proof, even after old expiry.
 	c.Active, c.Pending, c.Request, c.leaf = c.Pending, nil, nil, pair.Leaf
+	s.credentialWarned = false
 	c.dirty = true
 	s.switchCredential(pair)
 	slog.InfoContext(ctx, "Agent client credential activated", "node", c.Node, "certificate_sha256", proof.Next, "not_after", pair.Leaf.NotAfter)
@@ -126,7 +127,7 @@ func (c *clientCredential) flush() error {
 // unsuccessful attempt must not disable still-working management.
 func (s *Syncer) resumeCredential(ctx context.Context) {
 	c := s.credential
-	if c == nil {
+	if c == nil || c.Request != nil && c.Request.WriterGeneration != s.j.writerGeneration {
 		return
 	}
 	var err error
@@ -142,6 +143,12 @@ func (s *Syncer) resumeCredential(ctx context.Context) {
 
 func (s *Syncer) renewCredential(ctx context.Context, managed bool) {
 	c := s.credential
+	// This session authenticated with the retained active pair on a
+	// newly admitted writer. Never carry the old writer's CSR or proof
+	// into a new rotation. Keep the prior file until the next publication.
+	if c != nil && c.Request != nil && c.Request.WriterGeneration != s.j.writerGeneration {
+		c.Request, c.Pending, c.dirty = nil, nil, false
+	}
 	if c == nil || c.Pending != nil && len(c.Pending.Chain) > 0 || time.Now().Before(protocol.RenewalTime(c.leaf)) {
 		return
 	}
@@ -160,4 +167,16 @@ func (s *Syncer) renewCredential(ctx context.Context, managed bool) {
 
 func (s *Syncer) credentialFailure(ctx context.Context, err error) {
 	slog.WarnContext(ctx, "Agent credential transition incomplete", "node", s.j.node, "not_after", s.credential.leaf.NotAfter, "error", err.Error())
+}
+
+// A long operator-selected poll interval must not skip the renewal
+// window entirely. Preserve ordinary cadence after an unsuccessful try.
+func (s *Syncer) nextSyncDelay() time.Duration {
+	delay := s.c.PollInterval
+	if c := s.credential; c != nil {
+		if until := time.Until(protocol.RenewalTime(c.leaf)); until > 0 && until < delay {
+			return until
+		}
+	}
+	return delay
 }

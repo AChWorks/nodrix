@@ -660,7 +660,7 @@ func (s *Syncer) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(s.c.PollInterval):
+		case <-time.After(s.nextSyncDelay()):
 		}
 	}
 }

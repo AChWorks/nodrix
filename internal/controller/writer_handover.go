@@ -162,8 +162,19 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	// Do not carry a pending proof across a writer change or reactivate
 	// a retired credential from the restored history.
 	if activeCertificate != selection.CertificateSHA256 {
-		if err := reserveInitialCredential(ctx, tx, node, s.writerGeneration, selection.CertificateSHA256); err != nil {
+		// The backup can predate proof on the source. Accept precisely
+		// that reserved candidate only when this stopped Agent explicitly
+		// selected it in the new writer handover.
+		tag, err := tx.Exec(ctx, `UPDATE public.node_credentials SET activated_at=clock_timestamp()
+   WHERE node=$1 AND certificate=$2 AND previous=$3 AND writer_generation=$4 AND activated_at IS NULL AND superseded_at IS NULL`,
+			node, selection.CertificateSHA256, activeCertificate, generation)
+		if err != nil {
 			return out, err
+		}
+		if tag.RowsAffected() == 0 {
+			if err := reserveInitialCredential(ctx, tx, node, s.writerGeneration, selection.CertificateSHA256); err != nil {
+				return out, err
+			}
 		}
 	}
 	if _, err := tx.Exec(ctx, "UPDATE public.node_credentials SET superseded_at=clock_timestamp() WHERE node=$1 AND activated_at IS NULL AND superseded_at IS NULL", node); err != nil {
