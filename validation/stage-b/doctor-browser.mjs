@@ -46,6 +46,12 @@ export async function validateDoctorBrowser(page, base) {
                                 document.querySelectorAll(links[0].hash).length === 1;
                         }));
                     if (!valid) throw Error("Missing or ambiguous Doctor evidence");
+                    const inspect = page.locator("[data-doctor-finding] a").first();
+                    const target = await inspect.getAttribute("href");
+                    await inspect.click();
+                    await page.locator(target + ":focus").waitFor();
+                    if (await page.locator(target).evaluate(el => getComputedStyle(el).outlineStyle === "none"))
+                        throw Error("Doctor evidence focus is not visible");
                 }
                 matrix.push({lang,theme,width,height,route:route.split("?")[0],status:response.status(),actual});
             }

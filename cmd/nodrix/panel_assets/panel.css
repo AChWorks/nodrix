@@ -1360,5 +1360,5 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
 .dr-impact { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); gap:0; }
 .dr-impact > * { margin:0; padding-block:var(--s3); border-bottom:1px solid var(--line); }
 .dr-impact dd { text-align:end; font-weight:600; }
-.dr-evidence:target,.dr-evidence tr:target { outline:2px solid var(--accent); outline-offset:2px; }
+:is(.dr-evidence,.dr-evidence tr):is(:target,:focus) { outline:2px solid var(--accent); outline-offset:-2px; }
 .dr-evidence,.dr-evidence tr,#doctor-findings { scroll-margin-block-start:6rem; }
