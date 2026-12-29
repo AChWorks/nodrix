@@ -929,3 +929,32 @@ main:has([data-network-overview]) { padding:24px; }
   .inventory-name [data-node-toggle] { min-height:38px; }
   .card:has(.node-filters) > [data-node-summary] { padding:12px; }
 }
+
+/* Enrollment choices and the shared owner / scoped node editor. */
+.card.node-methods { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); }
+.card.node-methods h2 { margin:0 0 4px; }
+main.focused-page > .card:has(form[action="/nodes/register"]) { max-inline-size:48rem; }
+.node-methods .method-choice {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  gap:12px; padding:14px; border:1px solid var(--line); border-radius:10px;
+  color:var(--accent); text-decoration:none; min-width:0;
+}
+.method-choice:is(:hover,:focus-visible) { border-color:var(--accent); background:var(--hover); }
+.method-choice strong { color:var(--ink); }
+.method-choice small { display:block; margin-top:4px; color:var(--muted); line-height:1.5; }
+.method-choice:dir(rtl) > svg:last-child { transform:scaleX(-1); }
+.enrollment-layout { grid-template-columns:minmax(0,1fr); align-items:start; }
+main.focused-page > .enrollment-layout:has(> section:only-child) { max-inline-size:48rem; }
+#node-metadata { scroll-margin-block-start:calc(var(--header-height) + 16px); }
+#node-metadata .fields { max-inline-size:58rem; }
+#node-metadata textarea { min-height:44px; }
+@media (min-width:1100px) {
+  .enrollment-layout:has(> section + section) { grid-template-columns:minmax(0,1.65fr) minmax(0,1fr); }
+}
+@media (min-width:801px) {
+  #node-metadata [data-repeat-row] { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; }
+}
+@media (scripting:none) {
+  #node-metadata :is([data-repeat-add],[data-repeat-remove]) { display:none; }
+  #node-metadata [data-repeat-row] { grid-template-columns:minmax(0,1fr); }
+}

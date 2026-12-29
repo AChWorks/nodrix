@@ -95,12 +95,11 @@
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
 <div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
-{{if not .Offline}}<div class="workspace-grid task-split"><div class="workspace-grid node-methods">
-<section class="card option-card"><h2>{{template "panel_icon" "operations"}} {{t .Lang "onboarding_command"}}</h2><p>{{t .Lang "node_method_operations"}}</p><a class="button primary" href="/node-onboarding/command">{{t .Lang "onboarding_command_create"}}</a></section>
-<section class="card option-card"><h2>{{template "panel_icon" "connectivity"}} {{t .Lang "onboarding_ssh"}}</h2><p>{{t .Lang "node_method_connectivity"}}</p><a class="button" href="/node-onboarding/ssh">{{t .Lang "onboarding_ssh_install"}}</a></section>
-<section class="card option-card"><h2>{{template "panel_icon" "nodes"}} {{t .Lang "onboarding_existing"}}</h2><p>{{t .Lang "node_method_nodes"}}</p><a class="button" href="/nodes/register">{{t .Lang "register"}}</a></section>
-<section class="card option-card"><h2>{{template "panel_icon" "backup"}} {{t .Lang "onboarding_offline"}}</h2><p>{{t .Lang "node_method_backup"}}</p><a class="button" href="/node-onboarding/offline">{{t .Lang "onboarding_choose_bundle"}}</a></section>
-</div>
+{{if not .Offline}}<div class="workspace-grid task-split"><section class="card node-methods"><h2>{{t .Lang "node_method_heading"}}</h2>
+<a class="method-choice" href="/node-onboarding/ssh">{{template "panel_icon" "connectivity"}}<span><strong>{{t .Lang "onboarding_ssh"}}</strong><small>{{t .Lang "node_method_connectivity"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/node-onboarding/command">{{template "panel_icon" "operations"}}<span><strong>{{t .Lang "onboarding_command"}}</strong><small>{{t .Lang "node_method_operations"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/nodes/register">{{template "panel_icon" "nodes"}}<span><strong>{{t .Lang "onboarding_existing"}}</strong><small>{{t .Lang "node_method_nodes"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/node-onboarding/offline">{{template "panel_icon" "backup"}}<span><strong>{{t .Lang "onboarding_offline"}}</strong><small>{{t .Lang "node_method_backup"}}</small></span>{{template "panel_icon" "chevron-right"}}</a></section>
 <section class="card"><h2>{{t .Lang "onboarding_before_start"}}</h2>
 <p>{{t .Lang "onboarding_agent_route"}}</p>
 <p>{{t .Lang "onboarding_ssh_trust_tip"}}</p>
@@ -193,12 +192,13 @@
 {{if and (not .Offline) .Onboarding.Independent}}
 {{$i := .Onboarding.Independent}}
 {{if not $i.State}}
+<div class="workspace-grid enrollment-layout">
 <section class="card">{{if eq $i.Mode "command"}}<h2>{{t .Lang "onboarding_node_config"}}</h2>{{else}}<p>{{t .Lang "onboarding_independent_help"}}</p>{{end}}
 {{if .Onboarding.ProfilesUnavailable}}<p class="alert">{{t .Lang "onboarding_profiles_unavailable"}}</p>{{end}}
 {{if .Onboarding.Profiles}}
 <form method="post" action="/node-onboarding/{{$i.Mode}}" class="fields busy-form" data-working="{{t .Lang "working"}}" {{if eq $i.Mode "ssh"}}data-ssh-selection data-ssh-install-progress{{end}}>
 <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="operation" value="{{$i.ID}}">
-<label>{{t .Lang "node"}}<input name="node" value="{{$i.Node}}" dir="ltr" required></label>
+<label>{{t .Lang "node_id"}}<input name="node" value="{{$i.Node}}" dir="ltr" required autocapitalize="none" spellcheck="false" aria-describedby="node-id-help" placeholder="edge-01"><small id="node-id-help" class="field-help">{{t .Lang "node_id_hint"}}</small></label>
 {{template "onboarding_profile_selection" (dict "lang" .Lang "profiles" .Onboarding.Profiles "selected" $i.Profile "compact" (eq $i.Mode "command"))}}
 {{if eq $i.Mode "command"}}<details data-install-options {{if or .Error $i.MirrorURL $i.CertificateExpiry}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "node_install_options"}} <span data-install-values>{{if $i.MirrorURL}}{{t .Lang "onboarding_mirror"}} · {{end}}{{if $i.CertificateExpiry}}<bdi>{{$i.CertificateExpiry}}</bdi>{{else}}{{t .Lang "onboarding_cert_default"}}{{end}}</span></summary><div class="fields">{{if eq (len .Onboarding.Profiles) 1}}<small class="sub">{{t .Lang "onboarding_profile_auto_help"}}</small>{{end}}<p class="sub">{{t .Lang "onboarding_independent_help"}}</p>{{end}}
 {{if ne $i.Mode "offline"}}
@@ -237,6 +237,7 @@
 <li>{{t .Lang "onboarding_verify_agent"}}</li>
 <li>{{t .Lang "onboarding_confirm_contact"}}</li>
 </ol></section>{{end}}
+</div>
 {{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
 <section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>

@@ -42,8 +42,38 @@ func catalogRevision(s string) (int64, error) {
 	return v, nil
 }
 
+// Editor projects ordinary labels without changing the signed draft schema.
+// Empty, multiline and duplicate entries remain editable in the full rows.
+type nodeLabelEditor struct {
+	DisplayName, Location string
+	Extra                 []metadataLabelRow
+}
+
+func (d nodeMetadataDraft) Editor() nodeLabelEditor {
+	var edit nodeLabelEditor
+	for _, row := range d.Labels {
+		if row.Value != "" && !strings.ContainsAny(row.Value, "\r\n") {
+			switch {
+			case row.Key == "name" && edit.DisplayName == "":
+				edit.DisplayName = row.Value
+				continue
+			case row.Key == "location" && edit.Location == "":
+				edit.Location = row.Value
+				continue
+			}
+		}
+		edit.Extra = append(edit.Extra, row)
+	}
+	return edit
+}
+
 func readNodeMetadataForm(form url.Values) (*nodeMetadataDraft, error) {
 	d := &nodeMetadataDraft{Writer: form.Get("writer_generation"), Revision: form.Get("expected_revision"), Groups: form["group_id"]}
+	for _, key := range []string{"name", "location"} {
+		if value := form.Get("display_" + key); value != "" {
+			d.Labels = append(d.Labels, metadataLabelRow{key, value})
+		}
+	}
 	keys, values := form["label_key"], form["label_value"]
 	for i, k := range keys {
 		value := ""

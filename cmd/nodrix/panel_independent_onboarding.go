@@ -267,9 +267,13 @@ func (p *panel) independentCreateAction(mode string) ownerHandler {
 		}
 		fail := func(err error) { p.fail(w, r, page, "onboarding.independent", err) }
 		profileID, rev, valid := strings.Cut(view.Profile, ":")
-		if !diagnostic.ValidRequestID(view.ID) || !protocol.ValidID(view.Node) || !valid ||
+		if !protocol.ValidID(view.Node) {
+			fail(onboardingError("node_id", "Invalid Node ID. Start with a letter or digit and use only ASCII letters, digits, hyphens or underscores."))
+			return
+		}
+		if !diagnostic.ValidRequestID(view.ID) || !valid ||
 			!protocol.ValidID(profileID) || !protocol.ValidDigest(rev) {
-			fail(onboardingError("profile", "select the Node and exact installation profile"))
+			fail(onboardingError("profile", "select the exact installation profile"))
 			return
 		}
 		g, _ := p.backup.snapshot()

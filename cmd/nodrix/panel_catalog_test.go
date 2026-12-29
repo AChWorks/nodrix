@@ -20,6 +20,8 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	nodeURL := "/nodes/" + row.Node
 	raw := p.get(nodeURL+"?lang=en", 200)
 	f := url.Values{"expected_revision": {opsValue(t, raw, "expected_revision")}, "writer_generation": {opsValue(t, raw, "writer_generation")}, "group_id": {"edge", "relay"}, "label_key": {"site", "display"}, "label_value": {"North", "<example>"}}
+	f.Set("display_name", "North gateway")
+	f.Set("display_location", "Oslo")
 	_, loc := p.post(nodeURL+"/metadata", f, 303)
 	if loc != nodeURL {
 		t.Fatal("metadata redirect", loc)
@@ -28,6 +30,8 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 	raw = p.get(nodeURL, 200)
 	requirePanelText(t, raw, "edge")
 	requirePanelText(t, raw, "&lt;example&gt;")
+	requirePanelText(t, raw, `name="display_name" dir="auto" value="North gateway"`)
+	requirePanelText(t, raw, `name="display_location" dir="auto" value="Oslo"`)
 	f.Set("group_id", "obsolete")
 	failed, _ := p.post(nodeURL+"/metadata", f, 422)
 	requirePanelText(t, failed, `name="group_id" dir="ltr" value="obsolete"`)
@@ -145,4 +149,49 @@ func testPanelCatalog(t *testing.T, ctx context.Context, p *panelTestClient, s *
 		requirePanelText(t, list, value)
 	}
 	t.Log("PANEL_CATALOG_PASS native PostgreSQL and owner Web groups, stable endpoint associations, exact retry, revision conflict and EN/FA draft retention")
+}
+
+func TestNodeDisplayMetadata(t *testing.T) {
+	f := url.Values{"expected_revision": {"3"}, "display_name": {"North"}, "display_location": {"Oslo"}, "label_key": {"site"}, "label_value": {"A"}, "group_id": {"edge"}}
+	d, err := readNodeMetadataForm(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseNodeMetadataDraft(d, "node-1")
+	if err != nil || c.Node != "node-1" || c.Labels["name"] != "North" || c.Labels["location"] != "Oslo" || c.Labels["site"] != "A" || len(c.Groups) != 1 {
+		t.Fatal(c, err)
+	}
+	f.Set("label_key", "name")
+	d, _ = readNodeMetadataForm(f)
+	if _, err = parseNodeMetadataDraft(d, "node-1"); err == nil {
+		t.Fatal("duplicate display name silently overwrote a label")
+	}
+	f.Set("display_name", "")
+	f.Set("label_key", "site")
+	d, _ = readNodeMetadataForm(f)
+	c, err = parseNodeMetadataDraft(d, "node-1")
+	if _, ok := c.Labels["name"]; ok || err != nil || len(c.Labels) != 2 {
+		t.Fatal(c, err)
+	}
+}
+
+func TestNodeEditorPreservesLabels(t *testing.T) {
+	d := nodeMetadataDraft{Revision: "2", Labels: []metadataLabelRow{{"name", "First\nSecond"}, {"location", ""}, {"owner", "team"}}}
+	e := d.Editor()
+	if e.DisplayName != "" || e.Location != "" || len(e.Extra) != 3 {
+		t.Fatal(e)
+	}
+	f := url.Values{"expected_revision": {"2"}}
+	for _, l := range e.Extra {
+		f.Add("label_key", l.Key)
+		f.Add("label_value", l.Value)
+	}
+	draft, err := readNodeMetadataForm(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseNodeMetadataDraft(draft, "n")
+	if err != nil || len(c.Labels) != 3 || c.Labels["name"] != "First\nSecond" || c.Labels["owner"] != "team" || c.Labels["location"] != "" {
+		t.Fatal(c, err)
+	}
 }
