@@ -80,14 +80,65 @@ func TestDoctorScopedFindings(t *testing.T) {
 		Observation: &evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{ObservedAt: at}, Outcome: "timeout"}}
 	probe.Finding = evidence.InterpretProbe(probe.Observation, true)
 	stale, other, success := probe, probe, probe
-	stale.Qualified, other.Correlation = false, "historical"
+	stale.Qualified, other.Correlation = false, "different_revision"
+	stale.Finding = evidence.InterpretProbe(stale.Observation, false)
 	success.Observation = &evidence.ProbeEvidence{Outcome: "success"}
 	report.Probes.Items = []controller.ProbeReport{stale, other, success, probe}
 	rows := doctorPresentationFor(report).Rows
-	if len(rows) != 4 || rows[0].Observed != at || rows[0].Resource != "" ||
+	if len(rows) != 5 || rows[0].Observed != at || rows[0].Resource != "" ||
 		rows[1].Tone != "failed" || !rows[1].Observed.IsZero() || rows[2].Tone == "failed" ||
-		rows[3].Resource != probe.Resource || rows[3].Node != probe.Node || rows[3].Observed != at || rows[3].Code != "probe_response_unconfirmed" {
+		rows[3].Code != "probe_evidence_unqualified" || rows[3].Tone != "uncertain" || rows[3].Observed != at || rows[3].Target != "doctor-probe-0" ||
+		rows[4].Resource != probe.Resource || rows[4].Node != probe.Node || rows[4].Observed != at || rows[4].Code != "probe_response_unconfirmed" || rows[4].Target != "doctor-probe-3" {
 		t.Fatal(rows)
+	}
+}
+
+func TestDoctorProbeCoverageAndScopedNavigation(t *testing.T) {
+	v := panelPresentationFixture("en", "diagnosis_selected")
+	d := *v.Ops.Doctor
+	d.Findings = nil
+	for _, probe := range []controller.ProbeReport{
+		{Correlation: "unqualified"},
+		{Correlation: "different_revision", Observation: &evidence.ProbeEvidence{Outcome: "timeout"}},
+	} {
+		d.Probes.Items = []controller.ProbeReport{probe}
+		if rows := doctorPresentationFor(d).Rows; len(rows) != 1 || rows[0].Code != "dr_no_exact" || rows[0].Tone != "uncertain" {
+			t.Fatal(rows)
+		}
+	}
+	d.Probes.Items = nil
+	for _, outcome := range []string{"timeout", "success", "refused"} {
+		o := &evidence.ProbeEvidence{Outcome: outcome}
+		probe := controller.ProbeReport{Node: "fixture-node", ID: outcome, Resource: "probe:" + outcome, Correlation: "declared_exact", Qualified: true, Observation: o, Finding: evidence.InterpretProbe(o, true)}
+		d.Probes.Items = append(d.Probes.Items, probe)
+	}
+	setDoctorReport(v.Ops, d)
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Human = true
+	for _, node := range []string{"other", d.Selection.Node} {
+		v.HumanView = &panelHumanView{CanResources: true, Selected: &controller.HumanAccount{Enabled: true, Grants: []controller.AccessGrant{
+			{Operation: "diagnosis", Node: d.Selection.Node, Resource: d.Selection.Resource},
+			{Operation: "resources", Node: node, Resource: d.Selection.Resource},
+		}}}
+		var out strings.Builder
+		if err := tpl.ExecuteTemplate(&out, "diagnosis", v); err != nil {
+			t.Fatal(err)
+		}
+		html := out.String()
+		if strings.Contains(html, "/human/resources?node=fixture-node") != (node == d.Selection.Node) || strings.Contains(html, "repair-preview") {
+			t.Fatal("incorrect scoped actions", node)
+		}
+		for _, id := range []string{"doctor-probe-0", "doctor-probe-2"} {
+			if !strings.Contains(html, `href="#`+id+`"`) || strings.Count(html, `id="`+id+`"`) != 1 {
+				t.Fatal("missing probe target", id)
+			}
+		}
+		if strings.Contains(html, `href="#doctor-probe-1"`) {
+			t.Fatal("successful probe counted")
+		}
 	}
 }
 

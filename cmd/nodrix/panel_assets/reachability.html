@@ -8,7 +8,7 @@
 {{end}}
 {{define "probe_rows"}}
 {{if .rows}}<div class="table-wrap"><table><thead><tr><th>{{t .page.Lang "probe_origin"}}</th><th>{{t .page.Lang "probe_destination"}}</th><th>{{t .page.Lang "probe_test"}}</th><th>{{t .page.Lang "probe_observed_outcome"}}</th><th>{{t .page.Lang "probe_evidence"}}</th><th>{{t .page.Lang "details"}}</th></tr></thead><tbody>
-{{range .rows}}<tr>
+{{range $i, $row := .rows}}<tr{{if $.doctor}} id="doctor-probe-{{$i}}" tabindex="-1"{{end}}>
 <td data-label="{{t $.page.Lang "probe_origin"}}">{{if $.page.Human}}<bdi>{{.Node}}</bdi>{{else}}<a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a>{{end}}{{with .Observation}}{{template "probe_location" (dict "location" .Spec.SourceLocation "lang" $.page.Lang)}}{{end}}</td>
 <td data-label="{{t $.page.Lang "probe_destination"}}">{{with .Observation}}<bdi>{{.Spec.Address}}{{if .Spec.Port}} · {{.Spec.Port}}{{end}}</bdi>{{template "probe_location" (dict "location" .Spec.TargetLocation "lang" $.page.Lang)}}{{else}}{{t $.page.Lang "unknown"}}{{end}}</td>
 <td data-label="{{t $.page.Lang "probe_test"}}"><bdi>{{.ID}}</bdi>{{with .Observation}}<small class="sub"><bdi>{{.Spec.Kind}}</bdi> · {{t $.page.Lang (printf "probe_layer_%s" .Spec.Layer)}}</small>{{end}}</td>
@@ -64,7 +64,7 @@
 {{end}}
 {{define "diagnosis"}}
 <div class="page-head">
-{{if or (not .Human) .HumanView.CanResources}}<a class="back-link" href="{{if .Human}}/human/resources{{else}}/connectivity{{end}}?node={{index .Ops.Form "node"}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "connectivity"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanResources}}<a class="back-link" href="{{if .Human}}/human/resources{{else}}/connectivity?node={{index .Ops.Form "node"}}{{end}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "connectivity"}}</a>{{end}}
 <h1>{{t .Lang "dr_title"}}</h1>
 {{with .Ops.Doctor}}<p>{{t $.Lang "dr_count"}} · <bdi data-doctor-count>{{len $.Ops.Diagnosis.Rows}}</bdi> · {{t $.Lang "dr_no_auto"}}</p>{{else}}<p>{{t .Lang "doctor_select_resource"}}</p>{{end}}</div>
 {{if not .Human}}<nav class="tabs" aria-label="{{t .Lang "monitoring"}}"><a href="/monitoring">{{t .Lang "monitoring"}}</a><a href="#doctor-findings" aria-current="page">{{t .Lang "dr_title"}}</a><a href="/monitoring/reachability">{{t .Lang "dr_probes"}}</a></nav>{{end}}
@@ -86,10 +86,10 @@
 </section>
 <div class="network-columns mt-diagnosis dr-columns">
 <section class="card"><h2>{{t $.Lang "diagnosis"}}</h2>
-{{range $.Ops.Diagnosis.Rows}}<p class="dr-note">{{if and (eq .Target "doctor-probes") (not .Observed.IsZero)}}<bdi>{{.Node}} / {{.Resource}}</bdi> · {{end}}{{t $.Lang .Next}}</p>{{end}}
+{{range $.Ops.Diagnosis.Rows}}<p class="dr-note">{{if .Probe}}<bdi>{{.Node}} / {{.Resource}}</bdi> · {{end}}{{t $.Lang .Next}}</p>{{end}}
 {{range .Findings}}{{if or (eq .Code "doctor_intentionally_stopped") (eq .Code "doctor_detached") (eq .Code "doctor_local_observed")}}<p class="dr-note">{{t $.Lang .Code}} {{t $.Lang .NextCheck}}</p>{{end}}{{end}}
 <div class="context-actions">
-{{if or (not $.Human) $.HumanView.CanResources}}<a class="button" href="{{if $.Human}}/human/resources{{else}}/connectivity{{end}}?node={{.Selection.Node}}&amp;q={{.Selection.Resource}}">{{t $.Lang "dr_open"}}</a>{{end}}
+{{if or (not $.Human) ($.HumanView.Selected.Allows "resources" .Selection.Node .Selection.Resource "")}}<a class="button" href="{{if $.Human}}/human/resources{{else}}/connectivity{{end}}?node={{.Selection.Node}}&amp;q={{.Selection.Resource}}">{{t $.Lang "dr_open"}}</a>{{end}}
 {{range .RecoveryPlan.Steps}}{{if and (eq .ExistingOperation "repair") .RepairRevision (or (not $.Human) ($.HumanView.Selected.Allows "operation_preview" $.Ops.Doctor.Selection.Node $.Ops.Doctor.Selection.Resource "repair"))}}<form method="post" action="{{if $.Human}}/human/jobs{{else}}/operations{{end}}/repair-preview" class="compact-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{opID}}"><input type="hidden" name="node" value="{{$.Ops.Doctor.Selection.Node}}"><input type="hidden" name="resource" value="{{$.Ops.Doctor.Selection.Resource}}"><input type="hidden" name="source" value="{{$.Ops.Doctor.Selection.Source}}"><input type="hidden" name="operation" value="{{$.Ops.Doctor.Selection.OperationID}}"><input type="hidden" name="fence" value="{{$.Ops.Doctor.Selection.Fence}}"><input type="hidden" name="epoch" value="{{$.Ops.Doctor.Selection.Epoch}}"><input type="hidden" name="writer_generation" value="{{$.Ops.Doctor.Selection.WriterGeneration}}"><input type="hidden" name="repair_revision" value="{{.RepairRevision}}"><button class="primary">{{t $.Lang "review_native_repair"}}</button></form>{{end}}{{end}}
 </div>
 </section>
@@ -124,7 +124,7 @@
 <section tabindex="-1" id="doctor-contact" class="card dr-evidence"><h2>{{t $.Lang "capability_contact"}}</h2><strong>{{t $.Lang (printf "cap_state_%s" .Management.State)}}</strong><dl><dt>{{t $.Lang "last_contact"}}</dt><dd>{{with .Management.LastContact}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd><dt>{{t $.Lang "capability_reason"}}</dt><dd><bdi>{{.Management.Reason}}</bdi></dd></dl></section>
 </div>
 <section tabindex="-1" id="doctor-runtime" class="card dr-evidence"><h2>{{t $.Lang "doctor_native_runtime"}}</h2>{{with .Runtime}}<strong>{{t $.Lang (printf "doctor_state_%s" $.Ops.Doctor.LocalState)}}</strong><p class="sub">{{t $.Lang (printf "cap_state_%s" .State)}} · <bdi>{{.SelectedRecentLocalReason}}</bdi></p>{{with .Candidate}}<p class="sub">{{t $.Lang "capability_source"}}: {{t $.Lang (printf "cap_state_%s" .Source.State)}} · {{t $.Lang "capability_receipt"}}: {{t $.Lang (printf "cap_state_%s" .Receipt.State)}}</p>{{template "runtime_components" (dict "lang" $.Lang "components" .Local.Components)}}<small class="sub mono"><bdi>{{.Reference.Stream}} · #{{.Reference.Sequence}} · {{.Reference.PayloadSHA256}}</bdi></small>{{end}}{{else}}<p>{{t $.Lang "unknown"}}</p>{{end}}</section>
-<section tabindex="-1" id="doctor-probes" class="card dr-evidence table-card"><h2>{{t $.Lang "doctor_linked_probes"}}</h2><p class="sub">{{t $.Lang "doctor_linked_notice"}}</p>{{template "probe_rows" (dict "rows" .Probes.Items "page" $)}}{{template "ops_pagination" $}}</section>
+<section tabindex="-1" id="doctor-probes" class="card dr-evidence table-card"><h2>{{t $.Lang "doctor_linked_probes"}}</h2><p class="sub">{{t $.Lang "doctor_linked_notice"}}</p>{{template "probe_rows" (dict "rows" .Probes.Items "page" $ "doctor" true)}}{{template "ops_pagination" $}}</section>
 {{else}}{{if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
 {{end}}
 

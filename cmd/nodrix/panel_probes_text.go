@@ -11,6 +11,7 @@ var panelProbeMessages = map[string][2]string{
 	"dr_impact":                    {"Impact", "دامنهٔ اثر"},
 	"dr_tunnel":                    {"Tunnel", "تونل"},
 	"dr_open":                      {"Inspect tunnel", "بررسی تونل"},
+	"dr_no_exact":                  {"No exact probe evidence for this revision on this page.", "در این صفحه شواهد آزمون منطبق با این نسخه موجود نیست."},
 	"dr_none":                      {"No issues flagged in the evidence shown. Peer and service availability still require separate checks.", "در شواهد نمایش‌داده‌شده مشکلی ثبت نشده است. دسترسی به همتا و سرویس را جداگانه بررسی کنید."},
 	"dr_more":                      {"Evidence and recovery options", "شواهد و گزینه‌های بازیابی"},
 	"dr_probes":                    {"Reachability", "دسترسی‌پذیری"},

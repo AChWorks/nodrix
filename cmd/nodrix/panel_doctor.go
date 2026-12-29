@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -14,6 +15,7 @@ import (
 // not problems. The original report remains available for inspection.
 type doctorFindingRow struct {
 	Code, Next, Tone, Target string
+	Probe                    bool
 	Node, Resource           string
 	Observed                 time.Time
 }
@@ -53,15 +55,27 @@ func doctorPresentationFor(d controller.DoctorReport) doctorPresentation {
 		}
 		view.Rows = append(view.Rows, row)
 	}
-	for _, probe := range d.Probes.Items {
-		if probe.Correlation != "declared_exact" || !probe.Qualified || probe.Observation == nil || probe.Observation.Outcome == "success" {
+	anyExact := false
+	for i, probe := range d.Probes.Items {
+		if probe.Correlation != "declared_exact" || probe.Observation == nil {
 			continue
 		}
-		// A test result applies to that attempt. Never infer a cause or a
-		// failure of the tunnel from a declared association.
+		anyExact = true
+		if probe.Qualified && probe.Observation.Outcome == "success" {
+			continue
+		}
+		// A stale attempt retains its timestamp, but not a current outcome.
+		// Even a qualified failure is evidence for just that attempt.
 		view.Rows = append(view.Rows, doctorFindingRow{
-			Code: probe.Finding.Code, Next: probe.Finding.NextCheck, Tone: "uncertain", Target: "doctor-probes",
+			Code: probe.Finding.Code, Next: probe.Finding.NextCheck, Tone: "uncertain",
+			Probe: true, Target: "doctor-probe-" + strconv.Itoa(i),
 			Node: probe.Node, Resource: probe.Resource, Observed: probe.Observation.ObservedAt,
+		})
+	}
+	if len(d.Probes.Items) > 0 && !anyExact {
+		view.Rows = append(view.Rows, doctorFindingRow{
+			Code: "dr_no_exact", Next: "check_probe_dependency", Tone: "uncertain", Target: "doctor-probes",
+			Node: d.Selection.Node, Resource: d.Selection.Resource,
 		})
 	}
 	return view
