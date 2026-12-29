@@ -39,8 +39,12 @@ export async function validateDoctorBrowser(page, base) {
                     const count = await page.locator("[data-doctor-count]").innerText();
                     if (Number(count) !== await page.locator("[data-doctor-finding]").count())
                         throw Error("Doctor finding count mismatch");
-                    const valid = await page.locator("[data-doctor-finding] a").evaluateAll(links =>
-                        links.every(a => a.hash && document.querySelectorAll(a.hash).length === 1));
+                    const valid = await page.locator("[data-doctor-finding]").evaluateAll(rows =>
+                        rows.every(row => {
+                            const links = row.querySelectorAll("a");
+                            return links.length === 1 && links[0].hash &&
+                                document.querySelectorAll(links[0].hash).length === 1;
+                        }));
                     if (!valid) throw Error("Missing or ambiguous Doctor evidence");
                 }
                 matrix.push({lang,theme,width,height,route:route.split("?")[0],status:response.status(),actual});
@@ -58,7 +62,7 @@ export async function validateDoctorBrowser(page, base) {
         throw Error("filter mismatch");
     await page.goto(base+detail+"?lang=en&receipt_age=1ns");
     const stale = await page.locator("main").innerText();
-    if (!stale.includes("Not qualified as recent") || !stale.includes("Stale"))
+    if (!stale.includes("Freshness unconfirmed") || !stale.includes("Stale"))
         throw Error("missing stale qualification");
     await page.goto(base+doctor+"&lang=fa");
     return {matrix,filter:true,staleView:true,doctor,fixture:base};
