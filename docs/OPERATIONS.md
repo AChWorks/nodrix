@@ -1796,9 +1796,7 @@ direct-primary behavior is unchanged. The canonical hostname, certificate
 trust, mTLS and admission/registration contracts are unchanged. An
 authenticated denial is not an alternate-route discovery signal.
 An offline selection can select the runtime address without any
-enrollment endpoint. This is support for a reachable independently
-configured compatible transparent TCP endpoint; automatic Agent-managed
-External overrides do not provision listeners. Use only a release implementing the selected configuration field.
+enrollment endpoint. External overrides do not provision listeners. Use only a release implementing the selected configuration field.
 
 For ordinary **SSH-assisted installation → Install & Connect**, select the
 same verified release/profile, optional mirror, enrollment and management

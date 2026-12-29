@@ -158,7 +158,18 @@ func (p *panel) relayInvitations(ctx context.Context, relay protocol.ManagedRela
 			if e != nil {
 				return nil, e
 			}
-			if obs.State != "pending" {
+			if obs.State == "enrolled" {
+				// A Join can precede the first authenticated route report.
+				// Keep showing the original invitation until the store owns
+				// the observed route, even across a subsequent nil report.
+				reported, err := p.backup.store.HasReportedManagementPath(ctx, cfg.Node)
+				if err != nil {
+					return nil, err
+				}
+				if reported {
+					continue
+				}
+			} else if obs.State != "pending" {
 				continue
 			}
 		} else {
