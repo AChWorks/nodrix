@@ -46,6 +46,13 @@ func (s *Store) registerConnectionOperations(m *http.ServeMux, timeout time.Dura
 		}
 		return s.ListConnections(ctx, q)
 	})
+	handle("POST /v1/connections/external-check", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v ExternalCheck
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("external_check")
+		}
+		return s.RunExternalCheck(ctx, v, actor)
+	})
 	handle("POST /v1/connections/save", func(ctx context.Context, r *http.Request, actor string) (any, error) {
 		var v ConnectionChange
 		if err := localapi.Decode(r, &v); err != nil {

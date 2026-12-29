@@ -52,6 +52,7 @@
 {{with .Evidence.Pair}}<p><bdi>{{.NodeA}} ↔ {{.NodeB}}</bdi></p>{{end}}
 </section>
 {{template "connection_checks_panel" (dict "page" $p "connection" . "live" true)}}
+{{template "external_checks" (dict "page" $p "connection" .)}}
 <div class="mt-members">
 {{range $i,$m:= .Evidence.Members}}
 <section class="card monitoring-member">

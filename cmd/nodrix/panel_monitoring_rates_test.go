@@ -147,6 +147,9 @@ func TestOverviewSummaryPresentation(t *testing.T) {
 		if err = tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
 			t.Fatal(err)
 		}
+		if !strings.Contains(b.String(), `href="/monitoring?view=connections">`+panelText(lang, "external_select")) || strings.Contains(b.String(), "data-external-check") {
+			t.Fatalf("%s overview should only link to the public check context", lang)
+		}
 		recent := strings.Index(b.String(), panelText(lang, "recent_operations"))
 		if recent < 0 || !strings.Contains(b.String()[recent:], `href="/operations"`) || !strings.Contains(b.String()[recent:], `href="/operations/new"`) {
 			t.Fatalf("%s missing recent operations navigation", lang)

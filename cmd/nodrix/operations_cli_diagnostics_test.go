@@ -163,6 +163,7 @@ func TestCreationBindFailurePreservesOnlyTypedSelectionDiagnostic(t *testing.T) 
 func TestOpsLostResponse(t *testing.T) {
 	for _, tc := range []struct{ action, path, input, outcome string }{
 		{"handoff-cancel", "/v1/protected-handoffs/a%2Fb/cancel", "", "submission_unknown"},
+		{"external-check", "/v1/connections/external-check", "{}", "submission_unknown"},
 		{"connection-delete-preview", "/v1/connections/delete-preview", "{}", "read_failed"},
 		{"connection-retirement-preview", "/v1/connections/retirement-preview", "{}", "read_failed"},
 		{"connection-delete-confirm", "/v1/connections/delete-confirm", "{}", "submission_unknown"},

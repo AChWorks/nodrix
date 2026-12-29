@@ -27,6 +27,7 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
+	publicObserver           externalObserver
 	db                       *pgxpool.Pool
 	alertDB                  *pgxpool.Pool
 	alertSlots               chan struct{}
@@ -91,8 +92,8 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // Both current schema modes share the same complete layout. The recovered
 // mode binds an explicitly selected writer; it is not a feature migration.
 const (
-	ControllerSchemaCurrent   = 33
-	ControllerSchemaRecovered = 34
+	ControllerSchemaCurrent   = 35
+	ControllerSchemaRecovered = 36
 )
 
 func SupportsControllerSchema(version int) bool {

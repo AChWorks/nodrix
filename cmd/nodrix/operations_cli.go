@@ -126,6 +126,7 @@ var opsCommands = map[string]opsCommand{
 	"creation-correction-preview":      {opsQuery, "/v1/creation-plans/correction-preview"},
 	"creation-evidence":                {opsQuery, "/v1/creation-plans/evidence"},
 	"connections":                      {opsGet, "/v1/connections"},
+	"external-check":                   {opsSubmit, "/v1/connections/external-check"},
 	"connection-save":                  {opsSubmit, "/v1/connections/save"},
 	"connection-detail":                {opsQuery, "/v1/connections/detail"},
 	"connection-suggest":               {opsQuery, "/v1/connections/suggest"},

@@ -148,7 +148,10 @@ requirements.
   permission to reactivate a retired writer or a stale restored database.
   The optional
   `-history-scope without_telemetry_history` deliberately omits raw telemetry
-  history, not required management state or delivery frontiers. Native
+  history. The database still includes management records and delivery
+  frontiers, including explicit public-check receipts and their normalized
+  results. A recovered writer never re-submits them. Only the current
+  writer's checks appear as current evidence. Native
   executable and service profile are selectable. Optional `-references FILE`
   accepts a protected JSON array of `{"scope":"...","locator":"..."}`
   declarations for external material; locators are opaque, not automatically
@@ -350,7 +353,7 @@ a trusted local issuer explicitly before expecting automated [Agent client
 renewal](AGENT-RENEWAL.md). Preserve each Agent’s protected credential state
 with its journal and keep the original identity material available.
 
-Controller schema 33/34 and Agent Journal 28/29 encode the ordinary/recovered
+Controller schema 35/36 and Agent Journal 28/29 encode the ordinary/recovered
 writer distinction, with complete current layouts. Telemetry uses schema 5.
 Ordinary operations do not modify the schema marker. Current-format backup
 and independent staging preserve identity, exact pending operations, claims,

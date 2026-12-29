@@ -1,6 +1,6 @@
 CREATE TABLE controller_identity (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
- epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (33,34)),
+ epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (35,36)),
  -- Optional durable clock proof seed, not an enrollment credential.
  source_clock_seed bytea,
  writer_generation text NOT NULL DEFAULT ''
@@ -512,3 +512,19 @@ CREATE TABLE public.writer_handover_receipts (
  -- Exact retained generated pairing evidence, not inferred from desired rows.
  pairing_receipts jsonb NOT NULL DEFAULT '{}'::jsonb
 );
+
+-- The reservation commits before external IO. A delivery interrupted after
+-- submission is never reissued by replaying a panel/API request.
+CREATE TABLE external_checks (
+ ordinal bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ writer_generation text NOT NULL, request_id text NOT NULL,
+ kind text NOT NULL, connection_id text NOT NULL, revision bigint NOT NULL,
+ actor text NOT NULL, change_sha256 text NOT NULL,
+ provider text NOT NULL, method text NOT NULL, address text NOT NULL, port integer NOT NULL,
+ started_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ completed_at timestamptz, measurement jsonb,
+ UNIQUE(writer_generation,request_id),
+ CHECK ((measurement IS NULL) = (completed_at IS NULL))
+);
+CREATE INDEX external_checks_latest ON external_checks
+ (writer_generation,kind,connection_id,revision,ordinal DESC);

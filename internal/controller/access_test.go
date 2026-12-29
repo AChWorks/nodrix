@@ -665,6 +665,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 			}
 		}
 	}
+	checkExternalAccess(t, ctx, s, tlsServer.URL, client, call, newChange, tokenB)
 	// Native authority state changes independently; service references
 	// retain history and report drift rather than silently rebinding.
 	must(s.Enqueue(ctx, protocol.Command{ID: "catalog-link-remove", Node: "node-a", Resource: link, Action: "remove", Fence: setup.Fence}, "fixture-owner"))

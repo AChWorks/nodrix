@@ -322,10 +322,12 @@ func newPanelTemplate() (*template.Template, error) {
 			}
 			return fmt.Sprintf("%.3g", *v*8/1e6)
 		},
-		"fleetOrdinal": func(i int) int { return i + 1 },
-		"capacity":     capacityValue,
-		"engine":       panelEngine,
-		"opID":         diagnostic.NewRequestID,
+		"fleetOrdinal":   func(i int) int { return i + 1 },
+		"capacity":       capacityValue,
+		"engine":         panelEngine,
+		"externalMS":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+		"externalTarget": externalTarget,
+		"opID":           diagnostic.NewRequestID,
 		"probeDuration": func(ns int64) string {
 			d := time.Duration(ns)
 			if d >= time.Second {

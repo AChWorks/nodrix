@@ -120,6 +120,7 @@ func (p *panel) humanRoutes() {
 	p.mux.HandleFunc("POST /human/connections/confirm", p.withHuman(p.humanConnectionConfirm))
 	p.mux.HandleFunc("POST /human/connections/correction", p.withHuman(p.humanConnectionCorrection))
 	p.mux.HandleFunc("POST /human/connections/group/save", p.withHuman(p.humanConnectionGroupSave))
+	p.mux.HandleFunc("POST /human/connections/{kind}/{id}/external-check", p.withHuman(p.externalCheck))
 	p.mux.HandleFunc("GET /human/connections/{kind}/{id}", p.withHuman(p.humanConnectionDetail))
 	p.mux.HandleFunc("GET /human/services", p.withHuman(p.humanServices))
 	p.mux.HandleFunc("GET /human/services/edit", p.withHuman(p.humanServiceEdit))

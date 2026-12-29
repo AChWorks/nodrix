@@ -61,7 +61,7 @@
 <div class="ov-legend">{{range .ConnectionLifecycle}}
 <span data-lifecycle-bucket="{{.State}}" {{if not .Count}}hidden{{end}} class="ov-dot s-{{.State}}" title="{{t $.Lang (printf "overview_lifecycle_%s" .State)}}">{{.Count}} {{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else if eq .State "inactive"}}{{t $.Lang "ov_off"}}{{else if eq .State "mixed"}}{{t $.Lang "ov_mixed"}}{{else}}{{t $.Lang "ov_unknown"}}{{end}}</span>{{end}}</div></section>
 {{template "traffic_card" (dict "Lang" $.Lang "overview" true "traffic" .Traffic "at" .AsOf "total" (countTotal .Contacts) "preview" (len .Fleet.Summary.Preview))}}</div>
-<div class="ov-iran card"><strong>{{t $.Lang "ov_iran"}}</strong><bdi>Check-Host · Ping · R2</bdi><span class="ov-dot">{{t $.Lang "ov_future"}}</span><a href="/monitoring/reachability">{{t $.Lang "ov_probes"}}{{template "panel_icon" "chevron-right"}}</a></div>
+<div class="ov-iran card"><strong>{{t $.Lang "ov_reach"}}</strong><bdi>Check-Host · Ping / TCP</bdi><span>{{t $.Lang "external_on_demand"}}</span><a href="/monitoring?view=connections">{{t $.Lang "external_select"}}{{template "panel_icon" "chevron-right"}}</a></div>
 <section class="overview-signal" data-overview-findings>
 <a href="/monitoring?view=incidents&amp;state=active" class="{{if .RecordedFindings}}ov-alert{{end}}">{{template "panel_icon" "alert"}}{{t $.Lang "ov_find"}} <bdi>{{.RecordedFindings}}</bdi></a>
 {{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
@@ -70,7 +70,7 @@
 <div class="ov-tools" hidden><div class="ov-switch">
 <button type="button" data-view="connections">{{t $.Lang "ov_tunnels"}}</button>
 <button type="button" data-view="fleet">{{t $.Lang "ov_fleet"}}</button>
-<a href="/monitoring/reachability">{{t $.Lang "ov_reach"}}{{template "panel_icon" "chevron-right"}}</a></div>
+<a href="/monitoring/reachability">{{t $.Lang "ov_probes"}}{{template "panel_icon" "chevron-right"}}</a></div>
 <div class="ov-controls">
 <input type="search" aria-label="{{t $.Lang "ov_search"}}" placeholder="{{t $.Lang "ov_search"}}">
 <span class="select-control"><select aria-label="{{t $.Lang "status"}}"><option value="">{{t $.Lang "ov_filter"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>

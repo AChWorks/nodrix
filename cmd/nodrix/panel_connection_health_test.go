@@ -100,8 +100,10 @@ func TestConnectionHealthProjection(t *testing.T) {
 
 func TestConnectionHealthVocabulary(t *testing.T) {
 	for prefix, states := range map[string]string{
-		"path_result_": "unmeasured observed issue unconfirmed unknown mixed paused stale",
-		"path_reason_": "contact_unverified observer_binding_failed observer_tool_unavailable configuration_unqualified dependency_changed stale measurement_unavailable response_absent refused unexpected_response no_reply timeout paused canceled unavailable",
+		"path_result_":     "unmeasured observed issue unconfirmed unknown mixed paused stale",
+		"external_state_":  "running interrupted complete partial inconclusive unavailable rate_limited timeout",
+		"external_reason_": "ping_reply tcp_connected ping_partial tcp_refused ping_timeout tcp_timeout observer_error invalid_result no_result",
+		"path_reason_":     "contact_unverified observer_binding_failed observer_tool_unavailable configuration_unqualified dependency_changed stale measurement_unavailable response_absent refused unexpected_response no_reply timeout paused canceled unavailable",
 	} {
 		for _, state := range strings.Fields(states) {
 			key := prefix + state

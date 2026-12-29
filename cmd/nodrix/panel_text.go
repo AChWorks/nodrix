@@ -55,8 +55,6 @@ var panelMessages = map[string][2]string{
 	"ov_send":         {"Send", "ارسال"},
 	"ov_all":          {"All", "همه"},
 	"ov_rate_note":    {"nodes reporting · excludes loopback", "نود · نمونه‌های تازه از ۶۴ نود اول، بدون loopback"},
-	"ov_iran":         {"Reachability from Iran", "دسترسی از ایران"},
-	"ov_future":       {"Planned for R2", "در برنامهٔ R2"},
 	"ov_reach":        {"External reachability", "دسترسی بیرونی"},
 	"ov_probes":       {"Configured probes", "پایش‌های تنظیم‌شده"},
 	"ov_tunnels":      {"Connections", "تونل‌ها"},

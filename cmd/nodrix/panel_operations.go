@@ -167,6 +167,7 @@ func (p *panel) operationalRoutes() {
 		{"POST /connectivity/connections/correction", p.operationalConnectionCorrection},
 		{"POST /connectivity/connections/workflow/{id}/retirement", p.operationalConnectionRetirement},
 		{"POST /connectivity/connections/workflow/{id}/delete", p.operationalConnectionDelete},
+		{"POST /connectivity/connections/{kind}/{id}/external-check", p.externalCheck},
 		{"GET /connectivity/connections/{kind}/{id}", p.operationalConnectionDetail},
 		{"POST /connectivity/connections/group/save", p.operationalConnectionGroupSave},
 		{"GET /connectivity/services", p.operationalServices},

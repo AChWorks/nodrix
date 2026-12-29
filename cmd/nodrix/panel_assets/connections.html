@@ -55,6 +55,7 @@
 <td data-label="{{t $.Lang "net_evidence"}}"><div data-connection-live="list-{{.Kind}}-{{.ID}}-{{.Revision}}">{{template "connection_local_checks" (dict "lang" $.Lang "evidence" .NativeEvidence)}}{{template "connection_check_list" (dict "row" . "page" $)}}</div></td>
 <td data-label="{{t $.Lang "connection_list_progress"}}">{{if .Retired}}{{t $.Lang "connection_retired"}}{{else}}{{with .Progress}}<span class="status s-{{.State}}">{{if eq .State "complete"}}{{t $.Lang "connection_setup_done"}}{{else}}{{t $.Lang .State}}{{end}}</span>{{else}}{{t $.Lang "connection_group"}}{{end}}{{end}}</td><td data-label="{{t $.Lang "details"}}"><details class="member-evidence"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "details"}}</summary><h4>{{t $.Lang "connection_list_engine_mode"}}</h4>{{range .NativeEvidence}}<div><bdi>{{.Node}}</bdi> · <bdi>{{if .Mode}}{{nativeEngineModeLabel (engine .Resource) .Mode}}{{else}}{{nativeEngineLabel (engine .Resource)}}{{end}}</bdi>{{if .Role}} · <bdi>{{.Role}}</bdi>{{end}}</div>{{else}}{{range .Engines}}<span class="chip"><bdi>{{nativeEngineLabel .}}</bdi></span> {{else}}—{{end}}{{end}}<small class="sub">{{t $.Lang "connection_members"}}: {{.Members}}</small><div data-connection-live="facts-{{.Kind}}-{{.ID}}-{{.Revision}}"><h4>{{t $.Lang "connection_list_health"}}</h4>{{range .NativeEvidence}}<div><bdi>{{.Node}}</bdi> · {{if eq .State "not_read"}}{{t $.Lang "connection_list_not_read"}}{{else}}{{t $.Lang (printf "doctor_state_%s" .State)}}{{if .Reason}} · {{t $.Lang .Reason}}{{end}}{{end}}</div>{{else}}{{t $.Lang "connection_list_detail_required"}}{{end}}<h4>{{t $.Lang "connection_list_freshness"}}</h4>{{range .NativeEvidence}}<div><bdi>{{.Node}}</bdi> · {{if .SourceFreshness}}{{t $.Lang "connection_source_freshness"}}: {{t $.Lang (printf "connection_freshness_%s" .SourceFreshness)}} / {{t $.Lang "connection_receipt_freshness"}}: {{t $.Lang (printf "connection_freshness_%s" .ReceiptFreshness)}}{{if not .ReceivedAt.IsZero}} · <bdi>{{date .ReceivedAt}}</bdi>{{end}}{{else}}{{t $.Lang "connection_list_unavailable"}}{{end}}</div>{{else}}{{t $.Lang "connection_list_unavailable"}}{{end}}<h4>{{t $.Lang "connection_list_traffic"}}</h4>{{range .Traffic}}<div><bdi>{{.Node}} · {{.Resource}}</bdi> · {{if eq .State "observed"}}{{t $.Lang "monitoring_rate_ingress"}}: <bdi>{{monitoringBitrate .Ingress}}</bdi> / {{t $.Lang "monitoring_rate_egress"}}: <bdi>{{monitoringBitrate .Egress}}</bdi><small class="sub">{{t $.Lang "received_at"}}: <bdi>{{date .ReceivedAt}}</bdi></small>{{else if eq .State "not_read"}}{{t $.Lang "connection_list_not_read"}}{{else}}{{t $.Lang "connection_list_traffic_unavailable"}}{{end}}</div>{{else}}{{t $.Lang "connection_list_traffic_unavailable"}}{{end}}</div></details></td><td>{{if or (not $.Human) .ManageAllowed}}<a class="button link-manage" href="{{connectionLink $.Human .Kind .ID}}">{{t $.Lang "connection_manage"}}</a>{{end}}</td></tr>{{end}}</tbody>{{end}}</table></div><p class="sub">{{t .Lang "net_local_help"}}</p><details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "net_guide"}}</summary><p class="sub">{{t .Lang "connection_list_native_notice"}}</p><p class="sub">{{t .Lang "connection_list_traffic_notice"}}</p><p class="sub">{{t .Lang "connection_evidence_notice"}}</p></details>{{else if .Ops.ReadComplete}}<div class="empty">{{if or .Ops.Query.Search .Ops.Query.Node .Ops.Query.Cursor (eq .Ops.Query.State "retired")}}<p>{{t .Lang "no_operational_records"}}</p>{{else}}{{if or (not .Human) .HumanView.CanConnectionNew}}<p>{{t .Lang "ui_connections_empty"}}</p><a class="button" href="{{connectionBase .Human}}/new">{{t .Lang "connection_new"}}</a>{{else}}<p>{{t .Lang "ui_connections_empty_read"}}</p>{{end}}{{end}}</div>{{else}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{template "ops_pagination" .}}</section>
 {{else if eq .Page "connection_detail"}}
+{{with index .Ops.Form "external_return"}}<a class="button" href="{{.}}">{{t $.Lang "external_return"}}</a>{{end}}
 <div class="connection-title"><div class="page-head connection-heading">{{if or (not .Human) .HumanView.CanConnections}}<a class="back-link" href="{{connectionBase .Human}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "connections"}}</a>{{end}}<h1>{{if .Ops.Connection}}<bdi>{{.Ops.Connection.Name}}</bdi>{{else}}{{t .Lang "connection_detail"}}{{end}}</h1></div>{{if .Human}}{{template "connection_tabs" .}}{{else}}<details class="connection-links"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "connectivity"}}</summary>{{template "owner_connectivity_tabs" .}}</details>{{end}}</div>{{if and .Ops.Connection (eq .Ops.Connection.Revision 1) (or (and (eq .Notice (t .Lang "connection_confirmed")) (eq .Ops.Connection.Kind "workflow")) (and (eq .Notice (t .Lang "connection_saved")) (eq .Ops.Connection.Kind "group")))}}{{template "connection_steps" (dict "lang" .Lang "current" "result")}}{{end}}
 <p hidden data-check-error role="status">{{t $.Lang "monitor_retry"}}</p><div class="detail-views connection-views" data-detail-views data-detail-initial="{{if or .Error .Ops.ConnectionDelete .Ops.ConnectionRetirement .Ops.CorrectionValues .Ops.CorrectionView .Ops.ConnectionEvidenceFailure .Ops.ConnectionStatusFailure}}all{{else}}connection-view-overview{{end}}">
 <nav class="tabs detail-navigation" data-detail-navigation aria-label="{{t .Lang "ui_connection_sections"}}"><a href="#connection-view-overview">{{t .Lang "overview"}}</a>{{if or .Ops.Connection .Ops.ConnectionEvidenceFailure}}<a href="#connection-view-members">{{t .Lang "native_resources"}}</a>{{end}}{{if .Ops.Connection}}<a href="#connection-view-traffic">{{t .Lang "ui_traffic_tests"}}</a>{{end}}{{if or .Ops.ConnectionStatus .Ops.ConnectionStatusFailure}}<a href="#connection-view-history">{{t .Lang "ui_history"}}</a>{{end}}</nav>
@@ -77,6 +78,7 @@
 {{with $.Ops.ConnectionStatus}}<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "id"}}</summary><p><bdi class="mono">{{.Plan.WorkflowID}}</bdi></p></details>{{end}}
 </section>
 {{template "connection_checks_panel" (dict "page" $ "connection" . "live" true)}}</div>
+{{template "external_checks" (dict "page" $ "connection" .)}}
 <section class="card connection-evidence">
 <div class="section-head"><h2>{{t $.Lang "net_delivery"}}</h2><a href="#connection-view-traffic">{{t $.Lang "ui_traffic_tests"}}</a></div>
 <div data-connection-live="members-{{.Kind}}-{{.ID}}-{{.Revision}}">
@@ -288,7 +290,7 @@
 {{template "connection_layer" (dict "layer" "application" "state" .Application "lang" $.lang "full" $.full)}}
 {{template "connection_layer" (dict "layer" "endpoint" "state" .Endpoint "lang" $.lang "full" $.full)}}
 {{template "connection_layer" (dict "layer" "overlay" "state" .Overlay "lang" $.lang "full" $.full)}}
-{{if and $.full .Public}}<span data-layer="public" data-state="{{.Public}}">{{t $.lang "path_public"}} <strong>{{t $.lang (printf "path_result_%s" .Public)}}</strong></span>{{end}}
+{{if and .Public (or $.full (ne .Public "unmeasured"))}}<span data-layer="public" data-state="{{.Public}}">{{t $.lang "path_public"}} <strong>{{t $.lang (printf "path_result_%s" .Public)}}</strong></span>{{end}}
 </div>
 {{end}}
 {{end}}
@@ -296,7 +298,7 @@
 {{define "connection_check_list"}}
 {{with .row}}
 {{if .Health}}{{template "connection_summary" (dict "health" .Health "lang" $.page.Lang)}}{{end}}
-{{if and .Checks (or (not $.page.Human) .Health)}}{{template "delivery_checks" (dict "checks" .Checks "lang" $.page.Lang)}}{{else if $.empty}}<span class="sub">{{t $.page.Lang "mt_missing_check"}}</span>{{end}}
+{{if and .Checks (or (not $.page.Human) .Health)}}{{template "delivery_checks" (dict "checks" .Checks "lang" $.page.Lang)}}{{else if and $.empty (not .External)}}<span class="sub">{{t $.page.Lang "mt_missing_check"}}</span>{{end}}
 {{end}}
 {{end}}
 
@@ -337,3 +339,63 @@
 {{if $review.ExistingResource}}<p class="alert">{{t $.lang "connection_batch_existing"}}</p>{{end}}
 {{if $review.AddressOverlap}}<p class="alert">{{t $.lang "connection_batch_overlap"}}</p>{{end}}
 {{if $review.BindObservationUnavailable}}<p>{{t $.lang "connection_bind_unavailable"}}</p>{{end}}{{range $review.BindFindings}}<p>{{t $.lang "connection_bind_recorded"}} <bdi>{{.Node}} · {{.Stage}} · {{.Resource}} · {{.Claim}}</bdi></p>{{end}}<details><summary>{{t $.lang "details"}}</summary>{{range $review.Plan.Stages}}<article class="record"><h3>{{t $.lang "stage"}} · <bdi>{{.ID}}</bdi></h3>{{range .Commands}}{{template "connection_review_member" (dict "lang" $.lang "command" . "retained" (index $review.RetainedJobs .ID))}}{{end}}{{range .Dependencies}}<p>{{t $.lang "connection_existing"}}: <bdi>{{.Node}} · {{.Resource}}</bdi></p>{{end}}</article>{{end}}</details>{{end}}
+
+{{define "external_checks"}}
+{{$p:=.page}}
+{{with .connection}}{{if and (not .Retired) (gt .Revision 0) (eq .Revision .CurrentRevision)}}
+<section id="external-check" class="card external-check">
+<div data-connection-live="external-{{.Kind}}-{{.ID}}-{{.Revision}}">
+{{with .External}}{{template "external_report" (dict "lang" $p.Lang "report" .)}}{{end}}
+</div>
+{{if .CanExternalCheck}}
+<details data-external-section>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "external_launch"}}</summary>
+<form method="post" action="{{connectionBase $p.Human}}/{{.Kind}}/{{.ID}}/external-check" class="fields busy-form" data-external-check data-working="{{t $p.Lang "working"}}" autocomplete="off">
+<input type="hidden" name="csrf" value="{{$p.CSRF}}">
+<input type="hidden" name="request_id" value="{{opID}}">
+<input type="hidden" name="revision" value="{{.Revision}}">
+<input type="hidden" name="writer_generation" value="{{.CurrentWriterGeneration}}">
+{{if $p.Ops.MonitoringCatalog}}<input type="hidden" name="return_to" value="monitoring">{{end}}
+<p class="sub">{{t $p.Lang "external_help"}}</p>
+<div class="mt-fields">
+<label>{{t $p.Lang "external_ip"}}<input type="text" name="address" required dir="ltr" autocomplete="off" spellcheck="false"></label>
+<label>{{t $p.Lang "external_method"}}<span class="select-control"><select name="check_method" required><option value="ping">Ping</option><option value="tcp">TCP</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<label data-operation-when="check_method:tcp">{{t $p.Lang "external_port"}}<input type="number" name="port" dir="ltr" min="1" max="65535" data-required-when-active></label>
+</div>
+<label class="check"><input type="checkbox" name="confirm_public" value="yes" required autocomplete="off">{{t $p.Lang "external_consent"}}</label>
+<button class="primary" type="submit">{{t $p.Lang "external_submit"}}</button>
+</form>
+</details>
+{{end}}
+</section>
+{{end}}{{end}}
+{{end}}
+
+{{define "external_report"}}
+{{$lang:=.lang}}
+{{with .report}}
+<div data-external-report>
+<div class="section-head"><h2>{{t $lang "path_public"}}</h2>
+<div class="mt-links"><strong>{{if eq .Provider "check_host"}}Check-Host{{else}}<bdi>{{.Provider}}</bdi>{{end}}</strong>
+<span class="chip">{{t $lang (printf "external_state_%s" .State)}}</span>
+<span class="sub">{{t $lang (printf "cap_state_%s" .Freshness)}}</span></div></div>
+<div class="mt-links"><bdi dir="ltr">{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}} · {{externalTarget .Address .Port}}</bdi>
+{{if not .CompletedAt.IsZero}}<small class="sub">{{t $lang "external_completed"}} <bdi>{{date .CompletedAt}}</bdi></small>
+{{else if not .StartedAt.IsZero}}<small class="sub">{{t $lang "external_started"}} <bdi>{{date .StartedAt}}</bdi></small>{{end}}</div>
+<div class="path-summary">
+<span data-public-region="iran" data-state="{{.Iran}}">{{t $lang "external_iran"}} <strong>{{t $lang (printf "path_result_%s" .Iran)}}</strong></span>
+<span data-public-region="other" data-state="{{.Other}}">{{t $lang "external_other"}} <strong>{{t $lang (printf "path_result_%s" .Other)}}</strong></span>
+</div>
+{{if .Observations}}
+<div class="table-wrap"><table data-adaptive><thead><tr><th>{{t $lang "external_location"}}</th><th>{{t $lang "external_observer"}}</th><th>{{t $lang "external_result"}}</th><th>{{t $lang "external_latency"}}</th></tr></thead>
+<tbody>{{range .Observations}}<tr data-public-observation>
+<td data-label="{{t $lang "external_location"}}">{{with .Location}}<bdi class="external-country">{{.Country}}</bdi> <bdi>{{.Group}}</bdi>{{if or .Network .ASN}}<small class="sub"><bdi>{{.Network}}</bdi> {{if .ASN}}<bdi>AS{{.ASN}}</bdi>{{end}}</small>{{end}}{{end}}</td>
+<td data-label="{{t $lang "external_observer"}}"><bdi>{{.ID}}</bdi></td>
+<td data-label="{{t $lang "external_result"}}"><span data-outcome="{{.Outcome}}">{{t $lang (printf "external_reason_%s" .Reason)}}</span></td>
+<td data-label="{{t $lang "external_latency"}}">{{with .LatencyMS}}<bdi dir="ltr">{{externalMS .}} ms</bdi>{{else}}—{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+{{end}}
+<p class="sub">{{t $lang "external_scope"}}</p>
+</div>
+{{end}}
+{{end}}
