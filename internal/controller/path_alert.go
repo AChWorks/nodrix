@@ -91,7 +91,7 @@ func matchingPathDeliveries(ctx context.Context, tx pgx.Tx, r AlertRouting, chan
 		}
 		// Conservative UTF-8 byte budget for Telegram's 4096-character
 		// sendMessage payload. Overflow stays eligible for its own send.
-		next := size + 2 + len(alertText(v.Message))
+		next := size + 2 + len(telegramText(v.Message))
 		if next > telegramTextBudget {
 			break
 		}
