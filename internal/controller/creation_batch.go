@@ -119,7 +119,7 @@ func (s *Store) previewBatchWithInventory(ctx context.Context, d CreationBatchDr
 				if !n.managedComplete {
 					path.InventoryIncomplete = true
 				}
-				if n.resources[c.Resource.Key()] {
+				if n.resources[c.Resource.Key()] || n.resources[exclusiveCreationClaim(c.Resource)] {
 					path.ExistingResource = true
 				}
 				for _, addr := range privateEndpoints(c.Resource) {
@@ -220,6 +220,18 @@ func invalidBatch(stage string) error {
 	return diagnostic.Known("creation.batch."+stage, "validation", errors.New("select independent paths to one destination with distinct workflow and native resource identities"))
 }
 
+// The adapters own the exact local address and route keys. In particular
+// a distinct route metric can legitimately target the same destination.
+func exclusiveCreationClaim(r protocol.Resource) string {
+	switch {
+	case r.Route != nil && r.Route.Metric != nil:
+		return (engine.RouteBinding{}).Claims(r)[0]
+	case r.Address != nil:
+		return (engine.LogicalAddress{}).Claims(r)[0]
+	}
+	return ""
+}
+
 // Reuse of the same installed dependency is intentional. An ensure of
 // that dependency by a sibling in the same batch is not independent.
 func validateCreationBatch(plans []CreationPlanRecord) error {
@@ -229,6 +241,7 @@ func validateCreationBatch(plans []CreationPlanRecord) error {
 	seen := map[string]bool{}
 	owned := map[accessPair]string{}
 	operations := map[string]string{}
+	claims := map[accessPair]string{}
 
 	var combined CreationPlanRecord
 	for _, p := range plans {
@@ -251,6 +264,13 @@ func validateCreationBatch(plans []CreationPlanRecord) error {
 					return invalidBatch("resource")
 				}
 				owned[key] = p.WorkflowID
+				if claim := exclusiveCreationClaim(c.Resource); claim != "" {
+					k := accessPair{c.Node, claim}
+					if other := claims[k]; other != "" && other != key.Resource {
+						return invalidBatch("resource")
+					}
+					claims[k] = key.Resource
+				}
 				if prev := operations[c.ID]; prev != "" && prev != p.WorkflowID {
 					return invalidBatch("operation")
 				}
@@ -267,6 +287,13 @@ func validateCreationBatch(plans []CreationPlanRecord) error {
 	}
 	for _, p := range plans {
 		for _, stage := range p.Stages {
+			for _, c := range stage.Commands {
+				for _, dep := range resourceAccessPairs(c.Node, c.Resource) {
+					if prev := owned[dep]; prev != "" && prev != p.WorkflowID {
+						return invalidBatch("resource")
+					}
+				}
+			}
 			for _, d := range stage.Dependencies {
 				if prev := owned[accessPair{d.Node, d.Resource}]; prev != "" && prev != p.WorkflowID {
 					return invalidBatch("resource")

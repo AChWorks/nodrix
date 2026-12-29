@@ -44,7 +44,13 @@ func TestConnectionBatchDraft(t *testing.T) {
 	if err != nil || first.Values.Has(stagedPath) || first.Values.Get("name") != v.Get("name") {
 		t.Fatal("remove changed remaining path")
 	}
-	first, err = d.changePath("discard")
+	d.Values.Set("configured_transfer", "none")
+	d.Values.Set("transfer", "frp")
+	d.Values.Set("path_action", "discard")
+	first, editing, apply, err := postedConnectionDraft(d.Values, true)
+	if !editing || apply {
+		t.Fatal("discard of unfinished selection must restore the exact previous path")
+	}
 	if err != nil || first.Values.Has(stagedPath) || first.Values.Get("name") != v.Get("name") {
 		t.Fatal("discard lost first path")
 	}

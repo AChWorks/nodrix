@@ -25,6 +25,16 @@ func batchFixture() CreationBatchDraft {
 	return CreationBatchDraft{Paths: []PairCreationDraft{a, b, path("parallel-c", "node-b", "0.0.0.0:22103")}}
 }
 
+const batchLink = "lnk_11111111111111111111111111111111"
+
+func batchRoute(node, id, link string, metric uint32) PairEndpoint {
+	return PairEndpoint{Node: node, Resource: protocol.Resource{Engine: "route", Instance: id, Route: &protocol.RouteBinding{LinkID: link, Source: "192.0.2.10", Destination: "192.0.2.20", Metric: &metric}}}
+}
+
+func batchSTL(id string) PairEndpoint {
+	return PairEndpoint{Node: "node-c", Resource: protocol.Resource{Engine: "stl", Instance: id, Link: &protocol.Link{Backend: "gre", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.0.0.1/30", Peer: "10.0.0.2/30"}}}
+}
+
 func TestCreationBatchSelections(t *testing.T) {
 	for _, tc := range []struct {
 		name, stage string
@@ -47,7 +57,27 @@ func TestCreationBatchSelections(t *testing.T) {
 		{"owned-dependency", "creation.batch.resource", func(p []PairCreationDraft) {
 			p[0].Reuse = []InspectSelection{{Node: "node-c", Resource: "frp:parallel-c"}}
 		}},
+		{"same-route", "creation.batch.resource", func(p []PairCreationDraft) {
+			p[0].Connectivity = []PairEndpoint{batchRoute("node-c", "r1", batchLink, 100)}
+			p[1].Connectivity = []PairEndpoint{batchRoute("node-c", "r2", "lnk_22222222222222222222222222222222", 100)}
+		}},
+		{"shared-attachment-distinct-metrics", "", func(p []PairCreationDraft) {
+			p[0].Connectivity = []PairEndpoint{batchRoute("node-c", "r1", batchLink, 100)}
+			p[1].Connectivity = []PairEndpoint{batchRoute("node-c", "r2", batchLink, 101)}
+		}},
+		{"same-route-other-node", "", func(p []PairCreationDraft) {
+			p[0].Connectivity = []PairEndpoint{batchRoute("node-c", "r1", batchLink, 100)}
+			p[1].Connectivity = []PairEndpoint{batchRoute("node-a", "r2", batchLink, 100)}
+		}},
+		{"implicit-dependency", "creation.batch.resource", func(p []PairCreationDraft) {
+			p[0].Connectivity = []PairEndpoint{batchRoute("node-c", "r1", batchLink, 100)}
+			p[1].Connectivity = []PairEndpoint{batchSTL(batchLink)}
+		}},
 		{"duplicate-address", "", func(p []PairCreationDraft) {
+			p[0].Connectivity = []PairEndpoint{batchSTL(batchLink)}
+			p[1].Connectivity = []PairEndpoint{batchSTL("lnk_22222222222222222222222222222222")}
+		}},
+		{"same-local-allocation", "creation.batch.resource", func(p []PairCreationDraft) {
 			for i := range p {
 				p[i].Connectivity = []PairEndpoint{pairFixtureAddress("node-c", p[i].WorkflowID, "192.0.2.3")}
 			}
@@ -66,7 +96,7 @@ func TestCreationBatchSelections(t *testing.T) {
 				t.Fatalf("expected %q, got %v", tc.stage, err)
 			}
 			for _, path := range v.Paths {
-				if path.AddressOverlap != (tc.name == "duplicate-address") {
+				if path.AddressOverlap != (tc.name == "duplicate-address" && path.Plan.WorkflowID != "parallel-c") {
 					t.Fatal("incorrect address warning")
 				}
 			}
@@ -199,6 +229,18 @@ func checkCreationBatchAccess(t *testing.T, ctx context.Context, s *Store, url s
 	must(e)
 	if len(observed.Paths[0].BindFindings) != 1 || len(observed.Paths[1].BindFindings) != 0 {
 		t.Fatal("pending bind attribution failed")
+	}
+	pending := batchRoute("node-c", "queued-route", batchLink, 100)
+	must(s.Enqueue(ctx, protocol.Command{ID: "batch-route-job", Node: pending.Node, Resource: pending.Resource, Action: "ensure"}, "fixture-owner"))
+	routes := CreationBatchDraft{}
+	for i, metric := range []uint32{100, 101} {
+		id := []string{"same-metric", "other-metric"}[i]
+		routes.Paths = append(routes.Paths, PairCreationDraft{WorkflowID: id, Pair: CreationPair{"node-a", "node-c"}, Connectivity: []PairEndpoint{batchRoute("node-c", id, batchLink, metric)}})
+	}
+	observed, e = s.PreviewPanelCreationBatch(ctx, routes, "fixture-owner")
+	must(e)
+	if !observed.Paths[0].ExistingResource || observed.Paths[1].ExistingResource {
+		t.Fatal("pending route metric comparison")
 	}
 	var scoped CreationBatchReview
 	must(json.Unmarshal(call(token, "creation_batch_preview", overlap, 200), &scoped))

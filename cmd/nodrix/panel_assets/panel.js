@@ -715,7 +715,10 @@ function bindConnectionIntent(form, listen) {
   const previewPath = () => {
     if (!preview) return;
     const selected = key => {
-      const value=form.elements.namedItem(key), search=value.closest("[data-node-picker]").querySelector("[data-node-search]");
+      const value = form.elements.namedItem(key);
+      // Staged paths share a read-only destination without a picker.
+      if (value.readOnly) return value.value;
+      const search = value.closest("[data-node-picker]").querySelector("[data-node-search]");
       return search.hidden || search.value===value.value ? value.value : "";
     };
     const a=selected("node_a"), b=selected("node_b");
@@ -789,8 +792,10 @@ function bindConnectionIntent(form, listen) {
   listen(path, "change", refresh);
   listen(transfer, "change", refresh);
   listen(window, "pageshow", refresh);
-  // Runs before the busy state, including implicit submission and formnovalidate.
+  // Editing or discarding staged rows must work with an incomplete
+  // current selection. Add and Review still require a resolved intent.
   listen(form, "submit", event => {
+    if (event.submitter?.name === "path_action" && event.submitter.formNoValidate) return;
     if (refresh()) return;
     event.preventDefault();
     (conflict.hidden ? transfer : change).focus();

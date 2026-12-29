@@ -35,6 +35,10 @@ func creationBindClaims(c protocol.Command) ([]string, error) {
 		return (engine.Backhaul{}).Claims(c.Resource), nil
 	case "frp":
 		return (engine.FRP{}).Claims(c.Resource), nil
+	case "relay":
+		if c.Resource.Relay != nil {
+			return (&engine.RelayRuntime{}).Claims(c.Resource), nil
+		}
 	}
 	return nil, nil
 }

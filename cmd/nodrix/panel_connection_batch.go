@@ -135,7 +135,12 @@ func postedConnectionDraft(form url.Values, canEdit bool) (d *panelConnectionDra
 	d = newPanelConnectionDraft(form)
 	editing = back || row != "" || path != "" || d.SelectionChanged
 	apply = !back && ((row == "" && path == "") || d.SelectionChanged)
-	if canEdit && !d.SelectionChanged {
+	// Editing the staged list never compiles or confirms the active row.
+	changeList := path != "" && path != "add"
+	if changeList {
+		apply = false
+	}
+	if canEdit && (!d.SelectionChanged || changeList) {
 		switch {
 		case row != "" && path != "":
 			err = connectionFormError("Select one draft action.")

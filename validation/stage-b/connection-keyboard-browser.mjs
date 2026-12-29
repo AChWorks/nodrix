@@ -46,6 +46,18 @@ export async function validateConnectionKeyboardBrowser(page, base, path, nodes)
                 else await Promise.all([p.waitForNavigation(),form.locator(`[name=row_action][value="${kind}:remove:0"]`).click()]);
                 check(await field(first).count()===1,"remove did not retain one row");
                 check((await field(first).first().inputValue())===(kind==="proxy"?"proxy-2":"192.0.2.11:26942"),"remove changed remaining row");
+                // A staged path uses a fixed destination outside the picker.
+                // The interactive preview and goal controls must still initialize.
+                await Promise.all([p.waitForNavigation(),form.locator('[name=path_action][value="add"]').click()]);
+                check(await field("node_b").getAttribute("readonly")!==null && await field("node_b").inputValue()===nodes[1],"shared destination changed");
+                if(scripts){
+                    check(await form.locator("[data-link-goals]").isVisible(),"staged path goals unavailable");
+                    check(await form.locator("[data-intent-b]").textContent()===nodes[1],"fixed destination absent from preview");
+                    await form.locator('[data-link-goal="direct"]').click();
+                    check(await form.locator("[data-link-engine-required]").isVisible(),"incomplete engine selection expected");
+                }
+                await Promise.all([p.waitForNavigation(),form.locator('[name=path_action][value="discard"]').click()]);
+                check(await field("name").inputValue()===`Keyboard ${lang}`,"discard lost previous path");
                 await field("connectivity").selectOption("direct");
                 if(scripts) {
                     await form.evaluate(f=>f.requestSubmit());

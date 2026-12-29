@@ -138,6 +138,13 @@ func (s *Store) callAccessPrincipal(ctx context.Context, id string, p accessPrin
 		slog.Warn("application operation failed", append(append(attrs, "status", code, "outcome", out.Outcome, "class", out.Error.Class, "stage", out.Error.Stage), selection...)...)
 		return code, out
 	}
+	if batch, ok := value.(CreationBatchResult); ok {
+		for _, row := range batch.Paths {
+			if protocol.ValidID(row.WorkflowID) {
+				slog.Info("creation path admission", append(attrs, "workflow_id", row.WorkflowID, "state", row.State, "reason", row.Reason)...)
+			}
+		}
+	}
 	slog.Info("application operation completed", append(attrs, selection...)...)
 	return http.StatusOK, accessResult{RequestID: id, Outcome: "completed", Result: value}
 }
