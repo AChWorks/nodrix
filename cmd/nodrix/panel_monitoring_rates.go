@@ -31,6 +31,14 @@ func monitoringRateURL(v panelPage, resource, anchor string, samePage bool) stri
 			q.Set(k, t.Format(time.RFC3339Nano))
 		}
 	}
+	// Streams and capacity are scoped to this node, independently of
+	// which resource is selected for analysis.
+	if v.Ops.MonitoringCapacityCursor != "" {
+		q.Set("capacity_cursor", v.Ops.MonitoringCapacityCursor)
+	}
+	if v.Ops.MonitoringStreamCursor != "" {
+		q.Set("streams_cursor", v.Ops.MonitoringStreamCursor)
+	}
 	if samePage && v.Ops.MonitoringHistoryCursor != "" {
 		q.Set("history_cursor", v.Ops.MonitoringHistoryCursor)
 	}

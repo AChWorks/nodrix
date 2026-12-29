@@ -136,3 +136,18 @@ func TestMonitoringIndependentCursors(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitoringRateLinksRespectCursorScope(t *testing.T) {
+	v := panelPage{Ops: &panelOperations{MonitoringHistoryCursor: "h", MonitoringStreamCursor: "s", MonitoringCapacityCursor: "c"}}
+	v.Ops.Query.Node = "n"
+	for _, same := range []bool{false, true} {
+		u, err := url.Parse(monitoringRateURL(v, "node:resources", "", same))
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		if q.Get("capacity_cursor") != "c" || q.Get("streams_cursor") != "s" || q.Has("history_cursor") != same || (same && q.Get("history_cursor") != "h") {
+			t.Fatal("incorrect analysis cursor scope", q)
+		}
+	}
+}

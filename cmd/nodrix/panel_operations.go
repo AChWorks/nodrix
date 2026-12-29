@@ -96,6 +96,8 @@ type panelOperations struct {
 	MonitoringRatesEnabled                      bool
 	MonitoringRateAnchor                        string
 	MonitoringHistoryCursor                     string
+	MonitoringCapacityCursor                    string
+	MonitoringStreamCursor                      string
 	MonitoringFrom, MonitoringUntil             string
 	Streams                                     []controller.TelemetryStreamState
 	Capacity                                    []controller.CapacityObservation
@@ -520,6 +522,7 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 	}
 	ops.MonitoringRatesEnabled = values.Get("rates") == "1"
 	ops.MonitoringRateAnchor, ops.MonitoringHistoryCursor = values.Get("anchor"), values.Get("history_cursor")
+	ops.MonitoringCapacityCursor, ops.MonitoringStreamCursor = values.Get("capacity_cursor"), values.Get("streams_cursor")
 	if ops.MonitoringRatesEnabled && (node == "" || !monitoringRateResource(resource)) || ops.MonitoringRateAnchor != "" && !ops.MonitoringRatesEnabled {
 		queryErr = controller.ErrBrowseQuery
 	}

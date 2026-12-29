@@ -75,6 +75,11 @@ export async function validateHumanMonitoringBrowser(page, base) {
     assert(await analysis.count()===1 &&
         new URL(await analysis.getAttribute("href"),page.url()).searchParams.get("history_cursor")===historyCursor,
         "analysis did not preserve the selected history page");
+    await analysis.click();
+    await page.locator("#monitoring-rates").waitFor();
+    const analyzed=new URL(page.url()).searchParams;
+    assert(analyzed.get("capacity_cursor")===capacityCursor && analyzed.get("history_cursor")===historyCursor,
+        "analyzing intervals reset an independent page");
     await page.locator('a[lang=fa]').click();
     assert(await page.locator("html").getAttribute("dir")==="rtl","locale readback failed");
     await page.goto(base+monitor+"&lang=en");
