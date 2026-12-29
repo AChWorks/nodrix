@@ -59,14 +59,35 @@ func panelPercentSeries(label string, samples []panelPercentSample) panelCapacit
 // Project only the verified gauges already present on the selected history
 // page. Use independent points, not interpolation across missing samples.
 func panelCapacityTrends(samples []controller.CapacityObservation) []panelCapacityTrend {
-	memory, swap := make([]panelPercentSample, 0, len(samples)), make([]panelPercentSample, 0, len(samples))
+	memory := make([]panelPercentSample, 0, len(samples))
+	root := make([]panelPercentSample, 0, len(samples))
+	swap := make([]panelPercentSample, 0, len(samples))
 	for _, s := range samples {
 		memory = append(memory, panelPercentSample{s.ReceivedAt, s.Capacity.MemoryUnavailable.UsedFraction})
+		root = append(root, panelPercentSample{s.ReceivedAt, s.RootUsage()})
 		swap = append(swap, panelPercentSample{s.ReceivedAt, s.Capacity.SwapUsed.UsedFraction})
 	}
-	m := panelPercentSeries("memory_unavailable", memory)
-	if m.From.IsZero() {
-		return nil
+	var out []panelCapacityTrend
+	for _, series := range []panelCapacityTrend{
+		panelPercentSeries("node_ram", memory),
+		panelPercentSeries("fleet_root", root),
+		panelPercentSeries("swap_used", swap),
+	} {
+		if len(series.Points) > 0 {
+			out = append(out, series)
+		}
 	}
-	return []panelCapacityTrend{m, panelPercentSeries("swap_used", swap)}
+	return out
+}
+
+// Page order is not a freshness guarantee. Compare receipt times only
+// within this metric and don't turn a missing gauge into a zero.
+func (s panelCapacityTrend) LastPoint() panelCapacityPoint {
+	var last panelCapacityPoint
+	for _, p := range s.Points {
+		if !p.At.Before(last.At) {
+			last = p
+		}
+	}
+	return last
 }

@@ -499,6 +499,27 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 if (!ok) failures.push({lang,width,section,issue:"node readings or address layout"});
             }
         }
+        await page.locator('[data-detail-navigation] a[href="#node-view-connections"]').click();
+        const connections=page.locator("#node-view-connections");
+        const routes=connections.locator("[data-node-connection]");
+        if (await routes.count()!==1 || await connections.locator("[data-node-service]").count()!==1 ||
+            (await connections.innerText()).includes("fixture-link"))
+            failures.push({lang,issue:"duplicate route or visible technical ID"});
+        await routes.first().locator("summary").click();
+        if (!(await routes.first().innerText()).includes("fixture-link")) failures.push({lang,issue:"missing connection ID"});
+        for (const kind of ["monitoring_runtime","human_monitoring_runtime"]) {
+            await page.goto(url(kind,lang));
+            if (await page.locator("[data-gauge]").count()!==2 || await page.locator('[data-gauge="swap_used"]').count() ||
+                await page.locator(".sample-table").count()!==2) failures.push({kind,lang,issue:"gauges or history"});
+            await page.locator(".mt-history > summary").click();
+            for (const table of await page.locator(".sample-table").all()) {
+                const details=table.locator("details").first();
+                await details.locator("summary").click();
+                if (await table.locator("tbody tr").count()!==5 || !await details.evaluate(el=>el.open) ||
+                    await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))
+                    failures.push({lang,kind,issue:"sample disclosure or horizontal overflow"});
+            }
+        }
         await page.goto(url("settings_access",lang));
         for (const width of [390,1024]) {
             await page.setViewportSize({width,height:720});

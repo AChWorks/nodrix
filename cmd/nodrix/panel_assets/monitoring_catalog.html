@@ -19,7 +19,7 @@
 
 {{define "monitoring_runtime_evidence"}}
 <dl class="monitoring-evidence-meta">
-<dt>{{t .lang "monitoring_observation"}}</dt><dd><bdi>{{t .lang .runtime.State}}</bdi> · <bdi>{{.runtime.Reason}}</bdi></dd>
+<dt>{{t .lang "monitoring_observation"}}</dt><dd><bdi title="{{.runtime.State}}">{{t .lang .runtime.State}}</bdi>{{with .runtime.Reason}} · <bdi title="{{.}}">{{t $.lang .}}</bdi>{{end}}</dd>
 {{with .runtime.Candidate}}<dt>{{t $.lang "capability_source"}}</dt><dd>{{t $.lang (printf "cap_state_%s" .Source.State)}}</dd><dt>{{t $.lang "capability_receipt"}}</dt><dd>{{t $.lang (printf "cap_state_%s" .Receipt.State)}} · <bdi>{{date .Reference.ReceivedAt}}</bdi></dd>{{end}}
 </dl>
 {{with .runtime.Candidate}}<details class="record" open><summary>{{t $.lang "doctor_native_runtime"}}</summary><p class="sub">{{t $.lang "monitoring_component_notice"}}</p>{{template "runtime_components" (dict "lang" $.lang "components" .Local.Components)}}</details>{{end}}

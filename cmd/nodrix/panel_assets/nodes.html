@@ -39,7 +39,7 @@
 <div><strong>{{t $p.Lang "reported_adapters"}}</strong><p>{{template "node_adapters" (dict "page" $p "node" .)}}</p></div>
 <div><strong>{{t $p.Lang "management_reported"}}</strong><p>{{template "node_reported_route" (dict "page" $p "node" .)}}{{with .LastRuntime}}<small class="sub"><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></small>{{end}}</p></div>
 {{if $p.NodeFleet}}
-{{if and $entry $entry.Resources}}<div><strong>{{t $p.Lang "ov_sample"}}</strong>{{with $entry.Resources}}{{with .Capacity}}<p>RAM · {{capacity .Capacity.MemoryUnavailable}}</p>{{range $i,$fs:=.Capacity.Filesystems}}<p><bdi>{{index $entry.Resources.Capacity.Filesystems $i}}</bdi> · {{capacity $fs.Used}}</p>{{end}}{{end}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{end}}{{end}}</div>{{end}}
+{{if and $entry $entry.Resources}}<div><strong>{{t $p.Lang "ov_sample"}}</strong>{{with $entry.Resources}}{{with .Capacity}}<p>RAM · {{capacity .Capacity.MemoryUnavailable}}</p>{{range $i,$fs:=.Capacity.Filesystems}}<p>{{t $p.Lang "mount_point"}} · {{template "mount_name" (dict "lang" $p.Lang "path" (index $entry.Resources.Capacity.Filesystems $i))}} · {{capacity $fs.Used}}</p>{{end}}{{end}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{end}}{{end}}</div>{{end}}
 <div><strong>{{t $p.Lang "node_observed_addresses"}}</strong>{{with $entry}}{{template "node_fleet_addresses" (dict "page" $p "discovery" .Discovery)}}{{else}}—{{end}}</div>
 <div><strong>{{t $p.Lang "node_catalog_counts"}}</strong>{{template "node_fleet_counts" (dict "page" $p "entry" $entry)}}</div>
 <div><strong>{{t $p.Lang "monitoring_rate_cpu"}}</strong>{{if and $entry $entry.CPU}}{{with $entry.CPU}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if ne .Fraction nil}}{{if not .Fresh}}{{template "fleet_cpu_meter" (dict "lang" $p.Lang "value" .Fraction)}}{{end}}<small>{{t $p.Lang "node_cpu_interval_estimate"}} · <bdi>{{date .ObservedAt}}</bdi></small>{{end}}{{end}}{{else}}—{{end}}</div>
@@ -118,8 +118,7 @@
 {{if .draft}}{{template "node_metadata_fields" (dict "page" $p "node" $n "id" .id "draft" .draft "base" .base)}}{{end}}
 </section>
 {{if $connections}}<section class="detail-view" data-detail-panel id="node-view-connections" aria-label="{{t $p.Lang "connections"}}">
-{{if or (not $p.Human) $p.HumanView.CanConnections}}<nav class="context-actions"><a class="button" href="{{connectionBase $p.Human}}?node={{$n.Node}}">{{t $p.Lang "node_all_connections"}}</a>{{if not $p.Human}}<a class="button" href="/connectivity?node={{$n.Node}}">{{t $p.Lang "native_resources"}}</a>{{end}}</nav>{{end}}
-{{with $entry}}{{template "node_fleet_connectivity" (dict "page" $p "node" $n.Node "name" (nodeName $n) "entry" .)}}{{else}}<p class="empty">{{t $p.Lang "unknown"}}</p>{{end}}
+{{with $entry}}{{template "node_fleet_connectivity" (dict "page" $p "node" $n.Node "name" (nodeName $n) "entry" .)}}{{else}}{{template "node_catalog_links" (dict "page" $p "node" $n.Node)}}<p class="empty">{{t $p.Lang "unknown"}}</p>{{end}}
 </section>{{end}}
 {{if $resources}}<section class="detail-view" data-detail-panel id="node-view-resources" aria-label="{{t $p.Lang "ui_resources"}}">
 <section class="card node-snapshot">
@@ -155,7 +154,8 @@
 {{else}}<span>{{t .page.Lang (printf "cap_state_%s" .ob.Selection.State)}}</span>{{end}}
 {{if and .at (not .at.IsZero)}}<small>{{t .page.Lang "observed_at"}} · <bdi>{{date .at}}</bdi></small>{{end}}</summary>
 {{template "node_fleet_observation" .}}
-{{if .capacity}}<p class="sub">{{t .page.Lang "capacity_notice"}}</p>{{end}}
+{{if .resources}}<p class="sub">{{t .page.Lang "capacity_notice"}}</p>
+{{if .resources.CapacityAllowed}}{{with .resources.Capacity}}{{template "mount_details" (dict "lang" $.page.Lang "paths" .Filesystems)}}{{end}}{{end}}{{end}}
 {{with .state}}<p class="sub">{{t $.page.Lang (printf "cap_state_%s" .)}}</p>{{end}}
 </details>
 {{end}}
@@ -175,35 +175,77 @@
 {{else}}<p class="sub">{{t $p.Lang "unknown"}}</p>{{end}}
 {{end}}
 {{define "node_detail_engines"}}{{$p:=.page}}{{with .entry.Discovery}}{{with .Report}}<section class="card"><h2>{{t $p.Lang "node_observed_engines"}}</h2>{{range .Adapters}}<div class="record"><strong><bdi>{{nativeEngineLabel .Adapter}}</bdi></strong><small class="sub">{{t $p.Lang (printf "cap_state_%s" .Qualification)}}</small>{{with .Artifact}}<p>{{t $p.Lang "capability_version"}}: {{if .Version}}<bdi>{{.Version}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</p>{{end}}{{range .RoleArtifacts}}<p><bdi>{{.Role}}</bdi> · {{t $p.Lang "capability_version"}}: {{if .Artifact.Version}}<bdi>{{.Artifact.Version}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</p>{{end}}</div>{{else}}<p class="sub">{{t $p.Lang "capability_no_adapters_read"}}</p>{{end}}</section>{{end}}{{end}}{{end}}
-{{define "node_detail_resources"}}{{$p:=.page}}{{$cpu:=.entry.CPU}}{{with .entry.Resources}}
-{{template "node_report" (dict "page" $p "ob" . "at" .ObservedAt "capacity" true)}}
+{{define "node_detail_resources"}}{{$p:=.page}}{{with .entry.Resources}}
+{{template "node_report" (dict "page" $p "ob" . "at" .ObservedAt "resources" .)}}
 <div class="node-readings">
 {{if .HistoryAllowed}}
 <div class="capacity-reading"><span class="sub">CPU</span>
-{{if and $cpu $cpu.Fresh (ne $cpu.Fraction nil)}}
-<strong><bdi>{{percent $cpu.Fraction}}</bdi></strong><meter min="0" max="1" value="{{$cpu.Fraction}}" aria-label="{{t $p.Lang "monitoring_rate_cpu"}}"></meter>
-<small>{{t $p.Lang "node_logical_cpus"}} · <bdi>{{if ne .LogicalCPUs nil}}{{.LogicalCPUs}}{{else}}—{{end}}</bdi></small>
-{{else}}<strong><bdi>{{if ne .LogicalCPUs nil}}{{.LogicalCPUs}}{{else}}—{{end}}</bdi></strong><small>{{t $p.Lang "node_logical_cpus"}}</small>{{end}}
+<strong><bdi>{{if ne .LogicalCPUs nil}}{{.LogicalCPUs}}{{else}}—{{end}}</bdi></strong><small>{{t $p.Lang "node_logical_cpus"}}</small>
 </div>{{end}}
 {{if .CapacityAllowed}}{{with .Capacity}}{{$c:=.}}
 {{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "caption" "node_ram" "value" .Capacity.MemoryUnavailable)}}
 {{template "ops_capacity" (dict "lang" $p.Lang "title" "swap_used" "caption" "node_swap" "value" .Capacity.SwapUsed)}}
-{{range $i,$fs:=.Capacity.Filesystems}}
-{{template "ops_capacity" (dict "lang" $p.Lang "title" "filesystem_used" "caption" "ov_disk" "mount" (index $c.Filesystems $i) "value" $fs.Used)}}
-{{end}}{{else}}<p class="sub">{{t $p.Lang "unknown"}}</p>{{end}}{{end}}
+{{template "disk_capacity" (dict "lang" $p.Lang "capacity" $c)}}{{else}}<p class="sub">{{t $p.Lang "unknown"}}</p>{{end}}{{end}}
 </div>
 {{if .HistoryAllowed}}
 <h3>{{t $p.Lang "node_interface_counters"}}</h3><p class="sub">{{t $p.Lang "node_interface_notice"}}</p>{{if .Interfaces}}<div class="table-wrap"><table><thead><tr><th>{{t $p.Lang "node_interface"}}</th><th>{{t $p.Lang "node_ingress_bytes"}}</th><th>{{t $p.Lang "node_egress_bytes"}}</th></tr></thead><tbody>{{range .Interfaces}}<tr><td data-label="{{t $p.Lang "node_interface"}}"><bdi>{{if .Name}}{{.Name}}{{else}}{{t $p.Lang "unknown"}}{{end}}</bdi><small class="sub">{{t $p.Lang (printf "cap_state_%s" .State)}}</small></td><td data-label="{{t $p.Lang "node_ingress_bytes"}}"><bdi>{{optionalBytes .Ingress.Bytes}}</bdi></td><td data-label="{{t $p.Lang "node_egress_bytes"}}"><bdi>{{optionalBytes .Egress.Bytes}}</bdi></td></tr>{{end}}</tbody></table></div>{{else}}<p class="sub">{{t $p.Lang "unknown"}}</p>{{end}}{{end}}
 {{end}}{{end}}
+{{define "node_catalog_links"}}{{$p:=.page}}{{if or (not $p.Human) $p.HumanView.CanConnections}}<nav class="context-actions"><a href="{{connectionBase $p.Human}}?node={{.node}}">{{t $p.Lang "node_all_connections"}}</a>{{if not $p.Human}}<a href="/connectivity?node={{.node}}">{{t $p.Lang "native_resources"}}</a>{{end}}</nav>{{end}}{{end}}
+{{define "node_connection_card"}}
+{{$p:=.page}}{{$c:=.connection}}
+<article class="node-route" data-node-connection>
+<div class="section-head">
+<h3>{{if $c.CanDetail}}<a href="{{nodeConnectionURL $p.Human .node $c.Kind $c.ID}}"><bdi dir="auto">{{$c.Name}}</bdi></a>{{else}}<bdi dir="auto">{{$c.Name}}</bdi>{{end}}</h3>
+<span class="node-route-facts">{{t $p.Lang "node_member_count"}} <strong>{{$c.Members}}</strong>{{with $c.Progress}} · {{t $p.Lang "node_setup"}} · {{t $p.Lang .State}}{{end}}</span>
+</div>
+<div class="node-route-map">
+<div><small>{{t $p.Lang "node_this"}}</small><strong><bdi dir="auto">{{.name}}</bdi></strong></div>
+<div class="node-route-engine">{{range $c.Engines}}<span class="chip"><bdi>{{nativeEngineLabel .}}</bdi></span>{{else}}<span>{{t $p.Lang "node_no_engine"}}</span>{{end}}</div>
+<div><small>{{t $p.Lang "node_peers"}}</small>{{range $c.Peers}}
+{{if .CanDetail}}<a href="{{nodeURL $p.Human .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<strong><bdi dir="auto">{{.Name}}</bdi></strong>{{end}}
+{{else}}<span>{{t $p.Lang "node_no_peer"}}</span>{{end}}</div>
+</div>
+<details class="node-route-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "node_technical"}}</summary>
+<dl><dt>{{t $p.Lang "node_address_type"}}</dt><dd>{{if eq $c.Kind "group"}}{{t $p.Lang "connection_group"}}{{else}}{{t $p.Lang "node_workflow"}}{{end}}</dd>
+<dt>{{t $p.Lang "node_connection_id"}}</dt><dd class="mono"><bdi dir="ltr">{{$c.ID}}</bdi></dd>
+{{if $c.Revision}}<dt>{{t $p.Lang "record_revision"}}</dt><dd>{{$c.Revision}}</dd>{{end}}
+<dt>{{t $p.Lang "node_id"}}</dt><dd><bdi dir="ltr">{{.node}}</bdi></dd>
+{{with $c.Peers}}<dt>{{t $p.Lang "node_peer_ids"}}</dt><dd>{{range .}}<div><bdi dir="ltr">{{.ID}}</bdi></div>{{end}}</dd>{{end}}</dl></details>
+</article>
+{{end}}
 {{define "node_fleet_connectivity"}}
 {{$p:=.page}}{{$node:=.node}}{{$e:=.entry}}
-{{if $e.ConnectionPreview}}<section class="card" data-node-topology><h2>{{t $p.Lang "node_associated_peers"}}</h2><p class="sub">{{t $p.Lang "node_connection_preview_notice"}}</p>
-{{range $e.ConnectionPreview}}<div class="connection-composition"><div class="connection-composition-path"><div class="connection-composition-node"><strong><bdi dir="auto">{{$.name}}</bdi></strong></div><div class="connection-composition-layer">{{if .CanDetail}}<a href="{{nodeConnectionURL $p.Human $node .Kind .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<strong><bdi dir="auto">{{.Name}}</bdi></strong>{{end}}{{range .Engines}}<span><bdi>{{nativeEngineLabel .}}</bdi></span>{{end}}</div><div class="connection-composition-node">{{range .Peers}}{{if .CanDetail}}<a href="{{nodeURL $p.Human .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<span><bdi dir="auto">{{.Name}}</bdi></span>{{end}}{{else}}—{{end}}</div></div></div>{{end}}</section>{{end}}
-{{if $e.Connections}}<section class="card" id="node-connections"><div class="section-head"><h2>{{t $p.Lang "connections"}}</h2><a href="{{connectionBase $p.Human}}?node={{$node}}&amp;state=active">{{t $p.Lang "node_all_connections"}}</a></div><p class="sub">{{t $p.Lang "node_connection_preview_notice"}}</p>
-{{if $e.ConnectionPreview}}<div class="table-wrap"><table><thead><tr><th>{{t $p.Lang "name"}}</th><th>{{t $p.Lang "node_associated_peers"}}</th><th>{{t $p.Lang "reported_adapters"}}</th><th>{{t $p.Lang "node_member_count"}}</th></tr></thead><tbody>
-{{range $e.ConnectionPreview}}<tr data-node-connection><td data-label="{{t $p.Lang "name"}}">{{if .CanDetail}}<a href="{{nodeConnectionURL $p.Human $node .Kind .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<bdi dir="auto">{{.Name}}</bdi>{{end}}<small class="sub"><bdi>{{.Kind}} · {{.ID}}</bdi></small></td><td data-label="{{t $p.Lang "node_associated_peers"}}">{{range .Peers}}<div>{{if .CanDetail}}<a href="{{nodeURL $p.Human .ID}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}{{if ne .Name .ID}}<small class="sub"><bdi>{{.ID}}</bdi></small>{{end}}</div>{{else}}—{{end}}</td><td data-label="{{t $p.Lang "reported_adapters"}}">{{range .Engines}}<span class="chip"><bdi>{{nativeEngineLabel .}}</bdi></span> {{else}}—{{end}}</td><td data-label="{{t $p.Lang "node_member_count"}}"><bdi>{{.Members}}</bdi>{{with .Progress}}<small class="sub">{{t $p.Lang .State}}</small>{{end}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}</section>{{end}}
+{{if $e.Connections}}
+<section class="card node-links" id="node-connections" data-node-topology>
+<div class="section-head"><div class="node-link-totals">
+<h2>{{t $p.Lang "connections"}} <bdi>{{$e.Connections.Connections}}</bdi></h2>
+<span>{{t $p.Lang "node_peers"}} <bdi>{{$e.Connections.Peers}}</bdi></span></div>
+{{template "node_catalog_links" (dict "page" $p "node" $node)}}</div>
+<p class="sub">{{t $p.Lang "node_connection_preview_notice"}}
+{{if gt $e.Connections.Connections (len $e.ConnectionPreview)}}{{printf (t $p.Lang "ov_scope") (len $e.ConnectionPreview) $e.Connections.Connections}}{{end}}</p>
+{{if $e.ConnectionPreview}}<div class="node-route-list">
+{{range $e.ConnectionPreview}}{{template "node_connection_card" (dict "page" $p "node" $node "name" $.name "connection" .)}}{{end}}
+</div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}</section>
+{{else}}{{template "node_catalog_links" .}}{{end}}
 {{if $e.ConnectionUnavailable}}<section class="card" id="node-connection-evidence"><p>{{t $p.Lang "node_selected_evidence_unavailable"}}</p></section>{{else}}{{with $e.SelectedConnection}}<section class="card" id="node-connection-evidence"><div class="section-head"><h2><bdi>{{.Name}}</bdi></h2><a href="{{connectionLink $p.Human .Kind .ID}}">{{t $p.Lang "node_open_connection"}}</a></div><p class="sub">{{t $p.Lang "as_of"}}: <bdi>{{date .Evidence.AsOf}}</bdi> · {{t $p.Lang "node_member_evidence_notice"}}</p>{{if .Retired}}<p>{{t $p.Lang "connection_retired"}}</p>{{end}}{{range .Evidence.Members}}{{template "connection_member_record" (dict "page" $p "member" . "historicalGroup" false "readOnly" true)}}{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}</section>{{end}}{{end}}
-{{with $e.Services}}<section class="card"><div class="section-head"><h2>{{t $p.Lang "node_service_dependencies"}}</h2><a href="{{serviceBase $p.Human}}?node={{$node}}">{{t $p.Lang "services"}}</a></div><p class="sub">{{t $p.Lang "node_service_dependency_notice"}}</p>{{if .Items}}<div class="table-wrap"><table><thead><tr><th>{{t $p.Lang "name"}}</th><th>{{t $p.Lang "logical_endpoints"}}</th><th>{{t $p.Lang "service_bindings"}}</th></tr></thead><tbody>{{range .Items}}<tr data-node-service><td data-label="{{t $p.Lang "name"}}">{{if .CanDetail}}<a href="{{serviceEditLink $p.Human .ID ""}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}<small class="sub"><bdi>{{.ID}}</bdi>{{if .Retired}} · {{t $p.Lang "service_retired"}}{{end}}</small></td><td data-label="{{t $p.Lang "logical_endpoints"}}"><bdi>{{.Endpoints}}</bdi></td><td data-label="{{t $p.Lang "service_bindings"}}"><bdi>{{.Bindings}}</bdi></td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}</section>{{end}}
+{{with $e.Services}}<section class="card node-services"><div class="section-head"><h2>{{t $p.Lang "node_service_dependencies"}}</h2><a href="{{serviceBase $p.Human}}?node={{$node}}">{{t $p.Lang "services"}}</a></div>
+{{if .Items}}<p class="sub">{{t $p.Lang "node_service_dependency_notice"}}</p>
+<div class="table-wrap"><table><thead><tr><th>{{t $p.Lang "service_title"}}</th><th>{{t $p.Lang "logical_endpoints"}}</th><th>{{t $p.Lang "service_bindings"}}</th></tr></thead><tbody>
+{{range .Items}}<tr data-node-service>
+<td data-label="{{t $p.Lang "service_title"}}"><div>
+{{if .CanDetail}}<a href="{{serviceEditLink $p.Human .ID ""}}"><bdi>{{.Name}}</bdi></a>{{else}}<strong><bdi>{{.Name}}</bdi></strong>{{end}}
+{{if .Retired}}<small class="sub">{{t $p.Lang "service_retired"}}</small>{{end}}
+<details class="node-route-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "node_technical"}}</summary>
+<small class="sub">{{t $p.Lang "service_id"}} · <bdi dir="ltr">{{.ID}}</bdi></small>
+{{if .Revision}}<small class="sub">{{t $p.Lang "record_revision"}} · {{.Revision}}</small>{{end}}
+{{if and .CanDetail .Detail}}{{range .Detail.Bindings}}<small class="sub"><bdi dir="ltr">{{.Selection.Node}} · {{.Selection.Resource}}</bdi></small>{{end}}{{end}}
+</details></div></td>
+<td data-label="{{t $p.Lang "logical_endpoints"}}"><div>
+{{if and .CanDetail .Detail .Detail.Endpoints}}{{range .Detail.Endpoints}}<div class="node-service-end"><span>{{t $p.Lang (serviceRoleKey .Role)}}</span><bdi dir="ltr">{{serviceSocket .Address .Port}}</bdi>{{with .Protocol}}<span class="chip">{{.}}</span>{{end}}</div>{{end}}
+{{else}}{{.Endpoints}}{{end}}</div></td>
+<td data-label="{{t $p.Lang "service_bindings"}}"><div>
+{{if and .CanDetail .Detail .Detail.Bindings}}{{range .Detail.Bindings}}<div><bdi>{{.Selection.Node}}</bdi> · <bdi>{{nativeEngineLabel (engine .Selection.Resource)}}</bdi></div>{{end}}{{else}}{{.Bindings}}{{end}}</div></td>
+</tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "node_no_services"}}</p>{{end}}</section>{{end}}
 {{end}}
 {{define "node_fleet_paths"}}{{$p:=.page}}{{$node:=.node}}{{$e:=.entry}}
 {{with $e.Paths}}<section class="card" id="node-path-runs"><div class="section-head"><h2>{{t $p.Lang "path_qualification"}}</h2>{{if not $p.Human}}<a href="/connectivity/path-qualification?node={{$node}}">{{t $p.Lang "node_all_path_runs"}}</a>{{end}}</div><p class="sub">{{t $p.Lang "node_path_progress_notice"}}</p>{{if .Items}}<div class="table-wrap"><table><thead><tr><th>{{t $p.Lang "path_run_id"}}</th><th>{{t $p.Lang "node_path_endpoints"}}</th><th>{{t $p.Lang "node_path_finished"}}</th><th>{{t $p.Lang "created"}}</th></tr></thead><tbody>{{range .Items}}<tr data-node-path><td data-label="{{t $p.Lang "path_run_id"}}"><a href="{{nodePathURL $p.Human $node .ID ""}}"><bdi>{{.ID}}</bdi></a></td><td data-label="{{t $p.Lang "node_path_endpoints"}}"><bdi dir="auto">{{pathNodeName $e.PathNodeNames .Sender}}</bdi> → <bdi dir="auto">{{pathNodeName $e.PathNodeNames .Receiver}}</bdi></td><td data-label="{{t $p.Lang "node_path_finished"}}"><bdi>{{.Finished}} / {{.Children}}</bdi></td><td data-label="{{t $p.Lang "created"}}"><bdi>{{date .CreatedAt}}</bdi></td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}<nav class="context-actions"><a href="{{nodePathURL $p.Human $node "" ""}}">{{t $p.Lang "node_latest_path_runs"}}</a>{{if .NextCursor}}<a href="{{nodePathURL $p.Human $node "" .NextCursor}}">{{t $p.Lang "next_page"}}</a>{{end}}</nav></section>{{end}}

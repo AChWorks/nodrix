@@ -269,6 +269,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"providerFlag":                 panelProviderFlag,
 		"engineName":                   func(lang, kind string) string { return panelText(lang, "engine_"+kind) },
 		"prefixFamily":                 panelPrefixFamily,
+		"nativeOptionLabel":            panelNativeOptionLabel,
 		"nodeState":                    panelNodeState,
 		"nodeURL":                      panelNodeURL,
 		"sampleAge":                    panelSampleAge,

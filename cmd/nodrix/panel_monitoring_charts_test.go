@@ -62,3 +62,30 @@ func TestMonitoringTimeQueryAndCapacityPoints(t *testing.T) {
 		t.Fatalf("incorrect time or missing/zero projection: %+v", points)
 	}
 }
+
+func TestResourceHistoryOnlyPlotsReportedValues(t *testing.T) {
+	at := time.Now().UTC()
+	sample := controller.CapacityObservation{ReceivedAt: at, Filesystems: []string{"/data", "/"}, Capacity: evidence.NodeCapacitySnapshot{
+		Filesystems: []evidence.NodeFilesystemUsage{{Used: evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(.8)}}, {Used: evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(0.0)}}}}}
+	old := sample
+	old.ReceivedAt = at.Add(-time.Hour)
+	trends := panelCapacityTrends([]controller.CapacityObservation{sample, old})
+	if len(trends) != 1 || trends[0].Label != "fleet_root" || len(trends[0].Points) != 2 || *trends[0].LastPoint().Fraction != 0 || !trends[0].LastPoint().At.Equal(at) {
+		t.Fatalf("zero, time order, absent swap or exact mount lost: %+v", trends)
+	}
+	sample.Filesystems = []string{"/data", "/var"}
+	if len(panelCapacityTrends([]controller.CapacityObservation{sample})) != 0 {
+		t.Fatal("non-root sample presented as root")
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err = tpl.ExecuteTemplate(&b, "disk_capacity", map[string]any{"lang": "en", "capacity": sample}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "/data") || !strings.Contains(b.String(), "/var") {
+		t.Fatal("multiple mount labels missing")
+	}
+}

@@ -207,6 +207,14 @@ func panelPresentationFixture(lang, page string) panelPage {
 		r := monitoringTelemetryFixture()
 		nodes[0].LastRuntime.Telemetry = &r
 		v.Ops.MonitoringNode = &controller.MonitoringNodeSnapshot{Node: nodes[0], Epoch: "fixture-epoch", AsOf: at}
+		for i := 0; i < 5; i++ {
+			received := at.Add(time.Duration(i-5) * time.Minute)
+			used := evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(0.25 + float64(i)/100)}
+			v.Ops.Capacity = append(v.Ops.Capacity, controller.CapacityObservation{
+				ObservedAt: received.Add(-time.Second), ReceivedAt: received, Filesystems: []string{"/"},
+				Capacity: evidence.NodeCapacitySnapshot{MemoryUnavailable: used, SwapUsed: evidence.CapacityUsage{State: "not_applicable", Reason: "zero_capacity"}, Filesystems: []evidence.NodeFilesystemUsage{{Used: used}}}})
+			v.Ops.History = append(v.Ops.History, controller.TelemetryHistoryRow{ObservedAt: received.Add(-time.Second), ReceivedAt: received, Resource: "node:resources", Payload: []byte(`{"fixture":true}`)})
+		}
 		v.Ops.Query.Node = nodes[0].Node
 		if v.Human {
 			v.HumanView = &panelHumanView{CanMonitoring: true, Selected: &controller.HumanAccount{ID: "fixture", Enabled: true}}
