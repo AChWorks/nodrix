@@ -4777,7 +4777,8 @@ selects up to two Iranian networks and two comparison networks with
 distinct ASNs when available. Locations are provider-reported. An absent
 Iranian observation means no measurement there. Compare the same IP,
 method and port within the same run. Check the individual rows when a
-region is mixed or a result is partial. Latency is the mean for successful
+region is mixed or a result is partial. An inconclusive result means the
+provider responded but no observer supplied usable evidence. Latency is the mean for successful
 Ping replies or the TCP connection time in milliseconds. A timeout alone
 cannot establish filtering. If an observer or the provider fails, inspect
 the source and retry explicitly if appropriate.
@@ -4812,6 +4813,8 @@ the external effect. Newer admissions take precedence even if an older
 measurement finishes later. After an interrupted request, inspect its
 receipt before deciding to submit a new ID. Provider IO is bounded by
 the request deadline and a ten-second adapter budget. The Controller
+reserves a portion of the remaining time to persist partial results and
+return them before the response deadline. The Controller
 reports an unfinished reservation as interrupted after fifteen seconds.
 An interrupted submission may already have reached the provider.
 

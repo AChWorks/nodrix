@@ -179,7 +179,14 @@ func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor str
 	if provider == nil {
 		provider = checkhost.Client{}
 	}
-	call, cancel := context.WithTimeout(ctx, externalBudget)
+	// A pending observer must not consume the entire API / MCP write
+	// deadline. Leave time for the durable update and response serialization.
+	budget := externalBudget
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		budget = min(budget, remaining-min(remaining/5, 500*time.Millisecond))
+	}
+	call, cancel := context.WithTimeout(ctx, budget)
 	result := provider.Measure(call, v.Method, ip, v.Port)
 	cancel()
 	// Retain the outcome of an admitted check even if the browser went away.

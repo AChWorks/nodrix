@@ -30,12 +30,19 @@ type Client struct {
 	transport http.RoundTripper
 }
 
+func interrupted(ctx context.Context) string {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return "interrupted"
+	}
+	return "timeout"
+}
+
 // Return a closed state instead of propagating errors that can contain
 // request URLs, addresses or other raw provider data.
 func (c Client) get(ctx context.Context, path string, out any) string {
 	deadline, bounded := ctx.Deadline()
 	if ctx.Err() != nil || (bounded && !time.Now().Before(deadline)) {
-		return "timeout"
+		return interrupted(ctx)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
 	if err != nil {
@@ -47,7 +54,7 @@ func (c Client) get(ctx context.Context, path string, out any) string {
 	if err != nil {
 		var e *url.Error
 		if ctx.Err() != nil || (errors.As(err, &e) && e.Timeout()) {
-			return "timeout"
+			return interrupted(ctx)
 		}
 		return "unavailable"
 	}
@@ -63,7 +70,7 @@ func (c Client) get(ctx context.Context, path string, out any) string {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if ctx.Err() != nil {
-		return "timeout"
+		return interrupted(ctx)
 	}
 	if err != nil || len(body) > maxResponse || json.Unmarshal(body, out) != nil {
 		return "unavailable"
@@ -105,6 +112,9 @@ func (c Client) Measure(ctx context.Context, method string, address netip.Addr, 
 	}
 	selected := choose(discovery.Nodes)
 	if len(selected) == 0 {
+		if discovery.Nodes != nil {
+			result.State = "inconclusive"
+		}
 		return result
 	}
 	query := url.Values{"host": {host}}
@@ -148,7 +158,7 @@ func (c Client) poll(ctx context.Context, id, method string, address netip.Addr,
 	for {
 		select {
 		case <-ctx.Done():
-			return "timeout"
+			return interrupted(ctx)
 		case <-time.After(time.Second):
 		}
 		var snapshot map[string]jsontext.Value
@@ -176,7 +186,9 @@ func (c Client) poll(ctx context.Context, id, method string, address netip.Addr,
 		if !pending {
 			switch known {
 			case 0:
-				return "unavailable"
+				// The provider returned a snapshot, but none of the observers
+				// obtained usable evidence about the endpoint.
+				return "inconclusive"
 			case 2 * perRegion:
 				return "complete"
 			default:

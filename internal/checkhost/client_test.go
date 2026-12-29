@@ -147,7 +147,7 @@ func TestRejectedRequestsAndResponses(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got := c.Measure(ctx, "ping", target, 0); got.State != "timeout" {
+	if got := c.Measure(ctx, "ping", target, 0); got.State != "interrupted" {
 		t.Fatal(got)
 	}
 	for _, tc := range []struct {
@@ -155,7 +155,7 @@ func TestRejectedRequestsAndResponses(t *testing.T) {
 		body, state string
 	}{
 		{302, "", "unavailable"}, {429, "", "rate_limited"}, {504, "", "timeout"}, {500, "", "unavailable"},
-		{200, `{"nodes":{}}`, "unavailable"}, {200, strings.Repeat(" ", maxResponse) + discovery, "unavailable"},
+		{200, `{"nodes":{}}`, "inconclusive"}, {200, strings.Repeat(" ", maxResponse) + discovery, "unavailable"},
 		{200, discovery + "{}", "unavailable"}, {200, `{"nodes":{},"nodes":{}}`, "unavailable"},
 	} {
 		count := 0
@@ -207,5 +207,34 @@ func TestDecode(t *testing.T) {
 		if outcome != tc.outcome || reason != tc.reason || (ms != nil) != (outcome == "observed") {
 			t.Errorf("%s %s: %s %s %v", tc.method, tc.raw, outcome, reason, ms)
 		}
+	}
+}
+
+func TestObserverErrorsAndProviderFailure(t *testing.T) {
+	for _, tc := range []struct {
+		code          int
+		state, reason string
+	}{{200, "inconclusive", "observer_error"}, {500, "unavailable", "no_result"}} {
+		synctest.Test(t, func(t *testing.T) {
+			client := Client{transport: fixture(func(r *http.Request) *http.Response {
+				switch r.URL.Path {
+				case "/nodes/hosts":
+					return response(200, discovery)
+				case "/check-ping":
+					return response(200, accepted)
+				default:
+					return response(tc.code, `{"ir3.node.check-host.net":[[null]],"ir4.node.check-host.net":[[null]],"de1.node.check-host.net":[[null]],"fr1.node.check-host.net":[[null]]}`)
+				}
+			})}
+			r := client.Measure(t.Context(), "ping", target, 0)
+			if r.State != tc.state || len(r.Observations) != 4 {
+				t.Fatal(r)
+			}
+			for _, o := range r.Observations {
+				if o.Outcome != "unknown" || o.Reason != tc.reason {
+					t.Fatal(o)
+				}
+			}
+		})
 	}
 }

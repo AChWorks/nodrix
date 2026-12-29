@@ -126,6 +126,12 @@ func TestExternalCheckPresentation(t *testing.T) {
 							t.Fatal("missing", value)
 						}
 					}
+					row.External.State = "inconclusive"
+					empty := render()
+					if !strings.Contains(empty, panelText(lang, "external_state_inconclusive")) || strings.Contains(empty, panelText(lang, "external_state_unavailable")) {
+						t.Fatal("observer errors labeled as provider outage")
+					}
+					row.External.State = "partial"
 					row.CanExternalCheck = true
 					body = render()
 					start := strings.Index(body, `<form method="post" action="`+connectionLink(human, row.Kind, row.ID)+`/external-check"`)

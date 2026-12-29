@@ -1,9 +1,11 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"sync/atomic"
 	"testing"
@@ -22,6 +24,13 @@ type syntheticObserver struct {
 
 func (a *syntheticObserver) Measure(ctx context.Context, method string, address netip.Addr, port uint16) evidence.ExternalMeasurement {
 	a.calls.Add(1)
+	if port == 9443 {
+		<-ctx.Done()
+		return evidence.ExternalMeasurement{State: "timeout", Observations: []evidence.ExternalObservation{
+			{ID: "ir1", Location: evidence.ProbeLocation{Country: "ir", ASN: 64512}, Outcome: "observed", Reason: "tcp_connected"},
+			{ID: "at1", Location: evidence.ProbeLocation{Country: "at", ASN: 64513}, Outcome: "unknown", Reason: "no_result"},
+		}}
+	}
 	if port == 8443 {
 		close(a.entered)
 		select {
@@ -206,5 +215,46 @@ func checkExternalAccess(t *testing.T, ctx context.Context, s *Store, endpoint s
 	must(json.Unmarshal(call(reader, "external_health", q, 200), &old))
 	if old.Iran != "mixed" || old.RequestID != v.RequestID {
 		t.Fatal(old)
+	}
+
+	// Mirror the deployed HTTPS request and write deadlines. A waiting
+	// observer must leave time to save and deliver partial observations.
+	h, e := s.AccessHTTP(time.Second, 65536, nil)
+	must(e)
+	server := httptest.NewUnstartedServer(h)
+	server.Config.WriteTimeout = time.Second
+	server.StartTLS()
+	defer server.Close()
+	httpClient := &http.Client{Transport: accessTestTransport{server.Client().Transport, owner}}
+	remote, e := mcp.NewClient(&mcp.Implementation{Name: "short-budget", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp", HTTPClient: httpClient, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	must(e)
+	defer remote.Close()
+	short := v
+	short.Port = 9443
+	for _, viaMCP := range []bool{true, false} {
+		short.RequestID = diagnostic.NewRequestID()
+		prior := observer.calls.Load()
+		for _, tool := range []bool{viaMCP, !viaMCP} {
+			var env struct{ Result ExternalReport }
+			if tool {
+				value, e := remote.CallTool(ctx, &mcp.CallToolParams{Name: "external_check", Arguments: short})
+				must(e)
+				payload, e := json.Marshal(value.StructuredContent)
+				must(e)
+				must(json.Unmarshal(payload, &env))
+			} else {
+				body, e := json.Marshal(short)
+				must(e)
+				response, e := httpClient.Post(server.URL+"/v1/api/external_check", "application/json", bytes.NewReader(body))
+				must(e)
+				e = json.NewDecoder(response.Body).Decode(&env)
+				response.Body.Close()
+				must(e)
+			}
+			report := env.Result
+			if report.State != "timeout" || report.RequestID != short.RequestID || report.Iran != "observed" || report.Other != "unknown" || len(report.Observations) != 2 || observer.calls.Load() != prior+1 {
+				t.Fatal("partial receipt or duplicate", report)
+			}
+		}
 	}
 }
