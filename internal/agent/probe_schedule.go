@@ -258,6 +258,7 @@ func (c *TelemetryCollector) startProbe(ctx context.Context, key string) {
 	s.active[key] = p
 	anchor, order := c.sourceAnchor(), c.nextRuntimeOrder()
 	observe, node, epoch, spec, ping, results := s.observe, c.j.node, c.j.epoch, p.spec, s.ping, s.results
+	notify := c.notifications()
 	go func() {
 		defer cancel()
 		v := observe(readCtx, node, epoch, spec, ping)
@@ -265,6 +266,7 @@ func (c *TelemetryCollector) startProbe(ctx context.Context, key string) {
 		v.ConfigurationRevision, v.ConfigurationOrigin = p.identity.revision, p.identity.origin
 		select {
 		case results <- probeAcquisition{key, v}:
+			notify.signal()
 		case <-ctx.Done():
 		}
 	}()

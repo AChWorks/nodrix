@@ -98,12 +98,27 @@ func (b nativeUnit) unit(ctx context.Context, unit, dir string) (map[string]stri
 	if err != nil {
 		return nil, err
 	}
-	for k, v := range props {
-		if again[k] != v {
+	return verifyUnitReadback(props, again)
+}
+
+// Byte counters can advance between the two reads. They are never
+// lifecycle predicates. Retain the original unit identity checks.
+func verifyUnitReadback(props, again map[string]string) (map[string]string, error) {
+	for key, value := range props {
+		switch key {
+		case "IPAccounting", "InvocationID", "IPIngressBytes", "IPEgressBytes":
+			continue
+		}
+		if again[key] != value {
 			return nil, errors.New("native unit state changed during observation")
 		}
 	}
-	return props, nil
+	if props["InvocationID"] != again["InvocationID"] || props["IPAccounting"] != "yes" ||
+		counterRegressed(props["IPIngressBytes"], again["IPIngressBytes"]) ||
+		counterRegressed(props["IPEgressBytes"], again["IPEgressBytes"]) {
+		delete(again, "IPAccounting")
+	}
+	return again, nil
 }
 func (b nativeUnit) pidOwns(pid int, dir string) error {
 	return verifyNativeProcess(pid, b.Binary, filepath.Join(dir, b.ConfigName), b.EngineUID, b.EngineGID)
@@ -165,7 +180,7 @@ func (b nativeUnit) stop(ctx context.Context, unit, dir string) error {
 const nativeUnitProperties = "Id,LoadState,ActiveState,UnitFileState,FragmentPath,DropInPaths,MainPID,User,Group,Job,NeedDaemonReload"
 
 func (b nativeUnit) properties(ctx context.Context, unit string) (map[string]string, error) {
-	out, err := b.control(ctx, "--system", "--no-pager", "--full", "show", "--property="+nativeUnitProperties, "--", unit)
+	out, err := b.control(ctx, "--system", "--no-pager", "--full", "show", "--property="+nativeUnitProperties+",InvocationID,IPAccounting,IPIngressBytes,IPEgressBytes", "--", unit)
 	if err != nil {
 		return nil, err
 	}

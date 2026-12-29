@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -21,6 +22,7 @@ type telemetryConfigIssue struct {
 // own decode and validation boundary. Unknown envelope fields remain an
 // error rather than silently accepting a misspelled common setting.
 type telemetryConfigWire struct {
+	Intervals          json.RawMessage `json:"source_intervals"`
 	SampleDelay        duration        `json:"sample_delay"`
 	SampleTimeout      duration        `json:"sample_timeout"`
 	BufferBytes        int64           `json:"buffer_bytes"`
@@ -117,6 +119,18 @@ func decodeReachability(raw json.RawMessage, issues *[]telemetryConfigIssue) *ag
 }
 
 func decodeTelemetrySources(w telemetryConfigWire, tc *telemetryConfig) {
+	periods, validPeriods := decodeTelemetrySource[map[string]json.RawMessage](w.Intervals, "source_intervals", &tc.SourceIssues)
+	if validPeriods && len(periods) > 0 {
+		tc.Intervals = make(agent.SourceIntervals)
+		for name, value := range periods {
+			var v duration
+			if json.Unmarshal(value, &v) != nil || !agent.ValidSourcePeriod(name, time.Duration(v)) {
+				tc.SourceIssues = append(tc.SourceIssues, telemetryConfigIssue{"source_intervals", "unknown source or non-positive interval; using sample_delay for that source"})
+				continue
+			}
+			tc.Intervals[name] = time.Duration(v)
+		}
+	}
 	tc.Reachability = decodeReachability(w.Reachability, &tc.SourceIssues)
 	tc.ReachabilityKnown = omittedJSON(w.Reachability) || tc.Reachability != nil
 	tc.EngineCapabilities, _ = decodeTelemetrySource[*agent.EngineCapabilitySelection](w.EngineCapabilities, "engine_capabilities", &tc.SourceIssues)

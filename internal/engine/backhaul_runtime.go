@@ -36,6 +36,7 @@ type BackhaulDiagnosticListener struct {
 // establishes the owned executable/config/user identity. Neither a running
 // process nor verified listeners certify a peer session or payload path.
 type BackhaulRuntimeReading struct {
+	ServiceTraffic     *ServiceTraffic           `json:"service_traffic,omitempty"`
 	Role               string                    `json:"role"`
 	Transport          string                    `json:"transport,omitempty"`
 	UnitActiveState    string                    `json:"unit_active_state,omitempty"`

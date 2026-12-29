@@ -29,6 +29,7 @@ type EngineCapabilitySelection struct {
 	Interval string `json:"interval"`
 }
 type TelemetrySources struct {
+	Intervals          SourceIntervals            `json:"-"`
 	Reachability       *ReachabilitySelection     `json:"reachability,omitempty"`
 	EngineCapabilities *EngineCapabilitySelection `json:"engine_capabilities,omitempty"`
 	STLLinks           *bool                      `json:"stl_links,omitempty"`
@@ -66,6 +67,7 @@ type nodeAcquisition struct {
 // owns only read-only native inputs, never the Journal or SQLite spool.
 // Run/step have one scheduler owner.
 type TelemetryCollector struct {
+	timing                             *collectionClock
 	j                                  *Journal
 	spool                              *TelemetrySpool
 	delay                              time.Duration
@@ -94,6 +96,16 @@ func NewTelemetryCollector(j *Journal, spool *TelemetrySpool, delay, timeout tim
 		return nil, errors.New("matching telemetry spool and positive sample delay and timeout required")
 	}
 	interval, err := sources.CapabilityInterval()
+	if sources.Intervals != nil {
+		periods := make(SourceIntervals, len(sources.Intervals))
+		for key, d := range sources.Intervals {
+			if !ValidSourcePeriod(key, d) {
+				return nil, errors.New("unknown telemetry source or non-positive interval")
+			}
+			periods[key] = d
+		}
+		sources.Intervals = periods
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +132,9 @@ func (j *Journal) nextManagedTelemetryKey(ctx context.Context, after, lower, upp
 // ranges. Each selection uses indexed queries, not a fleet-sized queue.
 // A pending node or capability acquisition is temporarily skipped, not duplicated.
 func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string, error) {
+	if c.timing != nil {
+		return c.nextScheduled(ctx)
+	}
 	pick := func(after string) (string, error) {
 		if c.sources.BackhaulRuntime && after < "backhaul;" {
 			key, err := c.j.nextManagedTelemetryKey(ctx, after, "backhaul:", "backhaul;")
@@ -136,10 +151,10 @@ func (c *TelemetryCollector) nextKey(ctx context.Context, after string) (string,
 		if c.capabilityDue() && after < protocol.TelemetryCapabilityResource {
 			return protocol.TelemetryCapabilityResource, nil
 		}
-		if c.sources.NodeResources != nil && c.nodePending == nil && after < protocol.TelemetryNodeResource {
+		if c.nodeDue() && after < protocol.TelemetryNodeResource {
 			return protocol.TelemetryNodeResource, nil
 		}
-		if key := c.probes.due(after, time.Now()); key != "" {
+		if key := c.dueProbe(after); key != "" {
 			return key, nil
 		}
 		if c.sources.RouteSelection && after < "route;" {
@@ -180,6 +195,15 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		return after, stats, false, err
 	}
 	c.refreshProbes(ctx)
+	if c.timing != nil && c.timing.pending != nil {
+		select {
+		case result := <-c.timing.pending:
+			c.finishManaged()
+			stats, lost, err = c.appendObservation(ctx, result.key, result.sample, result.err)
+			return after, stats, lost, err
+		default:
+		}
+	}
 	if c.nodePending != nil {
 		select {
 		case completed := <-c.nodePending:
@@ -241,21 +265,21 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		// failed managed-key lookup must not starve it; still report the
 		// actual lookup failure and retry that cursor on later steps.
 		if err != nil && ctx.Err() == nil {
-			if key := c.probes.due("", time.Now()); key != "" {
-				c.startProbe(ctx, key)
+			if key := c.dueProbe(""); key != "" {
+				c.launchProbe(ctx, key)
 			}
 		}
 		if err != nil && c.capabilityDue() && ctx.Err() == nil {
 			c.startCapabilities(ctx)
 		}
-		if err != nil && c.sources.NodeResources != nil && c.nodePending == nil && ctx.Err() == nil {
+		if err != nil && c.nodeDue() && ctx.Err() == nil {
 			c.startNode(ctx)
 		}
-		return after, stats, false, sqliteFailure("telemetry.select_resource", err)
+		return "", stats, false, sqliteFailure("telemetry.select_resource", err)
 	}
 	if protocol.TelemetryKind(key) == protocol.TelemetryProbe {
 		cancel()
-		c.startProbe(ctx, key)
+		c.launchProbe(ctx, key)
 		return key, stats, false, nil
 	}
 	if key == protocol.TelemetryCapabilityResource {
@@ -268,31 +292,40 @@ func (c *TelemetryCollector) step(ctx context.Context, after string) (next strin
 		c.startNode(ctx)
 		return key, stats, false, nil
 	}
-	anchor := c.sourceAnchor()
-	order := c.nextRuntimeOrder()
-	var sample evidence.TelemetrySample
-	var observeErr error
-	switch protocol.TelemetryKind(key) {
-	case protocol.TelemetrySTL:
-		sample, observeErr = c.j.ObserveManagedLink(readCtx, key)
-	case protocol.TelemetryBackhaul:
-		sample, observeErr = c.j.observeManagedBackhaulKey(readCtx, key)
-	case protocol.TelemetryFRP:
-		sample, observeErr = c.j.observeManagedFRPKey(readCtx, key)
-	case protocol.TelemetryRoute:
-		sample, observeErr = c.j.observeManagedRouteKey(readCtx, key)
-	default:
-		cancel()
-		return key, stats, false, errors.New("unknown managed telemetry key")
+	anchor, order := c.sourceAnchor(), c.nextRuntimeOrder()
+	acquire := func() managedAcquisition {
+		defer cancel()
+		var sample evidence.TelemetrySample
+		var observeErr error
+		switch protocol.TelemetryKind(key) {
+		case protocol.TelemetrySTL:
+			sample, observeErr = c.j.ObserveManagedLink(readCtx, key)
+		case protocol.TelemetryBackhaul:
+			sample, observeErr = c.j.observeManagedBackhaulKey(readCtx, key)
+		case protocol.TelemetryFRP:
+			sample, observeErr = c.j.observeManagedFRPKey(readCtx, key)
+		case protocol.TelemetryRoute:
+			sample, observeErr = c.j.observeManagedRouteKey(readCtx, key)
+		default:
+			return managedAcquisition{key: key, err: errors.New("unknown managed telemetry key")}
+		}
+
+		return managedAcquisition{key, evidence.WithRuntimeCapture(sample, anchor, order), observeErr}
 	}
-	cancel()
-	stats, lost, err = c.appendObservation(ctx, key, evidence.WithRuntimeCapture(sample, anchor, order), observeErr)
-	// A long native inventory must not delay a due application check until
-	// cursor wrap. Use the existing asynchronous slot after releasing the
-	// native read, preserving the managed cursor and one append per step.
+	if c.timing != nil {
+		// Only this slot uses the Journal from outside the scheduling loop.
+		// Always join it before the caller closes the Journal.
+		slot := make(chan managedAcquisition, 1)
+		c.timing.pending = slot
+		notify := c.timing.ready
+		go func() { slot <- acquire(); notify.signal() }()
+		return key, stats, false, nil
+	}
+	result := acquire()
+	stats, lost, err = c.appendObservation(ctx, key, result.sample, result.err)
 	if err == nil {
-		if due := c.probes.due("", time.Now()); due != "" {
-			c.startProbe(ctx, due)
+		if due := c.dueProbe(""); due != "" {
+			c.launchProbe(ctx, due)
 		}
 	}
 	return key, stats, lost, err
@@ -309,6 +342,10 @@ func (c *TelemetryCollector) startNode(ctx context.Context) {
 	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	result := make(chan nodeAcquisition, 1)
 	c.nodePending, c.nodeContext = result, readCtx
+	notify := c.notifications()
+	if c.timing != nil {
+		c.timing.nodeNext = time.Now().Add(c.interval("node_resources"))
+	}
 	// This process-local collector lineage is allocated before the actual
 	// read. Missing/evicted results therefore leave a detectable gap,
 	// independent of the spool incarnation and its other resource types.
@@ -325,6 +362,7 @@ func (c *TelemetryCollector) startNode(ctx context.Context) {
 		sample.CounterSeries, sample.CounterSequence = series, sequence
 		sample.SourceAnchor = anchor
 		result <- nodeAcquisition{sample: sample, err: err}
+		notify.signal()
 	}()
 }
 
@@ -354,6 +392,14 @@ func (c *TelemetryCollector) Run(ctx context.Context) {
 func (c *TelemetryCollector) RunObserved(ctx context.Context, status *TelemetryStatus) {
 	status.Collector("running")
 	defer status.Collector("stopped")
+	c.timing = newCollectionClock(c.sources, c.stlEnabled)
+	defer func() {
+		if c.timing.pending != nil {
+			<-c.timing.pending
+		}
+	}()
+	timer := time.NewTimer(c.delay)
+	defer timer.Stop()
 	var after string
 	var reportedLoss bool
 	for ctx.Err() == nil {
@@ -374,11 +420,19 @@ func (c *TelemetryCollector) RunObserved(ctx context.Context, status *TelemetryS
 		if err == nil && stats.Stream != "" {
 			reportedLoss = lost
 		}
-		timer := time.NewTimer(c.delay)
+		// Drain completions and fill vacant slots without sleeping between
+		// independent resources. Sleep once, until the earliest real deadline.
+		if err == nil && (next != "" || stats.Stream != "") {
+			continue
+		}
+		wait := c.nextWait()
+
+		timer.Reset(wait)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return
+		case <-c.timing.ready:
+		case <-c.j.probeChanged:
 		case <-timer.C:
 		}
 	}
@@ -397,6 +451,7 @@ func (c *TelemetryCollector) startCapabilities(ctx context.Context) {
 	readCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	result := make(chan capabilityAcquisition, 1)
 	c.capabilityPending, c.capabilityContext = result, readCtx
+	notify := c.notifications()
 	if c.capabilityOrder.Series == "" || c.capabilityOrder.Sequence == ^uint64(0) {
 		c.capabilityOrder = protocol.RuntimeOrder{Series: rand.Text()}
 	}
@@ -408,6 +463,7 @@ func (c *TelemetryCollector) startCapabilities(ctx context.Context) {
 		sample := capabilitySelectionFailure(node, epoch, c.j.adapterRegistry(), selectionErr)
 		sample.SourceAnchor, sample.RuntimeOrder = anchor, order
 		result <- capabilityAcquisition{sample, selectionErr}
+		notify.signal()
 		cancel()
 		return
 	}
@@ -416,5 +472,6 @@ func (c *TelemetryCollector) startCapabilities(ctx context.Context) {
 		sample, err := observe(readCtx, node, epoch, registry)
 		sample.SourceAnchor, sample.RuntimeOrder = anchor, order
 		result <- capabilityAcquisition{sample, err}
+		notify.signal()
 	}()
 }

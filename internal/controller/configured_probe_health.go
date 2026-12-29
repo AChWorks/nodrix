@@ -241,6 +241,12 @@ func classifyConfiguredProbe(c *protocol.ProbeConfiguration, p ProbeReport) (str
 		v.ConfigurationRevision != c.EffectiveRevision() || v.SpecSHA256 != c.Effective.Spec.Revision() {
 		return "unknown", "measurement_configuration_mismatch"
 	}
+	return classifyProbeOutcome(*v)
+}
+
+// Shared endpoint outcome vocabulary. The caller qualifies freshness
+// and revision separately, according to the current or historical read.
+func classifyProbeOutcome(v evidence.ProbeEvidence) (string, string) {
 	switch v.Outcome {
 	case "success":
 		return "response_observed", v.Reason

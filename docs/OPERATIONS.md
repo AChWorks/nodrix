@@ -5580,6 +5580,60 @@ eligible. These operations do not authorize notification, route changes,
 automatic repair or failover.
 
 
+### Monitoring cadence and hourly history
+
+Agent-local `telemetry.source_intervals` accepts positive Go duration strings by source.
+For example, `{"node_resources":"15s","backhaul":"2m"}` sets the enabled node
+sampling period and a target duration for one enabled Backhaul sweep. Other
+managed families are `frp`, `stl` and `route`. These settings enable no
+sources. Omitted or invalid individual entries inherit `sample_delay`, with
+diagnostics for invalid input. By default managed reads share one pause
+after each acquisition, independent of the node period. A family override
+spreads one pass across its managed keys. Budget it for real read cost
+and inventory size. Late work is not queued for catch-up. Capability and
+probe schedules retain their own settings. New samples may arrive faster
+than on older builds that slept between unrelated tasks. Check byte budget,
+observed and received times, CPU, storage growth and drops after upgrading.
+
+The Owner socket can stream a projection of one exact retained resource
+by Controller receipt window (RFC3339, inclusive start and exclusive end).
+Use a private destination if exporting. Choose the gap tolerance for actual
+cadence and clock bounds. For example, with the variables set for that installation,
+
+```sh
+nodrix ops -socket "$CONTROLLER_SOCKET" -node "$NODE" -resource "$RESOURCE" \
+  -from "$FROM" -until "$UNTIL" -rollup hour -max-gap 90s history
+```
+
+UTC buckets omit empty hours. First/last receipt, last observation, gaps,
+discontinuities and mixed revisions show coverage. Freshness applies to
+the last returned publication. No samples means unknown. Memory, swap and
+root gauges retain measured fractions. CPU and network report counts are
+coverage. Use existing counter analytics for their qualified rates and STL
+interface rates. Work scales with the selected retained window. Prefer
+short windows for busy nodes and export needed summaries before enabling
+raw retention. There is no extra periodic rollup writer or automatic deletion.
+
+Probe success counts include only observed expected responses. The denominator
+includes definite issues and unanswered attempts, excluding local unknowns.
+Elapsed time covers the check. Variation compares adjacent successful checks.
+The ICMP no-reply fraction uses definite single echo outcomes only. These
+statistics cannot establish continuous uptime, wire jitter or path-wide loss.
+Comparable pairs can show sampled interruptions and recoveries, including
+the last recovered receipt span. Missing clock proof, changed identity, gaps
+or unknown results break continuity. Use an explicit sampled policy below
+for durable incident decisions.
+
+Backhaul and FRP can report systemd service IP counters when installed with
+`IPAccounting=yes` and working kernel support. Keep the exact installed
+template and its protected digest paired. Verify both counter properties on
+the running unit after a manager reload. Disabled or unavailable counters
+remain absent. Rate intervals use the same invocation, increasing monotonic
+time and nondecreasing counters. Rates include control, forwarding and IP
+overhead. Never sum opposite endpoints as payload. Local process or STL
+interface transitions are distinct from endpoint response and end-to-end
+delivery. Use a scoped check or a controlled transfer for that evidence.
+
 ### Recurring sampled probe health evaluation
 
 The same Controller generation can evaluate explicitly configured

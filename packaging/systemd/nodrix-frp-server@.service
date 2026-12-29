@@ -4,6 +4,7 @@ After=network-online.target simple-tun-link-restore.service nodrix-network-resto
 Wants=network-online.target
 
 [Service]
+IPAccounting=yes
 Type=simple
 User=nodrix-frp-server
 Group=nodrix-frp-server

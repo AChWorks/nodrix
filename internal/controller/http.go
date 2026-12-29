@@ -404,6 +404,11 @@ func (s *Store) LocalWithOwnerCreation(requestTimeout time.Duration, owner func(
 	m.HandleFunc("GET /v1/nodes/{node}/telemetry/history", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
+		if r.URL.Query().Has("rollup") {
+			hourly, err := s.monitoringHistory(ctx, r.PathValue("node"), r.URL.RawQuery)
+			s.sendHistoryPage(w, r, hourly, err)
+			return
+		}
 		page, err := s.historyPage(ctx, r.PathValue("node"), r.URL.RawQuery)
 		s.sendHistoryPage(w, r, page, err)
 	})
