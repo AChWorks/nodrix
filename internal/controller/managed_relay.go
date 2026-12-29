@@ -127,7 +127,7 @@ func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []Manage
 	if len(items) == 0 {
 		return nil
 	}
-	providers := map[string]string{}
+	providers := map[string][]string{}
 	paths := map[string][]protocol.ManagementPathSelection{}
 	index := map[string][]int{}
 	for i, v := range items {
@@ -136,7 +136,7 @@ func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []Manage
 				key := protocol.RelayLocator(address)
 				index[key] = append(index[key], i)
 				if checkNode != "" && v.reserved() {
-					providers[key] = v.Node
+					providers[key] = append(providers[key], v.Node)
 				}
 			}
 		}
@@ -186,11 +186,19 @@ func (s *Store) relayDependencies(ctx context.Context, tx pgx.Tx, items []Manage
 	return nil
 }
 
-// Each possible state needs one independent exit. A provider can serve
-// as that exit only once every one of its states has such a path. Propagate
-// evidence backwards from direct/external exits in linear time. Unknown
-// routes do not by themselves establish a cycle.
-func relayCycle(node string, paths map[string][]protocol.ManagementPathSelection, providers map[string]string) bool {
+// Each possible state needs one independent exit. An address may name
+// multiple providers across NAT networks. It qualifies only once every
+// matching provider has independent recovery in all its possible states.
+// Propagate evidence backwards from direct/external exits in linear time.
+func relayCycle(node string, paths map[string][]protocol.ManagementPathSelection, providers map[string][]string) bool {
+	locators := map[string][]string{}
+	remaining := map[string]int{}
+	for addr, matches := range providers {
+		for _, id := range matches {
+			locators[id] = append(locators[id], addr)
+			remaining[addr]++
+		}
+	}
 	type state struct {
 		node      string
 		qualified bool
@@ -202,20 +210,20 @@ func relayCycle(node string, paths map[string][]protocol.ManagementPathSelection
 		for _, path := range choices {
 			var upstream []string
 			for _, addr := range append([]string{path.Primary}, path.Alternates...) {
-				provider := providers[protocol.RelayLocator(addr)]
-				if len(paths[provider]) == 0 {
+				key := protocol.RelayLocator(addr)
+				if remaining[key] == 0 {
 					upstream = nil
 					break
 				}
-				upstream = append(upstream, provider)
+				upstream = append(upstream, key)
 			}
 			if len(upstream) == 0 {
 				continue
 			}
 			unresolved[id]++
 			choice := &state{node: id}
-			for _, provider := range upstream {
-				waiting[provider] = append(waiting[provider], choice)
+			for _, key := range upstream {
+				waiting[key] = append(waiting[key], choice)
 			}
 		}
 		if unresolved[id] == 0 {
@@ -225,14 +233,20 @@ func relayCycle(node string, paths map[string][]protocol.ManagementPathSelection
 	for len(safe) > 0 {
 		provider := safe[0]
 		safe = safe[1:]
-		for _, choice := range waiting[provider] {
-			if choice.qualified {
+		for _, key := range locators[provider] {
+			remaining[key]--
+			if remaining[key] != 0 {
 				continue
 			}
-			choice.qualified = true
-			unresolved[choice.node]--
-			if unresolved[choice.node] == 0 {
-				safe = append(safe, choice.node)
+			for _, choice := range waiting[key] {
+				if choice.qualified {
+					continue
+				}
+				choice.qualified = true
+				unresolved[choice.node]--
+				if unresolved[choice.node] == 0 {
+					safe = append(safe, choice.node)
+				}
 			}
 		}
 	}
