@@ -25,6 +25,7 @@ type panelAccessDraft struct {
 	ExpectedRevision string
 	Action           string
 	Expiry           string
+	CustomExpiry     bool
 	Grants           []controller.AccessGrant
 }
 type panelAccessPrepared struct {
@@ -155,10 +156,13 @@ func (p *panel) accessDetail(w http.ResponseWriter, r *http.Request, s panelSess
 }
 func parsePanelAccessDraft(r *http.Request) (panelAccessDraft, error) {
 	f := r.PostForm
-	d := panelAccessDraft{ID: strings.TrimSpace(f.Get("id")), ExpectedRevision: f.Get("expected_revision"), Action: f.Get("action"), Expiry: strings.TrimSpace(f.Get("expires_at")), Grants: []controller.AccessGrant{}}
+	d := panelAccessDraft{ID: strings.TrimSpace(f.Get("id")), ExpectedRevision: f.Get("expected_revision"), Action: f.Get("action"), Grants: []controller.AccessGrant{}}
 	if d.Action == "revoke" {
 		return d, nil
 	}
+	var expiryErr error
+	d.Expiry, expiryErr = accessFormExpiry(f)
+	d.CustomExpiry = expiryErr != nil || d.Expiry != ""
 	ops, nodes, resources, actions := f["grant_operation"], f["grant_node"], f["grant_resource"], f["grant_action"]
 	if len(ops) != len(nodes) || len(ops) != len(resources) || len(ops) != len(actions) {
 		return d, panelError("access.grants", "Review the exact grant rows.")
@@ -170,7 +174,7 @@ func parsePanelAccessDraft(r *http.Request) (panelAccessDraft, error) {
 		}
 		d.Grants = append(d.Grants, g)
 	}
-	return d, nil
+	return d, expiryErr
 }
 func (p *panel) preparePanelAccess(ctx context.Context, d panelAccessDraft) (panelAccessPrepared, string, error) {
 	result := panelAccessPrepared{Action: d.Action}

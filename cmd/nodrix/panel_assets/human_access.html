@@ -92,7 +92,7 @@
 <label>{{t .page.Lang "id"}}<input name="id" dir="ltr" required value="{{with .connection}}{{.ID}}{{end}}" {{if .connection}}readonly{{end}}></label>
 <label>{{t .page.Lang "human_channel"}}{{if .connection}}<input readonly name="channel" value="{{.connection.Channel}}" dir="ltr">{{else}}<span class="select-control"><select name="channel"><option value="api">API</option><option value="mcp">MCP</option></select>{{template "panel_icon" "chevron-down"}}</span>{{end}}</label>
 {{if .connection}}<label>{{t .page.Lang "action"}}<span class="select-control"><select name="action"><option value="edit">{{t .page.Lang "human_expiry_edit"}}</option><option value="issue">{{t .page.Lang "human_rotate"}}</option><option value="revoke">{{t .page.Lang "access_revoke"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>{{else}}<input type="hidden" name="action" value="issue">{{end}}
-{{template "expiry_picker" .page.Lang}}<label>{{t .page.Lang "access_expiry"}}<input name="expires_at" dir="ltr" value="{{with .connection}}{{accessExpiry .ExpiresAt}}{{end}}"></label>
+{{$expiration := ""}}{{with .connection}}{{$expiration = accessExpiry .ExpiresAt}}{{end}}{{template "expiry_picker" (dict "lang" .page.Lang "expiry" $expiration)}}
 <p class="sub">{{t .page.Lang "access_before_issue"}}</p>
 <button class="primary">{{t .page.Lang "review_user_connection"}}</button>
 </form>{{end}}

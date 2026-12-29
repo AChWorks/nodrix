@@ -85,7 +85,7 @@
 <p class="sub">{{t .Lang "onboarding_peer_help"}}</p>
 {{template "registration_expiry_fields" (dict "lang" .Lang "name" "registration_expiry" "mode" $form.RegistrationExpiryMode "value" $form.RegistrationExpiry)}}
 <label>{{t .Lang "onboarding_issuance"}}<span class="select-control"><select name="issuer_mode"><option value="manual" {{if ne $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_external_issuer"}}</option><option value="dedicated" {{if eq $form.IssuerMode "dedicated"}}selected{{end}}>{{t .Lang "onboarding_dedicated_issuer"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
-<fieldset data-auth-when="issuer_mode:dedicated"><p class="sub">{{t .Lang "onboarding_issuer_help"}}</p><label>{{t .Lang "onboarding_certificate_expiry"}}<input name="certificate_expiry" type="datetime-local" dir="ltr" value="{{$form.CertificateExpiry}}" data-required-when-active></label></fieldset>
+<fieldset data-auth-when="issuer_mode:dedicated"><p class="sub">{{t .Lang "onboarding_issuer_help"}}</p>{{template "independent_cert_expiry" (dict "Lang" .Lang "expiry" $form.CertificateExpiry "dedicated" true)}}</fieldset>
 <label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "onboarding_create_confirm"}}</label>
 <button class="primary" type="submit">{{t .Lang "onboarding_create_selection"}}</button>
 </form>
@@ -342,8 +342,8 @@
 {{define "registration_expiry_fields"}}
 {{$choice := registrationExpiryForm .mode .value}}
 <div class="fields">
-<div class="field"><label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode"><option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_expiry_help"}}</small></div>
-<fieldset data-auth-when="registration_expiry_mode:date"><label>{{t .lang "onboarding_registration_expiry"}}<input name="{{.name}}" type="datetime-local" step="any" dir="ltr" value="{{$choice.Date}}" data-required-when-active></label></fieldset>
+<div class="field"><label>{{t .lang "onboarding_registration_expiry"}}<span class="select-control"><select name="registration_expiry_mode">{{template "period_options" (dict "lang" .lang "kind" "registration")}}<option value="never" {{if ne $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_never_expires"}}</option><option value="date" {{if eq $choice.Mode "date"}}selected{{end}}>{{t .lang "onboarding_expiry_date"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .lang "onboarding_expiry_help"}}</small></div>
+<fieldset class="date-fields" data-auth-when="registration_expiry_mode:date"><label>{{t .lang "time_custom_label"}}<input name="{{.name}}" type="datetime-local" step="any" dir="ltr" value="{{$choice.Date}}" data-required-when-active></label></fieldset>
 </div>
 {{end}}
 {{define "registration_expiry_display"}}{{if eq .value ""}}{{t .lang "onboarding_never_expires"}}{{else}}<bdi>{{.value}}</bdi>{{end}}{{end}}
@@ -368,4 +368,27 @@
 </div>
 {{end}}
 
-{{define "independent_cert_expiry"}}<div class="field"><label for="independent-cert-expiry">{{t .Lang "onboarding_certificate_expiry"}}</label><input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" dir="ltr" value="{{.expiry}}" aria-describedby="independent-cert-help"><small id="independent-cert-help" class="field-help">{{t .Lang "onboarding_cert_default"}}</small></div>{{end}}
+{{define "period_options"}}{{range dateOptions .kind}}<option value="{{.Value}}" data-utc="{{.UTC}}">{{t $.lang .Key}}</option>{{end}}{{end}}
+
+{{define "independent_cert_expiry"}}
+{{$custom := and .expiry (ne .expiry "issuer")}}
+<div class="fields">
+<label>{{t .Lang "onboarding_certificate_expiry"}}<span class="select-control"><select name="certificate_expiry_mode">
+{{if not .dedicated}}<option value="default" {{if not .expiry}}selected{{end}}>{{t .Lang "cert_standard"}}</option>{{end}}
+{{template "period_options" (dict "lang" .Lang "kind" "certificate")}}
+<option value="issuer" {{if eq .expiry "issuer"}}selected{{end}}>{{t .Lang "cert_issuer_end"}}</option>
+<option value="date" {{if or $custom (and .dedicated (not .expiry))}}selected{{end}}>{{t .Lang "onboarding_expiry_date"}}</option>
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset class="date-fields" data-auth-when="certificate_expiry_mode:date"><label>{{t .Lang "time_custom_label"}}<input id="independent-cert-expiry" name="certificate_expiry" type="datetime-local" step="any" dir="ltr" value="{{if and $custom (ne .expiry "date")}}{{(registrationExpiryForm "date" .expiry).Date}}{{end}}" data-required-when-active></label></fieldset>
+<small id="independent-cert-help" class="field-help">{{t .Lang "cert_finite"}}</small></div>{{end}}
+
+{{define "history_dates"}}
+<label>{{t .Lang "time_range_label"}}<span class="select-control"><select name="history_window">
+<option value="past_hour">{{t .Lang "past_hour"}}</option><option value="past_day">{{t .Lang "past_day"}}</option><option value="past_week">{{t .Lang "past_week"}}</option><option value="past_month">{{t .Lang "past_month"}}</option>
+<option value="all" {{if not (or .Ops.MonitoringFrom .Ops.MonitoringUntil)}}selected{{end}}>{{t .Lang "history_any"}}</option>
+<option value="date" {{if or .Ops.MonitoringFrom .Ops.MonitoringUntil}}selected{{end}}>{{t .Lang "date_custom"}}</option>
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset class="date-fields" data-auth-when="history_window:date"><div class="two-col">
+<label>{{t .Lang "monitoring_from"}}<input type="datetime-local" step="any" name="from" value="{{.Ops.MonitoringFrom}}" dir="ltr"></label>
+<label>{{t .Lang "monitoring_until"}}<input type="datetime-local" step="any" name="until" value="{{.Ops.MonitoringUntil}}" dir="ltr"></label>
+</div></fieldset>{{end}}

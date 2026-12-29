@@ -29,8 +29,8 @@ export const views = {
         facet("detail sections", "main .tabs", "main [data-detail-navigation]"),
         facet("identity and management evidence", "main .split article:nth-child(2) .line", "main #node-view-overview dl")]},
     add: {case:"node_add", workflow:"/node-onboarding", facets:[
-        {...facet("four onboarding choices", "main .choice", "main .option-card"), compareCount:true}],
-        layout:{name:"first two onboarding choices",reference:["main .choice:nth-of-type(1)","main .choice:nth-of-type(2)"],native:["main .option-card:nth-child(1)","main .option-card:nth-child(2)"]}},
+        {...facet("four onboarding choices", "main .choice", "main .method-choice"), compareCount:true}],
+        layout:{name:"first two onboarding choices",reference:["main .choice:nth-of-type(1)","main .choice:nth-of-type(2)"],native:["main .method-choice:nth-of-type(1)","main .method-choice:nth-of-type(2)"]}},
     enroll: {case:"onboarding_command_form", workflow:"/node-onboarding/command", facets:[
         facet("node name","main #hostname",'main input[name=node]')],
         gaps:"Command form only; SSH trust/progress, existing-Agent and offline paths require their own fixtures."},

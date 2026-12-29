@@ -141,6 +141,7 @@ type panel struct {
 
 func newPanelTemplate() (*template.Template, error) {
 	funcs := template.FuncMap{
+		"dateOptions":                  panelDateOptions,
 		"registrationExpiryForm":       registrationExpiryForm,
 		"sshEndpointView":              sshEndpointView,
 		"pathOfferedBytes":             pathOfferedBytes,

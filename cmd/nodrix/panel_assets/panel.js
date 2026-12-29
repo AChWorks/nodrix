@@ -552,11 +552,12 @@ function bindPanelView() {
   const options=document.querySelector("[data-install-options]");
   if(options) {
     const mirror=options.querySelector("[name=mirror_url]");
+    const mode=options.querySelector("[name=certificate_expiry_mode]");
     const expiry=options.querySelector("[name=certificate_expiry]");
     const update=()=>{
       options.querySelector("[data-install-values]").textContent=[
         mirror.value ? mirror.labels[0].textContent : "",
-        expiry.value || options.querySelector("#independent-cert-help").textContent
+        mode.value==="date" && expiry.value ? expiry.value+" UTC" : mode.selectedOptions[0].textContent
       ].filter(Boolean).join(" · ");
     };
     listen(options,"input",update);
@@ -635,6 +636,7 @@ function bindPanelView() {
     if (!preview) continue;
     const update = () => { preview.textContent = select.value ? (select.selectedOptions[0]?.textContent || "") : ""; };
     listen(select,"change", update);
+    listen(window,"pageshow",update);
     update();
   }
 
@@ -900,6 +902,23 @@ function bindPanelView() {
 
   // The two SSH peers have independent auth choices. Disable inactive
   // secret fields rather than merely hiding them, so they are not sent.
+  // The Controller pins preset instants. Show the same UTC value even
+  // when the workstation uses another time zone or has a skewed clock.
+  for (const select of document.querySelectorAll("select")) {
+    if (!select.querySelector("option[data-utc]")) continue;
+    const hint=document.createElement("small");
+    hint.className="field-help";
+    hint.dir="ltr";
+    hint.setAttribute("aria-live","polite");
+    select.closest("label").append(hint);
+    const refresh=()=>{
+      hint.textContent=select.selectedOptions[0]?.dataset.utc || "";
+      hint.hidden=!hint.textContent;
+    };
+    listen(select,"change",refresh);
+    listen(window,"pageshow",refresh);
+    refresh();
+  }
   for (const section of document.querySelectorAll("[data-auth-when]")) {
     const [name, values] = section.dataset.authWhen.split(":");
     const select = section.closest("form")?.elements.namedItem(name);
@@ -911,6 +930,7 @@ function bindPanelView() {
       for (const input of section.querySelectorAll("[data-required-when-active]")) input.required = active;
     };
     listen(select,"change", update);
+    listen(window,"pageshow",update);
     update();
   }
 

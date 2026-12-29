@@ -223,6 +223,9 @@ func overviewLinkQuery(r *http.Request) (node, resource string, selected bool, e
 // Monitoring history. No interval is inferred when the fields are empty.
 func overviewTimeQuery(r *http.Request) (url.Values, string, string, error) {
 	raw, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil {
+		err = applyHistoryWindow(raw)
+	}
 	if err != nil {
 		return nil, "", "", controller.ErrBrowseQuery
 	}

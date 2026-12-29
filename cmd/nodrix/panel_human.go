@@ -460,7 +460,12 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 				break
 			}
 		}
-		if expiry := strings.TrimSpace(f.Get("expires_at")); expiry != "" {
+		expiry, expiryErr := accessFormExpiry(f)
+		if expiryErr != nil && f.Get("action") != "revoke" {
+			err = expiryErr
+			break
+		}
+		if expiry != "" {
 			t, e := time.Parse(time.RFC3339Nano, expiry)
 			if e != nil {
 				err = e

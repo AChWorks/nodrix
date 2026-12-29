@@ -148,7 +148,7 @@ var panelMessages = map[string][2]string{
 	"server_only":              {"Read only here. Change these settings on the server.", "فقط خواندنی است. این تنظیمات را روی سرور تغییر دهید."},
 	"endpoint_guide":           {"TLS and recovery guide", "راهنمای TLS و بازیابی"},
 	"access_expires":           {"Expiration", "زمان انقضا"},
-	"access_expiry":            {"Optional expiration (RFC3339 with timezone)", "انقضای اختیاری (RFC3339 با منطقه زمانی)"},
+	"access_expiry":            {"Exact expiration (RFC3339 with timezone)", "انقضای اختیاری (RFC3339 با منطقه زمانی)"},
 	"access_no_expiry":         {"No expiration", "بدون انقضا"},
 	"access_updated_by":        {"Last updated by", "آخرین تغییر توسط"},
 	"access_no_clients":        {"No clients in this page.", "در این صفحه Client وجود ندارد."},

@@ -242,12 +242,12 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }
         await page.setViewportSize({width:2400,height:1000});
         await page.goto(url("node_add",lang));
-        const cards=await page.locator(".option-card").evaluateAll(es=>es.map(el=>{
-            const p=el.querySelector("p").getBoundingClientRect(), a=el.querySelector(".button").getBoundingClientRect(), c=el.getBoundingClientRect();
-            return {gap:a.top-p.bottom, bottom:c.bottom-a.bottom, actionTop:a.top, rowTop:c.top, width:c.width};
+        const cards=await page.locator(".node-methods a.method-choice").evaluateAll(es=>es.map(el=>{
+            const c=el.getBoundingClientRect();
+            return {href:el.pathname, bottom:c.bottom, top:c.top, width:c.width, height:c.height};
         }));
-        if(cards.length!==4||new Set(cards.map(c=>c.rowTop)).size!==4||cards.some(c=>c.gap<8||c.bottom<16||c.width>1200)||cards.some((card,i)=>i>0 && card.rowTop<=cards[i-1].actionTop))
-            failures.push({lang,issue:"onboarding options hierarchy/action alignment",cards});
+        if(cards.length!==4||new Set(cards.map(c=>c.href)).size!==4||cards.some((c,i)=>c.height<44||c.width>1200||(i>0 && c.top-cards[i-1].bottom<8)))
+            failures.push({lang,issue:"onboarding method links or spacing",cards});
         await page.goto(url("storage",lang));
         if(!await page.locator("main").getByText("9.17 MB",{exact:true}).first().isVisible() || !await page.locator("main").getByText("9172659 B",{exact:true}).first().isVisible())
             failures.push({lang,issue:"adaptive storage size or exact byte evidence missing"});
@@ -261,6 +261,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const options=page.locator("[data-install-options]");
         if(await options.evaluate(el=>el.open)) failures.push({lang,issue:"unexpected advanced install options"});
         await options.locator("summary").click();
+        await options.locator("[name=certificate_expiry_mode]").selectOption("date");
         await options.locator("[name=certificate_expiry]").fill("2027-01-02T03:04");
         await options.locator("summary").click();
         if(!(await options.locator("summary").innerText()).includes("2027-01-02T03:04"))

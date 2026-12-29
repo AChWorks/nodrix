@@ -958,3 +958,7 @@ main.focused-page > .enrollment-layout:has(> section:only-child) { max-inline-si
   #node-metadata :is([data-repeat-add],[data-repeat-remove]) { display:none; }
   #node-metadata [data-repeat-row] { grid-template-columns:minmax(0,1fr); }
 }
+
+fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
+.date-fields[hidden] { display:none; }
+.date-fields > label + label { margin-top:var(--s3); }

@@ -461,6 +461,9 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 }
 func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) {
 	values, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if queryErr == nil {
+		queryErr = applyHistoryWindow(values)
+	}
 	node, resource := values.Get("node"), values.Get("resource")
 	ops.Query.Node = node
 	ops.Resource = resource

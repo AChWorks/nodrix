@@ -32,6 +32,7 @@ export async function validateAccessBrowser(page, base) {
     await page.goto(base+"?lang=fa&state=detail");
     const picker=page.locator("[data-expiry-picker] input");
     const exact=page.locator("input[name=expires_at]");
+    await page.locator('[name=access_expiry_mode]').selectOption("date");
     await picker.fill("2027-01-02T03:04");
     await picker.blur();
     if(await exact.inputValue()!=="2027-01-02T03:04:00Z")throw Error("UTC picker changed instant");
