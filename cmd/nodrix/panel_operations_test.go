@@ -1003,6 +1003,10 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 				t.Fatal("child fingerprint mismatch")
 			}
 		}
+		// This replay fixture has no running Agents. Release its pending
+		// place on the same pair before the native browser tests poll.
+		_, err = store.CancelPathRun(ctx, localIntent.ID)
+		must(err)
 		t.Log("OWNER_PATH_PREPARED_PASS real PG and Unix peer; exact dependency, read-only preview, wrong actor rejected, idempotent submit")
 		t.Log("NATIVE_PATH_WORKSPACE_PASS authenticated real PG preview, exact dependency, signed bilingual form, tamper rejection, replay, history, compare, cancel, native diagnosis")
 	}
