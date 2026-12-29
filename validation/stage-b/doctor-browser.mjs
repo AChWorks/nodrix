@@ -35,11 +35,20 @@ export async function validateDoctorBrowser(page, base) {
                     actual.dir !== (lang==="fa"?"rtl":"ltr") || actual.theme !== theme ||
                     (lang==="fa" && !actual.font) || !actual.heading)
                     throw Error(JSON.stringify({route,lang,theme,width,status:response.status(),actual}));
+                if (route === doctor) {
+                    const count = await page.locator("[data-doctor-count]").innerText();
+                    if (Number(count) !== await page.locator("[data-doctor-finding]").count())
+                        throw Error("Doctor finding count mismatch");
+                    const valid = await page.locator("[data-doctor-finding] a").evaluateAll(links =>
+                        links.every(a => a.hash && document.querySelectorAll(a.hash).length === 1));
+                    if (!valid) throw Error("Missing or ambiguous Doctor evidence");
+                }
                 matrix.push({lang,theme,width,height,route:route.split("?")[0],status:response.status(),actual});
             }
         }
     }
     await page.goto(base + "/monitoring/reachability?lang=fa");
+    await page.locator('details.mt-advanced > summary').click();
     await page.locator('input[name=source_group]').fill("fixture-region-b");
     await page.locator('form[action="/monitoring/reachability"] button[type=submit]').click();
     await page.waitForURL(u=>u.searchParams.get("source_group")==="fixture-region-b");
