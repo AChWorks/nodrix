@@ -679,9 +679,10 @@ function bindPanelView() {
       message.textContent = form.dataset.working || "";
       form.appendChild(message);
       for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) {
-        // Preserve the native submitter's formaction and action value on
-        // these drafts. dataset.submitted still blocks duplicate submissions.
-        if ((form.hasAttribute("data-connection-selection") || form.hasAttribute("data-service-draft") || form.hasAttribute("data-monitor-confirm")) && button===event.submitter) continue;
+        // A disabled submitter loses its name/value before native form
+        // serialization (e.g. retirement mode). The form guards repeats.
+        if (button === event.submitter || button.disabled) continue;
+        button.dataset.busyDisabled = "true";
         button.disabled = true;
       }
     });
@@ -691,7 +692,10 @@ function bindPanelView() {
     for (const form of document.querySelectorAll(".busy-form")) {
       if (form.hasAttribute("data-install-outcome-unknown")) continue;
       delete form.dataset.submitted;
-      for (const button of form.querySelectorAll("button[type=submit],button:not([type])")) button.disabled = false;
+      for (const button of form.querySelectorAll("button[data-busy-disabled]")) {
+        button.disabled = false;
+        delete button.dataset.busyDisabled;
+      }
       form.querySelector(".working-msg")?.remove();
     }
   });
