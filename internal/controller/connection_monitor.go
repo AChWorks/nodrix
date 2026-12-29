@@ -42,18 +42,12 @@ func matchesConnectionCheck(row ConnectionSummary, group []CreationPairMember, n
 		return false
 	}
 	deps := spec.NativeDependencies()
-	if len(deps) != len(group) || len(deps) < 2 {
+	if len(deps) != len(group) || !connectionCheckOrigin(node, deps) {
 		return false
 	}
 	seen := map[accessPair]protocol.ProbeDependency{}
-	origin, other := false, false
 	for _, d := range deps {
 		seen[accessPair{d.Node, d.Resource}] = d
-		if d.Node == node {
-			origin = true
-		} else {
-			other = true
-		}
 	}
 	for _, m := range group {
 		s := m.Selection
@@ -62,6 +56,20 @@ func matchesConnectionCheck(row ConnectionSummary, group []CreationPairMember, n
 			return false
 		}
 		delete(seen, k)
+	}
+	return true
+}
+
+// A projected check needs both the initiating member and a member on
+// another node. Other origins can still create independent checks.
+func connectionCheckOrigin(node string, deps []protocol.ProbeDependency) bool {
+	origin, other := false, false
+	for _, d := range deps {
+		if d.Node == node {
+			origin = true
+		} else {
+			other = true
+		}
 	}
 	return origin && other
 }

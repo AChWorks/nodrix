@@ -23,6 +23,10 @@ type ConnectionProbeTarget struct {
 	Port, EndPort         uint16
 }
 
+func (p *ConnectionProbePlan) Independent(node string) bool {
+	return !connectionCheckOrigin(node, p.Dependencies)
+}
+
 func (p *ConnectionProbePlan) add(node, address string, port, end uint16, method string) {
 	if a, err := protocol.ParseProbeAddress(address); err != nil || a.IsUnspecified() {
 		address = ""

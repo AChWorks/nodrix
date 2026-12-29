@@ -44,7 +44,7 @@ var panelConnectionMessages = map[string][2]string{
 	"monitor_from":                              {"Test from", "مبدأ آزمون"},
 	"monitor_changed":                           {"Connection or check changed. Open monitoring again to use the current settings.", "اتصال یا آزمون تغییر کرده است. دوباره وارد تنظیمات پایش شوید."},
 	"monitor_transport":                         {"This tests reachability only. Choose HTTP or HTTPS for a web service response.", "فقط دسترسی سنجیده می‌شود. برای پاسخ سرویس وب HTTP یا HTTPS را انتخاب کنید."},
-	"monitor_independent":                       {"This association has no complete native pair. Results are available in Reachability only.", "این اتصال جفت کامل ندارد. نتایج در دسترسی‌پذیری نمایش داده می‌شود."},
+	"monitor_independent":                       {"This check does not cover a native pair from the selected node. Results are available in Reachability only.", "این آزمون از گره انتخابی، هر دو سمت اتصال را پوشش نمی‌دهد. نتایج فقط در دسترسی‌پذیری نمایش داده می‌شود."},
 	"monitor_echo":                              {"Use only with a UDP echo responder. For a DNS service, select DNS lookup.", "فقط برای سرویس بازتاب UDP استفاده کنید. برای DNS گزینه بررسی DNS را انتخاب کنید."},
 	"monitor_authorized":                        {"Use an authorized endpoint. Review and save to apply your settings.", "فقط مقصد مجاز را انتخاب کنید. آزمون پس از تأیید به صورت دوره‌ای انجام می‌شود."},
 	"monitor_paused":                            {"Paused", "متوقف"},

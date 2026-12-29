@@ -70,7 +70,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// list readback (for inspection failures). Never embed raw telemetry,
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
-			ManagementPaths: o.ManagementPaths, TelemetryConfiguration: o.TelemetryConfiguration, ProbeEditing: o.ProbeEditing, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			ManagementPaths: o.ManagementPaths, TelemetryConfiguration: o.TelemetryConfiguration, ProbeEditing: o.ProbeEditing, Monitor: o.Monitor, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
 			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON, TargetResourceJSON: o.TargetResourceJSON, ConfigurationInspectionID: o.ConfigurationInspectionID,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
@@ -95,6 +95,11 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 	v.ViewSignature = viewSignature(session.ViewKey, v.ViewState)
 }
 
+func (v languageView) monitorConflict() bool {
+	return v.Status == http.StatusConflict && v.Page == "probe_definition_form" &&
+		v.Ops != nil && v.Ops.Monitor != nil && v.Ops.Monitor.Pending && v.Ops.Prepared == nil
+}
+
 func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -105,7 +110,7 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 	}
 	var view languageView
 	if s.ViewKey == "" || !hmac.Equal([]byte(viewSignature(s.ViewKey, raw)), []byte(r.PostForm.Get("view_signature"))) ||
-		json.Unmarshal([]byte(raw), &view) != nil || (view.Status != 200 && view.Status != 422) {
+		json.Unmarshal([]byte(raw), &view) != nil || (view.Status != 200 && view.Status != 422 && !view.monitorConflict()) {
 		http.Error(w, "View expired or invalid. Open the selected workspace again.", http.StatusBadRequest)
 		return
 	}
@@ -169,7 +174,11 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 			cancel()
 		}
 	}
-	if v.Error != "" {
+	if view.monitorConflict() {
+		v.Error = panelText(v.Lang, "monitor_changed")
+	} else if v.Ops != nil && v.Ops.Monitor != nil && v.Ops.Monitor.ErrorKey != "" {
+		v.Error = panelText(v.Lang, v.Ops.Monitor.ErrorKey)
+	} else if v.Error != "" {
 		v.ErrorGuidance = viewFailureGuidance(v)
 	}
 	p.render(w, r, v, view.Status)

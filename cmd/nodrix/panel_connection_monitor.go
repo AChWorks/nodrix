@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -66,6 +67,22 @@ type panelMonitorSetup struct {
 	Target   int
 	Snapshot string
 	Back     string
+	ErrorKey string
+}
+
+// Use the existing conditional form display when the operator changes origin.
+func (m *panelMonitorSetup) IndependentNodes() string {
+	var nodes []string
+	for _, node := range m.Nodes {
+		if m.Independent(node) {
+			nodes = append(nodes, node)
+		}
+	}
+	return strings.Join(nodes, ",")
+}
+
+func (m *panelMonitorSetup) current(snapshot string) bool {
+	return !m.Pending && !m.Blocked && len(m.Targets) > 0 && m.Snapshot == snapshot
 }
 
 func (p *panel) loadMonitor(ctx context.Context, o *panelOperations, q url.Values) error {
@@ -123,7 +140,7 @@ func (p *panel) monitorCommand(ctx context.Context, o *panelOperations, form url
 		return empty, err
 	}
 	m := o.Monitor
-	if m.Pending || len(m.Targets) == 0 || m.Snapshot != form.Get("snapshot") {
+	if !m.current(form.Get("snapshot")) {
 		return empty, controller.ErrConflict
 	}
 	f := form
@@ -184,6 +201,18 @@ func (p *panel) monitorCommand(ctx context.Context, o *panelOperations, form url
 	return c, nil
 }
 
+func (p *panel) monitorConflict(w http.ResponseWriter, r *http.Request, v panelPage, q url.Values) {
+	if v.Ops.Monitor == nil {
+		// Retirement can invalidate the selection before a plan is available.
+		id := q.Get("connection")
+		v.Ops.Monitor = &panelMonitorSetup{Back: connectionURL(q.Get("association"), id)}
+		v.Ops.Monitor.Name = id
+	}
+	v.Ops.Monitor.Pending = true
+	v.Error = panelText(v.Lang, "monitor_changed")
+	p.render(w, r, v, http.StatusConflict)
+}
+
 func (p *panel) monitorPreview(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage) {
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
@@ -192,31 +221,28 @@ func (p *panel) monitorPreview(w http.ResponseWriter, r *http.Request, s panelSe
 	c, err := p.monitorCommand(ctx, o, r.PostForm)
 	if err != nil {
 		if errors.Is(err, controller.ErrConflict) {
-			v.Error = panelText(v.Lang, "monitor_changed")
-			if o.Monitor != nil {
-				o.Monitor.Pending = true
-			}
-			p.render(w, r, v, 409)
+			p.monitorConflict(w, r, v, r.PostForm)
 			return
 		}
 		if o.Monitor != nil {
-			v.Error = panelText(v.Lang, "monitor_invalid")
+			o.Monitor.ErrorKey = "monitor_invalid"
 			switch {
 			case o.Form["probe_address"] == "":
-				v.Error = panelText(v.Lang, "monitor_address")
+				o.Monitor.ErrorKey = "monitor_address"
 			case o.Form["probe_kind"] != "icmp" && o.Form["probe_port"] == "":
-				v.Error = panelText(v.Lang, "monitor_port")
+				o.Monitor.ErrorKey = "monitor_port"
 			case err.Error() == "invalid probe_port":
-				v.Error = panelText(v.Lang, "monitor_port")
+				o.Monitor.ErrorKey = "monitor_port"
 			case err.Error() == "interval: positive duration required":
-				v.Error = panelText(v.Lang, "monitor_interval")
+				o.Monitor.ErrorKey = "monitor_interval"
 			default:
 				if _, e := protocol.ParseProbeAddress(o.Form["probe_address"]); e != nil {
-					v.Error = panelText(v.Lang, "monitor_address")
+					o.Monitor.ErrorKey = "monitor_address"
 				} else if o.Form["probe_kind"] == "dns" && o.Form["probe_host"] == "" {
-					v.Error = panelText(v.Lang, "monitor_dns")
+					o.Monitor.ErrorKey = "monitor_dns"
 				}
 			}
+			v.Error = panelText(v.Lang, o.Monitor.ErrorKey)
 			p.render(w, r, v, 422)
 		} else {
 			p.fail(w, r, v, "monitor.validate", err)
@@ -251,14 +277,16 @@ func (p *panel) monitorConfirm(w http.ResponseWriter, r *http.Request, s panelSe
 	defer cancel()
 	q := url.Values{"association": {kind}, "connection": {c.Resource.Probe.Spec.PathRef.ID}}
 	if err := p.loadMonitor(ctx, v.Ops, q); err != nil {
+		if errors.Is(err, controller.ErrConflict) {
+			p.monitorConflict(w, r, v, q)
+			return
+		}
 		p.fail(w, r, v, "monitor.load", err)
 		return
 	}
 	m := v.Ops.Monitor
-	if m.Pending || m.Blocked || m.Snapshot != snapshot {
-		v.Error = panelText(v.Lang, "monitor_changed")
-		m.Pending = true
-		p.render(w, r, v, 409)
+	if !m.current(snapshot) {
+		p.monitorConflict(w, r, v, q)
 		return
 	}
 	if f.Get("monitor_action") == "edit" {
@@ -280,7 +308,8 @@ func (p *panel) monitorConfirm(w http.ResponseWriter, r *http.Request, s panelSe
 	}
 	setPrepared(v.Ops, c, raw, sig)
 	if f.Get("monitor_action") != "save" || f.Get("confirm") != "yes" {
-		v.Error = panelText(v.Lang, "confirm_operation")
+		m.ErrorKey = "confirm_operation"
+		v.Error = panelText(v.Lang, m.ErrorKey)
 		p.render(w, r, v, 422)
 		return
 	}
