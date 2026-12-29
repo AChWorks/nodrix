@@ -135,19 +135,19 @@ func applyPathWindow(v url.Values) error {
 	return nil
 }
 
-type pathDateInput struct {
+type historyDateInput struct {
 	Value string
 	Text  bool
 }
 
-func pathFilterDate(value string) pathDateInput {
+func historyFilterDate(value string) historyDateInput {
 	if value == "" {
-		return pathDateInput{}
+		return historyDateInput{}
 	}
 	at, err := monitoringTime(value)
 	// datetime-local silently clears sub-millisecond precision.
 	if err != nil || at.Year() < 1 || at.Year() > 9999 || at.Nanosecond()%int(time.Millisecond) != 0 {
-		return pathDateInput{value, true}
+		return historyDateInput{value, true}
 	}
-	return pathDateInput{at.Format("2006-01-02T15:04:05.999"), false}
+	return historyDateInput{at.Format("2006-01-02T15:04:05.999"), false}
 }

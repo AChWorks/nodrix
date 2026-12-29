@@ -114,3 +114,25 @@ func TestMonitoringStreamDisclosure(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitoringIndependentCursors(t *testing.T) {
+	values := url.Values{"capacity_cursor": {"capacity"}, "streams_cursor": {"streams"}, "history_cursor": {"history"}, "rates": {"1"}, "anchor": {"selected"}, "lang": {"fa"}}
+	for _, key := range []string{"capacity_cursor", "streams_cursor", "history_cursor"} {
+		next, err := url.Parse(monitoringNext("n", "node:resources", key, "next", values))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name := range values {
+			want := values.Get(name)
+			if name == key {
+				want = "next"
+			}
+			if name == "anchor" && key == "history_cursor" {
+				want = ""
+			}
+			if got := next.Query().Get(name); got != want {
+				t.Fatalf("changing %s lost %s: %q, want %q", key, name, got, want)
+			}
+		}
+	}
+}

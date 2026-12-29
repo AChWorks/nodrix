@@ -30,7 +30,7 @@ type CapacityPage struct {
 // ListCapacityObservations uses the same retained-history verification and
 // native gauge derivation as the analytical consumers. No fabricated rates.
 func (s *Store) ListCapacityObservations(ctx context.Context, node, raw string) (CapacityPage, error) {
-	q, err := historyValues(raw, "cursor", "limit", "from", "until")
+	q, err := historyValues(raw, "cursor", "limit", "from", "until", "order")
 	if err != nil {
 		return CapacityPage{}, err
 	}

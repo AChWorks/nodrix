@@ -85,7 +85,7 @@ func panelCapacityTrends(samples []controller.CapacityObservation) []panelCapaci
 func (s panelCapacityTrend) LastPoint() panelCapacityPoint {
 	var last panelCapacityPoint
 	for _, p := range s.Points {
-		if !p.At.Before(last.At) {
+		if p.At.After(last.At) {
 			last = p
 		}
 	}

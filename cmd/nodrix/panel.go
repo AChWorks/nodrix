@@ -201,7 +201,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"connectionHasTransfer":        connectionHasTransfer,
 		"connectionOptions":            func(v ...string) []string { return v },
 		"connectionURL":                connectionURL,
-		"pathFilterDate":               pathFilterDate,
+		"historyFilterDate":            historyFilterDate,
 		"localChecks":                  localChecks,
 		"connectionBase":               connectionBase,
 		"connectionLink":               connectionLink,

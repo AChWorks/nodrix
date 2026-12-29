@@ -586,16 +586,14 @@ func monitoringNext(node, resource, key, cursor string, values url.Values) strin
 	}
 	q := url.Values{"node": {node}, key: {cursor}}
 	monitoringTimeValues(q, values)
-	if values.Get("rates") == "1" {
-		q.Set("rates", "1")
-		// Only history pagination chooses a new page/domain. Independent
-		// streams/capacity navigation retains the selected history page.
-		if key != "history_cursor" {
-			for _, name := range []string{"history_cursor", "anchor"} {
-				if value := values.Get(name); value != "" {
-					q.Set(name, value)
-				}
-			}
+	// Changing a page leaves the other independently scoped sections in
+	// place. A domain anchor is valid only on its original history page.
+	for _, name := range []string{"history_cursor", "capacity_cursor", "streams_cursor", "lang", "rates", "anchor"} {
+		if name == key || (key == "history_cursor" && name == "anchor") {
+			continue
+		}
+		if value := values.Get(name); value != "" {
+			q.Set(name, value)
 		}
 	}
 	if resource != "" {
@@ -649,6 +647,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 	v.Ops.Streams = streams.Streams
 	v.Ops.StreamNext = next("streams_cursor", streams.NextCursor)
 	q.Del("cursor")
+	q.Set("order", "desc")
 	monitoringTimeValues(q, values)
 	if cursor := values.Get("capacity_cursor"); cursor != "" {
 		q.Set("cursor", cursor)

@@ -201,11 +201,11 @@ func TestScopedConnectionLocalChecks(t *testing.T) {
 
 func TestNetworkTimePrecision(t *testing.T) {
 	for _, raw := range []string{"2026-12-29T01:02:03.123456789Z", "invalid"} {
-		if got := pathFilterDate(raw); !got.Text || got.Value != raw {
+		if got := historyFilterDate(raw); !got.Text || got.Value != raw {
 			t.Fatal(got)
 		}
 	}
-	if got := pathFilterDate("2026-12-29T01:02:03.123+01:00"); got.Text || got.Value != "2026-12-29T00:02:03.123" {
+	if got := historyFilterDate("2026-12-29T01:02:03.123+01:00"); got.Text || got.Value != "2026-12-29T00:02:03.123" {
 		t.Fatal(got)
 	}
 }

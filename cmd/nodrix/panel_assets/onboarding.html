@@ -392,6 +392,6 @@
 {{define "history_dates"}}
 {{template "history_select" (dict "Lang" .Lang "custom" (or .Ops.MonitoringFrom .Ops.MonitoringUntil))}}
 <fieldset class="date-fields" data-auth-when="history_window:date"><div class="two-col">
-<label>{{t .Lang "monitoring_from"}}<input type="datetime-local" step="any" name="from" value="{{.Ops.MonitoringFrom}}" dir="ltr"></label>
-<label>{{t .Lang "monitoring_until"}}<input type="datetime-local" step="any" name="until" value="{{.Ops.MonitoringUntil}}" dir="ltr"></label>
+<label>{{t .Lang "monitoring_from"}}<input name="from" {{with historyFilterDate .Ops.MonitoringFrom}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
+<label>{{t .Lang "monitoring_until"}}<input name="until" {{with historyFilterDate .Ops.MonitoringUntil}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
 </div></fieldset>{{end}}

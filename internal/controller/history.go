@@ -60,6 +60,7 @@ type TelemetryStreamPage struct {
 type historyScope struct {
 	Node, Epoch, Resource, Stream, Basis string
 	From, Until                          time.Time
+	NewestFirst                          bool `json:",omitempty"`
 }
 type historyCursor struct {
 	Scope      historyScope
@@ -133,7 +134,7 @@ func historyTime(v url.Values, name string) (time.Time, error) {
 func parseHistory(node, epoch, raw string) (historyScope, historyCursor, int64, error) {
 	scope := historyScope{Node: node, Epoch: epoch}
 	var after historyCursor
-	v, err := historyValues(raw, "resource", "stream", "basis", "from", "until", "limit", "cursor")
+	v, err := historyValues(raw, "resource", "stream", "basis", "from", "until", "limit", "cursor", "order")
 	if err != nil || !protocol.ValidID(node) {
 		return scope, after, 0, errHistoryQuery
 	}
@@ -146,6 +147,13 @@ func parseHistory(node, epoch, raw string) (historyScope, historyCursor, int64, 
 		scope.Basis = "received"
 	}
 	if scope.Basis != "received" && scope.Basis != "observed" {
+		return scope, after, 0, errHistoryQuery
+	}
+	switch v.Get("order") {
+	case "", "asc":
+	case "desc":
+		scope.NewestFirst = true
+	default:
 		return scope, after, 0, errHistoryQuery
 	}
 	scope.From, err = historyTime(v, "from")
@@ -230,10 +238,16 @@ FROM telemetry_observations WHERE node=$1 AND epoch=$2`
 	if !scope.Until.IsZero() {
 		query += " AND " + basis + "<" + param(historySQLTime(scope.Until))
 	}
-	if after.Sequence > 0 {
-		query += " AND (received_at,stream,sequence)>(" + param(after.ReceivedAt) + "," + param(after.Stream) + "," + param(after.Sequence) + ")"
+	// Use a strict continuation on the entire sort key in both directions,
+	// including batches with identical receipt timestamps.
+	cmp, order := ">", "received_at,stream,sequence"
+	if scope.NewestFirst {
+		cmp, order = "<", "received_at DESC,stream DESC,sequence DESC"
 	}
-	query += " ORDER BY received_at,stream,sequence LIMIT " + param(limit+1)
+	if after.Sequence > 0 {
+		query += " AND (received_at,stream,sequence)" + cmp + " (" + param(after.ReceivedAt) + "," + param(after.Stream) + "," + param(after.Sequence) + ")"
+	}
+	query += " ORDER BY " + order + " LIMIT " + param(limit+1)
 	rows, err := reader.Query(ctx, query, args...)
 	if err != nil {
 		return page, diagnostic.Wrap("history.query_rows", err)

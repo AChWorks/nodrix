@@ -195,7 +195,14 @@ configured policy does not prove a completed sweep or reclaimed bytes.
 The selected history supports an optional
 Controller-receipt time window (UTC, start inclusive and end exclusive)
 for capacity and raw observations; stream metadata remains unfiltered.
-Memory and swap plots show only the verified gauge values on the current
+In node Monitoring, the two history tables open on the newest 25 receipts
+within the selected window. Expand a table to inspect its rows. Older samples
+and Older records page independently, preserving the other cursors. The count
+is for the displayed page. An older page may move as retention removes data.
+The underlying raw history and capacity queries retain ascending order by
+default. Use optional `order=desc` for newest first. Order is part of the cursor
+scope, with stream and sequence breaking ties at the same receipt time.
+RAM, root disk and swap plots show only the verified gauge values on the current
 capacity page at their receipt times, without interpolation or treating
 missing values as zero. The underlying exact observation details remain
 available. On an exact node-resource or managed STL history page choose
@@ -205,7 +212,7 @@ sample offers its own domain selector. This is not a latest/current-state
 claim. The existing counter analytics qualify the entire retained exact
 resource in one snapshot before projecting the selected receipt page.
 The two endpoints of a displayed rate must lie in the optional receipt
-window; an earlier-page predecessor is allowed. CPU execution is the
+window; a predecessor on another page is allowed. CPU execution is the
 qualified tick fraction, not CPU entitlement. Interface and managed STL
 ingress/egress show local estimated bit/s and native acquisition-window
 bounds, with observed zero distinct from missing, excluded, changed or

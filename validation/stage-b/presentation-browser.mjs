@@ -511,6 +511,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             await page.goto(url(kind,lang));
             if (await page.locator("[data-gauge]").count()!==2 || await page.locator('[data-gauge="swap_used"]').count() ||
                 await page.locator(".sample-table").count()!==2) failures.push({kind,lang,issue:"gauges or history"});
+            if (await page.locator(".sample-history[open]").count()) failures.push({lang,kind,issue:"raw history should start collapsed"});
+            await page.locator(".sample-history > summary").click();
             await page.locator(".mt-history > summary").click();
             for (const table of await page.locator(".sample-table").all()) {
                 const details=table.locator("details").first();

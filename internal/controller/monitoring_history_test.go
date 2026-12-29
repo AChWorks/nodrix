@@ -239,6 +239,33 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 	if !report.Qualified || report.Selection.RetainedCount != 4 || report.Reference.Sequence != 4 {
 		t.Fatal("fresh post-reopen poll did not supersede retained observations", report.Selection)
 	}
+	// The disposable stream now ends in a receipt tie. Exercise the real
+	// SQL boundary in each direction without relying on clock resolution.
+	_, e = s.db.Exec(ctx, "UPDATE telemetry_observations SET received_at=$1 WHERE node=$2", last, node)
+	must(e)
+	for _, order := range []string{"", "desc"} {
+		raw := "limit=2"
+		if order != "" {
+			raw += "&order=" + order
+		}
+		for i := 0; i < 2; i++ {
+			page, err := s.historyPage(ctx, node, raw)
+			must(err)
+			if len(page.Observations) != 2 || (page.NextCursor != "") != (i == 0) {
+				t.Fatalf("bad page size or continuation, order=%q page=%d", order, i)
+			}
+			for j, row := range page.Observations {
+				want := int64(2*i + j + 1)
+				if order == "desc" {
+					want = 5 - want
+				}
+				if row.Sequence != want {
+					t.Fatalf("order=%q got %d want %d", order, row.Sequence, want)
+				}
+			}
+			raw += "&cursor=" + page.NextCursor
+		}
+	}
 }
 
 func TestMonitoringHistoryGaugeAndEcho(t *testing.T) {

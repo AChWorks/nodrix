@@ -1446,7 +1446,13 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
 .sample-record { min-width:0; overflow-wrap:anywhere; }
 .sample-record summary,.stream-list summary { font-size:var(--control-text); }
 .sample-record pre { max-height:22rem; overflow:auto; }
-.sample-panel .mt-history .table-wrap { margin-block-start:var(--s3); }
+#sample-capacity,#sample-history,#sample-streams { scroll-margin-block-start:calc(var(--header-height) + var(--s4)); }
+.mt-history .table-wrap,.sample-history .table-wrap { margin-block-start:var(--s3); }
+@media (max-width:800px) {
+  .node-services td { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s1); }
+  .node-services td > div { min-width:0; overflow-wrap:anywhere; }
+  .node-service-end > span:first-child { flex-basis:6rem; }
+}
 @media (max-width:999px) {
   .sample-filters > .two-col:nth-child(2) { grid-template-columns:minmax(0,1fr); }
 }
@@ -1458,8 +1464,13 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
   .sample-filters > p { grid-column:1/-1; margin:0; }
 }
 @media (min-width:801px) {
-  .sample-table { table-layout:fixed; }
-  .sample-table td:last-child,.sample-table th:last-child { width:32%; }
+  /* Keep the native table and headers. Expanded records need the full
+     width for filesystem readings and the exact observation payload. */
+  .sample-table,.sample-table :is(thead,tbody) { display:block; }
+  .sample-table tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(10rem,1.35fr); }
+  .sample-table :is(th,td) { min-width:0; overflow-wrap:anywhere; }
+  .sample-table td:has(.sample-record[open]) { grid-column:1/-1; }
+  .sample-table tr:has(.sample-record[open]) td:nth-child(3) { grid-column:3/-1; }
 }
 @media (max-width:800px) {
   .sample-table td:has(.sample-record[open]) { display:block; }

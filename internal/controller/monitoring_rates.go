@@ -97,6 +97,9 @@ func (s *Store) readMonitoringRates(ctx context.Context, node, raw, anchor strin
 		return out, diagnostic.Wrap("monitoring.rates.commit", tx.Commit(ctx))
 	}
 	selected := len(out.Page.Observations) - 1
+	if scope.NewestFirst {
+		selected = 0
+	}
 	if anchor != "" {
 		selected = -1
 		for i, row := range out.Page.Observations {
