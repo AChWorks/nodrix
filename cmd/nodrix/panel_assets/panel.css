@@ -1450,6 +1450,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .ds-grid .bk-review summary,.ds-preview button { width:fit-content; }
 .ds-grid .section-head,.ds-preview .section-head { flex-wrap:wrap; }
 .ds-preview .context-actions { margin:0; }
+.ds-totals bdi { display:inline-block; max-width:100%; }
 .ds-totals { display:flex; flex-wrap:wrap; gap:var(--s3) var(--s5); background:var(--sub); padding:var(--s3); border-radius:var(--radius-small); }
 #cleanup-preview { scroll-margin-block-start:6rem; }
 @media (min-width:1100px) {

@@ -36,20 +36,20 @@
 </div>
 <div class="ds-stack">
 {{if not .RetentionPreview}}<section id="cleanup-preview" tabindex="-1" class="card"><div class="section-head"><h2>{{t .Lang "ds_manual"}}</h2></div>
-<form method="post" action="/storage/preview" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "ds_age"}}<input name="age" value="{{.RetentionAge}}" dir="ltr" placeholder="30d"></label><label>{{t .Lang "ds_keep"}}<input name="count" value="{{.RetentionCount}}" type="number" min="0"></label><small class="sub">{{t .Lang "ds_rules"}}</small><button class="primary">{{t .Lang "preview"}}</button></form>
+<form method="post" action="/storage/preview" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "catalog"}}<span class="select-control" dir="ltr"><select name="catalog" dir="ltr">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "ds_age"}}<input name="age" value="{{.RetentionAge}}" dir="ltr" placeholder="30d"></label><label>{{t .Lang "ds_keep"}}<input name="count" value="{{.RetentionCount}}" type="number" min="0"></label><small class="sub">{{t .Lang "ds_rules"}}</small><button class="primary">{{t .Lang "preview"}}</button></form>
 </section>{{end}}
 <section class="card"><h2>{{t .Lang "ds_policies"}}</h2><p class="sub">{{t .Lang "ds_policy_hint"}}</p>
 <datalist id="storage-catalogs">{{range .Catalogs}}<option value="{{.Path}}"></option>{{end}}</datalist>
 {{template "config_state" .}}
-{{range .Retention}}<details class="record" {{if policyOpen $ "backup_retention" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi>{{.Catalog}}</bdi><span>{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></summary>
+{{range .Retention}}<details class="record" {{if policyOpen $ "backup_retention" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi dir="ltr">{{.Catalog}}</bdi><span>{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></summary>
 <small class="sub">{{t $.Lang "id"}} · <bdi class="mono">{{.ID}}</bdi></small>
 <p>{{t $.Lang "ds_every"}} · <bdi>{{.Interval}}</bdi>{{if .Age}} · {{t $.Lang "ds_old"}} <bdi>{{.Age}}</bdi>{{end}}{{with .Count}} · {{t $.Lang "ds_keep"}} <bdi>{{.}}</bdi>{{end}}</p>
 {{template "retention_form" (dict "page" $ "row" .)}}</details>{{end}}
 {{if .ConfigWritable}}<details class="record" {{if policyOpen . "backup_retention" ""}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "new_retention"}}</summary>{{template "retention_form" (dict "page" . "row" .NewRetention)}}</details>{{end}}</section>
 
 <section class="card"><h2>{{t .Lang "cleanup_activity"}}</h2>
-{{if gt (len .Catalogs) 1}}<form method="get" action="/storage" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button>{{t .Lang "show"}}</button></form>
-{{else}}<small class="sub"><bdi>{{.CatalogPath}}</bdi></small>{{end}}
+{{if gt (len .Catalogs) 1}}<form method="get" action="/storage" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control" dir="ltr"><select name="catalog" dir="ltr">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button>{{t .Lang "show"}}</button></form>
+{{else}}<small class="sub"><bdi dir="ltr">{{.CatalogPath}}</bdi></small>{{end}}
 {{range .RetentionOperations}}<details class="record"><summary>{{template "panel_icon" "chevron-right"}}{{with .Start}}<bdi>{{date .CreatedAt}}</bdi>{{else}}<bdi>{{.ID}}</bdi>{{end}}<span>{{status $.Lang .State}}</span></summary><p><bdi class="mono">{{.ID}}</bdi></p>{{range .Items}}<p><bdi class="mono">{{.BackupID}}</bdi> · {{status $.Lang .State}}</p>{{end}}{{with .Completion}}{{with .Failure}}<p><bdi>{{.Stage}} · {{.Class}}</bdi></p>{{end}}{{end}}</details>{{else}}<p>{{if or .HistoryUnavailable (not .CatalogPath)}}{{t .Lang "unknown"}}{{else}}{{t .Lang "ds_empty"}}{{end}}</p>{{end}}</section>
 </div></div>
 {{end}}
@@ -62,7 +62,7 @@
 {{if $.RetentionCutoff}} · {{t $.Lang "ds_before"}} <bdi>{{date .Selection.OlderThan}}</bdi> (<bdi>{{$.RetentionAge}}</bdi>){{end}}
 {{if $.RetentionCount}} · {{t $.Lang "ds_keep"}} <bdi>{{$.RetentionCount}}</bdi>{{end}}</p>
 <div class="ds-totals"><strong>{{t $.Lang "candidate_count"}}: {{len .Candidates}}</strong>
-<strong>{{t $.Lang "candidate_bytes"}}: <bdi>{{bytes .CandidateBytes}}</bdi>{{if ge .CandidateBytes 1000}} · <bdi>{{.CandidateBytes}} B</bdi>{{end}}</strong>
+<strong>{{t $.Lang "candidate_bytes"}}: <bdi>{{bytes .CandidateBytes}}</bdi>{{if ge .CandidateBytes 1000}} · <bdi dir="ltr">{{.CandidateBytes}} B</bdi>{{end}}</strong>
 <strong>{{t $.Lang "remaining_completed"}}: {{.RemainingCompleted}}</strong></div>
 {{if .Candidates}}
 {{if eq .RemainingCompleted 0}}<p class="alert">{{t $.Lang "ds_all"}}</p>{{end}}

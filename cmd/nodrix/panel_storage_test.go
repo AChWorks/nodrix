@@ -49,6 +49,9 @@ func TestPanelStoragePreviewLanguage(t *testing.T) {
 		for _, b := range [][]byte{raw, translated} {
 			requirePanelText(t, b, `data-storage-scope="backup"`)
 			requirePanelText(t, b, tc.age)
+			if tc.status == 422 {
+				requirePanelText(t, b, `<select name="catalog" dir="ltr">`)
+			}
 			if bytes.Contains(b, []byte(`action="/storage/apply"`)) {
 				t.Fatal("apply offered on empty or invalid preview")
 			}
