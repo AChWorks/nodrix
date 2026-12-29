@@ -2,16 +2,29 @@ package agent
 
 import (
 	"context"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 func testPathScheduleMTLS(t *testing.T, ctx context.Context, s *controller.Store, a, b *fixtureNode) {
 	t.Helper()
+	// The parent removes its constraints before the restore fixtures.
+	// Check scheduled admissions separately on this disposable database.
+	db, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(ctx)
+	if _, err = db.Exec(ctx, "ALTER TABLE jobs ADD CONSTRAINT fixture_schedule_commit CHECK ("+fixtureCommitCondition(t, ctx, db)+") NOT VALID"); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec(ctx, "ALTER TABLE jobs DROP CONSTRAINT fixture_schedule_commit")
 	defer a.sync.stopMeasurements()
 	defer b.sync.stopMeasurements()
 	rate, capBytes, total := uint64(1000000), uint64(125000), uint64(125000)

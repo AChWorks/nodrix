@@ -279,7 +279,7 @@ func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	return node, diagnostic.Wrap("authenticate.read_node", e)
 }
 func (s *Store) Revoke(ctx context.Context, node string) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return diagnostic.Wrap("revoke.begin", err)
 	}
@@ -357,12 +357,40 @@ func (s *Store) prepareEnqueue(c protocol.Command, actor string) (protocol.Comma
 	return c, nil
 }
 
+// Upgrade an explicitly asynchronous session, preserving any stronger
+// replication policy. Keep the override local to this transaction.
+func requireDurableCommit(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT set_config('synchronous_commit','on',true) WHERE current_setting('synchronous_commit')='off'")
+	return err
+}
+
+// These writes already require at least "on". Preserve remote_apply when
+// the deployment also waits for replay on synchronous standbys.
+func requireReplicatedCommit(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT set_config('synchronous_commit','on',true) WHERE current_setting('synchronous_commit') NOT IN ('on','remote_apply')")
+	return err
+}
+
+// A successful admission, dispatch or acknowledgment can cause an external
+// effect or stop Agent replay. Never acknowledge before a durable commit.
+func (s *Store) beginEffect(ctx context.Context) (pgx.Tx, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = requireDurableCommit(ctx, tx); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, diagnostic.Wrap("effect.durability", err)
+	}
+	return tx, nil
+}
+
 // enqueueCommands admits a complete set of already normalized operations in
 // one Controller transaction. Native effects and receipts remain independent.
 // Lock nodes in a stable order (including reversed/overlapping submissions),
 // but enqueue in the caller's order to preserve per-resource FIFO.
 func (s *Store) enqueueCommands(ctx context.Context, commands []protocol.Command, dependencies []InspectSelection) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return diagnostic.Wrap("enqueue.begin", err)
 	}
@@ -556,7 +584,7 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 	if e != nil {
 		return result, diagnostic.Wrap("poll.marshal_inventory", e)
 	}
-	tx, e := s.db.Begin(ctx)
+	tx, e := s.beginEffect(ctx)
 	if e != nil {
 		return result, diagnostic.Wrap("poll.begin", e)
 	}
@@ -752,7 +780,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 	if node != r.Node || r.Epoch != s.epoch || r.Validate() != nil {
 		return diagnostic.Known("receipt.validate", "denied", ErrDenied)
 	}
-	tx, e := s.db.Begin(ctx)
+	tx, e := s.beginEffect(ctx)
 	if e != nil {
 		return diagnostic.Wrap("receipt.begin", e)
 	}
@@ -862,7 +890,7 @@ func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEv
 	if e != nil {
 		return diagnostic.Wrap("local_evidence.marshal_receipt", e)
 	}
-	tx, e := s.db.Begin(ctx)
+	tx, e := s.beginEffect(ctx)
 	if e != nil {
 		return diagnostic.Wrap("local_evidence.begin", e)
 	}

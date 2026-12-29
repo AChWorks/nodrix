@@ -2,6 +2,7 @@
 """Prepare private release-candidate evidence; never publish or install."""
 import argparse
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -11,6 +12,7 @@ import re
 import subprocess
 import sys
 import tarfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 # Do not create untracked bytecode in an exact source checkout.
 sys.dont_write_bytecode = True
@@ -46,6 +48,23 @@ def notice_files(directory):
                   if p.is_file() and p.suffix.lower() != ".go" and pattern.match(p.name))
 
 
+@contextmanager
+def source_archive(path):
+    # Omit the output filename and wall clock from the gzip header.
+    with path.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w") as archive:
+            yield archive
+
+
+def add_notice(archive, source, name):
+    # Use the same regular-file metadata as the module source archive.
+    with source.open("rb") as stream:
+        member = tarfile.TarInfo(name)
+        member.size = os.fstat(stream.fileno()).st_size
+        member.mode = 0o644
+        archive.addfile(member, stream)
+
+
 def collect_notices(out, deps, packages, goroot):
     roots = {m["Path"]: Path(m["Dir"]) for m in
              (p["Module"] for p in packages if p.get("Module") and not p["Module"].get("Main"))
@@ -72,7 +91,7 @@ def collect_notices(out, deps, packages, goroot):
             current = current.parent
 
     entries = {}
-    with tarfile.open(out / "third-party-notices.tar.gz", "w:gz") as tar:
+    with source_archive(out / "third-party-notices.tar.gz") as tar:
         for key in sorted(dirs):
             root = goroot if key == "go-toolchain" else roots[key]
             files = sorted({f for directory in dirs[key] for f in notice_files(directory)})
@@ -82,12 +101,12 @@ def collect_notices(out, deps, packages, goroot):
             entries[key] = []
             for f in files:
                 name = prefix + "/" + str(f.relative_to(root))
-                tar.add(f, arcname=name, recursive=False)
+                add_notice(tar, f, name)
                 entries[key].append(name)
         font = Path("cmd/nodrix/panel_assets/Vazirmatn-OFL.txt")
-        tar.add(font, arcname="Vazirmatn/OFL.txt", recursive=False)
-        tar.add("cmd/nodrix/panel_assets/Lucide-LICENSE.txt", arcname="Lucide@1.89.0/LICENSE", recursive=False)
-        tar.add("LICENSE", arcname="NODRIX/LICENSE", recursive=False)
+        add_notice(tar, font, "Vazirmatn/OFL.txt")
+        add_notice(tar, Path("cmd/nodrix/panel_assets/Lucide-LICENSE.txt"), "Lucide@1.89.0/LICENSE")
+        add_notice(tar, Path("LICENSE"), "NODRIX/LICENSE")
     return entries
 
 
@@ -119,7 +138,7 @@ def collect_module_source(out, deps, modcache):
     inventory = []
     graph_metadata = []
     seen = set()
-    with tarfile.open(out / "module-source.tar.gz", "w:gz") as tar:
+    with source_archive(out / "module-source.tar.gz") as tar:
         for m in sorted(modules, key=lambda m: (m["Path"], m["Version"])):
             path, version = m["Path"], m["Version"]
             key = (path, version)
@@ -198,6 +217,11 @@ def main():
     p.add_argument("--channel", choices=("stable", "preview"), required=True)
     p.add_argument("--output", type=Path, required=True, help="new candidate directory outside checkout")
     a = p.parse_args()
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    try:
+        timestamp = datetime.now(timezone.utc) if epoch is None else datetime.fromtimestamp(int(epoch), timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        p.error("SOURCE_DATE_EPOCH must represent a UTC timestamp in seconds")
     root = Path(run("git", "rev-parse", "--show-toplevel").strip()).resolve()
     os.chdir(root)
     out = a.output.resolve()
@@ -257,7 +281,7 @@ def main():
                         {"name": "nodrix:upstream:revision", "value": "e284334dbe0a2d4ec1d6656f829b9c86355b9d8a"}]},
     ])
     write_json(out / "sbom.cdx.json", {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
-        "metadata": {"timestamp": datetime.now(timezone.utc).isoformat(),
+        "metadata": {"timestamp": timestamp.isoformat(),
                      "component": {"type": "application", "name": "NODRIX", "version": a.version,
                                    "licenses": [{"license": {"id": "AGPL-3.0-only"}}],
                                    "hashes": [{"alg": "SHA-256", "content": raw["sha256"]}]}},

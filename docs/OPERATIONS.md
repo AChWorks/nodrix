@@ -1852,7 +1852,12 @@ only after successful preparation. It requires an available ZIP extractor
 or local bundle acquisition is unavailable. The panel shows the exact
 request and response paths. Upload the request, download the issued
 `response.json` into the same selection directory and run the second
-copy-ready command. Both commands select the local executable explicitly
+copy-ready command. For a root installation, transfer the verified
+response as root with mode 0600. A VM copy can preserve the sender's UID.
+Check ownership with `stat -c '%u %a' response.json` before finishing.
+If trust is not yet valid, compare UTC clocks and certificate dates on
+both hosts. Once valid, retry with the same identity and response.
+Both commands select the local executable explicitly
 and do not attempt Internet acquisition if it is missing. The transfer
 directory is a suggested operator path, not the native install/identity
 path or a restriction on other local workflows. The manual alternative
@@ -2799,6 +2804,14 @@ platform artifact with the existing Go toolchain and Python standard library:
 python3 packaging/build-release.py --version <intended-tag> --channel preview --output /absolute/new/candidate-dir
 (cd /absolute/new/candidate-dir && sha256sum -c SHA256SUMS)
 ```
+
+For repeat builds, set `export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)`
+before preparation to select the same UTC SBOM timestamp. Without it the
+SBOM records preparation time. The notice and module archives omit host
+ownership and gzip creation time. Compare all assets in separate output
+directories with the same revision, version, toolchain and module inputs.
+The offline build from the exported tree checks source closure. It has no
+Git checkout metadata and can have a different executable digest.
 
 This prepares a raw executable for S2, both release-bound Controller
 and Agent launchers on Linux, an exact Git source archive,
@@ -4226,6 +4239,8 @@ admitted workflow stage. It neither repeats native creation nor replaces
 an existing desired/returned record. Conflicting evidence or a backup
 predating workflow admission remains subject to explicit reconciliation. Do not
 replay an uncertain creator or substitute a new original.
+The Owner panel, scoped human workflow and local console use the same
+correction eligibility. Actor, origin and current permissions still apply.
 A settled historical partial/rejected stage can be corrected by explicitly
 selecting rejected children. Verified siblings stay in immutable history
 and the pair view, rather than being admitted into the new writer's stage.
@@ -4806,6 +4821,30 @@ Controller and Agent interactive consoles provide the **Instance lifecycle** wor
 
 These operations require the selected installed adapter's compatible native activation contract. STL uses conditional pause/resume/restart; Backhaul and FRP use the verified owned unit lifecycle. No automatic activation of a dependent instance, forced upgrade, or new OS permission is implied. Command v3 and negotiated feature `native_instance_lifecycle` preserve exact typed admission. The current Controller and Agent schemas contain lifecycle state from initialization. Restored-writer handover admits exact post-snapshot records atomically with history and authority, without feature-driven schema changes. The selected Writer, epoch and fence remain part of lifecycle inspection and review. Restoring or transferring authority does not resume an intentionally stopped instance. A verified local effect does not prove peer or application traffic; installed-native qualification remains separate.
 
+## Receipt delivery and reconciliation
+
+If either the remote receipt or local evidence endpoint returns HTTP 413,
+the Agent retains the entire receipt in SQLite and logs the operation and
+scope. Later receipts for that scope wait behind it. Each authenticated
+cycle retries the head once while independent management and telemetry
+can continue. Check the configured request envelope at the Controller and
+any intermediary, then allow the original receipt to synchronize. Verify
+the original operation and fence before retrying anything manually.
+A malformed request or an older peer returning 400 requires diagnosis.
+Never discard the journal or resubmit an effect to bypass a size error.
+
+Job admission (including scheduled path runs), dispatch and evidence
+acceptance upgrade an asynchronous PostgreSQL session
+(`synchronous_commit=off`) to `on` for the transaction. Existing
+`remote_apply` is preserved. Keep durable storage and WAL flushing enabled.
+This protection leaves the database default unchanged.
+
+In the local `ops` CLI, `handoff-cancel` takes the path ID via `-id`
+and reads no JSON. A lost response to `connection-delete-preview` or
+`connection-retirement-preview` reports `read_failed`. A lost response
+to confirmation or cancellation can mean `submission_unknown`. Inspect
+the exact operation before repeating it.
+
 ## Actual coverage boundary
 
 | Surface | Native implemented scope | Not implied |
@@ -5143,13 +5182,8 @@ pending commands and receipts remain durable across interruption and
 restart. The disposable recovery fixture verifies independent management,
 retained receipt replay and configured envelope rejection. Never
 reactivate a retired writer.
-A native path receipt may exceed the Controller's configured request
-envelope. A current Controller returns HTTP 413 at receipt decode; a
-current Agent retains the exact receipt, reports the failure and
-continues independent management. Correct the configured envelope and
-allow exact synchronization; do not strip native evidence or repeat
-the test merely to obtain a smaller report. Older incompatible
-Controllers do not provide this recovery contract.
+The same receipt recovery rules apply to native path tests and ordinary
+operations. See [receipt delivery](#receipt-delivery-and-reconciliation).
 
 ### Assisted ranking of selected retained path runs
 

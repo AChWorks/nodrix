@@ -579,6 +579,14 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		localapi.JSON(w, http.StatusOK, ack)
 	})
+	receiptDecodeError := func(w http.ResponseWriter, r *http.Request, node, stage, kind string, err error) {
+		var envelope *http.MaxBytesError
+		if errors.As(err, &envelope) {
+			s.failure(w, r, http.StatusRequestEntityTooLarge, diagnostic.Wrap(stage, err), errors.New(kind+" exceeds configured request envelope"), identityAttrs(node, "", "")...)
+			return
+		}
+		s.invalid(w, r, stage, err, "invalid "+kind, identityAttrs(node, "", "")...)
+	}
 	m.HandleFunc("POST /v1/receipt", func(w http.ResponseWriter, r *http.Request) {
 		n, ok := auth(w, r)
 		if !ok {
@@ -586,12 +594,7 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		var v protocol.Receipt
 		if e := localapi.Decode(r, &v); e != nil {
-			var envelope *http.MaxBytesError
-			if errors.As(e, &envelope) {
-				s.failure(w, r, http.StatusRequestEntityTooLarge, diagnostic.Wrap("receipt.decode", e), errors.New("receipt exceeds configured request envelope"), identityAttrs(n, "", "")...)
-				return
-			}
-			s.invalid(w, r, "receipt.decode", e, "invalid receipt", identityAttrs(n, "", "")...)
+			receiptDecodeError(w, r, n, "receipt.decode", "receipt", e)
 			return
 		}
 		if e := s.AcceptReceipt(r.Context(), n, v); e != nil {
@@ -607,7 +610,7 @@ func (s *Store) Remote(requestTimeout time.Duration) http.Handler {
 		}
 		var v protocol.LocalEvidence
 		if e := localapi.Decode(r, &v); e != nil {
-			s.invalid(w, r, "local_evidence.decode", e, "invalid local evidence", identityAttrs(n, "", "")...)
+			receiptDecodeError(w, r, n, "local_evidence.decode", "local evidence", e)
 			return
 		}
 		if e := s.AcceptLocal(r.Context(), n, v); e != nil {

@@ -487,7 +487,7 @@ func (s *Store) admitDeleteForPoll(ctx context.Context, node string, features []
 }
 
 func (s *Store) advanceConnectionDelete(ctx context.Context, node, id string, features []string, authority creationCleanupAuthority) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return err
 	}

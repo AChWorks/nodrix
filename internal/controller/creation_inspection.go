@@ -8,7 +8,7 @@ import (
 // Only a newly committed receipt triggers this follow-up. It cannot change
 // the outcome of creation or replay an old plan after a grant change.
 func (s *Store) inspectAfterCreation(ctx context.Context, operation string, auth creationCleanupAuthority) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return err
 	}

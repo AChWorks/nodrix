@@ -47,6 +47,9 @@ func (s *Store) enqueuePathRunTx(ctx context.Context, tx pgx.Tx, run protocol.Pa
 	if err := run.Validate(); err != nil {
 		return diagnostic.Known("path.run.validate", "validation", err)
 	}
+	if err := requireDurableCommit(ctx, tx); err != nil {
+		return diagnostic.Wrap("path.run.durability", err)
+	}
 	commands := s.pathCommands(run, actor)
 	nodes := map[string]bool{}
 	for _, c := range commands {

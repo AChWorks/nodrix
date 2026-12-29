@@ -392,8 +392,10 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 		}
 		t.Log("current-schema reopen preserves enrollment and management receipts")
 	})
-	// The owner runtime now publishes authenticated Native evidence. Run it
-	// after the current-schema reopen fixture, which requires empty history.
+	// These fixtures publish evidence. Reopen requires empty history.
+	t.Run("receipt_envelope", func(t *testing.T) {
+		testReceiptEnvelopeMTLS(t, ctx, s, newNode("receipt-envelope", "192.0.2.191", 198, true), serverCert, pool)
+	})
 	t.Run("owner_creation_runtime", func(t *testing.T) {
 		testOwnerCreationRuntimeMTLS(t, ctx, s, newNode("owner-runtime-a", "192.0.2.199", 155, true), newNode("owner-runtime-b", "192.0.2.200", 156, true))
 	})

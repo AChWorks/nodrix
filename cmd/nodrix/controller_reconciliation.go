@@ -142,13 +142,15 @@ func previewControllerRecoveryMaterial(ctx context.Context, m recovery.Manifest,
 		r.SourceConnectionInput = "private_archived_dsn"
 	}
 	r.references(material.References)
-	switch {
-	case m.Snapshot.Dependencies == nil:
-		r.SourceCatalogState = "legacy_unobserved"
-	case m.Snapshot.Dependencies.Catalog == nil:
+	deps := m.Snapshot.Dependencies
+	if deps == nil {
+		// InspectMaterial already requires a dependency inventory. Reject
+		// invalid direct input before contacting a destination.
+		return recoveryReconciliation{Source: m}, recovery.ValidateManifest(m)
+	}
+	r.SourceCatalogState = "observed"
+	if deps.Catalog == nil {
 		r.SourceCatalogState = "unavailable"
-	default:
-		r.SourceCatalogState = "observed"
 	}
 	if in.Binding != nil && in.ObserveDatabase {
 		// Use the same pool parser and environment semantics as startup,
@@ -163,15 +165,11 @@ func previewControllerRecoveryMaterial(ctx context.Context, m recovery.Manifest,
 				r.finding("database_connection", "failed", "Resolve target authentication, TLS, reachability or catalog access using the reported failure stage.", err)
 			} else {
 				r.finding("database_connection", "observed", "Authenticated read-only target snapshot observed; verify actual restore privileges, independent writer and native-client compatibility separately.", nil)
-				if deps := m.Snapshot.Dependencies; deps != nil {
-					a, b := deps.Connection, r.Target.Connection
-					if a.Network != b.Network || a.SourceSSLPolicy != b.SourceSSLPolicy || a.ChannelBinding != b.ChannelBinding {
-						r.finding("database_transport", "different", "Reconcile the source and observed destination transport/TLS and channel-binding settings; choose destination policy explicitly.", nil)
-					} else {
-						r.finding("database_transport", "observed", "Transport observations match; this is not a proof of identical authentication mechanism or trust roots.", nil)
-					}
+				a, b := deps.Connection, r.Target.Connection
+				if a.Network != b.Network || a.SourceSSLPolicy != b.SourceSSLPolicy || a.ChannelBinding != b.ChannelBinding {
+					r.finding("database_transport", "different", "Reconcile the source and observed destination transport/TLS and channel-binding settings; choose destination policy explicitly.", nil)
 				} else {
-					r.finding("database_transport", "unresolved", "Legacy source has no connected transport inventory; qualify the chosen destination policy.", nil)
+					r.finding("database_transport", "observed", "Transport observations match; this is not a proof of identical authentication mechanism or trust roots.", nil)
 				}
 			}
 		}

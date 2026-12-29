@@ -80,6 +80,62 @@ func TestPreserveConnectionReuseChoices(t *testing.T) {
 	requirePanelText(t, out.Bytes(), panelText("en", "connection_reuse_unobserved"))
 }
 
+func TestConnectionReusePagination(t *testing.T) {
+	a := controller.InspectSelection{Node: "node-a", Resource: "stl:one", Source: "central", OperationID: "op-one", Fence: 1}
+	next := a
+	next.Resource, next.OperationID = "stl:two", "op-two"
+	b := controller.InspectSelection{Node: "node-b", Resource: "stl:peer", Source: "central", OperationID: "op-peer", Fence: 2}
+	d := newPanelConnectionDraft(url.Values{"node_a": {a.Node}, "node_b": {b.Node}, "connectivity": {"existing"}, "reuse": {selectionJSON(next)}})
+	type page = controller.BrowsePage[controller.InspectSelection]
+	fail := false
+	read := func(q controller.BrowseQuery) (page, error) {
+		switch {
+		case q.Node == a.Node && q.Cursor == "":
+			return page{Items: []controller.InspectSelection{a}, NextCursor: "continue"}, nil
+		case q.Node == a.Node && q.Cursor == "continue":
+			if fail {
+				return page{}, context.Canceled
+			}
+			return page{Items: []controller.InspectSelection{next}}, nil
+		case q.Node == b.Node && q.Cursor == "":
+			return page{Items: []controller.InspectSelection{b}}, nil
+		default:
+			t.Fatalf("unexpected reuse read: %+v", q)
+			return page{}, nil
+		}
+	}
+	if err := fillConnectionReuseChoices(d, read); err != nil || d.ReuseIncomplete || len(d.Choices) != 3 ||
+		d.Choices[0].Selection != a || d.Choices[1].Selection != next || !d.Choices[1].Selected || d.Choices[1].Unobserved || d.Choices[2].Selection != b {
+		t.Fatalf("complete reuse read: %+v, %v", d.Choices, err)
+	}
+	fail = true
+	if err := fillConnectionReuseChoices(d, read); err != context.Canceled || !d.ReuseIncomplete || len(d.Choices) != 2 ||
+		d.Choices[0].Selection != b || d.Choices[1].Selection != next || !d.Choices[1].Selected || !d.Choices[1].Unobserved {
+		t.Fatalf("incomplete reuse read: %+v, %v", d.Choices, err)
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, human := range []bool{false, true} {
+		v := panelPage{Page: "connection_new", Lang: "en", Human: human, CSRF: "fixture", Ops: &panelOperations{ConnectionDraft: d}}
+		if human {
+			v.HumanView = &panelHumanView{CanConnectionNew: true, Selected: &controller.HumanAccount{ID: "fixture"}}
+		}
+		var out bytes.Buffer
+		if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		requirePanelText(t, out.Bytes(), panelText("en", "read_unavailable"))
+		requirePanelText(t, out.Bytes(), panelText("en", "connection_reuse_unobserved"))
+		requirePanelText(t, out.Bytes(), connectionBase(human)+"/preview")
+		excludeConnectionText(t, out.Bytes(), a.OperationID)
+		if got := reuseCheckedValues(t, out.Bytes()); len(got) != 1 || got[0] != selectionJSON(next) {
+			t.Fatalf("human=%t checked choices: %v", human, got)
+		}
+	}
+}
+
 // Dedicated private PostgreSQL only; synthetic retained receipts, no Agent
 // or native engine. Context cancellation simulates failed advisory inventory.
 func TestOwnerReuseBackPreservationPostgres(t *testing.T) {
@@ -188,6 +244,10 @@ func TestOwnerReuseBackPreservationPostgres(t *testing.T) {
 	requirePanelText(t, unavailable, panelText("en", "connection_advisory_incomplete"))
 	back.Del("edit_draft")
 	back["reuse"] = reuseCheckedValues(t, unavailable)
+	failedPreview, _ := client.post("/connectivity/connections/preview?lang=en&inventory_failure=yes", back, 422)
+	checkEditable(failedPreview, true)
+	requirePanelText(t, failedPreview, panelText("en", "connection_advisory_incomplete"))
+	requirePanelText(t, failedPreview, panelText("en", "read_unavailable"))
 	revalidated, _ := client.post("/connectivity/connections/preview?lang=en", back, 200)
 	var again controller.CreationOwnerReview
 	must(json.Unmarshal([]byte(opsValue(t, revalidated, "prepared")), &again))

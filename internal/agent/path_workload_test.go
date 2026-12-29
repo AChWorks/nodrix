@@ -9,6 +9,13 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+func fixturePathCommand(runID string) protocol.Command {
+	dir := protocol.PathDirection{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: "node-b", Address: "127.0.0.2"}, Receiver: protocol.PathEndpoint{Node: "node-a", Address: "127.0.0.1"}, Port: 5201, Protocol: "tcp", DurationSeconds: 1, Streams: 1}
+	run := protocol.PathRun{ID: runID, PlanID: "fixture", Revision: 1, WindowSeconds: 20, Directions: []protocol.PathDirection{dir}}
+	task := protocol.PathTask{RunID: run.ID, RunSHA256: run.Fingerprint(), PlanID: run.PlanID, Revision: run.Revision, WindowSeconds: run.WindowSeconds, Direction: dir, Role: "receiver"}
+	return protocol.Command{Version: protocol.Version, ID: task.OperationID(), Node: "node-a", Epoch: "epoch-a", Actor: "owner", Action: "path_measure", Path: &task}
+}
+
 // Interrupted durable admission must not become a new native process
 // after reopening, and must not leave a resource mutation pointer.
 func TestPathAdmissionRecovery(t *testing.T) {
@@ -16,10 +23,7 @@ func TestPathAdmissionRecovery(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.db")
 	a := &fakeEngine{state: map[string]bool{}}
 	j := open(t, path, a)
-	dir := protocol.PathDirection{Direction: "a_to_b", Sender: protocol.PathEndpoint{Node: "node-b", Address: "127.0.0.2"}, Receiver: protocol.PathEndpoint{Node: "node-a", Address: "127.0.0.1"}, Port: 5201, Protocol: "tcp", DurationSeconds: 1, Streams: 1}
-	run := protocol.PathRun{ID: "recovery-run", PlanID: "fixture", Revision: 1, WindowSeconds: 20, Directions: []protocol.PathDirection{dir}}
-	task := protocol.PathTask{RunID: run.ID, RunSHA256: run.Fingerprint(), PlanID: run.PlanID, Revision: run.Revision, WindowSeconds: run.WindowSeconds, Direction: dir, Role: "receiver"}
-	c := protocol.Command{Version: protocol.Version, ID: task.OperationID(), Node: "node-a", Epoch: "epoch-a", Actor: "owner", Action: "path_measure", Path: &task}
+	c := fixturePathCommand("recovery-run")
 	if _, ok, err := j.admitPath(ctx, c, false); err != nil || !ok {
 		t.Fatal("admission", err)
 	}

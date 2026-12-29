@@ -69,7 +69,7 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 	}
 	var tables int
 	err = conn.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&tables)
-	conn.Close(ctx)
+	defer conn.Close(ctx)
 	if err != nil || tables != 0 {
 		t.Fatal("integration database must be empty")
 	}
@@ -78,6 +78,14 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	// Check the effective setting at INSERT and UPDATE, including dispatch,
+	// replay and local takeover, without relying on a destructive crash test.
+	condition := fixtureCommitCondition(t, ctx, conn)
+	for _, table := range []string{"jobs", "local_evidence"} {
+		if _, err = conn.Exec(ctx, "ALTER TABLE "+table+" ADD CONSTRAINT fixture_effect_commit CHECK("+condition+")"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	now := time.Now()
 	caPub, caKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -327,6 +335,12 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 
 	t.Log("real PostgreSQL + SQLite + mTLS: generation-bound one-use enrollment, evidence-backed receipt, uncertain-effect reconciliation, idempotent effect, stale queued effect rejected, authority reconciliation, revoked node denied")
 
+	for _, table := range []string{"jobs", "local_evidence"} {
+		if _, err = conn.Exec(ctx, "ALTER TABLE "+table+" DROP CONSTRAINT fixture_effect_commit"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn.Close(ctx)
 	t.Run("alternate_management_paths", func(t *testing.T) {
 		testAlternateManagementPaths(t, ctx, s, pool, serverCert, issue(t, 101, x509.ExtKeyUsageClientAuth))
 	})
@@ -346,4 +360,21 @@ func TestControllerAgentPostgresTLS(t *testing.T) {
 			testRecoveryBundle(t, ctx, s, dsn, restoreDSN, serverCert, caDER)
 		})
 	}
+}
+
+func fixtureCommitCondition(t *testing.T, ctx context.Context, conn *pgx.Conn) string {
+	t.Helper()
+	var policy string
+	if err := conn.QueryRow(ctx, "SHOW synchronous_commit").Scan(&policy); err != nil {
+		t.Fatal(err)
+	}
+	condition := "current_setting('synchronous_commit') <> 'off'"
+	switch policy {
+	case "remote_apply":
+		condition = "current_setting('synchronous_commit') = 'remote_apply'"
+	case "on", "off":
+		condition = "current_setting('synchronous_commit') = 'on'"
+	}
+	t.Log("effect durability", policy, "requires", condition)
+	return condition
 }

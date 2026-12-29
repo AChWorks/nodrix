@@ -25,6 +25,22 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+func TestIndependentDocumentReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errUnexpectedConfigOwner, "belongs to another account"},
+		{&os.PathError{Op: "open", Path: "/private/transfer", Err: os.ErrNotExist}, "Check the path"},
+	} {
+		err := independentDocumentReadFailure(tc.err)
+		d := diagnostic.Describe(err)
+		if d.Stage != "deployment.identity.document" || d.Class != "configuration" || !strings.Contains(d.Cause, tc.want) || strings.Contains(d.Cause, "/private/") || !errors.Is(err, tc.err) {
+			t.Fatalf("unexpected document failure: %+v", d)
+		}
+	}
+}
+
 func TestLocalIdentityControllerConfigReadFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name string

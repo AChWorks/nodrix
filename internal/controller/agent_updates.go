@@ -125,7 +125,7 @@ func (s *Store) enqueueAgentMaintenance(ctx context.Context, selection protocol.
 	}
 	// The result is a privileged-effect admission token. Do not dispatch
 	// a request that the Controller has not durably admitted.
-	if _, err = tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
+	if err = requireReplicatedCommit(ctx, tx); err != nil {
 		return out, err
 	}
 	raw, err := json.Marshal(req)
@@ -190,7 +190,7 @@ func (s *Store) ExchangeAgentUpdate(ctx context.Context, node string, x protocol
 	if err = s.lockActiveNode(ctx, tx, node); err != nil {
 		return out, err
 	}
-	if _, err = tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
+	if err = requireReplicatedCommit(ctx, tx); err != nil {
 		return out, err
 	}
 	{
@@ -303,7 +303,7 @@ func (s *Store) pollAgentUpdate(ctx context.Context, tx pgx.Tx, node string, man
 		if (request.ManagementChange != nil && !managementChanges) || (request.TelemetryChange != nil && !telemetryChanges) {
 			return nil, nil
 		}
-		if _, err = tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
+		if err = requireReplicatedCommit(ctx, tx); err != nil {
 			return nil, err
 		}
 		if dispatched == nil {
@@ -371,7 +371,7 @@ func (s *Store) cancelConfigurationChange(ctx context.Context, node, id string, 
 	if err = s.lockActiveNode(ctx, tx, node); err != nil {
 		return out, err
 	}
-	if _, err = tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
+	if err = requireReplicatedCommit(ctx, tx); err != nil {
 		return out, err
 	}
 	out, err = scanAgentUpdate(tx.QueryRow(ctx, "SELECT "+agentUpdateColumns+" FROM agent_updates WHERE id=$1 AND node=$2 AND writer_generation=$3 FOR UPDATE", id, node, s.writerGeneration))

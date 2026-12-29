@@ -236,7 +236,7 @@ func (s *Store) accessTransaction(ctx context.Context, id string, fn func(pgx.Tx
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:api-client:"+id); err != nil {
 		return diagnostic.Wrap("access.lock", err)
 	}
-	if _, err = tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
+	if err = requireReplicatedCommit(ctx, tx); err != nil {
 		return diagnostic.Wrap("access.durability", err)
 	}
 	if err = fn(tx); err != nil {

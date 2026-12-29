@@ -32,7 +32,7 @@ func (s *Store) catalogWrite(ctx context.Context, domain, id, writer string, fn 
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:"+domain+":"+id); err != nil {
 		return diagnostic.Wrap(domain+".lock", err)
 	}
-	if _, err = tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
+	if err = requireReplicatedCommit(ctx, tx); err != nil {
 		return diagnostic.Wrap(domain+".durability", err)
 	}
 	if err = fn(tx); err != nil {

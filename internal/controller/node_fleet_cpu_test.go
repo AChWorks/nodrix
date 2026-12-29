@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,30 @@ func (tx *fleetCPUCountingTx) Query(ctx context.Context, sql string, args ...any
 		return &fleetCPUCountingRows{Rows: rows, count: &tx.historyRows}, nil
 	}
 	return rows, nil
+}
+
+func TestFleetIntervalEquivalence(t *testing.T) {
+	ctx := t.Context()
+	a, b := monitoringTestNode(1, "boot-a"), monitoringTestNode(2, "boot-a")
+	_, src := monitoringTestSource(t, protocol.TelemetryNodeResource, []evidence.NodeResourceEvidence{a, b}, []int{1, 2}, nil)
+	domain, ok := evidence.NodeCounterDomain(b)
+	if !ok {
+		t.Fatal("missing clock domain")
+	}
+	full, err := evidence.QualifyNodeHistory(ctx, src, &domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := full.Analysis()
+	got, err := evidence.AnalyzeRetainedNodeIntervals(ctx, src, domain)
+	if err != nil || got.Capacity != nil || !reflect.DeepEqual(got.Network, want.Network) || !reflect.DeepEqual(got.CPU, want.CPU) {
+		t.Fatal("fleet intervals differ from full history", err)
+	}
+	*(*got.Network.Intervals[0].Reading)[0].IfIndex = 99
+	sample, _ := src.Observation(1)
+	if *sample.Network.Value.Interfaces[0].IfIndex != 3 {
+		t.Fatal("interval aliases sealed evidence")
+	}
 }
 
 func TestFleetCPUQualifiedInterval(t *testing.T) {

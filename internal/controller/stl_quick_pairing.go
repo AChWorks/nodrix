@@ -80,17 +80,6 @@ func validateQuickPairingReferences(plan CreationPlanRecord, history CreationWor
 	return nil
 }
 
-func (p CreationPlanRecord) hasQuickPairing() bool {
-	for _, stage := range p.Stages {
-		for _, c := range stage.Commands {
-			if c.QuickPairing != nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // A verified creator is an ordinary managed dependency. Read the actual
 // retained Job and transfer receipt, not a caller-supplied public key or
 // a delivery success inferred from transport contact.

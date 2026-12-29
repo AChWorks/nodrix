@@ -49,7 +49,10 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 		return out, err
 	}
 	defer tx.Rollback(ctx)
-	out.OperationalOverview, err = s.readOperationalOverviewFrom(ctx, tx, at)
+	// Web renders the recent operations and its own contact and lifecycle
+	// counts. Keep the full aggregate queries on the operations API only.
+	out.Epoch, out.AsOf = s.epoch, at
+	out.RecentJobs, _, err = s.readOperationalJobs(ctx, tx, BrowseQuery{}, 0, 8)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
@@ -160,7 +163,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Fleet.Summary.Preview, nil, nil)
+	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Fleet.Summary.Preview, nil, &out.Fleet)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}

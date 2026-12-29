@@ -285,7 +285,7 @@ func (s *Store) admitCleanupForPoll(ctx context.Context, node string, features [
 }
 
 func (s *Store) admitCleanupWorkflow(ctx context.Context, node, id string, features []string, authority creationCleanupAuthority) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginEffect(ctx)
 	if err != nil {
 		return err
 	}
