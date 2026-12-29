@@ -50,7 +50,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", Profile: v.Onboarding.Profiles[0].Selection}
 	case "connections_populated":
 		v.Page = "connections"
-		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl"}, Members: 2}}
+		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl", "backhaul"}, Members: 2}}
 	case "path_runs_populated":
 		v.Page = "path_runs"
 		v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}

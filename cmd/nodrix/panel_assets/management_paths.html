@@ -6,7 +6,7 @@
 <form method="get" action="/settings/management" class="inline-form"><label>{{t .Lang "ui_search_nodes"}}{{template "catalog_search" .Ops.Query.Search}}</label><button>{{t .Lang "show"}}</button></form>
 {{if .Ops.ReadComplete}}
 <p class="sub">{{t .Lang "management_reported_help"}} {{t .Lang "management_cert_help"}} {{t .Lang "as_of"}}: <bdi>{{date .Ops.AsOf}}</bdi></p>
-<div class="table-wrap"><table><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "management_authority"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "review_routes"}}</th></tr></thead><tbody>
+<div class="table-wrap"><table data-adaptive><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "management_authority"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "review_routes"}}</th></tr></thead><tbody>
 {{range .Ops.Nodes}}<tr><td data-label="{{t $.Lang "node"}}">{{template "node_name" .}}</td><td data-label="{{t $.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $ "node" .)}}{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}
 <details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "node_management"}}</summary>
 {{template "management_route_values" (dict "lang" $.Lang "paths" .)}}

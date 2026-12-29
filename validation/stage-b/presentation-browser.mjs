@@ -286,6 +286,20 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }));
         if (language.controls!==2 || language.selected!==1 || !language.label)
             failures.push({lang,issue:"language switch semantics",language});
+        await page.goto(url("connections_populated",lang));
+        for (const width of [801,1024,1050,1280,1440]) {
+            await page.setViewportSize({width,height:900});
+            const fits=await page.locator("main .network-list td > .chip").evaluateAll(chips=>{
+                const engine=chips.find(el=>el.textContent==="Backhaul");
+                if (!engine) return false;
+                const text=document.createRange();
+                text.selectNodeContents(engine);
+                const wrap=engine.closest(".table-wrap");
+                return text.getClientRects().length===1 && engine.scrollWidth<=engine.clientWidth+1 &&
+                    wrap.scrollWidth<=wrap.clientWidth+1;
+            });
+            if (!fits) failures.push({lang,width,issue:"engine label split or overflowing"});
+        }
         // Settings now uses the same canonical route navigation instead of
         // duplicate, full-width links to the same administrative tasks.
         for (const width of [390,1440,2400]) {

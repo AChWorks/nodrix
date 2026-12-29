@@ -41,7 +41,7 @@
 {{with .Ops.ServiceAttachment}}<section class="card"><h2>{{t $.Lang "service_attach"}}</h2><p><bdi>{{.Node}} · {{.Resource}} · {{.OperationID}}</bdi></p><p>{{t $.Lang "service_choose_help"}}</p><a href="{{serviceBase $.Human}}">{{t $.Lang "cancel"}}</a></section>{{end}}
 <section class="card network-list"><form method="get" action="{{serviceBase .Human}}" class="inline-form network-filters">{{if .Ops.ServiceAttach}}<input type="hidden" name="attach" value="{{.Ops.ServiceAttach}}">{{end}}{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_services")}}<button>{{t .Lang "ui_filter"}}</button>{{if .Ops.ReadComplete}}<small class="inventory-size">{{t .Lang "node_page_count"}} <bdi>{{len .Ops.Services}}</bdi></small>{{end}}<a class="clear-filters" href="{{serviceBase .Human}}{{if .Ops.ServiceAttach}}?attach={{.Ops.ServiceAttach | urlquery}}{{end}}">{{t .Lang "monitoring_clear_filters"}}</a></form>{{template "ops_asof" .}}
 {{if .Ops.Services}}
-<div class="table-wrap"><table class="service-table"><thead><tr>
+<div class="table-wrap"><table class="service-table" data-adaptive><thead><tr>
 <th>{{t .Lang "service_title"}}</th><th>{{t .Lang "service_binding_column"}}</th><th>{{t .Lang "service_role_ingress"}}</th>
 <th>{{t .Lang "service_protocol"}}</th><th>{{t .Lang "service_role_destination"}}</th><th>{{t .Lang "state"}}</th><th></th>
 </tr></thead><tbody>

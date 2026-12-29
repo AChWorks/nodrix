@@ -886,7 +886,8 @@ main:has([data-network-overview]) { padding:var(--s5); }
 .inline-form:has(.node-filters) > label { flex:0 1 156px; }
 .inline-form:has(.node-filters) > .inventory-search { flex-basis:230px; }
 .inline-form:has(.node-filters) :is(input,select,button,.clear-filters) { min-height:var(--filter-height); font-size:var(--control-text); border-radius:8px; }
-.inline-form:has(.node-filters) :is(select,button) { padding-block:6px; }
+.inline-form:has(.node-filters) :is(input,select) { height:var(--filter-height); padding-block:0; }
+.inline-form:has(.node-filters) button { padding-block:6px; }
 .inline-form:has(.node-filters) select { width:100%; text-overflow:ellipsis; }
 .inline-form .clear-filters,.inventory-size { display:inline-flex; align-items:center; gap:var(--dense-gap); order:2; }
 .inventory-size { margin-inline-start:auto; color:var(--muted); }
@@ -1013,6 +1014,31 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 .local-check { font-size:.85rem; font-weight:600; color:var(--muted); }
 .local-check.net_failed { color:var(--danger); }
 .local-check.net_members { color:var(--accent); }
+/* Short labels stay intact. Long identifiers can still break inside a cell. */
+.network-list td > .chip { overflow-wrap:break-word; max-inline-size:100%; }
+.member-evidence > summary { white-space:nowrap; }
+.bk-list :is(th,.button), .service-table th { overflow-wrap:break-word; }
+@media (min-width:801px) and (max-width:1199px) {
+  .network-list > .table-wrap table[data-adaptive] :is(td,th),
+  table[data-adaptive] :is(td,th), .bk-list :is(td,th) { padding-inline:var(--s2); }
+}
+/* With the sidebar visible, wide inventories run out of space before
+   the small-screen layout takes over. Reuse their mobile cell labels. */
+@media (min-width:801px) and (max-width:1049px) {
+  table[data-adaptive], table[data-adaptive] :is(tbody,tr) { display:block; }
+  table[data-adaptive] thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  table[data-adaptive] tr + tr { border-block-start:1px solid var(--line); }
+  table[data-adaptive] tr { padding:var(--s2); }
+  .card table[data-adaptive] td {
+    display:grid; grid-template-columns:minmax(0,30%) minmax(0,1fr);
+    gap:var(--s1) var(--s3); padding:var(--s2); border:0;
+    align-items:start; justify-items:start;
+  }
+  table[data-adaptive] td::before { content:attr(data-label); color:var(--muted); font-size:.85rem; }
+  table[data-adaptive] td > * { grid-column:2; min-width:0; max-width:100%; }
+  table[data-adaptive] td[colspan] { display:block; }
+  table[data-adaptive] td[colspan]::before { content:none; }
+}
 .member-evidence[open] { min-inline-size:min(19rem,100%); text-align:start; }
 .member-evidence[open] h4 { margin-block:var(--s3) var(--s1); }
 .member-evidence[open] > div { overflow-wrap:anywhere; padding-block:3px; }
