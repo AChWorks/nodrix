@@ -104,6 +104,12 @@ type frpServerConfig struct {
 	MaxPortsPerClient      *int64              `json:"maxPortsPerClient,omitempty"`
 	UserConnTimeout        *int64              `json:"userConnTimeout,omitempty"`
 	DetailedErrorsToClient *bool               `json:"detailedErrorsToClient,omitempty"`
+	VhostHTTPPort          uint16              `json:"vhostHTTPPort,omitempty"`
+	VhostHTTPSPort         uint16              `json:"vhostHTTPSPort,omitempty"`
+	VhostHTTPTimeout       *int64              `json:"vhostHTTPTimeout,omitempty"`
+	TCPMuxHTTPConnectPort  uint16              `json:"tcpmuxHTTPConnectPort,omitempty"`
+	TCPMuxPassthrough      *bool               `json:"tcpmuxPassthrough,omitempty"`
+	SubDomainHost          string              `json:"subDomainHost,omitempty"`
 }
 
 // Native FRP accepts literal admin credentials in its protected config,
@@ -117,14 +123,20 @@ type frpWebServerConfig struct {
 }
 
 type frpProxyConfig struct {
-	Name        string            `json:"name"`
-	Type        string            `json:"type"`
-	LocalIP     string            `json:"localIP"`
-	LocalPort   uint16            `json:"localPort"`
-	RemotePort  uint16            `json:"remotePort"`
-	Enabled     *bool             `json:"enabled,omitempty"`
-	Transport   frpProxyTransport `json:"transport,omitzero"`
-	HealthCheck frpHealthCheck    `json:"healthCheck,omitzero"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	LocalIP   string `json:"localIP"`
+	LocalPort uint16 `json:"localPort"`
+	// Only TCP/UDP have remotePort. Preserve their explicit zero in retained snapshots.
+	RemotePort        *uint16           `json:"remotePort,omitempty"`
+	CustomDomains     []string          `json:"customDomains,omitempty"`
+	Subdomain         string            `json:"subdomain,omitempty"`
+	Locations         []string          `json:"locations,omitempty"`
+	HostHeaderRewrite string            `json:"hostHeaderRewrite,omitempty"`
+	Multiplexer       string            `json:"multiplexer,omitempty"`
+	Enabled           *bool             `json:"enabled,omitempty"`
+	Transport         frpProxyTransport `json:"transport,omitzero"`
+	HealthCheck       frpHealthCheck    `json:"healthCheck,omitzero"`
 }
 
 type frpProxyTransport struct {

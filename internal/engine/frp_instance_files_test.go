@@ -361,7 +361,7 @@ func TestFRPLoginFailureNativeDefaultAndExactRendering(t *testing.T) {
 					}
 					c.LoginFailExit = &x
 				},
-				func(c *frpClientConfig) { c.Proxies[0].RemotePort++ },
+				func(c *frpClientConfig) { (*c.Proxies[0].RemotePort)++ },
 				func(c *frpClientConfig) { c.Auth.TokenSource.File.Path += "-different" },
 			} {
 				var changed frpClientConfig

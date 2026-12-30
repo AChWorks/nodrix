@@ -3316,7 +3316,7 @@ which v0.72.0 and v0.73.0 accept. Existing binaries remain operator-selected.
   timing and stream limits, and matching UDP packet sizes. The server also
   has per-client port limits, user connection timeout and detailed errors.
   The client supports dial timeouts and the custom TLS first-byte setting.
-- Each TCP or UDP proxy can carry its own `options`, for example
+- Each enabled or disabled proxy can carry its own `options`, for example
   `{"enabled":true,"use_compression":true,"use_encryption":true,"bandwidth_limit":"1MB","bandwidth_limit_mode":"server","health_check_type":"tcp","health_check_interval":5}`.
   HTTP checks can use `health_check_path`. Keep credentials out of paths.
   Select PROXY protocol v1/v2 only for a compatible backend. Disabled proxies
@@ -3325,14 +3325,33 @@ which v0.72.0 and v0.73.0 accept. Existing binaries remain operator-selected.
 - FRP options negotiate `frp_options_v1` and command v14, including replacement
   targets, material creation and lifecycle operations. Older peers cannot run
   an option-stripped command. The transport setting `tcp_mux` controls stream
-  multiplexing. HTTP, HTTPS and TCPMux proxy routing, visitors, plugins,
-  OIDC and new secret-bearing fields are outside this management surface.
+  multiplexing independently of TCPMux proxy routing. Visitors, plugins,
+  OIDC and new secret-bearing fields remain separate.
+
+#### Shared FRP listeners
+
+Use server options `vhost_http_port`, `vhost_https_port` and
+`tcp_mux_http_connect_port`. Set `subdomain_host` for short names.
+HTTP and HTTPS can share the same control socket when bind addresses
+match. For encrypted TCP control sharing with HTTPS, explicitly set
+`disable_custom_tls_first_byte` to false on frpc so ordinary TLS selects
+the SNI route. TCPMux needs its own HTTP CONNECT listener. Set
+`tcp_mux_passthrough` if the backend needs the CONNECT request.
+
+In the panel or guided CLI select the proxy type and enter domains and
+HTTP path prefixes as CSV lists. The API uses a per-proxy `route` object,
+for example `{"custom_domains":["web.example.org"],"locations":["/app"],"host_header_rewrite":"backend.example.org"}`.
+Use `subdomain` for a short name. Omit the dedicated remote port or use 0.
+HTTPS passes TLS through to the backend, which supplies the certificate.
+Registration compares a digest of the selected public route. A TCP socket
+check tests the shared listener only. Exercise each host and path separately.
+Routing requires `frp_routing_v1` and command v15 on affected operations.
 
 Server `allow_ports` is optional; an omitted or empty list preserves native
 FRP registration policy. Explicit ranges are compact local TCP and UDP
 reservations against conflicting managed claims; they do not create sockets,
-guarantee remote registration or exclude unmanaged native clients. Client
-`remote_port:0` requests native dynamic allocation; client intent is not a
+guarantee remote registration or exclude unmanaged native clients. For TCP and UDP,
+`remote_port:0` requests native dynamic allocation. Client intent is not a
 server-side reservation. Observed server sockets identify that process's
 local listeners, not a named remote proxy, authenticated remote peer or
 verified application path. `proxy_bind` inherits the control address when
@@ -3364,7 +3383,8 @@ orphaned instances before reusing a lost-journal resource ID across roles.
 
 Enable `"frp_runtime":true` in the existing telemetry configuration for
 advisory local runtime collection. FRP server readiness requires its
-verified TCP control listener and every configured UDP control listener. Client readiness is local process only.
+verified TCP control listener, each configured UDP control listener and
+each separate virtual host or CONNECT listener. Client readiness is local process only.
 Both peer and service health remain unmeasured. Use independently executed
 TCP/UDP evidence with exact dependency references to assess a path. Role
 artifact discovery and FRP runtime/probe observations negotiate
@@ -3392,9 +3412,9 @@ set `client_id` and `user`; omitted fields preserve native behavior.
 The existing FRP runtime collector verifies the exact owned process,
 configuration snapshot and established local TCP socket before sending
 authentication to the selected native registry. Its paginated observations
-retain only typed identity/session, name/protocol, phase and actual port
-fields; detect observed churn as incomplete, never infer an atomic remote
-snapshot. An explicitly selected server and client revision plus proxy name
+retain typed identity/session, name/protocol, phase and either an observed
+port or a public route digest (`route_sha256`). Observed churn marks a
+snapshot incomplete. These observations are not atomic. An explicitly selected server and client revision plus proxy name
 can be assessed against the exact observation as matched, historical,
 ambiguous, not observed or unavailable. A match is advisory correlation:
 not remote ownership, authentication of the intended client, an admission
@@ -3403,7 +3423,7 @@ qualification remain independent of this comparison.
 
 Registration configuration and explicit native identity fields negotiate
 `frp_registration_v1` in addition to `frp_native_v1`. Commands carrying
-these fields use command encoding version 2; ordinary commands and the
+only these extensions use command encoding version 2. Ordinary commands and the
 session/receipt envelope retain version 1. A lossy old decoder cannot
 execute a projected version-1 intent. Exact incompatible attempts are
 retained; see the existing data-dependent rollback boundaries.
@@ -3411,7 +3431,7 @@ retained; see the existing data-dependent rollback boundaries.
 Use **Operations → New operation → FRP** to prepare a server or client.
 Select role-specific endpoint settings, local material references, optional
 registration/TLS settings and repeatable port ranges or proxies. Zero or
-blank remote port selects native dynamic allocation. Preview/submit retains
+blank TCP/UDP remote port selects native dynamic allocation. Preview/submit retains
 the existing exact writer, fence and signed operation identity. The STL
 form likewise exposes the existing UDP port only for GRE/FOU. Protected
 WireGuard pairing remains its separate native local workflow.

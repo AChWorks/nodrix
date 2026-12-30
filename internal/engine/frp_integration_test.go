@@ -83,13 +83,12 @@ func configureFRPTransport(t *testing.T, transport string, s *protocol.FRPServer
 	}
 }
 
-func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
+func frpReleaseBinaries(t *testing.T, ctx context.Context) (string, string) {
+	t.Helper()
 	serverBin, clientBin := os.Getenv("NODRIX_TEST_FRPS_BINARY"), os.Getenv("NODRIX_TEST_FRPC_BINARY")
 	if serverBin == "" && clientBin == "" {
 		t.Skip("requires independently verified upstream FRP binaries")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
 	for _, a := range []struct{ path, digest string }{
 		{serverBin, os.Getenv("NODRIX_TEST_FRPS_SHA256")},
 		{clientBin, os.Getenv("NODRIX_TEST_FRPC_SHA256")},
@@ -112,6 +111,67 @@ func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
 		}
 		t.Logf("FRP artifact %s sha256=%s version=%s", filepath.Base(a.path), a.digest, strings.TrimSpace(string(version)))
 	}
+	return serverBin, clientBin
+}
+
+type frpPublishedRole struct {
+	identity nativeInstanceIdentity
+	layout   nativeFileLayout
+	dir      string
+	config   []byte
+}
+
+func publishFRPRelease(t *testing.T, ctx context.Context, root, credentials, certificateStore, name, bin, digest string, v protocol.Resource) frpPublishedRole {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	d, err := frpDefinition(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, refs, err := d.render(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: digest}
+	layout := frpLayout(refs, uint32(os.Getegid()))
+	if err := publishFRPFiles(identity, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid(), certificateStore); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := inspectFRPFiles(identity, raw, dir, uint32(os.Geteuid()), layout); err != nil || m == nil {
+		t.Fatal("native protected publication not verified", err)
+	}
+	if err := exec.CommandContext(ctx, bin, "verify", "-c", filepath.Join(dir, "config.json")).Run(); err != nil {
+		t.Fatal("native verify of published snapshot", err)
+	}
+	return frpPublishedRole{identity, layout, dir, raw}
+}
+
+func startFRPRelease(t *testing.T, ctx context.Context, root, name, bin, path string) (*exec.Cmd, func()) {
+	t.Helper()
+	f, e := os.OpenFile(filepath.Join(root, name+".log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cmd := exec.CommandContext(ctx, bin, "-c", path)
+	cmd.Stdout, cmd.Stderr = f, f
+	if e = cmd.Start(); e != nil {
+		f.Close()
+		t.Fatal(e)
+	}
+	var once sync.Once
+	stop := func() { once.Do(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = f.Close() }) }
+	t.Cleanup(stop)
+	return cmd, stop
+}
+
+func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	serverBin, clientBin := frpReleaseBinaries(t, ctx)
 	root := t.TempDir()
 	credentials := filepath.Join(root, "credentials")
 	if err := os.Mkdir(credentials, 0700); err != nil {
@@ -177,42 +237,8 @@ func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
 		}
 		return path
 	}
-	type publishedRole struct {
-		identity nativeInstanceIdentity
-		layout   nativeFileLayout
-		dir      string
-		config   []byte
-	}
-	publish := func(name, bin, digest string, v protocol.Resource) publishedRole {
-		t.Helper()
-		dir := filepath.Join(root, name)
-		d, err := frpDefinition(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, refs, err := d.render(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		spec, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		identity := nativeInstanceIdentity{Resource: v.Key(), Spec: protocol.Digest(spec), Binary: digest}
-		layout := frpLayout(refs, uint32(os.Getegid()))
-		if err := publishFRPFiles(identity, raw, refs, credentials, dir, os.Geteuid(), os.Getegid(), os.Getegid(), certificateStore); err != nil {
-			t.Fatal(err)
-		}
-		if m, err := inspectFRPFiles(identity, raw, dir, uint32(os.Geteuid()), layout); err != nil || m == nil {
-			t.Fatal("native protected publication not verified", err)
-		}
-		if err := exec.CommandContext(ctx, bin, "verify", "-c", filepath.Join(dir, "config.json")).Run(); err != nil {
-			t.Fatal("native verify of published snapshot", err)
-		}
-		return publishedRole{identity, layout, dir, raw}
-	}
-	serverFiles := publish("server", serverBin, os.Getenv("NODRIX_TEST_FRPS_SHA256"), serverSpec)
-	clientFiles := publish("client", clientBin, os.Getenv("NODRIX_TEST_FRPC_SHA256"), clientSpec)
+	serverFiles := publishFRPRelease(t, ctx, root, credentials, certificateStore, "server", serverBin, os.Getenv("NODRIX_TEST_FRPS_SHA256"), serverSpec)
+	clientFiles := publishFRPRelease(t, ctx, root, credentials, certificateStore, "client", clientBin, os.Getenv("NODRIX_TEST_FRPC_SHA256"), clientSpec)
 	serverConfig, clientConfig := filepath.Join(serverFiles.dir, "config.json"), filepath.Join(clientFiles.dir, "config.json")
 	// Original provisioner references are removed: actual startup, reconnect
 	// and retirement must operate on exact independently owned snapshots.
@@ -245,20 +271,7 @@ func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
 	endpoints.release()
 	start := func(name, bin, path string) (*exec.Cmd, func()) {
 		t.Helper()
-		f, e := os.OpenFile(filepath.Join(root, name+".log"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			t.Fatal(e)
-		}
-		cmd := exec.CommandContext(ctx, bin, "-c", path)
-		cmd.Stdout, cmd.Stderr = f, f
-		if e = cmd.Start(); e != nil {
-			f.Close()
-			t.Fatal(e)
-		}
-		var once sync.Once
-		stop := func() { once.Do(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = f.Close() }) }
-		t.Cleanup(stop)
-		return cmd, stop
+		return startFRPRelease(t, ctx, root, name, bin, path)
 	}
 	server, stopServer := start("frps", serverBin, serverConfig)
 	defer stopServer()
@@ -439,7 +452,7 @@ func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
 	dynamic := cli
 	dynamic.Proxies = append([]frpProxyConfig(nil), cli.Proxies...)
 	for i := range dynamic.Proxies {
-		dynamic.Proxies[i].RemotePort = 0
+		dynamic.Proxies[i].RemotePort = new(uint16)
 	}
 	raw, err = renderFRPClient(dynamic)
 	dynamicPath := config("dynamic-client", clientBin, raw, err)
@@ -466,7 +479,7 @@ func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
 	stopDynamic()
 	waitListeners(controlClaims, proxyClaims)
 	stopServer()
-	for _, f := range []publishedRole{clientFiles, serverFiles} {
+	for _, f := range []frpPublishedRole{clientFiles, serverFiles} {
 		m, err := inspectFRPFiles(f.identity, f.config, f.dir, uint32(os.Geteuid()), f.layout)
 		if err != nil || m == nil {
 			t.Fatal("owned stopped snapshot unavailable", err)

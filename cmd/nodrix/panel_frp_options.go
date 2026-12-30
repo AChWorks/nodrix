@@ -36,6 +36,12 @@ func frpServerOptions(s *protocol.FRPServerOptions) frpOptions {
 		{"frp_server_max_ports_per_client", &s.MaxPortsPerClient},
 		{"frp_server_user_conn_timeout", &s.UserConnTimeout},
 		{"frp_server_detailed_errors_to_client", &s.DetailedErrorsToClient},
+		{"frp_server_vhost_http_port", &s.VhostHTTPPort},
+		{"frp_server_vhost_http_timeout", &s.VhostHTTPTimeout},
+		{"frp_server_vhost_https_port", &s.VhostHTTPSPort},
+		{"frp_server_tcp_mux_http_connect_port", &s.TCPMuxHTTPConnectPort},
+		{"frp_server_tcp_mux_passthrough", &s.TCPMuxPassthrough},
+		{"frp_server_subdomain_host", &s.SubDomainHost},
 	}
 }
 
@@ -180,7 +186,7 @@ func (opts frpOptions) parse(row map[string]string) error {
 
 var frpServerOptionKeys = frpOptionFields("server").keys()
 var frpClientOptionKeys = frpOptionFields("client").keys()
-var frpProxyOptionKeys = frpOptionFields("proxy").keys()
+var frpProxyOptionKeys = slices.Concat(frpRouteFields, frpOptionFields("proxy").keys())
 
 // Older drafts omit entire option columns. Every submitted column must
 // still have one value per proxy, including blank values.
@@ -215,6 +221,10 @@ func (o frpOption) When(pair bool) string {
 		return ""
 	}
 	switch o.Key {
+	case "frp_server_vhost_http_timeout":
+		return "frp_server_vhost_http_port:*"
+	case "frp_server_tcp_mux_passthrough":
+		return "frp_server_tcp_mux_http_connect_port:*"
 	case "frp_proxy_bandwidth_limit_mode":
 		return "frp_proxy_bandwidth_limit:*"
 	case "frp_proxy_health_check_timeout", "frp_proxy_health_check_max_failed", "frp_proxy_health_check_interval":

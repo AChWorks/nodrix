@@ -227,3 +227,147 @@ func TestFRPConsoleUDPProxyHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestFRPRoutingForms(t *testing.T) {
+	v := connectionFixtureForm()
+	v.Set("transfer", "frp")
+	v.Set("frp_server_vhost_http_port", "19941")
+	v.Set("frp_server_vhost_http_timeout", "0")
+	v.Set("frp_server_vhost_https_port", "19941")
+	v.Set("frp_server_tcp_mux_http_connect_port", "18888")
+	v.Set("frp_server_tcp_mux_passthrough", "false")
+	v.Set("frp_server_subdomain_host", "edge.example")
+	v.Set("frp_client_disable_custom_tls_first_byte", "false")
+	v["proxy_name"] = []string{"web", "dns", "secure", "tunnel"}
+	v["proxy_protocol"] = []string{"http", "udp", "https", "tcpmux"}
+	v["proxy_backend"] = []string{"127.0.0.1:8000", "127.0.0.1:5353", "127.0.0.1:8443", "127.0.0.1:2222"}
+	v["proxy_port"] = []string{"", "5353", "", ""}
+	v["frp_proxy_custom_domains"] = []string{"one.example, two.example", "", "", "shell.example"}
+	v["frp_proxy_subdomain"] = []string{"site", "", "tls", ""}
+	v["frp_proxy_locations"] = []string{"/api,\"/v1,a\"", "", "", ""}
+	v["frp_proxy_host_header_rewrite"] = []string{"upstream.example", "", "", ""}
+	v["frp_proxy_use_compression"] = []string{"false", "", "true", ""}
+	d, err := connectionFormDraft(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := d.Transfer[0].Resource.FRP.Server
+	client := d.Transfer[1].Resource.FRP.Client
+	s := server.Options
+	if server.RoutePort("http") != 19941 || server.RoutePort("https") != 19941 || server.RoutePort("tcpmux") != 18888 ||
+		*s.TCPMuxPassthrough || *s.VhostHTTPTimeout != 0 || s.SubDomainHost != "edge.example" || *client.Options.DisableCustomTLSFirstByte {
+		t.Fatal("server routing or explicit defaults changed")
+	}
+	p := client.Proxies
+	want := &protocol.FRPRoute{CustomDomains: []string{"one.example", "two.example"}, Subdomain: "site", Locations: []string{"/api", "/v1,a"}, HostHeaderRewrite: "upstream.example"}
+	if len(p) != 4 || !reflect.DeepEqual(p[0].Route, want) || p[1].Route != nil || p[1].RemotePort != 5353 ||
+		p[2].Route.Subdomain != "tls" || !*p[2].Options.UseCompression || p[3].Route.CustomDomains[0] != "shell.example" {
+		t.Fatal("mixed proxy fields shifted")
+	}
+	for _, end := range d.Transfer {
+		src := end.Resource
+		if err = src.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		job := controller.Job{State: "verified", Command: protocol.Command{ID: "inspect", Node: "node", Resource: src, Action: "inspect", InstanceLifecycle: &protocol.InstanceLifecycleSelection{}}, Receipt: &protocol.Receipt{DesiredLifecycle: protocol.InstanceActive, LifecycleRevision: "owned", NativeInstanceIdentity: "instance", NativeInstanceRevision: "native"}}
+		o := &panelOperations{}
+		fillConfigurationForm(o, job)
+		fields := editNativeFieldValues(o)
+		if src.FRP.Client != nil {
+			if !slices.Equal(fields["frp_proxy_port"], []string{"", "5353", "", ""}) {
+				t.Fatal("dedicated ports appeared on routed rows")
+			}
+			// A missing option column keeps the observed mapping by proxy name.
+			fields.Del("frp_proxy_subdomain")
+		}
+		back, err := readNativeConfigurationTarget(src, fields)
+		if err != nil || !reflect.DeepEqual(src, back) {
+			t.Fatal("routed configuration edit changed intent", err)
+		}
+		for _, lang := range []string{"en", "fa"} {
+			review := connectionReviewMember(lang, job.Command)
+			if src.FRP.Client != nil && (len(review.Routes) != 4 || !strings.Contains(review.Routes[0].Value, "/v1,a") ||
+				!strings.Contains(review.Routes[2].Value, "tls") || !strings.Contains(review.Routes[3].Value, "HTTP CONNECT") ||
+				!slices.ContainsFunc(review.Fields, func(f connectionReviewField) bool { return f.Value == "upstream.example" })) {
+				t.Fatal("missing route in review", lang)
+			}
+		}
+	}
+	if err = editConnectionRows(v, "proxy:remove:1"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := connectionFormDraft(v)
+	if err != nil || !reflect.DeepEqual(again.Transfer[1].Resource.FRP.Client.Proxies, []protocol.FRPProxy{p[0], p[2], p[3]}) {
+		t.Fatal("row removal changed routing", err)
+	}
+	v.Set("frp_proxy_locations", "/misaligned")
+	if _, err = connectionFormDraft(v); err == nil {
+		t.Fatal("partial route column accepted")
+	}
+}
+
+func TestFRPRoutingCorrection(t *testing.T) {
+	_, _, server, client := correctionFixture(t)
+	server.Resource.FRP.Server.Options.VhostHTTPPort = 8080
+	p := &client.Resource.FRP.Client.Proxies[0]
+	p.Protocol, p.RemotePort, p.Route = "http", 0, &protocol.FRPRoute{CustomDomains: []string{"old.example"}, Locations: []string{"/v1"}}
+	for _, f := range correctionResourceFields(client) {
+		if f.Label == "frp_proxy_port" {
+			t.Fatal("routed correction offered remote port")
+		}
+	}
+	members := []correctionMember{{Command: server}, {Command: client}}
+	form := url.Values{
+		correctionFieldName(server.ID, "frp_server_vhost_http_port", 0): {"8081"},
+		correctionFieldName(client.ID, "frp_proxy_custom_domains", 1):   {"new.example"},
+		correctionFieldName(client.ID, "frp_proxy_locations", 1):        {"\"invalid"},
+	}
+	var draft controller.CreationCorrectionDraft
+	if err := applyProjectedCorrectionFields(members, &draft, form); err == nil || len(draft.Operations) != 0 {
+		t.Fatal("malformed route partially applied")
+	}
+	form.Set(correctionFieldName(client.ID, "frp_proxy_locations", 1), "/v1,/v2")
+	if err := applyProjectedCorrectionFields(members, &draft, form); err != nil || len(draft.Operations) != 2 {
+		t.Fatal("route correction failed", err)
+	}
+	r := draft.Operations[1].Resource.FRP.Client.Proxies[0].Route
+	if draft.Operations[0].Resource.FRP.Server.Options.VhostHTTPPort != 8081 || r.CustomDomains[0] != "new.example" ||
+		!slices.Equal(r.Locations, []string{"/v1", "/v2"}) || p.Route.CustomDomains[0] != "old.example" {
+		t.Fatal("incorrect correction or mutated base")
+	}
+}
+
+func TestFRPRouteLists(t *testing.T) {
+	for _, items := range [][]string{nil, {""}, {"/clear"}, {"/back"}, {"/a,b", "/v2", "/a\"b"}} {
+		raw := frpRouteList(items)
+		got, err := parseFRPRouteList(raw)
+		if err != nil || !reflect.DeepEqual(items, got) || raw == "/clear" || raw == "/back" {
+			t.Fatal("lossy route list", raw, err)
+		}
+	}
+}
+
+func TestFRPConsoleRouting(t *testing.T) {
+	for _, pair := range []bool{true, false} {
+		for _, kind := range []string{"http", "https", "tcpmux"} {
+			var out bytes.Buffer
+			input := "site\n" + kind + "\n127.0.0.1:443\napp.example\n\n"
+			if kind == "http" {
+				input += "/api\nlocal.example\n"
+			}
+			c := operatorConsole{ctx: context.Background(), lang: "fa", in: bufio.NewReader(strings.NewReader(input + "no\n")), out: &out}
+			row := url.Values{"frp_proxy_port": {"9999"}, "proxy_port": {"9999"}, "frp_proxy_use_compression": {"true"}}
+			if err := c.guidedFRPProxy(row, pair); err != nil {
+				t.Fatal(err)
+			}
+			port := "frp_proxy_port"
+			if pair {
+				port = "proxy_port"
+			}
+			if row.Get(port) != "" || row.Get("frp_proxy_custom_domains") != "app.example" || row.Get("frp_proxy_use_compression") != "true" ||
+				(row.Get("frp_proxy_locations") == "/api") != (kind == "http") || strings.Contains(out.String(), panelText("fa", "frp_https_hint")) != (kind == "https") {
+				t.Fatal("console lost protocol-specific fields", kind, pair)
+			}
+		}
+	}
+}

@@ -75,7 +75,7 @@ func correctionMembers(s *controller.CreationOwnerStatus) []correctionMember {
 // Field projection and application share one visitor. Existing native
 // validation checks the complete result. The browser never supplies the
 // retained base, engine, instance, credential or a replacement command.
-func visitCorrectionFields(r *protocol.Resource, field func(key, label string, index int, value *string), port func(key, label string, index int, value *uint16)) {
+func visitCorrectionFields(r *protocol.Resource, field func(key, label string, index int, value *string), port func(key, label string, index int, value *uint16)) error {
 	if l := r.Link; l != nil && l.WireGuard == nil && l.IPsec == nil && l.Carrier == nil {
 		field("underlay_local", "underlay_local", 0, &l.UnderlayLocal)
 		field("underlay_peer", "underlay_peer", 0, &l.UnderlayPeer)
@@ -106,11 +106,13 @@ func visitCorrectionFields(r *protocol.Resource, field func(key, label string, i
 		if s := f.Server; s != nil {
 			field("frp_control", "frp_control", 0, &s.Control)
 			field("frp_proxy_bind", "frp_proxy_bind", 0, &s.ProxyBind)
-			if s.Options.KCPBindPort != 0 {
-				port("frp_server_kcp_bind_port", "frp_server_kcp_bind_port", 0, &s.Options.KCPBindPort)
+			for _, option := range frpServerOptions(&s.Options) {
+				if listener, ok := option.target.(*uint16); ok && *listener != 0 {
+					port(option.Key, option.Key, 0, listener)
+				}
 			}
-			if s.Options.QUICBindPort != 0 {
-				port("frp_server_quic_bind_port", "frp_server_quic_bind_port", 0, &s.Options.QUICBindPort)
+			if s.Options.SubDomainHost != "" {
+				field("frp_server_subdomain_host", "frp_server_subdomain_host", 0, &s.Options.SubDomainHost)
 			}
 			if s.Registration != nil {
 				field("frp_registration_bind", "frp_registration_bind", 0, &s.Registration.Bind)
@@ -126,10 +128,31 @@ func visitCorrectionFields(r *protocol.Resource, field func(key, label string, i
 			for i := range c.Proxies {
 				p := &c.Proxies[i]
 				field("frp_proxy_backend", "frp_proxy_backend", i+1, &p.Backend)
-				port("frp_proxy_port", "frp_proxy_port", i+1, &p.RemotePort)
+				if !protocol.FRPRoutedProxy(p.Protocol) {
+					port("frp_proxy_port", "frp_proxy_port", i+1, &p.RemotePort)
+					continue
+				}
+				row := map[string]string{}
+				fillFRPRoute(row, p.Route)
+				changed := false
+				for _, key := range frpRouteKeys(p.Protocol) {
+					v := row[key]
+					field(key, key, i+1, &v)
+					if v != row[key] {
+						row[key], changed = v, true
+					}
+				}
+				if changed {
+					route, err := parseFRPRoute(row)
+					if err != nil {
+						return err
+					}
+					p.Route = route
+				}
 			}
 		}
 	}
+	return nil
 }
 
 func correctionFieldName(id, key string, index int) string {
@@ -242,7 +265,7 @@ func applyProjectedCorrectionFields(members []correctionMember, draft *controlle
 			}
 			return values[0], true
 		}
-		visitCorrectionFields(&target, func(key, _ string, index int, value *string) {
+		err = visitCorrectionFields(&target, func(key, _ string, index int, value *string) {
 			if v, ok := get(key, index); ok && v != *value {
 				*value, changed = v, true
 			}
@@ -256,6 +279,9 @@ func applyProjectedCorrectionFields(members []correctionMember, draft *controlle
 				}
 			}
 		})
+		if err != nil {
+			return err
+		}
 		if fieldErr != nil {
 			return fieldErr
 		}

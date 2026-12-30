@@ -46,6 +46,28 @@ func TestFRPRegistrationAssessment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now()
 			s := ManagedFRPEvidence{TelemetryIdentity: TelemetryIdentity{Node: server.Node, Epoch: server.Epoch, Resource: server.Resource, StartedAt: now, ObservedAt: now}, Fence: &fence, SpecSHA256: server.SpecSHA256, PeerState: "unmeasured", ServiceState: "unmeasured", Reading: &engine.FRPRuntimeReading{Role: "server", ConfigurationState: "verified", ProcessState: "verified", MainPID: &pid, Registration: &engine.FRPRegistrationReading{Source: engine.FRPRegistrationSource, State: "observed", Listener: engine.ListenerEvidence{State: "verified", OwnedMatch: true}, Clients: []engine.FRPRegisteredClient{{Key: "user.client-id", User: "user", ClientID: "client-id", RunID: "run-id", Online: true}}, Proxies: []engine.FRPRegisteredProxy{{Name: "user.web", User: "user", ClientID: "client-id", Protocol: "tcp", Phase: "online", RemotePort: &port}}}}}
+			if tc.name == "matched" {
+				client := client
+				proxy := &v.FRP.Client.Proxies[0]
+				old := *proxy
+				proxy.Protocol = "https"
+				proxy.Route = &protocol.FRPRoute{Subdomain: "web"}
+				data, _ := json.Marshal(v)
+				client.SpecSHA256 = protocol.Digest(data)
+				row := &s.Reading.Registration.Proxies[0]
+				before := *row
+				row.Protocol = "https"
+				row.RemotePort = nil
+				for digest, want := range map[string]string{proxy.Route.Digest(): "matched", "": "ambiguous", protocol.Digest(nil): "ambiguous"} {
+					row.RouteSHA256 = digest
+					got, err := AssessFRPProxyRegistration(s, server, client, v, "web")
+					if err != nil || got.State != want || got.RemotePort != nil {
+						t.Fatal(got, err)
+					}
+				}
+				*row = before
+				*proxy = old
+			}
 			tc.change(&s)
 			got, err := AssessFRPProxyRegistration(s, server, client, v, "web")
 			if err != nil || got.State != tc.want || got.PeerState != "unmeasured" || got.ServiceState != "unmeasured" || (got.RemotePort != nil) != (tc.want == "matched") {

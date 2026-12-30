@@ -3,6 +3,12 @@ package protocol
 // FRPServerOptions keeps control transport independent of forwarded service type.
 // Absent options preserve the selected provider's own defaults.
 type FRPServerOptions struct {
+	VhostHTTPPort           uint16 `json:"vhost_http_port,omitempty"`
+	VhostHTTPSPort          uint16 `json:"vhost_https_port,omitempty"`
+	TCPMuxHTTPConnectPort   uint16 `json:"tcp_mux_http_connect_port,omitempty"`
+	VhostHTTPTimeout        *int64 `json:"vhost_http_timeout,omitempty"`
+	TCPMuxPassthrough       *bool  `json:"tcp_mux_passthrough,omitempty"`
+	SubDomainHost           string `json:"subdomain_host,omitempty"`
 	KCPBindPort             uint16 `json:"kcp_bind_port,omitempty"`
 	QUICBindPort            uint16 `json:"quic_bind_port,omitempty"`
 	TCPMux                  *bool  `json:"tcp_mux,omitempty"`

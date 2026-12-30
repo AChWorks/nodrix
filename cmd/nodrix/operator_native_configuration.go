@@ -61,7 +61,7 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 				if i < len(old) {
 					current = old[i][k]
 				}
-				if proxy && slices.Contains(frpProxyOptionKeys, k) {
+				if proxy {
 					row.Set(k, current)
 					continue
 				}
@@ -72,7 +72,7 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 				row.Set(k, x)
 			}
 			if proxy {
-				if err := c.guidedFRPOptions(row, "proxy", false); err != nil {
+				if err := c.guidedFRPProxy(row, false); err != nil {
 					return err
 				}
 			}

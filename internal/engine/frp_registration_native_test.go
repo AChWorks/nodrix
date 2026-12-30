@@ -142,8 +142,8 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 				}
 				c := frpClientConfig{ServerAddr: a.control.Addr().String(), ServerPort: a.control.Port(), Auth: frpFileAuth(filepath.Join(root, cr.Token)),
 					Transport: frpClientTransport{Protocol: "tcp", TLS: frpClientTLS{Enable: true, ServerName: frpFixtureServerName, frpTLSFiles: frpTLSFiles{TrustedCAFile: filepath.Join(root, cr.TrustedCA)}}},
-					Proxies: []frpProxyConfig{{Name: label + "-tcp", Type: "tcp", LocalIP: ep.backend.Addr().String(), LocalPort: ep.backend.Port(), RemotePort: remote},
-						{Name: label + "-udp", Type: "udp", LocalIP: ep.backend.Addr().String(), LocalPort: ep.backend.Port(), RemotePort: remote}}}
+					Proxies: []frpProxyConfig{{Name: label + "-tcp", Type: "tcp", LocalIP: ep.backend.Addr().String(), LocalPort: ep.backend.Port(), RemotePort: &remote},
+						{Name: label + "-udp", Type: "udp", LocalIP: ep.backend.Addr().String(), LocalPort: ep.backend.Port(), RemotePort: &remote}}}
 				c.ClientID, c.User = id, user
 				return write(label, client, c)
 			}
@@ -357,5 +357,19 @@ func TestFRPNativeRegistrationEvidence(t *testing.T) {
 			verifyNativeForwardingEcho(t, ctx, "FRP registration reconnected", "4", a.entry.String(), payload)
 			t.Log("FRP_REGISTRATION_RECONNECT_PASS stable clientID, distinct runID, independent sibling")
 		})
+	}
+}
+
+func TestFRPRegistryRouteProjection(t *testing.T) {
+	for _, kind := range []string{"http", "https", "tcpmux"} {
+		raw := fmt.Sprintf(`{"name":"web","spec":{"type":%q,%q:{"subdomain":"site","multiplexer":"httpconnect"}},"status":{"phase":"online"}}`, kind, kind)
+		var row nativeFRPProxyRow
+		if err := json.Unmarshal([]byte(raw), &row); err != nil {
+			t.Fatal(err)
+		}
+		v, ok := projectFRPProxy(row)
+		if !ok || v.RouteSHA256 != (protocol.FRPRoute{Subdomain: "site"}).Digest() || v.RemotePort != nil {
+			t.Fatal(kind, v)
+		}
 	}
 }

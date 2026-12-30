@@ -80,6 +80,7 @@ type FRPClient struct {
 }
 
 type FRPProxy struct {
+	Route    *FRPRoute       `json:"route,omitempty"`
 	Options  FRPProxyOptions `json:"options,omitzero"`
 	Name     string          `json:"name"`
 	Protocol string          `json:"protocol"`
@@ -127,6 +128,9 @@ func (f FRP) Validate() error {
 				return err
 			}
 		}
+		if err := s.validateRouteListeners(); err != nil {
+			return err
+		}
 		return s.TLS.validate()
 	}
 	c := f.Client
@@ -157,8 +161,8 @@ func (f FRP) Validate() error {
 			return errors.New("invalid or duplicate FRP proxy name")
 		}
 		names[p.Name] = true
-		if p.Protocol != "tcp" && p.Protocol != "udp" {
-			return errors.New("FRP proxy mode not implemented")
+		if err := p.validateRoute(); err != nil {
+			return err
 		}
 		o := p.Options
 		if !slices.Contains([]string{"", "client", "server"}, o.BandwidthLimitMode) || !slices.Contains([]string{"", "v1", "v2"}, o.ProxyProtocolVersion) ||

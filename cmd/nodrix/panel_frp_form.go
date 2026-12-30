@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -19,6 +21,84 @@ var frpProxyBase = []string{"frp_proxy_name", "frp_proxy_protocol", "frp_proxy_b
 var connectionProxyBase = []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"}
 var frpProxyFields = slices.Concat(frpProxyBase, frpProxyOptionKeys)
 var frpPortFields = []string{"frp_port_start", "frp_port_end"}
+
+var frpDomainFields = []string{"frp_proxy_custom_domains", "frp_proxy_subdomain"}
+var frpRouteFields = slices.Concat(frpDomainFields, []string{"frp_proxy_locations", "frp_proxy_host_header_rewrite"})
+
+func frpRouteKeys(kind string) []string {
+	if kind == "http" {
+		return frpRouteFields
+	}
+	if protocol.FRPRoutedProxy(kind) {
+		return frpDomainFields
+	}
+	return nil
+}
+
+func frpRouteTypes(key string) string {
+	var choices []string
+	for _, kind := range protocol.NativeFRPProxyTypes() {
+		if slices.Contains(frpRouteKeys(kind), key) {
+			choices = append(choices, kind)
+		}
+	}
+	return strings.Join(choices, ",")
+}
+
+// One CSV record per proxy keeps repeated form columns aligned, including
+// literal commas in HTTP path prefixes. A blank field means no list.
+func frpRouteList(items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	// A literal empty prefix or console command must survive an edit.
+	if len(items) == 1 && (items[0] == "" || items[0] == "/clear" || items[0] == "/back") {
+		return strconv.Quote(items[0])
+	}
+	var b strings.Builder
+	w := csv.NewWriter(&b)
+	_ = w.Write(items)
+	w.Flush()
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+func parseFRPRouteList(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	r := csv.NewReader(strings.NewReader(raw))
+	r.TrimLeadingSpace = true
+	records, err := r.ReadAll()
+	if err != nil || len(records) != 1 {
+		return nil, frpFormError("frp.route", "Invalid FRP comma-separated list.")
+	}
+	return records[0], nil
+}
+
+func fillFRPRoute(row map[string]string, route *protocol.FRPRoute) {
+	if route == nil {
+		route = &protocol.FRPRoute{}
+	}
+	row["frp_proxy_custom_domains"] = frpRouteList(route.CustomDomains)
+	row["frp_proxy_subdomain"] = route.Subdomain
+	row["frp_proxy_locations"] = frpRouteList(route.Locations)
+	row["frp_proxy_host_header_rewrite"] = route.HostHeaderRewrite
+}
+
+func parseFRPRoute(row map[string]string) (*protocol.FRPRoute, error) {
+	if !slices.ContainsFunc(frpRouteFields, func(key string) bool { return row[key] != "" }) {
+		return nil, nil
+	}
+	domains, err := parseFRPRouteList(row["frp_proxy_custom_domains"])
+	if err != nil {
+		return nil, err
+	}
+	locations, err := parseFRPRouteList(row["frp_proxy_locations"])
+	if err != nil {
+		return nil, err
+	}
+	return &protocol.FRPRoute{CustomDomains: domains, Subdomain: row["frp_proxy_subdomain"], Locations: locations, HostHeaderRewrite: row["frp_proxy_host_header_rewrite"]}, nil
+}
 
 func fillFRPOperationForm(o *panelOperations, v protocol.FRP) {
 	f := o.Form
@@ -62,6 +142,10 @@ func fillFRPOperationForm(o *panelOperations, v protocol.FRP) {
 		}
 		for _, p := range c.Proxies {
 			row := map[string]string{"frp_proxy_name": p.Name, "frp_proxy_protocol": p.Protocol, "frp_proxy_backend": p.Backend, "frp_proxy_port": fmt.Sprint(p.RemotePort)}
+			if protocol.FRPRoutedProxy(p.Protocol) {
+				row["frp_proxy_port"] = ""
+			}
+			fillFRPRoute(row, p.Route)
 			frpProxyOptions(&p.Options).fill(row)
 			o.FRPProxyRows = append(o.FRPProxyRows, row)
 		}
@@ -140,14 +224,18 @@ func parseFRPOperationForm(o *panelOperations, values url.Values) (protocol.FRP,
 			if err := frpProxyOptions(&opts).parse(r); err != nil {
 				return v, err
 			}
-			if opts == (protocol.FRPProxyOptions{}) && r["frp_proxy_name"] == "" && r["frp_proxy_backend"] == "" && r["frp_proxy_port"] == "" && (r["frp_proxy_protocol"] == "" || r["frp_proxy_protocol"] == "tcp") {
+			route, err := parseFRPRoute(r)
+			if err != nil {
+				return v, err
+			}
+			if route == nil && opts == (protocol.FRPProxyOptions{}) && r["frp_proxy_name"] == "" && r["frp_proxy_backend"] == "" && r["frp_proxy_port"] == "" && (r["frp_proxy_protocol"] == "" || r["frp_proxy_protocol"] == "tcp") {
 				continue
 			}
 			port, e := parsePort(r["frp_proxy_port"])
 			if e != nil {
 				return v, frpFormError("frp.proxy_port", "Invalid FRP remote port.")
 			}
-			c.Proxies = append(c.Proxies, protocol.FRPProxy{Options: opts, Name: r["frp_proxy_name"], Protocol: r["frp_proxy_protocol"], Backend: r["frp_proxy_backend"], RemotePort: port})
+			c.Proxies = append(c.Proxies, protocol.FRPProxy{Options: opts, Name: r["frp_proxy_name"], Protocol: r["frp_proxy_protocol"], Backend: r["frp_proxy_backend"], RemotePort: port, Route: route})
 		}
 		v.Client = c
 	default:

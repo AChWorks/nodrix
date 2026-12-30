@@ -1,6 +1,19 @@
 package main
 
 var panelFRPMessages = map[string][2]string{
+	"frp_server_vhost_http_port":               {"HTTP listener port", "پورت شنود HTTP"},
+	"frp_server_vhost_http_timeout":            {"HTTP response header timeout (s)", "مهلت دریافت سرآیند پاسخ HTTP (ثانیه)"},
+	"frp_server_vhost_https_port":              {"HTTPS listener port", "پورت شنود HTTPS"},
+	"frp_server_tcp_mux_http_connect_port":     {"TCPMux listener port (HTTP CONNECT)", "پورت شنود TCPMux برای HTTP CONNECT"},
+	"frp_server_tcp_mux_passthrough":           {"Pass CONNECT requests to the backend", "ارسال درخواست CONNECT به سرویس مقصد"},
+	"frp_server_subdomain_host":                {"Base domain for subdomains", "دامنهٔ پایه برای زیردامنه‌ها"},
+	"frp_proxy_custom_domains":                 {"Custom domains (comma-separated)", "دامنه‌های سفارشی (با ویرگول انگلیسی جدا کنید)"},
+	"frp_proxy_subdomain":                      {"Subdomain", "زیردامنه"},
+	"frp_proxy_locations":                      {"HTTP path prefixes (CSV, e.g. /api,\"/a,b\")", "پیشوند مسیرهای HTTP به‌صورت CSV، مانند /api,\"/a,b\""},
+	"frp_proxy_host_header_rewrite":            {"Backend Host header override", "مقدار جایگزین سرآیند Host در مقصد"},
+	"frp_route_hint":                           {"Enter a domain, a subdomain or both. Set the matching listener port in advanced FRP server settings. Subdomains need a base domain there.", "دامنه، زیردامنه یا هر دو را وارد کنید. پورت شنود متناظر و در صورت استفاده از زیردامنه، دامنهٔ پایه را در تنظیمات پیشرفته سرور FRP تعیین کنید."},
+	"frp_https_hint":                           {"FRP routes by SNI. The backend must handle TLS.", "FRP بر اساس SNI مسیریابی می‌کند. سرویس مقصد باید TLS را پردازش کند."},
+	"frp_https_share_hint":                     {"If HTTPS shares the control port, set Disable custom TLS first byte to false on FRP clients using TLS over TCP.", "اگر پورت HTTPS با پورت کنترل مشترک است، در کلاینت‌های FRP با TLS روی TCP، گزینهٔ «غیرفعال کردن بایت اول سفارشی TLS» را روی false بگذارید."},
 	"frp_server_options":                       {"Advanced FRP server settings", "تنظیمات پیشرفته سرور FRP"},
 	"frp_client_options":                       {"FRP control transport and client settings", "پروتکل کنترل و تنظیمات کلاینت FRP"},
 	"frp_proxy_options":                        {"Advanced proxy settings", "تنظیمات پیشرفته پراکسی"},
