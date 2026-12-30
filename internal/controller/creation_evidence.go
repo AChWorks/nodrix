@@ -218,6 +218,10 @@ func qualifyRuntimeBatch[T evidence.TelemetrySample](ctx context.Context, s *Sto
 
 func selectedLocalRuntime(v RuntimeSelection) (string, string) {
 	switch {
+	case v.NodeRevoked:
+		return "unknown", "node_revoked"
+	case !v.NodeEnrolled:
+		return "unknown", "node_not_enrolled"
 	case v.SelectionStateUnqualified(), v.Candidate == nil:
 		return "unknown", v.Reason
 	case v.Candidate.Receipt.State != "recent":
