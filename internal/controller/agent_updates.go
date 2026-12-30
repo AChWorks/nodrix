@@ -338,16 +338,20 @@ func (s *Store) maintenanceRuntime(ctx context.Context, tx pgx.Tx, node string) 
 }
 
 func (s *Store) LatestManagementPathChange(ctx context.Context, node string) (*AgentUpdateStatus, error) {
-	return s.latestConfigurationChange(ctx, node, "management_change")
+	return s.latestMaintenance(ctx, node, "request ? 'management_change'")
 }
 func (s *Store) LatestTelemetryChange(ctx context.Context, node string) (*AgentUpdateStatus, error) {
-	return s.latestConfigurationChange(ctx, node, "telemetry_change")
+	return s.latestMaintenance(ctx, node, "request ? 'telemetry_change'")
 }
-func (s *Store) latestConfigurationChange(ctx context.Context, node, key string) (*AgentUpdateStatus, error) {
-	predicate := "request ? 'management_change'"
-	if key == "telemetry_change" {
-		predicate = "request ? 'telemetry_change'"
-	}
+
+// LatestReleaseUpdate excludes route and collection operations sharing the
+// same durable queue. As with AgentUpdate, a retired writer is historical.
+func (s *Store) LatestReleaseUpdate(ctx context.Context, node string) (*AgentUpdateStatus, error) {
+	return s.latestMaintenance(ctx, node, "NOT (request ? 'management_change' OR request ? 'telemetry_change')")
+}
+
+// Predicates are fixed by the typed callers above, never request input.
+func (s *Store) latestMaintenance(ctx context.Context, node, predicate string) (*AgentUpdateStatus, error) {
 	out, err := scanAgentUpdate(s.db.QueryRow(ctx, "SELECT "+agentUpdateColumns+" FROM agent_updates WHERE node=$1 AND "+predicate+" ORDER BY seq DESC LIMIT 1", node))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

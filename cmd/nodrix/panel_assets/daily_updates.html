@@ -1,0 +1,118 @@
+{{define "daily_updates"}}
+<div class="page-head"><h1>{{t .Lang "settings_updates"}}</h1><p>{{t .Lang "update_intro"}}</p></div>
+{{template "settings_tabs" .}}
+{{with .Ops}}{{with .Updates}}
+{{if $.Ops.Node}}{{template "update_node" $}}
+{{else if $.Ops.ReadComplete}}
+<section class="card fields">
+<h2>{{t $.Lang "update_controller"}}</h2>
+{{with .Controller}}{{template "update_identity" (dict "lang" $.Lang "build" .)}}{{else}}<p>{{t $.Lang "unavailable"}}</p>{{end}}
+<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "update_controller_steps"}}</summary>
+<p>{{t $.Lang "update_controller_plan"}}</p>
+<pre dir="ltr">store · release (component, version, os, arch, identity) · sources (Kind, Locator)
+activation.operation · activation.previous · activation.preparation.backup_directory
+activation.binding (Role, Unit, Config, EffectiveUnit, UID, GID, Arguments)</pre>
+<pre dir="ltr">nodrix deployment-local -plan "$UPDATE_PLAN" -action update-prepare</pre>
+<p>{{t $.Lang "update_controller_apply"}}</p>
+<pre dir="ltr">nodrix deployment-worker -plan "$WORKER_PLAN" -schedule -worker-sha256 "$WORKER_SHA256" -worker-bytes "$WORKER_BYTES"</pre>
+<p>{{t $.Lang "update_controller_check"}}</p>
+<pre dir="ltr">nodrix deployment-worker -store "$STORE" -status "$OPERATION"</pre>
+<a class="context-link" rel="noreferrer" href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#local-deployment-preparation-and-activation-r1-development-contract">{{t $.Lang "update_instructions"}}</a>
+</details>
+</section>
+<section class="card fields"><h2>{{t $.Lang "update_agents"}}</h2>
+<form class="inline-form" method="get" action="/settings/updates"><label>{{t $.Lang "ui_search_nodes"}}{{template "catalog_search" $.Ops.Query.Search}}</label><button>{{t $.Lang "show"}}</button></form>
+<div class="table-wrap"><table data-adaptive><thead><tr><th>{{t $.Lang "node"}}</th><th>{{t $.Lang "update_platform"}}</th><th>{{t $.Lang "update_last"}}</th><th>{{t $.Lang "update_agent"}}</th></tr></thead><tbody>
+{{range $.Ops.Nodes}}<tr>
+<td data-label="{{t $.Lang "node"}}">{{template "node_name" .}}{{if ne (nodeName .) .Node}}<div class="sub"><bdi>{{.Node}}</bdi></div>{{end}}</td>
+<td data-label="{{t $.Lang "update_platform"}}">{{with .LastRuntime}}<bdi dir="ltr">{{.Identity.OS}}/{{.Identity.Arch}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</td>
+<td data-label="{{t $.Lang "update_last"}}">{{with .LastRuntime}}<bdi>{{date .ReceivedAt}}</bdi><div class="sub"><bdi dir="ltr">SHA-256 {{printf "%.12s" .Identity.Artifact.SHA256}}…</bdi></div>{{else}}{{t $.Lang "unknown"}}{{end}}</td>
+<td><a class="button" href="/settings/updates?node={{.Node}}">{{t $.Lang "details"}}</a></td>
+</tr>{{else}}<tr><td colspan="4">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}
+</tbody></table></div>
+{{with $.Ops.Next}}<a class="button" href="/settings/updates{{.}}">{{t $.Lang "access_next"}}</a>{{end}}
+</section>
+{{end}}
+{{end}}{{end}}
+{{end}}
+
+{{define "update_identity"}}<dl>
+<dt>{{t .lang "update_platform"}}</dt><dd><bdi dir="ltr">{{.build.OS}}/{{.build.Arch}}</bdi></dd>
+<dt>{{t .lang "update_size"}}</dt><dd><bdi>{{.build.Artifact.Bytes}}</bdi></dd>
+<dt>SHA-256</dt><dd><bdi dir="ltr">{{.build.Artifact.SHA256}}</bdi></dd>
+</dl>{{end}}
+
+{{define "update_selection"}}<dl>
+<dt>{{t .lang "operation_id"}}</dt><dd><bdi>{{.sel.ID}}</bdi></dd>
+<dt>{{t .lang "node"}}</dt><dd><bdi>{{.sel.Node}}</bdi></dd>
+<dt>{{t .lang "update_release"}}</dt><dd><bdi>{{.sel.Release}}</bdi></dd>
+<dt>{{t .lang "update_source"}}</dt><dd><bdi>{{.sel.Source}}</bdi></dd>
+</dl>
+{{template "update_identity" (dict "lang" .lang "build" .sel)}}
+{{end}}
+
+{{define "update_node"}}
+{{$n:=.Ops.Node}}{{$d:=.Ops.Updates}}{{$f:=.Ops.Form}}
+<div class="section-head"><a class="back-link" href="/settings/updates">{{template "panel_icon" "chevron-right"}}{{t .Lang "update_agents"}}</a>
+<a class="context-link" href="/nodes/{{$n.Node}}">{{t .Lang "node"}} · <bdi>{{$n.Node}}</bdi></a></div>
+{{with $d.Review}}
+<section class="card fields"><h2>{{t $.Lang "update_review"}}</h2>
+{{template "update_selection" (dict "lang" $.Lang "sel" .)}}
+<p>{{t $.Lang "update_impact"}}</p>
+{{if $d.Uncertain}}<p class="alert">{{t $.Lang "management_uncertain"}}</p>
+<a href="/settings/updates?node={{.Node}}&amp;operation={{.ID}}">{{t $.Lang "update_check"}}</a>{{end}}
+<form method="post" action="/settings/updates" class="busy-form" data-working="{{t $.Lang "working"}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="action" value="apply"><input type="hidden" name="node" value="{{.Node}}">
+<input type="hidden" name="selection" value="{{$d.Raw}}"><input type="hidden" name="signature" value="{{$d.Signature}}">
+<div class="context-actions"><button class="primary">{{t $.Lang "update_apply"}}</button>
+<a class="button" href="/settings/updates?node={{.Node}}">{{t $.Lang "cancel"}}</a></div>
+</form></section>
+{{else}}
+{{with $d.Operation}}
+<section class="card fields">
+<div class="section-head"><h2>{{t $.Lang "update_agent"}} · <bdi>{{.Request.Release}}</bdi></h2><span class="status s-{{.State}}" data-update-state="{{.State}}">{{t $.Lang (printf "management_status_%s" .State)}}</span></div>
+{{if eq .State "verified"}}<p>{{t $.Lang "update_verified"}} <a href="/monitoring?node={{.Request.Node}}">{{t $.Lang "monitoring"}}</a></p>
+{{else if eq .State "rejected"}}<p>{{t $.Lang "update_reject"}}</p>
+{{else if or .FinishedAt (eq .State "retired_writer")}}<p>{{t $.Lang "update_history"}}</p>
+{{else}}<p>{{t $.Lang "update_pending"}}</p>{{end}}
+<dl><dt>{{t $.Lang "operation_id"}}</dt><dd><bdi>{{.Request.ID}}</bdi></dd>
+<dt>{{t $.Lang "created"}}</dt><dd><bdi>{{date .CreatedAt}}</bdi></dd>
+{{with .FinishedAt}}<dt>{{t $.Lang "management_finished"}}</dt><dd><bdi>{{date .}}</bdi></dd>{{end}}
+{{with .Report}}{{if .Failure}}<dt>{{t $.Lang "management_reason"}}</dt><dd><bdi>{{.Failure}}</bdi></dd>{{end}}{{end}}</dl>
+<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "technical_details"}}</summary>
+{{template "update_selection" (dict "lang" $.Lang "sel" .Request)}}
+<dl><dt>{{t $.Lang "update_native"}}</dt><dd><bdi>{{.NativeOperation}}</bdi></dd></dl>
+{{if and .DispatchedAt (not .FinishedAt)}}<pre dir="ltr">nodrix deployment-worker -store "$STORE" -status {{.NativeOperation}}</pre>
+<p>{{t $.Lang "management_resolve_help"}}</p>
+{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "update-request" "label" "management_recovery_request" "command" $d.RequestJSON "rows" 8)}}{{end}}
+</details>
+<div class="context-actions"><a class="button" href="/settings/updates?node={{.Request.Node}}&amp;operation={{.Request.ID}}">{{t $.Lang "update_check"}}</a></div>
+</section>{{end}}
+{{end}}
+<div class="workspace-grid two-col">
+<section class="card fields"><h2>{{template "node_name" $n}}</h2>
+<p>{{t .Lang "update_last"}} · {{with $n.LastRuntime}}<bdi>{{date .ReceivedAt}}</bdi>{{else}}{{t .Lang "unknown"}}{{end}}</p>
+{{with $n.LastRuntime}}{{template "update_identity" (dict "lang" $.Lang "build" .Identity)}}{{end}}
+<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "update_setup"}}</summary>
+<p>{{t .Lang "update_setup_help"}}</p>
+<pre dir="ltr">store · binding (Role, Unit, Config, EffectiveUnit, UID, GID)
+preparation.backup_directory
+sources.NAME.release (component, version, os, arch, identity)
+sources.NAME.sources (Kind, Locator)</pre><a class="context-link" rel="noreferrer" href="https://github.com/AChWorks/nodrix/blob/main/docs/OPERATIONS.md#explicit-single-node-remote-update">{{t .Lang "update_instructions"}}</a></details>
+<form class="inline-form" method="get" action="/settings/updates"><input type="hidden" name="node" value="{{$n.Node}}"><label>{{t .Lang "operation_id"}}<input dir="ltr" name="operation" required></label><button>{{t .Lang "update_check"}}</button></form>
+</section>
+{{if not $d.Review}}
+<section class="card fields"><h2>{{t .Lang "update_target"}}</h2>
+{{if $d.CanEdit}}
+<p>{{t .Lang "update_values"}}</p>
+<form method="post" action="/settings/updates" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="review"><input type="hidden" name="node" value="{{$n.Node}}">
+<label>{{t .Lang "update_release"}}<input dir="ltr" name="release" required value="{{$f.release}}"></label>
+<label>{{t .Lang "update_source"}}<input dir="ltr" name="source" required value="{{$f.source}}"></label>
+<div class="two-col"><label>OS<input dir="ltr" name="os" required value="{{$f.os}}"></label><label>Arch<input dir="ltr" name="arch" required value="{{$f.arch}}"></label></div>
+<label>{{t .Lang "update_size"}}<input dir="ltr" inputmode="numeric" name="bytes" required value="{{$f.bytes}}"></label>
+<label>SHA-256<input dir="ltr" name="sha256" required value="{{$f.sha256}}" spellcheck="false"></label>
+<div class="context-actions"><button class="primary">{{t .Lang "update_review"}}</button></div></form>
+{{else}}<p>{{t .Lang "update_inactive"}}</p>{{end}}
+</section>{{end}}</div>
+{{end}}

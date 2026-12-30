@@ -74,7 +74,9 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
-	Timers panelTimers
+	DailyAlerts *dailyAlertView
+	Timers      panelTimers
+	Daily       *dailySettings
 
 	EntryRow                                               missingBackhaulEntry
 	SessionDuration, SessionInput                          string
@@ -403,7 +405,7 @@ func newPanelTemplate() (*template.Template, error) {
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/settings.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/quality.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/settings.html", "panel_assets/daily_updates.html", "panel_assets/daily_alerts.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/quality.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -478,6 +480,11 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /retention", p.withOwner(p.saveRetention))
 	p.mux.HandleFunc("POST /settings/sessions", p.withOwner(p.saveSessionPolicy))
 	p.mux.HandleFunc("GET /settings", p.withOwner(p.settings))
+	p.mux.HandleFunc("GET /settings/updates", p.withOwner(p.updatesPage))
+	p.mux.HandleFunc("POST /settings/updates", p.withOwner(p.updatesPage))
+	p.mux.HandleFunc("GET /settings/alerts", p.withOwner(p.dailyAlerts))
+	p.mux.HandleFunc("POST /settings/alerts", p.withOwner(p.dailyAlerts))
+	p.mux.HandleFunc("POST /settings/alerts/confirm", p.withOwner(p.dailyAlerts))
 	p.mux.HandleFunc("GET /settings/access", p.withOwner(p.accessList))
 	p.mux.HandleFunc("GET /settings/access/{id}", p.withOwner(p.accessDetail))
 	p.mux.HandleFunc("POST /settings/access/preview", p.withOwner(p.accessPreview))
@@ -1263,6 +1270,7 @@ func (p *panel) settings(w http.ResponseWriter, r *http.Request, s panelSession)
 }
 func (p *panel) showSettings(w http.ResponseWriter, r *http.Request, s panelSession, invalid bool) {
 	v := p.page(r, s, "settings")
+	v.Daily = p.dailySettings(r.Context())
 	v.SessionDuration = p.loginLifetime().String()
 	p.takeFlash(r, &v)
 	status := 200

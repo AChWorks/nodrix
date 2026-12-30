@@ -22,6 +22,7 @@ import (
 )
 
 type panelOperations struct {
+	Updates                                            *panelUpdates
 	Quality                                            *panelQuality
 	Automatic                                          *panelAutomaticChecks
 	PickerIntent                                       string
@@ -234,8 +235,8 @@ func opQuery(r *http.Request, kind string) (controller.BrowseQuery, error) {
 	return parseOperationQuery(values, err, kind)
 }
 func parseOperationQuery(values url.Values, err error, kind string) (controller.BrowseQuery, error) {
-	if err == nil && kind == "path_runs" && values.Has("history_window") {
-		err = applyPathWindow(values)
+	if err == nil && (kind == "path_runs" || kind == "jobs") && values.Has("history_window") {
+		err = applyCreationWindow(values)
 	}
 	// Retain decoded attempted filters even on error. Only normalize the
 	// singleton empty optional fields emitted by the HTML search forms.
@@ -264,6 +265,7 @@ func parseOperationQuery(values url.Values, err error, kind string) (controller.
 	}
 	if kind == "jobs" {
 		allowedEmpty["node"], allowedEmpty["state"] = true, true
+		allowedEmpty["since"], allowedEmpty["until"] = true, true
 	}
 	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" || kind == "services" {
 		allowedEmpty["node"] = true

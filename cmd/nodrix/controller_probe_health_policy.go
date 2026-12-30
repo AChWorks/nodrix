@@ -17,15 +17,17 @@ type probeHealthScheduleConfig struct {
 	Paused   bool                         `json:"paused,omitempty"`
 }
 
+type probeHealthScheduleWire struct {
+	Policy   controller.ProbeHealthPolicy `json:"policy"`
+	Interval string                       `json:"interval"`
+	Paused   bool                         `json:"paused,omitempty"`
+}
+
 func parseProbeHealthPolicies(raw json.RawMessage) ([]probeHealthScheduleConfig, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	var configs []struct {
-		Policy   controller.ProbeHealthPolicy `json:"policy"`
-		Interval string                       `json:"interval"`
-		Paused   bool                         `json:"paused,omitempty"`
-	}
+	var configs []probeHealthScheduleWire
 	if err := decodeConfig(bytes.NewReader(raw), &configs); err != nil {
 		return nil, errors.New("invalid probe_health_policies section")
 	}

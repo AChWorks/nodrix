@@ -237,7 +237,7 @@ func (p *panel) operationalProbeDefinitionForm(w http.ResponseWriter, r *http.Re
 		}
 	}
 	if v.Ops.Monitor != nil {
-		p.monitorForm(v.Ops, r.URL.Query())
+		p.monitorForm(v.Ops)
 	} else if !v.Ops.ProbeEditing {
 		// Keep exact input available even if native suggestions cannot be loaded.
 		ctx, cancel := p.operationContext(r)

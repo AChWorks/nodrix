@@ -1,8 +1,20 @@
 {{define "settings_general"}}
 <div class="page-head"><h1>{{t .Lang "settings"}}</h1>{{if not .Offline}}<p>{{t .Lang "settings_sections_help"}}</p>{{end}}</div>{{template "settings_tabs" .}}
+{{with .Daily}}
+<div class="workspace-grid settings-grid" data-daily-status>
+<section class="card"><h2>{{t $.Lang "settings_updates"}}</h2>
+<p>Controller · {{with .Build}}<bdi class="mono">{{.OS}}/{{.Arch}} · {{printf "%.12s" .Artifact.SHA256}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</p>
+<a class="button" href="/settings/updates">{{t $.Lang "daily_updates_next"}}</a></section>
+<section class="card"><h2>{{t $.Lang "settings_alerts"}}</h2>
+<p>{{t $.Lang .Alerts}}</p>{{if ne .Alerts "read_unavailable"}}<p class="sub">{{t $.Lang "daily_policies"}} · {{.Policies}} / {{t $.Lang "daily_channels"}} · {{.Channels}} / {{t $.Lang "daily_routes"}} · {{.Routes}}</p>{{end}}
+<a class="button" href="/settings/alerts">{{t $.Lang "daily_alerts_next"}}</a></section>
+<section class="card"><h2>{{t $.Lang "settings_access"}}</h2>
+<p>{{t $.Lang .Machine.State}} {{with .Machine.Bound}}<bdi class="mono">{{.}}</bdi>{{end}}</p>
+<a class="button" href="/settings/access">{{t $.Lang "daily_access_next"}}</a></section>
+</div>{{end}}
 <div class="workspace-grid two-col settings-grid">
 <section class="card"><h2>{{t .Lang "endpoint"}}</h2><p class="sub">{{t .Lang "server_only"}}</p><dl><dt>{{t .Lang "listen"}}</dt><dd><bdi class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "public_url"}}</dt><dd><bdi>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl>
-<details class="technical-details" {{if .Offline}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "endpoint_guide"}}</summary><p>{{t .Lang "endpoint_help"}}</p><p>{{t .Lang "recovery_mode_help"}}</p></details>
+<details class="technical-details" {{if .Offline}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "endpoint_guide"}}</summary><p>{{t .Lang "endpoint_help"}}</p>{{with .Daily}}{{with .EditPanel}}<p>{{t $.Lang "daily_panel_help"}}</p>{{template "local_config" (dict "lang" $.Lang "edit" .)}}{{end}}{{end}}<p>{{t .Lang "recovery_mode_help"}}</p></details>
 <button type="button" data-settings-theme hidden>{{template "panel_icon" "theme"}}{{t .Lang "theme"}}</button></section>
 <section class="card" id="sessions"><h2>{{t .Lang "sessions_title"}}</h2>
 <p class="sub">{{t .Lang "sessions_help"}}</p>
@@ -22,4 +34,10 @@
 {{if not .Offline}}<section class="card"><h2>{{t .Lang "settings_data"}}</h2><p>{{t .Lang "settings_data_help"}}</p><div class="context-actions"><a class="button" href="/nodes">{{t .Lang "settings_collection"}}</a><a class="button" href="/monitoring/retention">{{t .Lang "monitoring_retention"}}</a></div></section>{{end}}
 {{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
 {{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/restore">{{t .Lang "restore"}}</a></section>{{end}}
+{{end}}
+{{define "local_config"}}
+<p>{{t .lang "daily_config"}}</p>
+<pre dir="ltr">{{.edit}}
+sudo systemctl restart nodrix-controller.service
+sudo systemctl is-active nodrix-controller.service</pre>
 {{end}}

@@ -53,7 +53,23 @@ func openRemoteAccess(c remoteAccessConfig, s *controller.Store, timeout time.Du
 	return running{&http.Server{Handler: h, ReadHeaderTimeout: timeout, ReadTimeout: timeout, WriteTimeout: timeout}, tls.NewListener(l, t)}, nil
 }
 
-func serveRemoteAccess(ctx context.Context, v running) {
+// This records the actual bind result, never the TLS material or the raw
+// error. A bound listener is not evidence of reachability or client trust.
+type machineListenerObservation struct {
+	Bound string
+	Stage string
+	Class string
+}
+
+func (m *backupManager) observeMachineListener(o machineListenerObservation) {
+	m.mu.Lock()
+	m.machineListener = o
+	m.mu.Unlock()
+}
+
+func (m *backupManager) serveRemoteAccess(ctx context.Context, v running) {
+	m.observeMachineListener(machineListenerObservation{Bound: v.listener.Addr().String()})
+	defer m.observeMachineListener(machineListenerObservation{Stage: "access.serve"})
 	slog.Info("delegated HTTPS access ready", "address", v.listener.Addr().String())
 	if err := serve(ctx, []running{v}, nil); err != nil {
 		slog.Error("delegated HTTPS access stopped", diagnostic.Describe(err).Attrs()...)

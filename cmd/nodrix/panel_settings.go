@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -41,8 +41,12 @@ type backupGeneration struct {
 
 func backupGenerationFor(c controllerConfig, material recovery.Material) backupGeneration {
 	g := backupGeneration{config: c, material: material}
-	sum := sha256.Sum256(material.Config)
-	g.revision = hex.EncodeToString(sum[:])
+	// A -> B -> A restores the bytes but must not revive a prior review.
+	// The in-memory revision gates admission. Publication separately
+	// compares the original configuration bytes with the on-disk file.
+	var generation [32]byte
+	rand.Read(generation[:])
+	g.revision = hex.EncodeToString(generation[:])
 	var err error
 	g.schedules, err = parseBackupSchedules(c.BackupSchedules)
 	if err != nil {
@@ -171,6 +175,9 @@ type backupManager struct {
 	ready          chan struct{}
 	ctx            context.Context
 	workers        backupWorkers
+
+	machineListener machineListenerObservation
+	panelPath       string
 }
 
 func newBackupManager(r *controllerRuntime, path string) *backupManager {

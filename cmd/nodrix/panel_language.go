@@ -27,6 +27,7 @@ type languageView struct {
 	Ops                                  *panelOperations
 	Policy                               *panelPolicyAttempt
 	Access                               *panelAccessView
+	AlertPrepared, AlertSignature        string `json:",omitempty"`
 }
 
 func viewSignature(key, raw string) string {
@@ -54,7 +55,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 	if v.Page == "storage" && r.Method == http.MethodPost {
 		storage = &storageLanguageView{v.Catalog, v.RetentionAge, v.RetentionCount, v.RetentionCutoff, v.RetentionDigest, v.CleanupAttempt}
 	}
-	if v.Ops == nil && v.PolicyAttempt == nil && v.Access == nil && storage == nil {
+	if v.Ops == nil && v.PolicyAttempt == nil && v.Access == nil && storage == nil && v.DailyAlerts == nil {
 		return
 	}
 	if r.Method != "POST" && v.Error == "" {
@@ -71,7 +72,7 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// list readback (for inspection failures). Never embed raw telemetry,
 		// job receipts, policy configuration, or protected credentials.
 		ops = &panelOperations{
-			ManagementPaths: o.ManagementPaths, TelemetryConfiguration: o.TelemetryConfiguration, ProbeEditing: o.ProbeEditing, Monitor: o.Monitor, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
+			Updates: o.Updates, ManagementPaths: o.ManagementPaths, TelemetryConfiguration: o.TelemetryConfiguration, ProbeEditing: o.ProbeEditing, Monitor: o.Monitor, ProbeDependencyRows: o.ProbeDependencyRows, FRPProxyRows: o.FRPProxyRows, FRPPortRows: o.FRPPortRows, BackhaulMappings: o.BackhaulMappings, Form: o.Form, Engine: o.Engine, Resource: o.Resource, Node: o.Node,
 			Prepared: o.Prepared, PathPrepared: o.PathPrepared, PreparedJSON: o.PreparedJSON, Signature: o.Signature, ResourceJSON: o.ResourceJSON, TargetResourceJSON: o.TargetResourceJSON, ConfigurationInspectionID: o.ConfigurationInspectionID,
 			DraftID: o.DraftID, SubmissionOutcome: o.SubmissionOutcome,
 			InspectSelection: o.InspectSelection, InspectRetry: o.InspectRetry,
@@ -88,7 +89,13 @@ func (p *panel) prepareLanguageView(r *http.Request, v *panelPage, status int) {
 		// Only nonsecret draft and exact signed change, not the one-time bearer.
 		access = &panelAccessView{Draft: a.Draft, Prepared: a.Prepared, Raw: a.Raw, Signature: a.Signature, Outcome: a.Outcome}
 	}
-	raw, err := json.Marshal(languageView{EntryRow: v.EntryRow, Storage: storage, Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt, Access: access})
+	// Keep only the signed request already shown for approval. Never
+	// serialize channels, history or configuration into the language form.
+	var prepared, signature string
+	if a := v.DailyAlerts; a != nil && a.Preview != nil {
+		prepared, signature = a.Prepared, a.Signature
+	}
+	raw, err := json.Marshal(languageView{AlertPrepared: prepared, AlertSignature: signature, EntryRow: v.EntryRow, Storage: storage, Page: v.Page, Error: v.Error, Stage: v.FailureStage, Class: v.FailureClass, RequestID: v.RequestID, Status: status, Ops: ops, Policy: v.PolicyAttempt, Access: access})
 	if err != nil {
 		return
 	}
@@ -117,6 +124,17 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 	}
 	v := p.page(r, s, view.Page)
 	v.Ops, v.PolicyAttempt, v.Access = view.Ops, view.Policy, view.Access
+	if view.Page == "settings_alerts" {
+		v.DailyAlerts = &dailyAlertView{}
+		if view.AlertPrepared != "" {
+			var q dailyAlertRequest
+			if json.Unmarshal([]byte(view.AlertPrepared), &q) != nil {
+				http.Error(w, "Invalid alert review.", http.StatusBadRequest)
+				return
+			}
+			v.DailyAlerts.Prepared, v.DailyAlerts.Signature, v.DailyAlerts.Preview = view.AlertPrepared, view.AlertSignature, &q
+		}
+	}
 	if v.Access != nil {
 		if p.backup == nil || p.backup.store == nil {
 			http.Error(w, "Active Controller required.", http.StatusConflict)

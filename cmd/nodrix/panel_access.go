@@ -60,8 +60,7 @@ type panelAccessView struct {
 	Outcome    string
 	Operations []string
 	Catalogs   []controller.RecoveryCatalogSelection
-	Listener   string
-	Enabled    bool
+	Machine    panelMachineStatus
 }
 
 // These are suggestions for action-scoped checks, never authorization.
@@ -128,15 +127,7 @@ func (p *panel) accessPage(w http.ResponseWriter, r *http.Request, s panelSessio
 func (p *panel) fillAccessContext(v *panelAccessView) {
 	v.Operations = p.accessNames
 	v.Catalogs = p.catalogs()
-	if p.backup != nil {
-		g, _ := p.backup.snapshot()
-		if c := g.config.RemoteAccess; c != nil {
-			v.Enabled = c.Enabled
-			if c.Enabled {
-				v.Listener = c.Listen
-			}
-		}
-	}
+	v.Machine = p.machineStatus()
 }
 func (p *panel) accessList(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.accessPage(w, r, s)

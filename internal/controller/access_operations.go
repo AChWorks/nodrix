@@ -321,7 +321,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return s.ListResources(ctx, q)
 	}))
-	add(addAccess(reg, "jobs", "Browse authorized operation summaries; exact receipt has its own dependency checks.", "resource", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[OperationSummary], error) {
+	add(addAccess(reg, "jobs", "Browse authorized operations. Use state=attention for rejected/uncertain, since (inclusive) and until (exclusive) for RFC3339 creation times. Exact receipt requires separate grants.", "resource", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[OperationSummary], error) {
 		q, e := p.browse("jobs", v.browse(), false)
 		if e != nil {
 			return BrowsePage[OperationSummary]{}, e

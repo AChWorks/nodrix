@@ -1,21 +1,32 @@
+{{define "creation_window"}}
+{{template "history_select" (dict "Lang" .lang "custom" (or .query.Since .query.Until))}}
+<fieldset class="date-fields test-window" data-auth-when="history_window:date"><div class="two-col">
+<label>{{t .lang "path_filter_since"}}<input name="since" {{with historyFilterDate .query.Since}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
+<label>{{t .lang "path_filter_until"}}<input name="until" {{with historyFilterDate .query.Until}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
+</div></fieldset>
+{{end}}
 {{define "operation_history"}}
 {{$base := "/operations"}}{{if .page.Human}}{{$base = "/human/jobs"}}{{end}}
 {{$lang := .page.Lang}}
 <section class="card network-list op-history">
+<div class="section-head"><h2>{{t $lang "daily_log"}}</h2>
+<a class="button" href="{{$base}}?state=attention&amp;node={{.query.Node}}&amp;q={{.query.Search}}&amp;since={{.query.Since}}&amp;until={{.query.Until}}">{{t $lang "daily_attention"}}</a></div>
 <form method="get" action="{{$base}}" class="inline-form network-filters">
 {{template "network_search" (dict "Lang" $lang "query" .query "key" "op_search")}}
 <label><span class="net-label">{{t $lang "state"}}</span><span class="select-control"><select name="state">
 <option value="">{{t $lang "all_resources"}}</option>
+<option value="attention" {{if eq .query.State "attention"}}selected{{end}}>{{t $lang "daily_attention"}}</option>
 {{range $state := jobStates}}<option value="{{$state}}" {{if eq $.query.State $state}}selected{{end}}>{{t $lang $state}}</option>{{end}}
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
+{{template "creation_window" (dict "lang" $lang "query" .query)}}
 <button>{{t $lang "ui_filter"}}</button>
-{{if or .query.Search .query.Node .query.State .query.Cursor}}<a class="clear-filters" href="{{$base}}">{{t $lang "mt_filters"}}</a>{{end}}
+{{if or .query.Search .query.Node .query.State .query.Cursor .query.Since .query.Until}}<a class="clear-filters" href="{{$base}}">{{t $lang "mt_filters"}}</a>{{end}}
 </form>
 {{if .page.Human}}{{if .complete}}<small class="sub">{{t $lang "as_of"}} · <bdi>{{date .page.HumanView.AsOf}}</bdi></small>{{end}}{{else}}{{template "ops_asof" .page}}{{end}}
 {{if and .complete .jobs}}
 <div class="op-counts" data-page-operation-summary>
 <span>{{t $lang "ui_displayed_operations"}} · <bdi>{{len .jobs}}</bdi></span>
-{{range displayedJobCounts .jobs}}<a class="status s-{{.State}}" href="{{$base}}?state={{.State}}&amp;node={{$.query.Node}}&amp;q={{$.query.Search}}">{{t $lang .State}} <bdi>{{.Count}}</bdi></a>{{end}}
+{{range displayedJobCounts .jobs}}<a class="status s-{{.State}}" href="{{$base}}?state={{.State}}&amp;node={{$.query.Node}}&amp;q={{$.query.Search}}&amp;since={{$.query.Since}}&amp;until={{$.query.Until}}">{{t $lang .State}} <bdi>{{.Count}}</bdi></a>{{end}}
 <small class="sub">{{t $lang "ui_displayed_operations_help"}}</small>
 </div>
 <div class="table-wrap"><table><thead><tr>
@@ -26,7 +37,7 @@
 <td data-label="{{t $lang "op_target"}}"><div><bdi>{{if not $.page.Human}}<a href="/nodes/{{.Node}}">{{.Node}}</a>{{else if $.page.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi><div class="sub">{{template "resource_reference" (dict "lang" $lang "id" .Resource)}}</div></div></td>
 <td data-label="{{t $lang "op_stage"}}"><div>{{if eq .State "queued"}}{{t $lang "op_pending"}}{{else if eq .State "dispatched"}}{{t $lang "op_wait"}}{{else}}{{t $lang "op_result"}}{{end}}
 <small class="sub">{{t $lang "ops_recorded_observation"}} · {{if .Observed}}{{t $lang .Observed}}{{else}}{{t $lang "unknown"}}{{end}}</small></div></td>
-<td data-label="{{t $lang "state"}}"><span class="status s-{{.State}}">{{t $lang .State}}</span></td>
+<td data-label="{{t $lang "state"}}"><span class="status s-{{.State}}">{{t $lang .State}}</span>{{with .NextAction}}<small class="sub">{{t $lang (printf "daily_%s" .)}}</small>{{end}}</td>
 <td data-label="{{t $lang "created"}}"><div><bdi>{{date .CreatedAt}}</bdi>{{with .FinishedAt}}<small class="sub">{{t $lang "ops_finished"}} · <bdi>{{date .}}</bdi></small>{{end}}</div></td>
 <td data-label="{{t $lang "operation_id"}}"><details><summary aria-label="{{t $lang "operation_id"}} · {{.ID}}"><bdi class="mono">{{printf "%.10s" .ID}}{{if gt (len .ID) 10}}…{{end}}</bdi></summary><bdi class="mono">{{.ID}}</bdi></details></td>
 </tr>{{end}}

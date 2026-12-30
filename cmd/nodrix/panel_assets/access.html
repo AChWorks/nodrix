@@ -4,8 +4,28 @@
 {{template "settings_tabs" .}}
 <section class="card">
 <h2>{{t .Lang "access_listener"}}</h2>
-<p>{{if .Access.Enabled}}{{t .Lang "access_configured"}} <bdi class="mono">{{.Access.Listener}}</bdi>{{else}}{{t .Lang "access_disabled"}}{{end}}</p>
-<p class="sub">{{t .Lang "access_listener_help"}}</p>
+{{with .Access.Machine}}
+<p><strong>{{t $.Lang (or .State "access_disabled")}}</strong> {{with .Bound}}<bdi class="mono">{{.}}</bdi>{{end}}
+{{if .Stage}}<bdi class="mono">{{.Stage}} {{.Class}}</bdi>{{end}}</p>
+{{if and .Listen (ne .Listen .Bound)}}<p>{{t $.Lang "access_configured"}} <bdi class="mono">{{.Listen}}</bdi></p>{{end}}
+<p class="sub">{{t $.Lang "access_listener_help"}}</p>
+<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "daily_tls"}}</summary>
+<p>{{t $.Lang "daily_tls_help"}}</p>
+<pre dir="ltr">"remote_access": {
+  "enabled": true,
+  "listen": "127.0.0.1:9443",
+  "cert": "/absolute/path/to/api-cert.pem",
+  "key": "/absolute/path/to/api-key.pem"
+}</pre>
+{{with .Edit}}{{template "local_config" (dict "lang" $.Lang "edit" .)}}{{end}}</details>
+<details class="technical-details" {{if .Bound}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "daily_connect"}}</summary>
+<p>{{t $.Lang "daily_api_help"}}</p>
+<pre dir="ltr">Authorization: Bearer &lt;token&gt;
+GET /v1/api
+POST /v1/api/jobs
+{"state":"attention","limit":10}
+MCP · Streamable HTTP · /mcp</pre>
+</details>{{end}}
 </section>
 {{with .Access}}
 {{if .Prepared}}

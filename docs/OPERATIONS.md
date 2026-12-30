@@ -1124,6 +1124,16 @@ and queued publications across disconnected operation and reconnection.
 
 ## Explicit single-node Remote Update
 
+In the owner panel use **Settings → Updates** to compare the running
+Controller executable with each Agent's last authenticated observation.
+Choose the node, enter the exact target and local source name, review the
+impact and confirm. The same request ID follows the operation through
+activation and reconnect. A runtime observation cannot establish that a
+source is installed on that Agent. If the result is unclear, look up the
+same ID first. Machine clients use `agent_update` and `agent_update_status`
+with existing node grants. Controller updates and rollback use the
+[local deployment procedure](#local-deployment-preparation-and-activation-r1-development-contract).
+
 The Controller owner selects one operation ID, enrolled node, release, platform,
 exact accepted artifact identity (byte count and SHA-256), and a locally named
 source. The Agent admits only its own explicitly selected native service; the
@@ -3830,6 +3840,18 @@ view retains the original operation or diagnostic identity.
 
 ## Operational logs and native retention
 
+Open **Operations → Rejected or uncertain** to see jobs requiring review.
+Filter by node, ID or resource and creation time. For an uncertain job
+check current state before considering a retry. For a rejection inspect
+the receipt and settings. The detail still requires the exact job grants.
+
+The local CLI accepts `nodrix ops -socket /run/nodrix-controller/api.sock -state attention jobs`.
+Add RFC3339 `-from` and `-until` before `jobs` for an inclusive start and
+exclusive end. The HTTPS API and MCP share the same `jobs` input, e.g.
+`{"state":"attention","node":"alpha","since":"2026-12-01T00:00:00Z","until":"2026-12-02T00:00:00Z","limit":25}`.
+Keep the same filters for cursor pages. Summaries suggest
+`next_action` values `review_receipt` or `verify_current_state` where relevant.
+
 The application emits structured diagnostics to stderr; packaged systemd
 units use the native service manager's output routing. There is no separate
 NODRIX log daemon, database or file rotation service. Inspect the effective
@@ -4025,8 +4047,10 @@ in the initial issue/rotation preview, not included in submitted fields
 or the language-switch view, and never available from later metadata.
 If it was lost before submission, cancel and prepare another credential.
 For an uncertain submission, inspect the retained Client/revision before
-retrying; do not blindly issue again. The page reports the configured
-listener, not proof of readiness or an automatic activation control.
+retrying; do not blindly issue again. The page distinguishes a disabled listener, a pending
+observation, the actual bound address and a failed activation stage. The
+owner can review the local HTTPS setup steps. Verify the certificate and
+reachability from the client, then request the catalog and a granted read.
 
 ### Human accounts and linked API/MCP authority
 
@@ -4790,13 +4814,21 @@ application delivery. The read does not enqueue probes or effects.
 
 In the owner panel, choose Monitoring during New Connection review or
 open Set up monitoring on an existing connection. Set up later preserves
-the connection-only workflow. The optional next step waits for current
+the connection-only workflow. For a single connection choose a method,
+origin, available listener and (for HTTP) expected response. Leaving the
+status blank accepts 2xx. The optional next step waits for current
 records. A blocked setup links back to the connection. Pick an entry or
 direction, check the destination, change the method or interval as needed,
 then review and confirm the signed check. Saving a connection never
 implicitly submits a measurement. The review binds the exact plan snapshot
 and has a separate confirmation action. The job receipt, scheduled collection
 and latest response are separate states.
+
+For scoped clients read `connection_detail` and the authorized `authority`
+snapshot for each dependency. Check source, current fence, presence and
+operation identity. Copy the matching `spec_sha256` directly from the
+snapshot. Review the check via `operation_preview` before `operation_submit`,
+then inspect the job and `probe_definition` or `probe_health`.
 
 Private links suggest ICMP to the overlay peer. Backhaul and FRP suggest
 TCP or UDP echo on a forwarding entry. Combined paths offer both. UDP echo
@@ -6352,6 +6384,22 @@ Use the exact delivery or incident ID for lookup. Check each receipt before retr
 No raw URL, probe configuration or provider response body is included.
 
 ### Optional alerting and delivery operations
+
+In **Settings → Alerts and notifications**, choose an existing reported
+check, review an incident rule and add a Telegram or SMTP channel. New
+rules and channels start paused. Connect a rule to a channel for opening
+and recovery events. Use an explicit test to verify delivery even while
+paused. Enable only the selected rules, channels and automatic notifications
+when ready. Inspect each delivery and its attempts. Acceptance by a relay
+does not establish inbox delivery. Existing custom routes remain available
+in local configuration. Scoped clients read `incidents` and `alert_deliveries`.
+
+For guided channels, provision credentials locally next to the Controller
+configuration, in `alert-credentials/` (service-owned directory 0700,
+files 0600). Name a Telegram bot token `telegram-<bot_id>.token` or an
+authenticated SMTP password `smtp-<host>:<port>.password` matching the
+selected server. Use TLS or STARTTLS with authentication. The panel takes
+no token, password, custom endpoint for Telegram or arbitrary file path.
 
 Alerting is separate from acquisition and incident evaluation. The
 optional Controller `alerting` section is disabled unless explicitly
