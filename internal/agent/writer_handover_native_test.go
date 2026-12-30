@@ -478,8 +478,8 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 	}
 	t.Logf("INSTANCE_LIFECYCLE_WRITER_HANDOVER_PASS source_schema=%d bound_schema=%d exact_history=true no_replay=true new_writer_mtls=true synthetic_native_effects=true", original.Intent.Source.Snapshot.SchemaVersion, boundVersion)
 
-	if _, _, err := s.PathRunResults(ctx, controller.BrowseQuery{}); err != nil {
-		t.Fatal("history unavailable before peer admission", err)
+	if page, _, err := s.PathRunResults(ctx, controller.BrowseQuery{Direction: "a_to_b", Source: "node-a"}); err != nil || len(page.Items) != 2 {
+		t.Fatal("history unavailable before peer admission", err, len(page.Items))
 	}
 	// Later independent node admission and explicit enrollment for an
 	// absent historical node must use the same existing protocol.

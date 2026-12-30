@@ -57,7 +57,7 @@ type PathRunDirectionSummary struct {
 	Direction, Sender, Receiver, Workload string
 }
 
-// Page one immutable anchor per run (the earliest receiver job), then
+// Page one immutable anchor per run (the earliest available job), then
 // count only that run's indexed child records. Job terminal counts are
 // progress, not a receiver-qualified throughput result.
 func (s *Store) ListPathRuns(ctx context.Context, q BrowseQuery) (BrowsePage[PathRunSummary], error) {
@@ -119,7 +119,7 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 			return out, err
 		}
 		// JSON containment includes node, epoch, resource, fence and spec.
-		// Filter all receiver anchors (one per direction) before pagination;
+		// Filter all available members before pagination;
 		// the earliest run anchor need not itself declare this dependency.
 		s, _ := json.Marshal(map[string]any{"sender": map[string]any{"dependencies": []protocol.ProbeDependency{d}}})
 		r, _ := json.Marshal(map[string]any{"receiver": map[string]any{"dependencies": []protocol.ProbeDependency{d}}})
@@ -132,7 +132,7 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
  matched.commands
  FROM jobs j
  JOIN LATERAL (SELECT jsonb_agg(k.command ORDER BY k.seq) AS commands FROM jobs k
- WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'role'='receiver'
+ WHERE k.command->>'action' IN ('path_measure','path_service_measure')
  AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id'
  AND ($2='' OR k.command->'path_workload'->'direction'->'sender'->>'node'=$2 OR k.command->'path_workload'->'direction'->'receiver'->>'node'=$2)
  AND ($5::jsonb IS NULL OR (k.command->'path_workload'->'direction') @> $5::jsonb OR (k.command->'path_workload'->'direction') @> $6::jsonb)
@@ -140,8 +140,8 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
  AND ($8='' OR k.command->'path_workload'->'direction'->'receiver'->>'node'=$8)
  AND ($9='' OR k.command->'path_workload'->'direction'->>'direction'=$9)
  AND ($10='' OR k.command->'path_workload'->'direction'->>'protocol'=$10)) matched ON matched.commands IS NOT NULL
- WHERE j.command->>'action' IN ('path_measure','path_service_measure') AND j.command->'path_workload'->>'role'='receiver'
- AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.command->'path_workload'->>'role'='receiver' AND k.seq<j.seq)
+ WHERE j.command->>'action' IN ('path_measure','path_service_measure')
+ AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.seq<j.seq)
  AND ($1=0 OR j.seq<$1)
  AND ($3='' OR strpos(lower(j.command->'path_workload'->>'run_id'),lower($3))>0 OR strpos(lower(j.command->'path_workload'->>'plan_id'),lower($3))>0)
  AND ($11::timestamptz IS NULL OR j.created_at >= $11)
@@ -182,7 +182,11 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 				return out, errors.New("invalid retained path match")
 			}
 			d := match.Path.Direction
-			row.Matches = append(row.Matches, PathRunDirectionSummary{Direction: d.Direction, Sender: d.Sender.Node, Receiver: d.Receiver.Node, Workload: d.Protocol})
+			// Either half may be the only retained member of a direction.
+			summary := PathRunDirectionSummary{Direction: d.Direction, Sender: d.Sender.Node, Receiver: d.Receiver.Node, Workload: d.Protocol}
+			if !slices.Contains(row.Matches, summary) {
+				row.Matches = append(row.Matches, summary)
+			}
 		}
 		out.Items = append(out.Items, row)
 		last = seq

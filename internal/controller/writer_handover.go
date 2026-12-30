@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"reflect"
-	"slices"
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -86,6 +84,9 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	if current != s.writerGeneration {
 		return out, writerConflict("handover_generation", "selected Store is no longer the current writer")
+	}
+	if err := lockPathHistory(ctx, tx, true); err != nil {
+		return out, diagnostic.Wrap("recovery.writer.handover.path_lock", err)
 	}
 	// Serialize registration, revocation and handover of this exact node.
 	var enrolled, revoked bool
@@ -327,7 +328,10 @@ func (s *Store) importWriterHistory(ctx context.Context, tx pgx.Tx, h recovery.W
 			return writerConflict("handover_history", "saved workload does not belong to a previous journal writer")
 		}
 		if ev.Identity.Source == "remote" {
-			if err := importRemoteHistory(ctx, tx, c, ev, r, op, runs); err != nil {
+			if c.IsPathWorkload() {
+				runs[c.Path.RunID] = true
+			}
+			if err := importRemoteHistory(ctx, tx, c, ev, r, op); err != nil {
 				return err
 			}
 		} else if err := importLocalHistory(ctx, tx, c, r, op); err != nil {
@@ -335,14 +339,7 @@ func (s *Store) importWriterHistory(ctx context.Context, tx pgx.Tx, h recovery.W
 		}
 	}
 	// Compare all saved members, including a peer imported independently.
-	// Only new membership can race another handover or submission. Do
-	// not hold advisory locks for the entire restored measurement history.
-	for _, id := range slices.Sorted(maps.Keys(runs)) {
-		if runs[id] {
-			if err := lockPathRun(ctx, tx, id); err != nil {
-				return err
-			}
-		}
+	for id := range runs {
 		rows, err := tx.Query(ctx, pathRunSQL, id)
 		if err != nil {
 			return diagnostic.Wrap("recovery.writer.handover.path_run", err)
@@ -383,14 +380,11 @@ UNION ALL SELECT 'local',id FROM public.local_evidence WHERE node=$1`, node)
 // Imported history never updates desired/returned state or creates an
 // executable current-generation job. Import timestamps are arrival
 // observations, not fabricated original execution times.
-func importRemoteHistory(ctx context.Context, tx pgx.Tx, c protocol.Command, ev recovery.ManagementOperation, r *protocol.Receipt, op recovery.SavedWriterOperation, runs map[string]bool) error {
+func importRemoteHistory(ctx context.Context, tx pgx.Tx, c protocol.Command, ev recovery.ManagementOperation, r *protocol.Receipt, op recovery.SavedWriterOperation) error {
 	var old protocol.Command
 	var node, resource, state, fp string
 	var prior []byte
 	err := tx.QueryRow(ctx, "SELECT node,resource,command,fingerprint,state,receipt FROM public.jobs WHERE id=$1 FOR UPDATE", c.ID).Scan(&node, &resource, &old, &fp, &state, &prior)
-	if c.IsPathWorkload() {
-		runs[c.Path.RunID] = runs[c.Path.RunID] || errors.Is(err, pgx.ErrNoRows)
-	}
 	newState := "dispatched"
 	if r != nil {
 		newState = r.State

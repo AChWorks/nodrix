@@ -448,6 +448,13 @@ saved authority/history and the exact node's eligibility commit together.
 Exact retries are safe and return already-admitted evidence. Other nodes
 remain independent.
 
+Network Tests use the saved run, direction, role and writer identity.
+They do not need an Engine resource fence. A peer may arrive later, so a
+retired test with missing evidence remains visible as partial. Admission
+checks the available reports together and never replays the old test.
+Concurrent admissions and new test submissions may wait for the current
+handover transaction to finish.
+
 Install the explicitly selected replacement Agent configuration with the
 ordinary service manager and restart only that Agent. Use status to
 distinguish unadmitted, pending enrollment, admitted without contact, revoked

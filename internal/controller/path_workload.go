@@ -42,7 +42,23 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 	return tx.Commit(ctx)
 }
 
+// Handovers may contribute different receipts to the same queued run.
+// Serialize them before taking node locks. Normal submissions share the
+// gate and still serialize only by run ID. One gate per database keeps
+// recovery lock usage independent of the length of the saved history.
+func lockPathHistory(ctx context.Context, tx pgx.Tx, handover bool) error {
+	query := "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))"
+	if handover {
+		query = "SELECT pg_advisory_xact_lock(hashtextextended($1,0))"
+	}
+	_, err := tx.Exec(ctx, query, "nodrix:path-history")
+	return err
+}
+
 func lockPathRun(ctx context.Context, tx pgx.Tx, id string) error {
+	if err := lockPathHistory(ctx, tx, false); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:path-run:"+id)
 	return err
 }
