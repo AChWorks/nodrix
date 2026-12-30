@@ -8,7 +8,7 @@ import (
 )
 
 func connectionCarrierMode(mode string) bool {
-	return mode == protocol.STLModeWSS || mode == protocol.STLModeQUIC || mode == protocol.STLModeMASQUE
+	return mode == protocol.STLModeWSS || mode == protocol.STLModeQUIC || mode == protocol.STLModeMASQUE || mode == protocol.STLModeSpoof
 }
 
 // Both guided surfaces render these same selected native fields.
@@ -22,6 +22,13 @@ type connectionCarrierField struct {
 func connectionCarrierFields(mode string) []connectionCarrierField {
 	if !connectionCarrierMode(mode) {
 		return nil
+	}
+	if mode == protocol.STLModeSpoof {
+		return []connectionCarrierField{
+			{Key: "udp_port_a", Required: true}, {Key: "udp_port_b", Required: true},
+			{Key: "spoof_outer_protocol", Choices: append([]string{""}, protocol.STLSpoofOuterProtocols()...)},
+			{Key: "spoof_alternates_a"}, {Key: "spoof_alternates_b"},
+		}
 	}
 	fields := []connectionCarrierField{
 		{Key: "carrier_listener_side", Choices: []string{"a", "b"}, Required: true},
@@ -62,6 +69,18 @@ func carrierFormBool(raw string) (*bool, error) {
 
 func connectionCarrierCreate(v url.Values, id, mode, local, peer string) (*protocol.STLCarrierCreate, error) {
 	c := &protocol.STLCarrierCreate{LinkID: id, UnderlayLocal: v.Get("underlay_" + local), UnderlayPeer: v.Get("underlay_" + peer), Local: v.Get("prefix_" + local), Peer: v.Get("prefix_" + peer)}
+	if mode == protocol.STLModeSpoof {
+		a, err := nativeFormPort(v.Get("udp_port_" + local))
+		if err != nil {
+			return nil, err
+		}
+		b, err := nativeFormPort(v.Get("udp_port_" + peer))
+		if err != nil {
+			return nil, err
+		}
+		c.Spoof = &protocol.STLSpoofCreate{ListenPort: a, PeerPort: b, OuterProtocol: v.Get("spoof_outer_protocol"), LocalAlternates: v.Get("spoof_alternates_" + local), PeerAlternates: v.Get("spoof_alternates_" + peer)}
+		return c, c.Validate()
+	}
 	listener := v.Get("carrier_listener_side")
 	if listener == "" {
 		listener = "a"

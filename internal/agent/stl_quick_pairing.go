@@ -81,6 +81,9 @@ func (j *Journal) executeQuickPairing(ctx context.Context, tx *sql.Tx, c protoco
 		return reject("local grant no longer permits selected pairing")
 	}
 	if prepareErr != nil {
+		if selection.Handoff.Mode == protocol.STLModeSpoof {
+			return reject("protected Setup Code preparation unavailable")
+		}
 		return reject("native pairing preparation unavailable: " + prepareErr.Error())
 	}
 	claims := a.Claims(c.Resource)
@@ -149,6 +152,9 @@ func (j *Journal) finishQuickPairing(ctx context.Context, tx *sql.Tx, c protocol
 		}
 	}
 	if effectErr != nil {
+		if c.QuickPairing.Selection.Handoff.Mode == protocol.STLModeSpoof {
+			effectErr = errors.New("check provider capability, local prerequisites and protected original on the Agent")
+		}
 		r.State, r.Detail = "uncertain", "native pairing outcome requires original recovery: "+effectErr.Error()
 		if absent {
 			r.State, r.Detail = "rejected", "no native pairing effect admitted: "+effectErr.Error()
@@ -180,15 +186,32 @@ func (j *Journal) finishQuickPairing(ctx context.Context, tx *sql.Tx, c protocol
 // Recover only the exact admitted operation and original material. A
 // missing file plus native proof of absence resolves a failed original;
 // a native/transport timeout alone never grants another creator attempt.
-func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, source string, a quickPairingAdapter) (v protocol.Resource, absent bool, err error) {
+type spoofPairingRecovery interface {
+	ReconcileSpoofSender(context.Context, protocol.STLQuickPairing, []byte, *protocol.Resource, bool) (protocol.Resource, error)
+	ReconcileSpoofRecipient(context.Context, protocol.STLQuickPairing, protocol.Resource, []byte, bool) (protocol.Resource, error)
+}
+
+func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, source string, a quickPairingAdapter, explicit bool) (v protocol.Resource, absent bool, err error) {
 	p := c.QuickPairing
+	var setup spoofPairingRecovery
+	if p.Selection.Handoff.Mode == protocol.STLModeSpoof {
+		var ok bool
+		setup, ok = a.(spoofPairingRecovery)
+		if !ok {
+			return v, false, errors.New("protected setup recovery unavailable")
+		}
+	}
 	if c.Node == p.Selection.Handoff.Recipient {
 		original, err := j.receivedQuickPairingOriginal(ctx, c)
 		if err != nil {
 			return v, false, err
 		}
 		defer clear(original)
-		v, err = a.ImportReviewedQuickLink(ctx, p.Selection, *p.Sender, original)
+		if setup != nil {
+			v, err = setup.ReconcileSpoofRecipient(ctx, p.Selection, *p.Sender, original, explicit)
+		} else {
+			v, err = a.ImportReviewedQuickLink(ctx, p.Selection, *p.Sender, original)
+		}
 		if err == nil {
 			err = j.verifyQuickPairingResult(ctx, c, source, a, v)
 		}
@@ -215,7 +238,7 @@ func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, s
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
 		original, err = readHandoffPrivate(path)
-		if errors.Is(err, os.ErrNotExist) && a.CheckNewQuickPairing(ctx, p.Selection) == nil {
+		if setup == nil && errors.Is(err, os.ErrNotExist) && a.CheckNewQuickPairing(ctx, p.Selection) == nil {
 			return v, true, errors.New("native absence verified; original was not published")
 		}
 	}
@@ -223,7 +246,11 @@ func (j *Journal) recoverQuickPairing(ctx context.Context, c protocol.Command, s
 		return v, false, err
 	}
 	defer clear(original)
-	v, err = a.RecoverReviewedQuickLinkSender(ctx, p.Selection, original, retained)
+	if setup != nil {
+		v, err = setup.ReconcileSpoofSender(ctx, p.Selection, original, retained, explicit)
+	} else {
+		v, err = a.RecoverReviewedQuickLinkSender(ctx, p.Selection, original, retained)
+	}
 	if err == nil {
 		err = j.verifyQuickPairingResult(ctx, c, source, a, v)
 	}
@@ -249,7 +276,7 @@ func (j *Journal) resumePendingQuickPairing(ctx context.Context, tx *sql.Tx, c p
 		return empty, err
 	}
 	j.counterSeries.Delete(c.Resource.Key())
-	v, absent, err := j.recoverQuickPairing(ctx, c, source, p)
+	v, absent, err := j.recoverQuickPairing(ctx, c, source, p, false)
 	return j.settleQuickPairing(ctx, c, source, s, p, v, err, absent)
 }
 
@@ -270,7 +297,7 @@ func (j *Journal) reconcileQuickPairing(ctx context.Context, tx *sql.Tx, c proto
 		return protocol.Receipt{}, ErrLocalDenied
 	}
 	j.counterSeries.Delete(c.Resource.Key())
-	v, absent, effectErr := j.recoverQuickPairing(ctx, old, oldSource, p)
+	v, absent, effectErr := j.recoverQuickPairing(ctx, old, oldSource, p, true)
 	done := context.WithoutCancel(ctx)
 	tx, err := j.db.BeginTx(done, nil)
 	if err != nil {

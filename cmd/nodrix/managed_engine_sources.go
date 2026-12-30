@@ -26,11 +26,11 @@ func initialManagedEngineSource(component, osName, arch string) (managedEngineSo
 	var ids map[string]artifact.Identity
 	switch component {
 	case "stl":
-		repo, version = "ach1992/simple-tun-link", "v0.1.45"
+		repo, version = "ach1992/simple-tun-link", "v0.1.47"
 		name = nativeSTLArchiveName(version, osName, arch)
 		ids = map[string]artifact.Identity{
-			"amd64": {Bytes: 7492031, SHA256: "870ffbcf40217ea4994c919d2ecb1545e908c22e54dc27df961b29247b6fdb91"},
-			"arm64": {Bytes: 6768812, SHA256: "1691833c71e7fafe1a8ab418a800905678cf81ae173944c544b860a863d09710"},
+			"amd64": {Bytes: 7560149, SHA256: "276402dfb5ea07f6a14269bd52181e8eb98e3c189a89256bb66b373cce0bc7e9"},
+			"arm64": {Bytes: 6830149, SHA256: "79890b50ccf825a099df65ff395491f707e588ceadf21c40f02ee721a5d8cd59"},
 		}
 	case "stl-wss":
 		repo, version = "erebe/wstunnel", "v11.0.0"
@@ -71,14 +71,13 @@ func initialManagedEngineSource(component, osName, arch string) (managedEngineSo
 	return managedEngineSource{Release: deployment.ReleaseExecutable{Component: component, Version: version, OS: osName, Arch: arch, Identity: id}, Sources: []deployment.ArtifactSource{{Kind: deployment.OfficialSource, Locator: "https://github.com/" + repo + "/releases/download/" + version + "/" + name}}, Member: member}, nil
 }
 
-// The previous default is needed only for a still-installed exact Core
-// lacking the unified runtime contract. Its matching installer can prepare
-// a missing helper without upgrading Core. Do not select by version alone
-// or override an explicitly selected source.
+// Select a retained installer only for the exact installed Core digest.
+// Never replace an explicitly selected source or upgrade to obtain a helper.
 func previousManagedSTLSource(osName, arch, digest string) (managedEngineSource, bool) {
 	if osName != "linux" {
 		return managedEngineSource{}, false
 	}
+	version := "v0.1.43"
 	var core string
 	var id artifact.Identity
 	switch arch {
@@ -92,9 +91,17 @@ func previousManagedSTLSource(osName, arch, digest string) (managedEngineSource,
 		return managedEngineSource{}, false
 	}
 	if digest != core {
-		return managedEngineSource{}, false
+		version = "v0.1.45"
+		switch {
+		case arch == "amd64" && digest == "248b32c021398e2a50db8343864b5c7ce9d8e824960180c85049248fa6cbc5a5":
+			id = artifact.Identity{Bytes: 7492031, SHA256: "870ffbcf40217ea4994c919d2ecb1545e908c22e54dc27df961b29247b6fdb91"}
+		case arch == "arm64" && digest == "b4fc45f830ec3598bcc2453818e5bd8f13ca4156ad057d7ca02de0da6f0830a1":
+			id = artifact.Identity{Bytes: 6768812, SHA256: "1691833c71e7fafe1a8ab418a800905678cf81ae173944c544b860a863d09710"}
+		default:
+			return managedEngineSource{}, false
+		}
 	}
-	const version = "v0.1.43"
+
 	return managedEngineSource{
 		Release: deployment.ReleaseExecutable{Component: "stl", Version: version, OS: osName, Arch: arch, Identity: id},
 		Sources: []deployment.ArtifactSource{{Kind: deployment.OfficialSource, Locator: "https://github.com/ach1992/simple-tun-link/releases/download/" + version + "/" + nativeSTLArchiveName(version, osName, arch)}},

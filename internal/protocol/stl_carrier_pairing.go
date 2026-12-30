@@ -10,6 +10,7 @@ import (
 // Public reviewed carrier inputs, distinct from generated managed identity.
 // Native creation, private material and final admission remain with STL.
 type STLCarrierCreate struct {
+	Spoof                         *STLSpoofCreate            `json:"spoof,omitempty"`
 	LinkID                        string                     `json:"link_id"`
 	UnderlayLocal                 string                     `json:"underlay_local"`
 	UnderlayPeer                  string                     `json:"underlay_peer"`
@@ -33,6 +34,12 @@ type STLCarrierWireGuardCreate struct {
 }
 
 func (c STLCarrierCreate) Mode() string {
+	if c.Spoof != nil {
+		if c.WSS != nil || c.QUIC != nil || c.MASQUE != nil {
+			return ""
+		}
+		return STLModeSpoof
+	}
 	switch {
 	case c.WSS != nil && c.QUIC == nil && c.MASQUE == nil:
 		return "wss"
@@ -86,6 +93,8 @@ func (c STLCarrierCreate) reservation(recipient bool) Resource {
 		l.UnderlayLocal, l.UnderlayPeer, l.Local, l.Peer = l.UnderlayPeer, l.UnderlayLocal, l.Peer, l.Local
 	}
 	switch c.Mode() {
+	case STLModeSpoof:
+		l.Backend, l.Carrier.Spoof = STLModeSpoof, c.spoofReservation(recipient)
 	case "wss":
 		x := *c.WSS
 		if recipient {
@@ -113,7 +122,7 @@ func (c STLCarrierCreate) reservation(recipient bool) Resource {
 		}
 		l.WireGuard = &WireGuardLink{ListenPort: w.ListenPort, PeerPort: w.PeerPort, LocalKeepalive: w.LocalKeepalive, PeerKeepalive: w.PeerKeepalive}
 	}
-	if c.MTU != nil {
+	if c.MTU != nil && c.Spoof == nil {
 		l.Native = &STLPlainConfig{MTU: c.MTU}
 	}
 	return Resource{Engine: "stl", Instance: c.LinkID, Link: l}
@@ -131,6 +140,9 @@ func (c STLCarrierCreate) Validate() error {
 	v := c.reservation(false)
 	if err := validateCarrierAddresses(v.Link.Backend, c.UnderlayLocal, c.UnderlayPeer, c.Local, c.Peer); err != nil {
 		return err
+	}
+	if c.Spoof != nil {
+		return c.validateSpoofCreate()
 	}
 	if c.MASQUE != nil {
 		m := c.MASQUE
@@ -174,6 +186,16 @@ func (c STLCarrierCreate) matchesResource(v Resource, recipient bool) bool {
 	if l.Backend != want.Backend || l.UnderlayLocal != want.UnderlayLocal || l.UnderlayPeer != want.UnderlayPeer ||
 		l.Local != want.Local || l.Peer != want.Peer {
 		return false
+	}
+	if c.Spoof != nil {
+		a, w := l.Carrier.Spoof, want.Carrier.Spoof
+		mtu := STLMTUPolicy{Mode: "auto"}
+		if c.MTU != nil {
+			mtu = *c.MTU
+		}
+		return a != nil && a.Role == w.Role && !a.ManageIngress && a.BindAlternates == "" && (a.BindIPv4 == "" || a.BindIPv4 == l.UnderlayLocal) && (a.BindPort == 0 || a.BindPort == w.ListenPort) && a.ListenPort == w.ListenPort && a.PeerPort == w.PeerPort &&
+			a.LocalAlternates == w.LocalAlternates && a.PeerAlternates == w.PeerAlternates && a.OuterProtocol == w.OuterProtocol &&
+			a.PrivateMTU == mtu
 	}
 	if c.MTU != nil && (l.Native == nil || l.Native.MTU == nil || *l.Native.MTU != *c.MTU) {
 		return false

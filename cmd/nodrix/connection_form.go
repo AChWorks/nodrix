@@ -151,7 +151,7 @@ func connectionQuickMode(mode string) bool {
 }
 
 func connectionSTLModes() []string {
-	return append(protocol.STLPlainModes(), protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE)
+	return append(protocol.STLPlainModes(), protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE, protocol.STLModeSpoof)
 }
 
 func connectionQuickPairing(v url.Values, pair controller.CreationPair, id, mode string) (protocol.STLQuickPairing, error) {

@@ -134,3 +134,58 @@ func TestConnectionCarrierFormAndTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionSpoofPairing(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, creator := range []string{"a", "b"} {
+		v := connectionFixtureForm()
+		v.Set("mode", "spoof")
+		v.Set("creator_side", creator)
+		v.Set("prefix_a", "10.211.0.1/32")
+		v.Set("prefix_b", "10.211.0.2/32")
+		v.Set("udp_port_a", "51820")
+		v.Set("udp_port_b", "51821")
+		v.Set("spoof_alternates_a", "192.0.2.10:443")
+		d, err := connectionFormDraft(v)
+		if err != nil || len(d.QuickPairings) != 1 {
+			t.Fatal("pair compilation", err)
+		}
+		q := d.QuickPairings[0]
+		if q.Validate() != nil || q.Handoff.Sender != v.Get("node_"+creator) || q.Carrier.Spoof.EffectiveOuter() != "auto" {
+			t.Fatal("unexpected selection")
+		}
+		for _, side := range []string{"a", "b"} {
+			r, err := q.Reservation(v.Get("node_" + side))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := r.Link.Carrier.Spoof
+			if r.Link.UnderlayLocal != v.Get("underlay_"+side) || (side == "a") != (s.ListenPort == 51820 && s.LocalAlternates == "192.0.2.10:443") || (side == creator) != (s.Role == "creator") {
+				t.Fatal("endpoint mismatch")
+			}
+		}
+		for _, lang := range []string{"en", "fa"} {
+			page := panelPage{Page: "connection_new", Lang: lang, CSRF: "fixture", Ops: &panelOperations{ConnectionDraft: newPanelConnectionDraft(v)}}
+			var out bytes.Buffer
+			if err := tpl.ExecuteTemplate(&out, "panel.html", page); err != nil {
+				t.Fatal(err)
+			}
+			html := out.String()
+			if !strings.Contains(html, "Setup Code") || strings.Contains(html, `name="carrier_listener_side"`) {
+				t.Fatal("unexpected controls")
+			}
+			for _, f := range connectionCarrierFields("spoof") {
+				if strings.Count(html, `name="`+f.Key+`"`) != 1 {
+					t.Fatal("missing or duplicated", f.Key)
+				}
+			}
+		}
+		v.Set("spoof_alternates_a", "not-an-endpoint")
+		if _, err = connectionFormDraft(v); err == nil {
+			t.Fatal("malformed endpoint accepted")
+		}
+	}
+}

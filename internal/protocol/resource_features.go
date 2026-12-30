@@ -6,6 +6,7 @@ import "slices"
 // dropping an optional field must never turn GRE/FOU into ordinary GRE.
 const STLModeGREFou = "gre-fou"
 const ResourceFeatureGREFou = "stl_gre_fou"
+const ResourceFeatureSTLSpoofSetup = "stl_spoof_setup_v2"
 const ResourceFeatureSTLCarrierPairing = "stl_carrier_pairing_v1"
 const ResourceFeatureSTLCarrierCertificate = "stl_carrier_certificate_generation_v1"
 const ResourceFeatureSTLPairingWriterRecovery = "stl_pairing_writer_recovery_v1"
@@ -13,7 +14,7 @@ const ResourceFeatureSTLPairingWriterRecovery = "stl_pairing_writer_recovery_v1"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureFRPOptions, ResourceFeatureFRPRouting, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLSpoof, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureFRPOptions, ResourceFeatureFRPRouting, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLSpoof, ResourceFeatureSTLSpoofSetup, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -202,6 +203,9 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 		}
 	}
 	if c.QuickPairing != nil {
+		if c.QuickPairing.Selection.Handoff.Mode == STLModeSpoof && !slices.Contains(features, ResourceFeatureSTLSpoofSetup) {
+			return false
+		}
 		if c.QuickPairing.UsesHistoricalSource() && !slices.Contains(features, ResourceFeatureSTLPairingWriterRecovery) {
 			return false
 		}

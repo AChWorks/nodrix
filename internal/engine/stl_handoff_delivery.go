@@ -28,6 +28,7 @@ type ProtectedHandoffReview struct {
 	wireguard        WireGuardPreview
 	ipsec            IPsecPreview
 	carrier          STLCarrierPreview
+	spoof            *spoofSetupReview
 }
 
 // MatchesWireGuardRecipient compares the received provider preview with
@@ -47,7 +48,8 @@ type ProtectedImportResult struct {
 }
 
 func (s STL) ValidateProtectedHandoff(ctx context.Context, mode, id string, data []byte) error {
-	return validateProtectedHandoff(ctx, s, mode, id, data)
+	_, err := s.PreviewProtectedHandoff(ctx, mode, id, data)
+	return err
 }
 
 func validateProtectedHandoff(ctx context.Context, s carrierPairingCaller, mode, id string, data []byte) error {
@@ -56,6 +58,9 @@ func validateProtectedHandoff(ctx context.Context, s carrierPairingCaller, mode,
 }
 
 func (s STL) PreviewProtectedHandoff(ctx context.Context, mode, id string, data []byte) (ProtectedHandoffReview, error) {
+	if mode == protocol.STLModeSpoof {
+		return s.previewSpoofSetup(ctx, id, data)
+	}
 	return previewProtectedHandoff(ctx, s, mode, id, data)
 }
 
@@ -170,6 +175,8 @@ func (r ProtectedHandoffReview) MatchesQuickLinkRecipient(pair protocol.STLQuick
 		return pair.IPsec.Recipient() == protocol.STLIPsecEndpoint(r.ipsec.Endpoint)
 	case "wss", "quic", "masque":
 		return matchesReviewedCarrierPreview(pair, r)
+	case protocol.STLModeSpoof:
+		return r.spoof != nil && r.spoof.matches(*pair.Carrier)
 	}
 	return false
 }
@@ -179,6 +186,9 @@ func (r ProtectedHandoffReview) MatchesQuickLinkRecipient(pair protocol.STLQuick
 // ordinary durable admission and selects the exact retained original.
 // It performs no second confirmation ceremony, retry or key generation.
 func (s STL) ImportReviewedQuickLink(ctx context.Context, pair protocol.STLQuickPairing, sender protocol.Resource, original []byte) (protocol.Resource, error) {
+	if pair.Handoff.Mode == protocol.STLModeSpoof {
+		return importSpoofSetup(ctx, s, pair, sender, original)
+	}
 	if pair.Carrier != nil {
 		return s.importReviewedCarrier(ctx, pair, sender, original)
 	}
@@ -222,6 +232,8 @@ func (s STL) CreateReviewedQuickLink(ctx context.Context, pair protocol.STLQuick
 		v, err = s.CreateWireGuard(ctx, WireGuardCreate(*pair.WireGuard), originalPath)
 	case pair.IPsec != nil:
 		v, err = s.CreateIPsec(ctx, IPsecCreate{IPsecEndpoint: IPsecEndpoint(pair.IPsec.STLIPsecEndpoint), MTU: pair.IPsec.MTU}, originalPath)
+	case pair.Handoff.Mode == protocol.STLModeSpoof:
+		v, err = createSpoofSetup(ctx, s, pair, originalPath)
 	case pair.Carrier != nil:
 		v, err = s.createReviewedCarrier(ctx, pair, originalPath)
 	}
@@ -241,7 +253,11 @@ func (s STL) CheckNewQuickPairing(ctx context.Context, pair protocol.STLQuickPai
 	if err := pair.Validate(); err != nil {
 		return err
 	}
-	if pair.Carrier != nil {
+	if pair.Handoff.Mode == protocol.STLModeSpoof {
+		if err := checkSpoofSetup(ctx, s, pair); err != nil {
+			return err
+		}
+	} else if pair.Carrier != nil {
 		if _, err := s.checkReviewedCarrierCapability(ctx, *pair.Carrier); err != nil {
 			return err
 		}
@@ -250,7 +266,10 @@ func (s STL) CheckNewQuickPairing(ctx context.Context, pair protocol.STLQuickPai
 }
 
 func (s STL) checkNewQuickPairingIdentity(ctx context.Context, id string) error {
-	i, err := s.savedIntent(ctx, id)
+	return checkNewQuickPairingIntent(s.savedIntent(ctx, id))
+}
+
+func checkNewQuickPairingIntent(i stlSavedIntent, err error) error {
 	if err != nil {
 		return err
 	}
@@ -265,6 +284,10 @@ func (s STL) checkNewQuickPairingIdentity(ctx context.Context, id string) error 
 // equivalence alone is not evidence that an interrupted IPsec create
 // committed that original.
 func (s STL) VerifyReviewedQuickLinkOriginal(ctx context.Context, pair protocol.STLQuickPairing, sender protocol.Resource, original []byte) error {
+	if pair.Handoff.Mode == protocol.STLModeSpoof {
+		_, err := s.ReconcileSpoofSender(ctx, pair, original, &sender, false)
+		return err
+	}
 	r, err := s.PreviewProtectedHandoff(ctx, pair.Handoff.Mode, pair.Handoff.LinkID, original)
 	if err != nil {
 		return err
@@ -280,6 +303,9 @@ func (s STL) VerifyReviewedQuickLinkOriginal(ctx context.Context, pair protocol.
 // IPsec requires retained creator readback because public endpoints
 // cannot establish original PSK equivalence after an ambiguous effect.
 func (s STL) RecoverReviewedQuickLinkSender(ctx context.Context, pair protocol.STLQuickPairing, original []byte, retained *protocol.Resource) (protocol.Resource, error) {
+	if pair.Handoff.Mode == protocol.STLModeSpoof {
+		return s.ReconcileSpoofSender(ctx, pair, original, retained, false)
+	}
 	if retained != nil {
 		if !pair.MatchesCommittedSender(*retained) {
 			return protocol.Resource{}, errors.New("retained creator result differs from reviewed pairing")
