@@ -47,7 +47,7 @@ type panelHumanView struct {
 	CanEngineDiscovery, ResourcesUnavailable                   bool
 	CanMonitoring                                              bool
 	CanMonitorConnections, CanMonitorServices, CanMonitorPaths bool
-	CanMonitorIncidents                                        bool
+	CanMonitorIncidents, CanIncidentTimeline                   bool
 	CanServices, CanServiceSave, CanConnections                bool
 	CanConnectionNew, CanConnectionSave, CanConnectionCorrect  bool
 	CanReadWorkflow                                            bool
@@ -186,6 +186,10 @@ func (p *panel) humanFailure(w http.ResponseWriter, r *http.Request, v panelPage
 	p.render(w, r, v, 422)
 }
 func humanNav(v *panelHumanView, a controller.HumanAccount) {
+	v.CanIncidentTimeline = a.Allows("incident_transitions", "*", "*", "")
+	if v.CanIncidentTimeline {
+		v.CanMonitoring = true
+	}
 	if a.Allows("incidents", "*", "*", "") {
 		v.CanMonitorIncidents, v.CanMonitoring = true, true
 	}

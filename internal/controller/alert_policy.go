@@ -161,6 +161,7 @@ func (r AlertRouting) window(channel string, m AlertMessage, now time.Time) (sta
 }
 
 type AlertMessage struct {
+	Path                                                                                   *PathIncidentEvidence `json:",omitempty"`
 	ID, Epoch, Policy, Revision, Domain, Node, Resource, Severity, Event, Incident, Reason string
 	Sequence                                                                               int64
 	ObservedAt                                                                             time.Time
@@ -192,7 +193,7 @@ func (r AlertRouting) admissions(epoch, key string, p ProbeHealthPolicy, after i
 		if !validSampledTransition(v, p.Rule) || v.Sequence <= after {
 			return nil, diagnostic.Known("alert.admission.transition", "integrity", errors.New("new sampled transition must follow the committed checkpoint"))
 		}
-		m := AlertMessage{Epoch: epoch, Policy: p.ID, Revision: p.Revision, Domain: key, Node: p.Rule.Selection.Node, Resource: protocol.TelemetryProbePrefix + p.Rule.Selection.ID, Severity: p.Rule.Severity, Event: alertEvent(v), Incident: v.IncidentID, Reason: v.Reason, Sequence: v.Sequence, ObservedAt: v.SnapshotAt, AdmittedAfterSequence: after}
+		m := AlertMessage{Path: v.Path, Epoch: epoch, Policy: p.ID, Revision: p.Revision, Domain: key, Node: p.Rule.Selection.Node, Resource: protocol.TelemetryProbePrefix + p.Rule.Selection.ID, Severity: p.Rule.Severity, Event: alertEvent(v), Incident: v.IncidentID, Reason: v.Reason, Sequence: v.Sequence, ObservedAt: v.SnapshotAt, AdmittedAfterSequence: after}
 		for _, d := range r.Destinations {
 			if !r.matches(d.ID, m) {
 				continue

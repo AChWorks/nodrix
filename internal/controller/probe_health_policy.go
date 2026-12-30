@@ -19,8 +19,9 @@ const probeHealthEvidenceMode = "sampled_probe_health"
 // service outage. Freshness and confirmation are operator choices,
 // not admission limits on independent probe collection.
 type ProbeHealthRule struct {
-	Selection ProbeHealthSelection `json:"selection"`
-	Freshness DiscoveryPolicy      `json:"freshness"`
+	Connection *PathIncidentScope   `json:"connection,omitempty"`
+	Selection  ProbeHealthSelection `json:"selection"`
+	Freshness  DiscoveryPolicy      `json:"freshness"`
 	// An unconfirmed response is separately selectable. Acquisition
 	// errors, unknown evidence and a missing observer are never issues.
 	IncludeUnconfirmed bool          `json:"include_unconfirmed"`
@@ -34,6 +35,9 @@ type ProbeHealthRule struct {
 
 func (r ProbeHealthRule) Validate() error {
 	_, err := (ProbeHealthSetQuery{Selections: []ProbeHealthSelection{r.Selection}, Policy: &r.Freshness}).validate()
+	if r.Connection != nil && !r.Connection.valid() {
+		return diagnostic.Known("probe_policy.connection", "validation", errors.New("connection kind, ID and positive revision required"))
+	}
 	if err != nil || r.OpenSamples <= 0 || r.RecoverySamples <= 0 || r.OpenFor < 0 || r.RecoveryFor < 0 || r.MaxGap <= 0 || !incidentText(r.Severity) {
 		return diagnostic.Known("probe_policy.rule", "validation", errors.New("exact configured selection, positive freshness/count/gap, nonnegative confirmation durations and severity required"))
 	}
@@ -240,7 +244,7 @@ func validProbeHealthCheckpoint(c IncidentCheckpoint, rule ProbeHealthRule, allo
 }
 
 func validSampledTransition(v IncidentTransition, rule ProbeHealthRule) bool {
-	if v.EvidenceMode != probeHealthEvidenceMode || !protocol.ValidDigest(v.IncidentID) ||
+	if !validPathEvidence(v, rule.Connection) || v.EvidenceMode != probeHealthEvidenceMode || !protocol.ValidDigest(v.IncidentID) ||
 		v.SnapshotAt.IsZero() || v.Reason == "" || v.Run != nil || v.Edge != nil || v.Previous != nil {
 		return false
 	}
@@ -514,6 +518,7 @@ func (s *Store) readProbePolicyMembers(ctx context.Context, policies []ProbeHeal
 	if err != nil {
 		return nil, at, err
 	}
+	paths := map[PathIncidentScope]incidentConnection{}
 	members := make([]ProbeHealthMember, len(indices))
 	for j, i := range indices {
 		sel := policies[i].Rule.Selection
@@ -526,6 +531,17 @@ func (s *Store) readProbePolicyMembers(ctx context.Context, policies []ProbeHeal
 			h.State, h.Reason = "unknown", "measurement_not_selected"
 		}
 		members[j] = assessProbeHealthMember(q, sel, h)
+		if path := policies[i].Rule.Connection; path != nil && members[j].State != "unknown" {
+			current, ok := paths[*path]
+			if !ok {
+				current, err = s.incidentConnection(ctx, tx, *path)
+				if err != nil {
+					return nil, at, err
+				}
+				paths[*path] = current
+			}
+			current.qualify(&members[j])
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, at, diagnostic.Wrap("probe_policy.snapshot", err)
@@ -570,6 +586,9 @@ func (s *Store) finishProbeHealth(ctx context.Context, p ProbeHealthPolicy, plan
 			return ProbeHealthEvaluation{}, diagnostic.Known("probe_policy.concurrent_checkpoint", "conflict", ErrConflict)
 		}
 		return out, ctx.Err()
+	}
+	for i, v := range advanced.Transitions {
+		advanced.Transitions[i].Path = pathEvidence(rule.Connection, m, v)
 	}
 	var alerts []alertAdmission
 	if routing != nil {

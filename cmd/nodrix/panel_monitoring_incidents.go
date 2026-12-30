@@ -7,12 +7,9 @@ import (
 	"strconv"
 
 	"github.com/AChWorks/nodrix/internal/controller"
-	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
-// Reuse the established historical reconciliation readers. Timeline is
-// the existing Owner-only operation; Humans may browse only when the
-// existing whole-controller incidents grant is present.
+// List and timeline are separate Controller-wide reads.
 type panelIncidentRead struct {
 	Query         controller.IncidentBrowseQuery
 	TimelineQuery *controller.IncidentTimelineQuery
@@ -58,30 +55,25 @@ func incidentBrowseValues(q controller.IncidentBrowseQuery) url.Values {
 	}
 	return v
 }
-func incidentTimelineURL(policy, revision, domain string) string {
-	return "/monitoring?" + url.Values{"view": {"incidents"}, "policy": {policy}, "revision": {revision}, "domain": {domain}}.Encode()
+func incidentTimelineURL(human bool, policy, revision, domain string) string {
+	return monitoringBase(human) + "?" + url.Values{"view": {"incidents"}, "policy": {policy}, "revision": {revision}, "domain": {domain}}.Encode()
 }
-func incidentListURL(policy, revision string) string {
-	return "/monitoring?" + incidentBrowseValues(controller.IncidentBrowseQuery{PolicyID: policy, Revision: revision}).Encode()
+func incidentListURL(human bool, policy, revision string) string {
+	return monitoringBase(human) + "?" + incidentBrowseValues(controller.IncidentBrowseQuery{PolicyID: policy, Revision: revision}).Encode()
 }
 func (p *panel) loadMonitoringIncidents(w http.ResponseWriter, ctx context.Context, s panelSession, v *panelPage) *humanCatalogFailure {
 	x := v.Ops.MonitoringIncidents
 	if q := x.TimelineQuery; q != nil {
-		if v.Human {
-			return &humanCatalogFailure{Status: http.StatusForbidden, Class: "denied", Outcome: "request_rejected"}
-		}
-		report, e := p.backup.store.ReadIncidentTimeline(ctx, *q)
-		if e != nil {
-			f := monitoringReadFailure(w, e)
-			if diagnostic.Describe(e).Class == "not_found" {
-				f.Status = http.StatusNotFound
-			}
+		values := url.Values{"policy": {q.PolicyID}, "revision": {q.Revision}, "domain": {q.DomainKey}, "after_sequence": {strconv.FormatInt(q.AfterSequence, 10)}, "limit": {strconv.FormatInt(q.Limit, 10)}}
+		report, f := monitoringCatalogRead(p, ctx, s, w, "incident_transitions", map[string]string{"query": values.Encode()}, func() (controller.IncidentTimeline, error) { return p.backup.store.ReadIncidentTimeline(ctx, *q) })
+		if f != nil {
 			return f
 		}
 		x.Timeline = &report
 		v.Ops.AsOf = report.AsOf
 		if report.NextAfterSequence != nil {
-			values := url.Values{"view": {"incidents"}, "policy": {q.PolicyID}, "revision": {q.Revision}, "domain": {q.DomainKey}, "after_sequence": {strconv.FormatInt(*report.NextAfterSequence, 10)}, "limit": {strconv.FormatInt(q.Limit, 10)}}
+			values.Set("view", "incidents")
+			values.Set("after_sequence", strconv.FormatInt(*report.NextAfterSequence, 10))
 			v.Ops.Next = "?" + values.Encode()
 		}
 	} else {

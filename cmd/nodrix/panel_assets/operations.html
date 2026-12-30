@@ -64,7 +64,7 @@
 <div class="ov-iran card"><strong>{{t $.Lang "ov_reach"}}</strong><bdi>Check-Host · Ping / TCP</bdi><span>{{t $.Lang "external_on_demand"}}</span><a href="/monitoring?view=connections">{{t $.Lang "external_select"}}{{template "panel_icon" "chevron-right"}}</a></div>
 <section class="overview-signal" data-overview-findings>
 <a href="/monitoring?view=incidents&amp;state=active" class="{{if .RecordedFindings}}ov-alert{{end}}">{{template "panel_icon" "alert"}}{{t $.Lang "ov_find"}} <bdi>{{.RecordedFindings}}</bdi></a>
-{{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
+{{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL false .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
 <div class="context-actions"><a href="/connectivity/connections?state=active">{{t $.Lang "connections"}} <bdi>{{countTotal .Connections}}</bdi></a><a href="/monitoring?view=services">{{t $.Lang "services"}} <bdi>{{countTotal .Services}}</bdi></a><a href="/operations">{{template "panel_icon" "operations"}}{{t $.Lang "operations"}}</a></div></section>
 <section class="card ov-board">
 <div class="ov-tools" hidden><div class="ov-switch">
@@ -121,7 +121,7 @@
 {{$contactTotal:=countTotal .Contacts}}<div class="overview-contact-list">{{range .Contacts}}<div class="record"><div class="overview-count"><a href="/monitoring?contact={{.State}}">{{t $.Lang (printf "monitoring_contact_%s" .State)}}</a><strong><bdi>{{.Count}} / {{$contactTotal}}</bdi></strong></div></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}</div>
 <details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "ov_contact_help"}}</summary><p class="sub">{{t $.Lang "overview_management_connected_notice"}}</p><p class="sub">{{t $.Lang "node_contact_notice"}} <bdi>{{nodeContactWindow}}</bdi>.</p></details>{{if .Findings}}<section class="card">
 <details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "details"}}</summary><p class="sub">{{t $.Lang "overview_incident_notice"}}</p></details>
-{{range .Findings}}<div class="record"><a href="{{incidentTimelineURL .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a><small class="sub"><bdi>{{.PolicyID}} / {{.Revision}}</bdi> · {{t $.Lang (printf "monitoring_incident_state_%s" .Checkpoint.ActiveState)}}</small></div>{{end}}
+{{range .Findings}}<div class="record"><a href="{{incidentTimelineURL false .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a><small class="sub"><bdi>{{.PolicyID}} / {{.Revision}}</bdi> · {{t $.Lang (printf "monitoring_incident_state_%s" .Checkpoint.ActiveState)}}</small></div>{{end}}
 </section>{{end}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "ov_coverage"}}</summary><p class="sub">{{t $.Lang "overview_capacity_notice"}}</p>
 {{template "fleet_summary" (dict "lang" $.Lang "summary" .Fleet.Summary)}}
 {{template "monitoring_page_coverage" (dict "lang" $.Lang "coverage" .Fleet.Coverage)}}</details></section></div>

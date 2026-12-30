@@ -698,6 +698,16 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return s.ListIncidentDomains(ctx, v)
 	}))
+	add(addAccess(reg, "incident_transitions", "Read the exact incident timeline and sampled evidence.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, q accessQuery) (any, error) {
+		if e := p.require("incident_transitions", "*", "*", ""); e != nil {
+			return nil, e
+		}
+		v, e := ParseIncidentTimelineQuery(q.Query)
+		if e != nil {
+			return nil, e
+		}
+		return s.ReadIncidentTimeline(ctx, v)
+	}))
 	add(addAccess(reg, "alert_deliveries", "Read retained notification delivery metadata.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, q accessQuery) (any, error) {
 		if e := p.require("alert_deliveries", "*", "*", ""); e != nil {
 			return nil, e

@@ -150,8 +150,9 @@ test, a report of all alternatives, or an inferred data-plane route.
 **Incident history** browses existing reconciled historical policy domains
 and their recorded checkpoints. Owner can inspect the exact ordered
 transition timeline, including recorded confirmation proof. The existing
-whole-Controller incidents grant permits Human domain browsing; the
-existing Owner-only timeline authority is unchanged. The Overview count
+whole-Controller `incidents` grant permits Human domain browsing.
+The independent whole-Controller `incident_transitions` grant permits
+exact timeline reads. Grant both for navigation from the list. The Overview count
 is the number of retained domains, not active alerts or current outages.
 These read-only views neither reconcile policies nor run probes, send
 notifications or perform repairs. An empty history establishes no current
@@ -6015,6 +6016,57 @@ confirmation. Existing raw retained head selection remains proportional
 to retained history; fleet-scale recurring load and WAN acceptance
 remain to be measured. No new persistence table or collector is needed for evaluation itself.
 
+### Confirmed connection responses
+
+To follow a specific delivery path, add this optional member to the
+sampled policy's `rule` above, alongside `selection` and `freshness`.
+Replace the illustrative values with the current connection identity.
+
+```json
+{"connection": {"kind": "workflow", "id": "example-path", "revision": 1}}
+```
+
+Use `workflow` or `group` and its positive numeric revision. Select the
+exact initiating Agent, probe ID, origin and configuration digest. Choose
+an application receiver check (HTTP, HTTPS, DNS or UDP echo) with the
+matching path reference, origin and full native membership. Use separate
+policies to measure each direction. Without `connection`, ordinary probe
+policies keep their existing scope. An edited selection needs a new
+policy revision. No policy is enabled by creating a connection.
+
+Each sampled evaluation checks the current path in the same snapshot as
+the private evidence. It uses the connection view's current dependency,
+operation and freshness checks, including the three-interval stale rule.
+A missing path, superseded revision, retired member set, observer problem
+or stale sample cannot confirm either failure or recovery. An open incident
+can become unresolved. Inspect its recorded revision before reconfiguring
+a policy. A public success or failure has no vote in the decision. A 503
+reports an unexpected application response. It does not prove loss of
+tunnel transport. Even a confirmed no-reply condition, when selected,
+does not establish which component failed.
+
+Browse **Monitoring → Incidents** or use the `incidents` operation. Use
+`incident_transitions` with a `query` string containing `policy`, `revision`,
+`domain` and optionally `limit` and `after_sequence` to read the same
+timeline via API or MCP. Each path event retains its selected scope.
+Confirmation evidence includes the last measured time, method, outcome,
+HTTP status when applicable and sample count. The policy identifies the
+initiator and probe. Evaluation time is recorded separately. An unresolved
+transition does not invent a new measurement.
+
+Route `open` and `resolved` to the intended Telegram channel as below.
+Telegram messages identify the connection revision, observer, probe,
+event, time and incident. Ready rows from the same snapshot, channel,
+activation and recipient can share a send when event, severity, method
+and result agree and they refer to the same declared service revision
+or the same path measurement. A service reference is correlated by
+digest. Each affected path retains its own attempt and status. The
+shared message makes no root-cause claim. Staggered confirmations,
+already claimed rows, delayed eligibility or message size can require
+separate sends. Very long labels in a Telegram message can be shortened.
+Use the exact delivery or incident ID for lookup. Check each receipt before retrying an uncertain group.
+No raw URL, probe configuration or provider response body is included.
+
 ### Optional alerting and delivery operations
 
 Alerting is separate from acquisition and incident evaluation. The
@@ -6088,7 +6140,7 @@ independently. Route match fields (`policy`, `revision`, `node`,
 select the event types. Multiple matching routes for the same named
 channel and exact event/recipient produce one obligation. Incident ID
 and sequence preserve correlation across open/reconfirmation/unknown/
-recovery events; messages are not silently collapsed across incidents.
+recovery events; each obligation remains independently recorded even in a shared Telegram message.
 Separately configured channel identities are independent. No implicit
 severity threshold or delivery fanout is selected.
 

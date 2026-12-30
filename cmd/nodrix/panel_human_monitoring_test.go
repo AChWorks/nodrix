@@ -140,6 +140,7 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 			incidentDomain = result.DomainKey
 		}
 	}
+	timelineReader := create("operator-timeline", [][3]string{{"incidents", "*", "*"}, {"incident_transitions", "*", "*"}})
 	incidentReader := create("operator-monitor-incidents", [][3]string{{"incidents", "*", "*"}})
 	resourceOnly := create("operator-monitor-resource", [][3]string{{"resources", node, link.Key()}})
 	for _, lang := range []string{"en", "fa"} {
@@ -152,10 +153,12 @@ func testHumanMonitoring(t *testing.T, ctx context.Context, store *controller.St
 		hidden := resourceOnly.get("/human/monitoring?view=engines&lang="+lang, 200)
 		requirePanelText(t, hidden, panelText(lang, "monitoring_diagnosis_scope"))
 		excludeConnectionText(t, hidden, `href="/human/diagnosis?`, "data-runtime-components")
-		timeline := incidentTimelineURL("fixture-monitor-incident-a", "r1", incidentDomain)
+		timeline := incidentTimelineURL(false, "fixture-monitor-incident-a", "r1", incidentDomain)
 		view := owner.get(timeline+"&lang="+lang, 200)
 		requirePanelText(t, view, "data-monitoring-incident-timeline")
 		requirePanelText(t, view, "condition_confirmed")
+		requirePanelText(t, timelineReader.get("/human"+timeline+"&lang="+lang, 200), "data-monitoring-incident-timeline")
+		requirePanelText(t, timelineReader.get("/human/monitoring?view=incidents&lang="+lang, 200), "/human/monitoring?domain=")
 		incidentReader.get("/human"+timeline+"&lang="+lang, 403)
 		list := incidentReader.get("/human/monitoring?view=incidents&node="+node+"&limit=1&lang="+lang, 200)
 		requirePanelText(t, list, "data-monitoring-incident-domains")

@@ -1,6 +1,6 @@
 CREATE TABLE controller_identity (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
- epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (35,36)),
+ epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (37,38)),
  -- Optional durable clock proof seed, not an enrollment credential.
  source_clock_seed bytea,
  writer_generation text NOT NULL DEFAULT ''
@@ -202,6 +202,8 @@ CREATE TABLE alert_deliveries (
 );
 CREATE INDEX alert_due ON alert_deliveries(writer_generation,activation,channel,destination_key,next_at,id)
  WHERE state IN ('queued','retry_wait');
+CREATE INDEX alert_path_snapshot ON alert_deliveries(destination_key,(message->'ObservedAt'),next_at,id)
+ WHERE state IN ('queued','retry_wait') AND message ? 'Path';
 CREATE INDEX alert_browse ON alert_deliveries(created_at DESC,id DESC);
 CREATE INDEX alert_incident ON alert_deliveries((message->>'Incident'),created_at DESC,id DESC);
 CREATE INDEX alert_provider_retry ON alert_deliveries(destination_key,provider_retry_until) WHERE provider_retry_until IS NOT NULL;

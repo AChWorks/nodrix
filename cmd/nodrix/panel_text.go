@@ -237,6 +237,7 @@ var panelMessages = map[string][2]string{
 	"access_op_capacity":              {"Read capacity observations", "مشاهده ظرفیت ثبت‌شده"},
 	"access_op_streams":               {"Read telemetry streams", "مشاهده جریان‌های داده"},
 	"access_op_history":               {"Read telemetry history", "مشاهده تاریخچه داده‌ها"},
+	"access_op_incident_transitions":  {"Read incident timelines", "مشاهدهٔ تاریخچهٔ رخدادها"},
 	"access_op_incidents":             {"Browse incidents", "مشاهده رخدادها"},
 	"access_op_path_runs":             {"Browse network tests", "مشاهده آزمون‌های شبکه"},
 	"access_op_path_run":              {"Read network test", "مشاهده آزمون شبکه"},
