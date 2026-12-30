@@ -234,7 +234,7 @@ func orderPairedFRPClients(stage CreationPlannedStage) []CreationPlannedStage {
 					if s.Node == c.Node || s.Resource.Instance != c.Resource.Instance || s.Resource.FRP == nil || s.Resource.FRP.Server == nil {
 						continue
 					}
-					_, serverPort := protocol.SplitFRPEndpoint(s.Resource.FRP.Server.Control)
+					serverPort := s.Resource.FRP.Server.ControlPort(client.EffectiveProtocol())
 					if port == serverPort {
 						peer = s
 						break

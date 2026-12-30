@@ -323,3 +323,20 @@ func TestBackhaulEntryCorrection(t *testing.T) {
 		t.Fatalf("blank row or optional destination changed: %v %v", m, err)
 	}
 }
+
+func TestBackhaulBlankClientNativeDefaultsAndEdit(t *testing.T) {
+	for _, mode := range protocol.NativeBackhaulTransports() {
+		b, err := parseBackhaulForm(url.Values{}, mode, protocol.BackhaulClient, "example.org:7000", "local-token")
+		if err != nil || b.Native == nil || b.Native.Options != (protocol.BackhaulOptions{}) {
+			t.Fatal(mode, b, err)
+		}
+		from := protocol.Resource{Engine: "backhaul", Instance: "client", Backhaul: b}
+		if err := from.Validate(); err != nil {
+			t.Fatal(mode, err)
+		}
+		to, err := readNativeConfigurationTarget(from, url.Values{"tunnel": {b.Tunnel}, "bh_client_skip_optz": {"false"}})
+		if err != nil || to.Backhaul.Native.Options.SkipOptz == nil || *to.Backhaul.Native.Options.SkipOptz || from.Backhaul.Native.Options.SkipOptz != nil {
+			t.Fatal(mode, err)
+		}
+	}
+}

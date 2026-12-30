@@ -71,6 +71,9 @@ func (p *ConnectionProbePlan) targets(records []protocol.Resource) {
 	}
 	if protocol.ValidID(server) {
 		for _, proxy := range clients {
+			if !proxy.IsEnabled() {
+				continue
+			}
 			m := "tcp"
 			if proxy.Protocol == "udp" {
 				m = "udp_echo"

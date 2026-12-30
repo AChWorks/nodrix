@@ -65,6 +65,18 @@ func TestConnectionProfileSuggestions(t *testing.T) {
 	if explicit.Values.Get("mode") != "gre" || explicit.Values.Get("transfer") != "frp" {
 		t.Fatal("explicit choices changed", explicit.Values)
 	}
+	explicit.Values.Set("frp_client_protocol", "quic")
+	qualifyConnectionChoices(explicit)
+	if explicit.TransferEvidence["frp"] != "not_reported" {
+		t.Fatal("TCP profile presented for QUIC")
+	}
+	explicit.Values.Set("frp_client_protocol", "wss")
+	a.Report.Adapters[2].Profiles = []engine.ModeProfile{profile("wss", "client")}
+	b.Report.Adapters[2].Profiles = []engine.ModeProfile{profile("websocket", "server")}
+	qualifyConnectionChoices(explicit)
+	if explicit.TransferEvidence["frp"] != "server_b" {
+		t.Fatal("WSS needs WebSocket on the server after TLS termination")
+	}
 	b.Report.Adapters[1].Profiles = []engine.ModeProfile{profile("tcp", "server")}
 	mismatch := profileDraft(url.Values{"node_a": {"node-a"}, "node_b": {"node-b"}, "connectivity": {"new"}, "mode": {"gre"}, "transfer": {"backhaul:tcp"}}, a, b)
 	if mismatch.TransferEvidence["backhaul:tcp"] != "not_reported" || mismatch.Values.Get("transfer") != "backhaul:tcp" {

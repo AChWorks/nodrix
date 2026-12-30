@@ -242,7 +242,7 @@ func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {
 	}
 	d.SelectionChanged = transitionConnectionDraft(d.Values)
 	d.Mappings, _ = nativeFormRows(values, []string{"entry", "end_port", "backend"})
-	d.Proxies, _ = nativeFormRows(values, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"})
+	d.Proxies, _ = nativeFormRows(values, frpProxyColumns(values, connectionProxyBase))
 	d.PortRanges, _ = nativeFormRows(values, frpPortFields)
 	if len(d.Mappings) == 0 {
 		d.Mappings = []map[string]string{{}}

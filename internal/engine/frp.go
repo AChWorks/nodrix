@@ -45,7 +45,18 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 	if s := f.Server; s != nil {
 		material(s.TLS)
 		host, port := protocol.SplitFRPEndpoint(s.Control)
-		c := frpServerConfig{BindAddr: host, BindPort: port, ProxyBindAddr: s.EffectiveProxyBind(), Transport: frpServerTransport{TLS: frpServerTLS{Force: s.ForceTLS}}}
+		o := s.Options
+		c := frpServerConfig{
+			BindAddr: host, BindPort: port, ProxyBindAddr: s.EffectiveProxyBind(),
+			KCPBindPort: o.KCPBindPort, QUICBindPort: o.QUICBindPort, UDPPacketSize: o.UDPPacketSize,
+			MaxPortsPerClient: o.MaxPortsPerClient, UserConnTimeout: o.UserConnTimeout, DetailedErrorsToClient: o.DetailedErrorsToClient,
+			Transport: frpServerTransport{
+				TLS:    frpServerTLS{Force: s.ForceTLS},
+				TCPMux: o.TCPMux, TCPMuxKeepaliveInterval: o.TCPMuxKeepaliveInterval, TCPKeepalive: o.TCPKeepalive,
+				MaxPoolCount: o.MaxPoolCount, HeartbeatTimeout: o.HeartbeatTimeout,
+				QUIC: frpQUICOptions{KeepalivePeriod: o.QUICKeepalivePeriod, MaxIdleTimeout: o.QUICMaxIdleTimeout, MaxIncomingStreams: o.QUICMaxIncomingStreams},
+			},
+		}
 		if s.Registration != nil {
 			h, p := protocol.SplitFRPEndpoint(s.Registration.Bind)
 			c.WebServer = &frpWebServerConfig{Addr: h, Port: p}
@@ -66,13 +77,34 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 		// Preserve omission and explicit true/false. The selected native
 		// release owns its default; retained older snapshots are verified
 		// by their exact original rendering in inspectFRPFiles.
-		native := frpClientConfig{ServerAddr: host, ServerPort: port, LoginFailExit: c.LoginFailExit, ClientID: c.ClientID, User: c.User,
-			Transport: frpClientTransport{Protocol: "tcp", ConnectServerLocalIP: c.Source,
-				TLS: frpClientTLS{Enable: c.EnableTLS, ServerName: c.ServerName, UseSystemCA: c.UseSystemCA}},
-			Proxies: make([]frpProxyConfig, 0, len(c.Proxies))}
+		o := c.Options
+		native := frpClientConfig{
+			ServerAddr: host, ServerPort: port, LoginFailExit: c.LoginFailExit, ClientID: c.ClientID, User: c.User,
+			UDPPacketSize: o.UDPPacketSize,
+			Transport: frpClientTransport{
+				Protocol: c.EffectiveProtocol(), WireProtocol: o.WireProtocol, ConnectServerLocalIP: c.Source,
+				DialServerTimeout: o.DialServerTimeout, DialServerKeepalive: o.DialServerKeepalive, PoolCount: o.PoolCount,
+				TCPMux: o.TCPMux, TCPMuxKeepaliveInterval: o.TCPMuxKeepaliveInterval,
+				HeartbeatInterval: o.HeartbeatInterval, HeartbeatTimeout: o.HeartbeatTimeout,
+				QUIC: frpQUICOptions{KeepalivePeriod: o.QUICKeepalivePeriod, MaxIdleTimeout: o.QUICMaxIdleTimeout, MaxIncomingStreams: o.QUICMaxIncomingStreams},
+				TLS:  frpClientTLS{Enable: c.EnableTLS, ServerName: c.ServerName, UseSystemCA: c.UseSystemCA, DisableCustomTLSFirstByte: o.DisableCustomTLSFirstByte},
+			},
+			Proxies: make([]frpProxyConfig, 0, len(c.Proxies)),
+		}
 		for _, p := range c.Proxies {
 			h, n := protocol.SplitFRPEndpoint(p.Backend)
-			native.Proxies = append(native.Proxies, frpProxyConfig{Name: p.Name, Type: p.Protocol, LocalIP: h, LocalPort: n, RemotePort: p.RemotePort})
+			o := p.Options
+			native.Proxies = append(native.Proxies, frpProxyConfig{
+				Name: p.Name, Type: p.Protocol, LocalIP: h, LocalPort: n, RemotePort: p.RemotePort, Enabled: o.Enabled,
+				Transport: frpProxyTransport{
+					UseEncryption: o.UseEncryption, UseCompression: o.UseCompression,
+					BandwidthLimit: o.BandwidthLimit, BandwidthLimitMode: o.BandwidthLimitMode, ProxyProtocolVersion: o.ProxyProtocolVersion,
+				},
+				HealthCheck: frpHealthCheck{
+					Type: o.HealthCheckType, TimeoutSeconds: o.HealthCheckTimeout, MaxFailed: o.HealthCheckMaxFailed,
+					IntervalSeconds: o.HealthCheckInterval, Path: o.HealthCheckPath,
+				},
+			})
 		}
 		d.Client = &native
 	}
@@ -173,11 +205,38 @@ func (b FRP) Claims(v protocol.Resource) []string {
 		return nil
 	}
 	s := d.Server
-	claims := []string{bindClaim("tcp", net.JoinHostPort(s.BindAddr, strconv.Itoa(int(s.BindPort))))}
+	var claims []string
+	for _, control := range s.controlBinds() {
+		claims = append(claims, control.claim())
+	}
 	if s.WebServer != nil {
 		claims = append(claims, bindClaim("tcp", net.JoinHostPort(s.WebServer.Addr, strconv.Itoa(int(s.WebServer.Port)))))
 	}
 	return append(claims, frpReservationClaims(*s)...)
+}
+
+// The primary TCP listener also accepts websocket and wss. KCP and QUIC
+// each require a separate UDP socket on the same configured bind address.
+type frpControlBind struct {
+	transport, network, endpoint string
+}
+
+func (b frpControlBind) claim() string {
+	return bindClaim(b.network, b.endpoint)
+}
+
+func (s frpServerConfig) controlBinds() []frpControlBind {
+	endpoint := func(port uint16) string {
+		return net.JoinHostPort(s.BindAddr, strconv.Itoa(int(port)))
+	}
+	out := []frpControlBind{{"tcp", "tcp", endpoint(s.BindPort)}}
+	if s.KCPBindPort != 0 {
+		out = append(out, frpControlBind{"kcp", "udp", endpoint(s.KCPBindPort)})
+	}
+	if s.QUICBindPort != 0 {
+		out = append(out, frpControlBind{"quic", "udp", endpoint(s.QUICBindPort)})
+	}
+	return out
 }
 
 func frpReservationClaims(s frpServerConfig) []string {

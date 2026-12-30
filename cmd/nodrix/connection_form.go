@@ -242,8 +242,28 @@ func connectionFRPSpecs(v url.Values, bind, dial, serverCredential, clientCreden
 	for key, field := range map[string]string{"client_source": "frp_source", "enable_tls": "frp_enable_tls", "server_name": "frp_server_name", "system_ca": "frp_system_ca", "trusted_ca": "frp_trusted_ca", "client_certificate": "frp_certificate", "client_private_key": "frp_key", "login_fail_exit": "frp_login_fail_exit", "client_id": "frp_client_id", "client_user": "frp_user"} {
 		client.Set(field, v.Get(key))
 	}
+	// Only the selected transport opens a UDP listener for a new pair.
+	// Standalone servers accept both listener fields independently.
+	for _, field := range frpOptionFields("server") {
+		switch field.ListenerTransport() {
+		case "":
+			server.Set(field.Key, v.Get(field.Key))
+		case v.Get("frp_client_protocol"):
+			server.Set(field.Key, frpPairUDPPort(v, bind))
+		}
+	}
+	for _, key := range frpClientOptionKeys {
+		client.Set(key, v.Get(key))
+	}
+	for _, key := range frpProxyOptionKeys {
+		if v.Has(key) {
+			client[key] = v[key]
+		}
+	}
 	server["frp_port_start"], server["frp_port_end"] = v["frp_port_start"], v["frp_port_end"]
-	client["frp_proxy_name"], client["frp_proxy_protocol"], client["frp_proxy_backend"], client["frp_proxy_port"] = v["proxy_name"], v["proxy_protocol"], v["proxy_backend"], v["proxy_port"]
+	for i, k := range connectionProxyBase {
+		client[frpProxyBase[i]] = v[k]
+	}
 	a, err := parseFRPOperationForm(&panelOperations{Form: map[string]string{"role": "server", "credential": serverCredential}}, server)
 	if err != nil {
 		return empty, empty, err

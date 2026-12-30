@@ -39,9 +39,44 @@ type FRPRuntimeObserver interface {
 	ObserveFRPRuntime(context.Context, protocol.Resource) (FRPRuntimeReading, error)
 }
 
-func readFRPSockets(raw, control string, pid int, reservations []string, inventory bool, excluded ...string) FRPSocketReading {
-	r := FRPSocketReading{Control: ListenerEvidence{State: "absent"}}
-	r.Complete, _ = readOwnedListeners(raw, map[string]*ListenerEvidence{control: &r.Control}, pid)
+// Keep the existing local control evidence contract. A server is ready
+// only if the same process owns every configured control listener.
+func frpControlEvidence(controls []frpControlBind, expected map[string]*ListenerEvidence) ListenerEvidence {
+	if len(controls) == 1 {
+		return *expected[controls[0].claim()]
+	}
+	result := ListenerEvidence{State: "absent", ExpectedPorts: uint32(len(controls))}
+	for _, bind := range controls {
+		ev := expected[bind.claim()]
+		if ev.OwnedMatch {
+			result.ObservedPorts++
+		}
+		// A known conflict takes precedence over incomplete ownership evidence.
+		if ev.State == "conflict" || ev.State == "unknown" && result.State != "conflict" {
+			result.State, result.Reason = ev.State, bind.transport+"_"+ev.Reason
+		} else if ev.State == "absent" && result.Reason == "" {
+			result.Reason = bind.transport + "_control_absent"
+		}
+	}
+	result.OwnedMatch = result.ExpectedPorts != 0 && result.ObservedPorts == result.ExpectedPorts
+	if result.State == "absent" {
+		if result.OwnedMatch {
+			result.State = "verified"
+		} else if result.ObservedPorts > 0 {
+			result.State = "partial"
+		}
+	}
+	return result
+}
+
+func readFRPSockets(raw string, controls []frpControlBind, pid int, reservations []string, inventory bool, excluded ...string) FRPSocketReading {
+	var r FRPSocketReading
+	expected := make(map[string]*ListenerEvidence, len(controls))
+	for _, bind := range controls {
+		expected[bind.claim()] = &ListenerEvidence{State: "absent"}
+	}
+	r.Complete, _ = readOwnedListeners(raw, expected, pid)
+	r.Control = frpControlEvidence(controls, expected)
 	if !inventory {
 		return r
 	}
@@ -64,7 +99,7 @@ func readFRPSockets(raw, control string, pid int, reservations []string, invento
 			continue
 		}
 		key, scoped := observedBind(fields[0], fields[4])
-		if key == "" || (key == control || slices.Contains(excluded, key)) && !scoped {
+		if key == "" || (expected[key] != nil || slices.Contains(excluded, key)) && !scoped {
 			continue
 		}
 		id := key
@@ -119,8 +154,14 @@ func (b FRP) ObserveFRPRuntime(ctx context.Context, v protocol.Resource) (FRPRun
 	return s.reading, err
 }
 
-func frpProfiles(role string) ModeProfile {
-	p := ModeProfile{Mode: "tcp", Layer: "l4", Role: role, Control: "tcp_session", AddressFamily: "endpoint_dependent", PayloadDirection: "both_within_session", Payload: []string{"tcp", "udp"}, Security: "configured_token_and_explicit_tls", Dependency: "independent_client_registration", Parameters: []Parameter{configParameter("frp.credential", "local_credential_reference", "instance")}}
+func frpProfile(role, transport string) ModeProfile {
+	p := ModeProfile{Mode: transport, Layer: "l4", Role: role, Control: transport, AddressFamily: "endpoint_dependent", PayloadDirection: "both_within_session", Payload: []string{"tcp", "udp"}, Security: "configured_token_and_explicit_tls", Dependency: "independent_client_registration", Parameters: []Parameter{configParameter("frp.credential", "local_credential_reference", "instance")}}
+	switch transport {
+	case "tcp":
+		p.Control = "tcp_session"
+	case "wss":
+		p.Control = "tls_websocket"
+	}
 	opt := func(field, kind string) Parameter {
 		x := configParameter(field, kind, "instance")
 		x.Optional = true
@@ -128,10 +169,10 @@ func frpProfiles(role string) ModeProfile {
 	}
 	if role == "server" {
 		p.Initiation = "listen"
-		p.Parameters = append(p.Parameters, configParameter("frp.server.control", "bind_endpoint", "instance"), opt("frp.server.proxy_bind", "numeric_address"), opt("frp.server.allow_ports", "port_ranges"), configParameter("frp.server.force_tls", "boolean", "instance"), opt("frp.server.tls", "local_material_references"), opt("frp.server.registration", "local_registration_observer"))
+		p.Parameters = append(p.Parameters, configParameter("frp.server.control", "bind_endpoint", "instance"), opt("frp.server.proxy_bind", "numeric_address"), opt("frp.server.allow_ports", "port_ranges"), configParameter("frp.server.force_tls", "boolean", "instance"), opt("frp.server.tls", "local_material_references"), opt("frp.server.registration", "local_registration_observer"), opt("frp.server.options", "server_options"))
 	} else {
 		p.Initiation = "dial"
-		p.Parameters = append(p.Parameters, configParameter("frp.client.server", "dial_endpoint", "instance"), opt("frp.client.source", "numeric_address"), configParameter("frp.client.enable_tls", "boolean", "instance"), opt("frp.client.tls", "local_material_references"), opt("frp.client.server_name", "tls_server_name"), opt("frp.client.use_system_ca", "boolean"), opt("frp.client.login_fail_exit", "boolean"), configParameter("frp.client.proxies", "proxy_definitions", "instance"), opt("frp.client.client_id", "native_identity"), opt("frp.client.user", "native_identity"))
+		p.Parameters = append(p.Parameters, configParameter("frp.client.server", "dial_endpoint", "instance"), opt("frp.client.source", "numeric_address"), configParameter("frp.client.enable_tls", "boolean", "instance"), opt("frp.client.tls", "local_material_references"), opt("frp.client.server_name", "tls_server_name"), opt("frp.client.use_system_ca", "boolean"), opt("frp.client.login_fail_exit", "boolean"), configParameter("frp.client.proxies", "proxy_definitions", "instance"), opt("frp.client.client_id", "native_identity"), opt("frp.client.user", "native_identity"), opt("frp.client.options", "client_options"))
 	}
 	return p
 }
@@ -145,7 +186,13 @@ func (b FRP) observeCapabilities(ctx context.Context) AdapterCapability {
 		if entry.runtime == nil {
 			continue
 		}
-		report.Profiles = append(report.Profiles, frpProfiles(entry.role))
+		for _, transport := range protocol.NativeFRPTransports() {
+			// frps only accepts WebSocket behind a separate WSS terminator.
+			if entry.role == "server" && transport == "wss" {
+				continue
+			}
+			report.Profiles = append(report.Profiles, frpProfile(entry.role, transport))
+		}
 		r := entry.runtime
 		artifact, checks := observeBinary(ctx, r.Binary, r.Digest, "frp_version_flag", []string{"--version"}, backhaulVersion)
 		report.RoleArtifacts = append(report.RoleArtifacts, RoleArtifactEvidence{Role: entry.role, Artifact: *artifact})

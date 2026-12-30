@@ -36,7 +36,7 @@ func editConnectionRows(v url.Values, action string) error {
 		if v.Get("transfer") != "frp" {
 			return connectionFormError("Invalid row action.")
 		}
-		fields = []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"}
+		fields = frpProxyColumns(v, connectionProxyBase)
 	case "range":
 		if v.Get("transfer") != "frp" {
 			return connectionFormError("Invalid row action.")
@@ -192,16 +192,35 @@ func connectionTransferEndpoints(v url.Values) connectionTransferSelection {
 		}
 	}
 	e.Bind, e.Dial = v.Get("control_bind"), v.Get("control_dial")
-	if e.Host != "" && v.Get("control_port") != "" {
-		endpoint := net.JoinHostPort(e.Host, v.Get("control_port"))
-		if e.Bind == "" {
-			e.Bind = endpoint
+	if e.Host != "" {
+		port := v.Get("control_port")
+		if e.Bind == "" && port != "" {
+			e.Bind = net.JoinHostPort(e.Host, port)
 		}
-		if e.Dial == "" {
-			e.Dial = endpoint
+		if v.Get("transfer") == "frp" {
+			if udp := frpPairUDPPort(v, e.Bind); udp != "" {
+				port = udp
+			}
+		}
+		if e.Dial == "" && port != "" {
+			e.Dial = net.JoinHostPort(e.Host, port)
 		}
 	}
 	return e
+}
+
+// FRP keeps the TCP listener for all transports. On paired creation
+// the selected UDP listener defaults to the actual TCP bind port.
+func frpPairUDPPort(v url.Values, bind string) string {
+	transport := v.Get("frp_client_protocol")
+	if transport != "kcp" && transport != "quic" {
+		return ""
+	}
+	if port := v.Get("frp_server_" + transport + "_bind_port"); port != "" {
+		return port
+	}
+	_, port, _ := net.SplitHostPort(bind)
+	return port
 }
 
 func connectionHasTransfer(v url.Values) bool {

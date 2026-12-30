@@ -41,6 +41,12 @@ func TestBackhaulReleaseBasicTransports(t *testing.T) {
 	}
 }
 
+func TestBackhaulReleaseBlankClient(t *testing.T) {
+	for _, transport := range protocol.NativeBackhaulTransports() {
+		t.Run(transport, func(t *testing.T) { testBackhaulReleaseLoopback(t, "blank-client", transport) })
+	}
+}
+
 // Use real native process pairs, independent loopback mapping binds,
 // an address-qualified range and the native bare-port backend shorthand.
 // Explicitly skip upstream host-wide tuning in this isolated traffic test.
@@ -212,6 +218,9 @@ func testBackhaulReleaseLoopback(t *testing.T, profile, transport string) {
 	token := hex.EncodeToString(nonce[:])
 	srv := protocol.Resource{Engine: "backhaul", Instance: "server-fixture", Backhaul: &protocol.Backhaul{Role: "server", Transport: transport, Tunnel: ctlAddr, Entry: entryAddr, Backend: backend.Addr().String(), Credential: "fixture", UDP: transport == protocol.BackhaulTCP}}
 	cli := protocol.Resource{Engine: "backhaul", Instance: "client-fixture", Backhaul: &protocol.Backhaul{Role: "client", Transport: transport, Tunnel: ctlAddr, Credential: "fixture"}}
+	if profile == "blank-client" {
+		cli.Backhaul.Native = &protocol.BackhaulNativeConfig{}
+	}
 	if profile == "ipv6-hostname-backend" {
 		// Select an existing name that resolves exclusively to IPv6 loopback.
 		// A dual-stack localhost name can select IPv4 in the upstream resolver.

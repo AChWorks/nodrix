@@ -1238,6 +1238,24 @@ function bindPanelView() {
     update();
   }
 
+  // Keep each proxy column aligned across rows. Hide only empty options
+  // so existing settings stay visible and editable after a selection change.
+  for (const form of new Set([...document.querySelectorAll("[data-frp-when]")].map(el => el.closest("form")))) {
+    const update = () => {
+      for (const field of form.querySelectorAll("[data-frp-when]")) {
+        const [key, values] = field.dataset.frpWhen.split(":");
+        const scope = field.closest("[data-repeat-row]") || form;
+        const value = scope.querySelector('[name="' + key + '"]')?.value || "";
+        const active = values === "*" ? !!value : values.split(",").includes(value);
+        field.hidden = !active && !field.querySelector("input,select")?.value;
+      }
+    };
+    listen(form,"change",update);
+    listen(form,"click",event => { if (event.target.closest("[data-repeat-add]")) update(); });
+    listen(window,"pageshow",update);
+    update();
+  }
+
   // Applicability comes from the native form profile. Keep inactive
   // draft values in the UI, but exclude their controls from submission.
   for (const section of document.querySelectorAll("[data-operation-when]")) {
@@ -1428,10 +1446,15 @@ function bindPanelView() {
         if (get("connectivity")==="new") host=prefixHost(get("prefix_"+server));
         else if (get("connectivity")==="direct") host=get("underlay_"+server);
       }
-      const port=get("control_port");
-      const automatic=host&&port ? (host.includes(":")?"["+host+"]":host)+":"+port : "";
+      const tcp=get("control_port"), transport=get("frp_client_protocol");
+      let dial=tcp;
+      if (get("transfer")==="frp" && ["kcp","quic"].includes(transport)) {
+        dial=get("frp_server_"+transport+"_bind_port") || get("control_bind").match(/:(\d+)$/)?.[1] || tcp;
+      }
       for (const endpoint of composition.querySelectorAll("[data-connection-effective]")) {
         const kind=endpoint.dataset.connectionEffective, manual=get("control_"+kind);
+        const port=kind==="dial"?dial:tcp;
+        const automatic=host&&port ? (host.includes(":")?"["+host+"]":host)+":"+port : "";
         endpoint.textContent=manual||automatic||composition.dataset.empty;
         const source=composition.querySelector('[data-connection-endpoint-source="'+kind+'"]');
         if (source) source.textContent=manual?composition.dataset.sourceCustom:composition.dataset.sourceDerived;

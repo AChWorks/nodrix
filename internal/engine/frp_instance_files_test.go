@@ -243,7 +243,7 @@ func TestNativeBackhaulLegacyMarkerEncoding(t *testing.T) {
 	}
 }
 func TestFRPControlReady(t *testing.T) {
-	control := "tcp:127.0.0.1:7000"
+	controls := (frpServerConfig{BindAddr: "127.0.0.1", BindPort: 7000}).controlBinds()
 	own := "tcp LISTEN 0 4096 127.0.0.1:7000 0.0.0.0:* users:((\"frps\",pid=123,fd=7))"
 	foreign := "tcp LISTEN 0 4096 127.0.0.1:7000 0.0.0.0:* users:((\"foreign\",pid=999,fd=7))"
 	proxy := "udp UNCONN 0 0 127.0.0.2:9000 0.0.0.0:* users:((\"frps\",pid=123,fd=8))"
@@ -253,7 +253,7 @@ func TestFRPControlReady(t *testing.T) {
 	}{
 		{own, true}, {own + "\n" + proxy, true}, {proxy, false}, {own + "\n" + foreign, false}, {strings.Split(own, " users:")[0], false}, {own + "\nmalformed", false},
 	} {
-		ready, detail := frpControlReady(tc.raw, control, 123)
+		ready, detail := frpSocketReadiness(readFRPSockets(tc.raw, controls, 123, nil, false))
 		if ready != tc.ready || ready && !strings.Contains(detail, "not measured") {
 			t.Fatal("incorrect local-only readiness", tc.ready, ready, detail)
 		}

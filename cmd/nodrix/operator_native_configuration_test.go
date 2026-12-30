@@ -196,8 +196,11 @@ func TestNativeConfigurationOperatorPG(t *testing.T) {
 				args = append(args, "", "/clear", "", "", "", "", "", "")
 				target.FRP.Client.User = ""
 				for range source.FRP.Client.Proxies {
-					args = append(args, "", "", "", "")
+					args = append(args, "", "", "", "", "no")
 				}
+			}
+			if source.FRP != nil {
+				args = append(args, "no") // Keep the inspected advanced settings unchanged.
 			}
 			run := func(lang, dir, confirm string) (protocol.Command, error) {
 				t.Helper()

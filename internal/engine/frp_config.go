@@ -44,19 +44,41 @@ type frpServerTLS struct {
 
 type frpClientTLS struct {
 	frpTLSFiles
-	Enable      bool   `json:"enable"`
-	ServerName  string `json:"serverName,omitempty"`
-	UseSystemCA bool   `json:"useSystemCa,omitempty"`
+	Enable                    bool   `json:"enable"`
+	ServerName                string `json:"serverName,omitempty"`
+	UseSystemCA               bool   `json:"useSystemCa,omitempty"`
+	DisableCustomTLSFirstByte *bool  `json:"disableCustomTLSFirstByte,omitempty"`
+}
+
+type frpQUICOptions struct {
+	KeepalivePeriod    *int `json:"keepalivePeriod,omitempty"`
+	MaxIdleTimeout     *int `json:"maxIdleTimeout,omitempty"`
+	MaxIncomingStreams *int `json:"maxIncomingStreams,omitempty"`
 }
 
 type frpServerTransport struct {
-	TLS frpServerTLS `json:"tls"`
+	TLS                     frpServerTLS   `json:"tls"`
+	TCPMux                  *bool          `json:"tcpMux,omitempty"`
+	TCPMuxKeepaliveInterval *int64         `json:"tcpMuxKeepaliveInterval,omitempty"`
+	TCPKeepalive            *int64         `json:"tcpKeepalive,omitempty"`
+	MaxPoolCount            *int64         `json:"maxPoolCount,omitempty"`
+	HeartbeatTimeout        *int64         `json:"heartbeatTimeout,omitempty"`
+	QUIC                    frpQUICOptions `json:"quic,omitzero"`
 }
 
 type frpClientTransport struct {
-	Protocol             string       `json:"protocol,omitempty"`
-	ConnectServerLocalIP string       `json:"connectServerLocalIP,omitempty"`
-	TLS                  frpClientTLS `json:"tls"`
+	Protocol                string         `json:"protocol,omitempty"`
+	ConnectServerLocalIP    string         `json:"connectServerLocalIP,omitempty"`
+	TLS                     frpClientTLS   `json:"tls"`
+	WireProtocol            string         `json:"wireProtocol,omitempty"`
+	DialServerTimeout       *int64         `json:"dialServerTimeout,omitempty"`
+	DialServerKeepalive     *int64         `json:"dialServerKeepalive,omitempty"`
+	PoolCount               *int           `json:"poolCount,omitempty"`
+	TCPMux                  *bool          `json:"tcpMux,omitempty"`
+	TCPMuxKeepaliveInterval *int64         `json:"tcpMuxKeepaliveInterval,omitempty"`
+	HeartbeatInterval       *int64         `json:"heartbeatInterval,omitempty"`
+	HeartbeatTimeout        *int64         `json:"heartbeatTimeout,omitempty"`
+	QUIC                    frpQUICOptions `json:"quic,omitzero"`
 }
 
 type frpPortRange struct {
@@ -69,13 +91,19 @@ type frpPortRange struct {
 // remote registration authorization). This is a native option, not a
 // substitute for NODRIX's ownership, admission or observed listener claims.
 type frpServerConfig struct {
-	BindAddr      string              `json:"bindAddr"`
-	BindPort      uint16              `json:"bindPort"`
-	ProxyBindAddr string              `json:"proxyBindAddr"`
-	Auth          frpAuth             `json:"auth"`
-	Transport     frpServerTransport  `json:"transport"`
-	AllowPorts    []frpPortRange      `json:"allowPorts,omitempty"`
-	WebServer     *frpWebServerConfig `json:"webServer,omitempty"`
+	BindAddr               string              `json:"bindAddr"`
+	BindPort               uint16              `json:"bindPort"`
+	ProxyBindAddr          string              `json:"proxyBindAddr"`
+	Auth                   frpAuth             `json:"auth"`
+	Transport              frpServerTransport  `json:"transport"`
+	AllowPorts             []frpPortRange      `json:"allowPorts,omitempty"`
+	WebServer              *frpWebServerConfig `json:"webServer,omitempty"`
+	KCPBindPort            uint16              `json:"kcpBindPort,omitempty"`
+	QUICBindPort           uint16              `json:"quicBindPort,omitempty"`
+	UDPPacketSize          *int64              `json:"udpPacketSize,omitempty"`
+	MaxPortsPerClient      *int64              `json:"maxPortsPerClient,omitempty"`
+	UserConnTimeout        *int64              `json:"userConnTimeout,omitempty"`
+	DetailedErrorsToClient *bool               `json:"detailedErrorsToClient,omitempty"`
 }
 
 // Native FRP accepts literal admin credentials in its protected config,
@@ -89,11 +117,30 @@ type frpWebServerConfig struct {
 }
 
 type frpProxyConfig struct {
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	LocalIP    string `json:"localIP"`
-	LocalPort  uint16 `json:"localPort"`
-	RemotePort uint16 `json:"remotePort"`
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	LocalIP     string            `json:"localIP"`
+	LocalPort   uint16            `json:"localPort"`
+	RemotePort  uint16            `json:"remotePort"`
+	Enabled     *bool             `json:"enabled,omitempty"`
+	Transport   frpProxyTransport `json:"transport,omitzero"`
+	HealthCheck frpHealthCheck    `json:"healthCheck,omitzero"`
+}
+
+type frpProxyTransport struct {
+	UseEncryption        *bool  `json:"useEncryption,omitempty"`
+	UseCompression       *bool  `json:"useCompression,omitempty"`
+	BandwidthLimit       string `json:"bandwidthLimit,omitempty"`
+	BandwidthLimitMode   string `json:"bandwidthLimitMode,omitempty"`
+	ProxyProtocolVersion string `json:"proxyProtocolVersion,omitempty"`
+}
+
+type frpHealthCheck struct {
+	Type            string `json:"type,omitempty"`
+	TimeoutSeconds  *int   `json:"timeoutSeconds,omitempty"`
+	MaxFailed       *int   `json:"maxFailed,omitempty"`
+	IntervalSeconds *int   `json:"intervalSeconds,omitempty"`
+	Path            string `json:"path,omitempty"`
 }
 
 type frpClientConfig struct {
@@ -105,6 +152,7 @@ type frpClientConfig struct {
 	Proxies       []frpProxyConfig   `json:"proxies"`
 	ClientID      string             `json:"clientID,omitempty"`
 	User          string             `json:"user,omitempty"`
+	UDPPacketSize *int64             `json:"udpPacketSize,omitempty"`
 }
 
 func renderFRPServer(c frpServerConfig) ([]byte, error) {

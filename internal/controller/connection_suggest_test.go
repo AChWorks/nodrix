@@ -139,3 +139,15 @@ func TestNativePairDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestFRPSharedPortSuggestion(t *testing.T) {
+	nodes := [2]connectionPlanningNode{plannerNode("a", "192.0.2.10/24"), plannerNode("b", "192.0.2.20/24")}
+	nodes[0].binds = []string{"udp-range:0.0.0.0:49152-65535"}
+	v := ConnectionSuggestionSelection{WorkflowID: "quic", Pair: CreationPair{"a", "b"}, Connectivity: "direct", Transfer: "frp"}
+	for _, m := range protocol.NativeFRPTransports() {
+		v.FRPProtocol = m
+		if proposed := proposeConnection(v, nodes).Values["control_port"]; (proposed == "") != (m == "quic" || m == "kcp") {
+			t.Error(m, proposed)
+		}
+	}
+}

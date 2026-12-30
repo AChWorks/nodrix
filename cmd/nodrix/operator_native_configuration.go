@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -52,6 +53,7 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 		for _, k := range keys {
 			v.Del(k)
 		}
+		proxy := slices.Equal(keys, frpProxyFields)
 		for i := 0; i < n; i++ {
 			row := url.Values{}
 			for _, k := range keys {
@@ -59,11 +61,20 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 				if i < len(old) {
 					current = old[i][k]
 				}
+				if proxy && slices.Contains(frpProxyOptionKeys, k) {
+					row.Set(k, current)
+					continue
+				}
 				x, e := ask(fmt.Sprintf("%d. %s", i+1, k), current)
 				if e != nil {
 					return e
 				}
 				row.Set(k, x)
+			}
+			if proxy {
+				if err := c.guidedFRPOptions(row, "proxy", false); err != nil {
+					return err
+				}
 			}
 			if err := c.appendConnectionRow(v, row, keys); err != nil {
 				return err
@@ -109,6 +120,11 @@ func (c *operatorConsole) guidedConfigurationTarget(j controller.Job) (protocol.
 			return r, err
 		}
 		if err := rows(frpProxyFields, o.FRPProxyRows); err != nil {
+			return r, err
+		}
+	}
+	if r.FRP != nil {
+		if err := c.guidedFRPOptions(v, o.Form["role"], false); err != nil {
 			return r, err
 		}
 	}

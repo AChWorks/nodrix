@@ -54,12 +54,12 @@ func initialManagedEngineSource(component, osName, arch string) (managedEngineSo
 			"arm64": {Bytes: 3496457, SHA256: "9a424c97ff16fc3f682e8314c418790d2b5bf3136e008edbb6cd402ea00999f6"},
 		}
 	case "frps", "frpc":
-		repo, version = "fatedier/frp", "v0.71.1"
+		repo, version = "fatedier/frp", "v0.73.0"
 		base := "frp_" + version[1:] + "_linux_" + arch
 		name, member = base+".tar.gz", base+"/"+component
 		ids = map[string]artifact.Identity{
-			"amd64": {Bytes: 14140587, SHA256: "1d9875210972a5d1a62b2dc4c48df45ab0af05d3ca1b5e494a014428259df803"},
-			"arm64": {Bytes: 12539075, SHA256: "8edf590b0c396fa42f9c147121a76af83cfc2002b08f5aef0ea1008c43482019"},
+			"amd64": {Bytes: 14784011, SHA256: "9fdf16309634dcee8ef9158de71384a923b7d0ddaa9a20bce86bcbab4d79a32e"},
+			"arm64": {Bytes: 13129054, SHA256: "c90ec4f6d315ec016f238b30057bf1040346b3d6105ac1e09e4ac350a9cd2efa"},
 		}
 	default:
 		return managedEngineSource{}, errors.New("unknown managed engine component")

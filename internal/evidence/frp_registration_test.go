@@ -14,6 +14,14 @@ func TestFRPRegistrationAssessment(t *testing.T) {
 	raw, _ := json.Marshal(v)
 	server := RuntimeExpectation{Node: "server-node", Epoch: "epoch", Resource: "frp:server", SpecSHA256: protocol.Digest([]byte("server")), Fence: 3, FRPRole: "server"}
 	client := RuntimeExpectation{Node: "client-node", Epoch: server.Epoch, Resource: v.Key(), SpecSHA256: protocol.Digest(raw), Fence: 7, FRPRole: "client"}
+	v.FRP.Client.Proxies[0].Options.Enabled = new(false)
+	disabled, _ := json.Marshal(v)
+	stale := client
+	stale.SpecSHA256 = protocol.Digest(disabled)
+	if _, err := AssessFRPProxyRegistration(ManagedFRPEvidence{}, server, stale, v, "web"); err == nil {
+		t.Fatal("disabled proxy selectable")
+	}
+	v.FRP.Client.Proxies[0].Options.Enabled = nil
 	pid, port, fence := 123, uint16(8001), int64(3)
 	for _, tc := range []struct {
 		name, want string

@@ -2607,7 +2607,7 @@ actual state and use a fresh plan rather than restarting or reinstalling
 blindly. Known native reasons retain actionable, secret-safe diagnostics.
 
 Default initial acquisition identities are STL v0.1.45, Backhaul v0.7.2 and
-FRP v0.71.1 for Linux amd64/arm64. They are reproducible acquisition
+FRP v0.73.0 for Linux amd64/arm64. They are reproducible acquisition
 defaults, not requirements to upgrade a compatible installed engine.
 The [STL v0.1.45 machine contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.45/docs/CLI.md#versioned-external-provider-contract)
 owns native shared runtime preparation and the actual pinned WSS/QUIC
@@ -2931,7 +2931,7 @@ Native engine binaries are not included in this NODRIX package. The
 representative independently acquired versions have separate upstream
 license texts: [STL v0.1.41 (AGPL v3)](https://github.com/ach1992/simple-tun-link/blob/v0.1.41/LICENSE),
 [Backhaul v0.7.2 (AGPL v3)](https://github.com/Musixal/Backhaul/blob/v0.7.2/LICENSE)
-and [FRP v0.71.1 (Apache 2.0)](https://github.com/fatedier/frp/blob/v0.71.1/LICENSE).
+and [FRP v0.73.0 (Apache 2.0)](https://github.com/fatedier/frp/blob/v0.73.0/LICENSE).
 Use the existing verified operator-selected acquisition path; a license
 file alone does not establish that a particular third-party binary,
 dependency set or redistributed mirror archive satisfies all applicable
@@ -3264,7 +3264,7 @@ lifecycle and provisioned material. This does not adopt foreign or
 modified configuration, weaken the native process identity check or
 establish remote authentication/payload readiness.
 
-## FRP managed native endpoints (R1 development contract)
+## FRP managed native endpoints
 
 FRP uses the existing Agent registry, operation journal, controller queue and
 repair revision. It is independent of STL and Backhaul. The structured
@@ -3279,6 +3279,54 @@ credential references, not default or provisioned values):
 ```json
 {"engine":"frp","instance":"edge-client","frp":{"credential":"edge-token","client":{"server":"192.0.2.10:7000","enable_tls":true,"server_name":"edge.example","tls":{"trusted_ca":"edge-ca"},"proxies":[{"name":"app","protocol":"tcp","backend":"127.0.0.1:8080","remote_port":8001}]}}}
 ```
+
+### Native transport and service settings
+
+Choose the connection between nodes separately from each forwarded service.
+The advanced fields in paired creation, standalone operations and native edit
+use the same typed options as the console and JSON requests. Blanks omit the
+corresponding native options. Explicit false and numeric zero are retained
+where the provider accepts them. Server UDP port zero disables that listener.
+
+| `frp.client.options.protocol` | Destination and listener |
+| --- | --- |
+| omitted or `tcp` | TCP `frp.server.control` |
+| `websocket` | The same TCP listener. FRP TLS can run inside WebSocket. |
+| `kcp` | UDP on the control address at `frp.server.options.kcp_bind_port` |
+| `quic` | UDP at `quic_bind_port`. Upstream v0.73.0 uses a wildcard local socket regardless of the client source field. |
+| `wss` | Dial an existing TLS endpoint forwarding WebSocket to frps. The [upstream WSS fixture](https://github.com/fatedier/frp/blob/v0.73.0/test/e2e/v1/basic/client_server.go) uses separate termination. |
+
+For WSS configure the client dial override, expected server name and trust
+for the TLS endpoint. Keep the unwrapped hop private. Requiring another
+FRP TLS layer on that listener prevents this setup. NODRIX neither installs
+a terminator nor changes TLS policy. Use WebSocket with FRP TLS for a
+direct encrypted connection. KCP and QUIC each need a distinct UDP socket.
+The paired form defaults the selected UDP port to the TCP bind number.
+A manual dial address takes precedence, including a translated port.
+
+For example, keep the server control socket above and add
+`"options":{"quic_bind_port":7001,"udp_packet_size":1500}` to the server.
+Set the client server address to `192.0.2.10:7001` and add
+`"options":{"protocol":"quic","wire_protocol":"v2","udp_packet_size":1500}`
+to the client. Check release support on both sides. Wire version defaults to
+the selected binary's choice. FRP v0.71.1 rejects explicit system CA trust,
+which v0.72.0 and v0.73.0 accept. Existing binaries remain operator-selected.
+
+- Per role, configure TCP multiplexing, keepalives, pools, heartbeat, QUIC
+  timing and stream limits, and matching UDP packet sizes. The server also
+  has per-client port limits, user connection timeout and detailed errors.
+  The client supports dial timeouts and the custom TLS first-byte setting.
+- Each TCP or UDP proxy can carry its own `options`, for example
+  `{"enabled":true,"use_compression":true,"use_encryption":true,"bandwidth_limit":"1MB","bandwidth_limit_mode":"server","health_check_type":"tcp","health_check_interval":5}`.
+  HTTP checks can use `health_check_path`. Keep credentials out of paths.
+  Select PROXY protocol v1/v2 only for a compatible backend. Disabled proxies
+  stay editable and are excluded from registration selection and suggested
+  service checks. A provider health check is independent of path monitoring.
+- FRP options negotiate `frp_options_v1` and command v14, including replacement
+  targets, material creation and lifecycle operations. Older peers cannot run
+  an option-stripped command. The transport setting `tcp_mux` controls stream
+  multiplexing. HTTP, HTTPS and TCPMux proxy routing, visitors, plugins,
+  OIDC and new secret-bearing fields are outside this management surface.
 
 Server `allow_ports` is optional; an omitted or empty list preserves native
 FRP registration policy. Explicit ranges are compact local TCP and UDP
@@ -3316,7 +3364,7 @@ orphaned instances before reusing a lost-journal resource ID across roles.
 
 Enable `"frp_runtime":true` in the existing telemetry configuration for
 advisory local runtime collection. FRP server readiness requires its
-verified control listener; client readiness is local process only.
+verified TCP control listener and every configured UDP control listener. Client readiness is local process only.
 Both peer and service health remain unmeasured. Use independently executed
 TCP/UDP evidence with exact dependency references to assess a path. Role
 artifact discovery and FRP runtime/probe observations negotiate
@@ -5123,6 +5171,12 @@ Command v5 and negotiated `native_certificate_application` protect mixed-version
 Both roles support optional `backhaul.native.options.pprof`, `web_port` (native monitor disabled at zero), and `sniffer`. Omission does not enable a diagnostic listener. Backhaul v0.7.2 starts the Web monitor only when `web_port` is positive; with sniffer enabled it writes native per-port usage counters periodically (not captured packets). `pprof` uses native fixed TCP ports 6060 (server) / 6061 (client); the native Web and pprof listeners are wildcard, unauthenticated HTTP. They are opt-in native endpoints, not part of the authenticated NODRIX API. Select host exposure deliberately; do not enable them on an untrusted public interface without appropriate network access controls. Their actual binds participate in the shared socket claims. Diagnostic absence or an invalid usage sample is separate from native process/peer/payload activation evidence.
 
 The adapter maps the native `sniffer_log` file to `backhaul.json` within the exact owned instance, not a remote-selected host filesystem path. The published config, owner marker and TLS materials remain immutable; only that existing root-owned, engine-group-writable data file is mutable. The packaged systemd template grants write access to this file alone under `ProtectSystem=strict`. A custom locally selected template/root must supply the corresponding native write path. Update template selections through the existing authorized template/version lifecycle, not an in-place unverified fragment edit. Stop/start/restart and selected artifact rebind retain the usage file; explicit owned removal retires it with the instance. If a local administrator removed the data file, exact owned stopped start can recreate an empty native counter file without replacing existing data. Unexpected names, links or untrusted ownership are not accepted. Native file reads publish only an advisory persisted total, port count and file update time; incomplete/changed snapshots are unknown, not zero traffic or a reason to restart. Native counter semantics and reset behavior are not promoted to verified throughput.
+
+New Backhaul clients created through the forms retain an editable native
+configuration even when every advanced field is blank. Existing snapshots
+keep their original settings. The seven v0.7.2 transports are `tcp`, `tcpmux`,
+`ws`, `wss`, `wsmux`, `wssmux` and `udp`. The upstream `mux_session` field
+has no runtime consumer in this release. Usage log paths remain managed.
 
 Native `skip_optz` preserves the provider's omission/explicit value semantics. The existing separate unprivileged service account and capability bounding set are unchanged. Backhaul may attempt host-wide sysctl tuning and fail under this authority; local service startup does not certify applied kernel tuning. Do not grant broader host authority or infer optimizer success from a configured flag.
 

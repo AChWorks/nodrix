@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
+	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -20,17 +23,67 @@ import (
 )
 
 // Qualify exact upstream binaries, native JSON, trust and separate
-// TCP/UDP forwarding on the existing unprivileged Dev host. This does NOT
+// TCP/UDP forwarding in an isolated unprivileged environment. This does NOT
 // claim Journal/systemd, inter-node or managed ownership acceptance.
 func TestFRPReleaseLoopback(t *testing.T) {
-	testFRPReleaseLoopback(t, false)
+	testFRPReleaseLoopback(t, false, "")
 }
 
 func TestFRPReleaseSharedCertificate(t *testing.T) {
-	testFRPReleaseLoopback(t, true)
+	testFRPReleaseLoopback(t, true, "")
 }
 
-func testFRPReleaseLoopback(t *testing.T, shared bool) {
+func TestFRPReleaseControlTransports(t *testing.T) {
+	for _, transport := range protocol.NativeFRPTransports() {
+		t.Run(transport, func(t *testing.T) {
+			testFRPReleaseLoopback(t, false, transport)
+		})
+	}
+}
+
+// Exercise both UDP control listeners alongside the primary TCP socket.
+// Hold the ports until launch, as for the TCP control and service fixtures.
+func configureFRPTransport(t *testing.T, transport string, s *protocol.FRPServer, c *protocol.FRPClient) func() {
+	t.Helper()
+	var held []net.PacketConn
+	reserve := func() uint16 {
+		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = pc.Close() })
+		held = append(held, pc)
+		return netip.MustParseAddrPort(pc.LocalAddr().String()).Port()
+	}
+	s.Options = protocol.FRPServerOptions{
+		KCPBindPort: reserve(), QUICBindPort: reserve(), UDPPacketSize: new(int64(2048)),
+		QUICKeepalivePeriod: new(1), QUICMaxIdleTimeout: new(6), QUICMaxIncomingStreams: new(100),
+		HeartbeatTimeout: new(int64(6)), MaxPoolCount: new(int64(2)), DetailedErrorsToClient: new(false),
+	}
+	c.Options = protocol.FRPClientOptions{
+		Protocol: transport, WireProtocol: "v2", UDPPacketSize: new(int64(2048)),
+		HeartbeatInterval: new(int64(1)), HeartbeatTimeout: new(int64(6)), PoolCount: new(1),
+	}
+	if transport == "kcp" || transport == "quic" {
+		c.Server = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(s.ControlPort(transport))))
+		// The native QUIC dialer binds a wildcard socket. Do not assert TCP
+		// local source semantics for the UDP-based transports.
+		c.Source = ""
+	}
+	c.Proxies[0].Options = protocol.FRPProxyOptions{
+		Enabled: new(true), UseEncryption: new(true), UseCompression: new(true),
+		BandwidthLimit: "10MB", BandwidthLimitMode: "server",
+		HealthCheckType: "tcp", HealthCheckInterval: new(2), HealthCheckTimeout: new(1), HealthCheckMaxFailed: new(2),
+	}
+	c.Proxies[1].Options = protocol.FRPProxyOptions{UseEncryption: new(true), UseCompression: new(false)}
+	return func() {
+		for _, pc := range held {
+			_ = pc.Close()
+		}
+	}
+}
+
+func testFRPReleaseLoopback(t *testing.T, shared bool, transport string) {
 	serverBin, clientBin := os.Getenv("NODRIX_TEST_FRPS_BINARY"), os.Getenv("NODRIX_TEST_FRPC_BINARY")
 	if serverBin == "" && clientBin == "" {
 		t.Skip("requires independently verified upstream FRP binaries")
@@ -76,6 +129,23 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 	endpoints := frpFixtureNetwork(t)
 	ctl, ent := endpoints.control, endpoints.entry
 	serverSpec, clientSpec := endpoints.resources("fixture", serverRefs, clientRefs, true, false)
+	if transport != "" {
+		releaseUDP := configureFRPTransport(t, transport, serverSpec.FRP.Server, clientSpec.FRP.Client)
+		release := endpoints.release
+		endpoints.release = func() { releaseUDP(); release() }
+	}
+	if transport == "wss" {
+		// The existing TLS endpoint unwraps WSS before frps sees WS.
+		// No second TLS session exists inside those WebSocket frames.
+		serverSpec.FRP.Server.ForceTLS = false
+		ctl = frpTestTLSFrontend(t, ctx, ctl, credentials, serverRefs)
+		clientSpec.FRP.Client.Server = ctl.String()
+	}
+	definition, err := frpDefinition(serverSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controls := definition.Server.controlBinds()
 	certificateStore := ""
 	if shared {
 		certificateStore = filepath.Join(root, "certificates")
@@ -96,7 +166,6 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 		t.Log("selected shared TLS generation", m.Generation)
 	}
 	var cli frpClientConfig
-	var err error
 	config := func(name, bin string, raw []byte, err error) string {
 		t.Helper()
 		if err != nil {
@@ -218,6 +287,10 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 				ok = ok && expected[claim].State == "absent"
 			}
 			if ok {
+				sockets := readFRPSockets(string(raw), controls, server.Process.Pid, frpReservationClaims(*definition.Server), true)
+				if ready, _ := frpSocketReadiness(sockets); !ready || len(sockets.Observed) != len(present)-len(controls) {
+					t.Fatal("native control/proxy inventory mismatch", sockets)
+				}
 				return
 			}
 			// A socket can disappear or appear while ss resolves process
@@ -228,32 +301,37 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 		}
 		t.Fatal("native listener identity not verified", lastConflict)
 	}
-	controlClaims := []string{bindClaim("tcp", ctl.String())}
+	var controlClaims []string
+	for _, control := range controls {
+		controlClaims = append(controlClaims, control.claim())
+	}
 	proxyClaims := []string{bindClaim("tcp", ent.String()), bindClaim("udp", ent.String())}
 	allClaims := append(append([]string(nil), controlClaims...), proxyClaims...)
 	waitListeners(controlClaims, proxyClaims)
 	client, stopClient := start("frpc", clientBin, clientConfig)
 	defer stopClient()
 	waitListeners(allClaims, nil)
-	// Verify the real client chose the explicitly configured local source.
-	connections, err := exec.CommandContext(ctx, ss, "-H", "-ntp").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceOK := false
-	for _, line := range strings.Split(string(connections), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 5 || !strings.Contains(line, "pid="+strconv.Itoa(client.Process.Pid)+",") {
-			continue
+	if clientSpec.FRP.Client.Source != "" {
+		// Verify the real client chose the explicitly configured local source.
+		connections, err := exec.CommandContext(ctx, ss, "-H", "-ntp").Output()
+		if err != nil {
+			t.Fatal(err)
 		}
-		local, e := netip.ParseAddrPort(f[3])
-		if e == nil && local.Addr().String() == "127.0.0.3" && f[4] == ctl.String() {
-			sourceOK = true
-			break
+		sourceOK := false
+		for _, line := range strings.Split(string(connections), "\n") {
+			f := strings.Fields(line)
+			if len(f) < 5 || !strings.Contains(line, "pid="+strconv.Itoa(client.Process.Pid)+",") {
+				continue
+			}
+			local, e := netip.ParseAddrPort(f[3])
+			if e == nil && local.Addr().String() == "127.0.0.3" && f[4] == ctl.String() {
+				sourceOK = true
+				break
+			}
 		}
-	}
-	if !sourceOK {
-		t.Fatal("explicit client source not observed")
+		if !sourceOK {
+			t.Fatal("explicit client source not observed")
+		}
 	}
 	payload := make([]byte, 64*1024)
 	if _, err = rand.Read(payload); err != nil {
@@ -282,16 +360,22 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 			t.Fatal("foreign native configuration accepted")
 		}
 	}
-	t.Log("native FRP executable/configuration/UID/GID, control/proxy bind, source address and TCP/UDP receiver echo verified")
+	t.Log("native FRP executable/configuration/UID/GID, control/proxy bind and TCP/UDP receiver echo verified")
 	stopClient()
 	waitListeners(controlClaims, proxyClaims)
-	t.Log("client exit releases both proxy listeners while control listener remains owned")
+	t.Log("client exit releases both proxy listeners while control listeners remain owned")
 	_, stopReconnected := start("frpc-reconnected", clientBin, clientConfig)
 	defer stopReconnected()
 	waitListeners(allClaims, nil)
 	verifyNativeForwardingEcho(t, ctx, "FRP reconnect", "4", ent.String(), payload)
 	stopReconnected()
 	waitListeners(controlClaims, proxyClaims)
+	if transport != "" {
+		// The default and shared certificate fixtures below also test negative
+		// authentication, dynamic allocation, and exact snapshot retirement.
+		t.Logf("FRP %s wire v2 forwarding recovered with both UDP control listeners retained", transport)
+		return
+	}
 	// Bracket the invalid-name attempt with the exact same native config
 	// and correct name, holding the server, token and login behavior fixed.
 	// Some FRP releases obscure TLS errors as a mux session shutdown;
@@ -366,7 +450,7 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sockets := readFRPSockets(string(socketsRaw), controlClaims[0], server.Process.Pid, (FRP{}).Claims(serverSpec)[1:], true)
+	sockets := readFRPSockets(string(socketsRaw), controls, server.Process.Pid, frpReservationClaims(*definition.Server), true)
 	for _, key := range proxyClaims {
 		found := false
 		for _, observed := range sockets.Observed {
@@ -398,4 +482,38 @@ func testFRPReleaseLoopback(t *testing.T, shared bool) {
 		}
 	}
 	t.Log("published protected material snapshots survived original reference removal and exact retirement")
+}
+
+// frps accepts WS, not WSS. Model a separately administered TLS endpoint
+// on loopback, with the same CA checks as the other client fixtures.
+func frpTestTLSFrontend(t *testing.T, ctx context.Context, dst netip.AddrPort, dir string, refs frpMaterialRefs) netip.AddrPort {
+	t.Helper()
+	pair, err := tls.LoadX509KeyPair(filepath.Join(dir, refs.Certificate), filepath.Join(dir, refs.Key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer in.Close()
+				out, err := (&net.Dialer{}).DialContext(ctx, "tcp4", dst.String())
+				if err != nil {
+					return
+				}
+				defer out.Close()
+				go func() { _, _ = io.Copy(out, in); _ = out.Close() }()
+				_, _ = io.Copy(in, out)
+			}()
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).AddrPort()
 }

@@ -54,12 +54,18 @@ func qualifyConnectionChoices(d *panelConnectionDraft) {
 	d.TransferEvidence = make(map[string]string)
 	transfers := append([]string{"frp"}, protocol.NativeBackhaulTransports()...)
 	for _, transfer := range transfers {
-		adapter, mode, key := "frp", "tcp", "frp"
-		if transfer != "frp" {
-			adapter, mode, key = "backhaul", transfer, "backhaul:"+transfer
+		adapter, mode, key := "backhaul", transfer, "backhaul:"+transfer
+		if transfer == "frp" {
+			adapter, key = "frp", "frp"
+			client := protocol.FRPClient{Options: protocol.FRPClientOptions{Protocol: d.Values.Get("frp_client_protocol")}}
+			mode = client.EffectiveProtocol()
 		}
-		serverA := connectionHasProfile(a, adapter, mode, "server") && connectionHasProfile(b, adapter, mode, "client")
-		serverB := connectionHasProfile(b, adapter, mode, "server") && connectionHasProfile(a, adapter, mode, "client")
+		serverMode := mode
+		if adapter == "frp" && mode == "wss" {
+			serverMode = "websocket"
+		} // TLS terminates before frps.
+		serverA := connectionHasProfile(a, adapter, serverMode, "server") && connectionHasProfile(b, adapter, mode, "client")
+		serverB := connectionHasProfile(b, adapter, serverMode, "server") && connectionHasProfile(a, adapter, mode, "client")
 		state := "not_reported"
 		switch {
 		case serverA && serverB:

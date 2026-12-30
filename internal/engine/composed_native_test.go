@@ -241,7 +241,7 @@ func composedInventory(t *testing.T, ctx context.Context, frpPID, bhPID int) (FR
 	if err != nil {
 		t.Fatal("native listener inventory", err)
 	}
-	reading := readFRPSockets(string(raw), bindClaim("tcp", composedFRPControl), frpPID, nil, true)
+	reading := readFRPSockets(string(raw), []frpControlBind{{"tcp", "tcp", composedFRPControl}}, frpPID, nil, true)
 	_, b := composedResources("a")
 	bh, _, _ := readBackhaulListeners(string(raw), b, bhPID)
 	return reading, bh

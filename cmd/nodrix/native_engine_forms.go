@@ -248,7 +248,7 @@ func parseBackhaulForm(v url.Values, mode, role, tunnel, credential string) (*pr
 		if profile.TLS {
 			b.TLS = &protocol.BackhaulTLS{Certificate: v.Get("certificate"), Key: v.Get("private_key")}
 		}
-	} else if opts != (protocol.BackhaulOptions{}) {
+	} else {
 		b.Native = &protocol.BackhaulNativeConfig{Options: opts}
 	}
 	return b, nil

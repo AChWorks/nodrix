@@ -263,6 +263,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"backhaulTLSCondition":         backhaulTLSCondition,
 		"backhaulUDPCondition":         backhaulUDPCondition,
 		"connectionAcceptUDP":          connectionAcceptUDP,
+		"frpOptionFields":              frpOptionFields,
 		"frpSelectionURL":              frpSelectionURL,
 		"payloadText":                  func(b []byte) string { return string(b) },
 		"routeOrder":                   func(index int) int { return index + 1 },
