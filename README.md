@@ -90,11 +90,22 @@ In the dashboard, open **Add node** and select **Install with command**, **SSH-a
 
 The ordinary generated Agent profile prepares the selected supported engine on first authorized managed use. Compatible installed engines can be reused; native engine executables are not bundled. See [managed first-use preparation](docs/OPERATIONS.md#managed-first-use-engine-preparation).
 
+### 5. Verify a path between two nodes
+
+After both Agents show recent contact, open **Connectivity → Connections → New connection**.
+Choose the nodes and engine, review the listener and destination, then confirm.
+Test a service you control from the intended client side through the new
+listener. Verify that the service returns the expected response.
+
+- For local engine status on Preview 5, open **Monitoring → Nodes**, select a node name and open **Collection settings**. Set **Collection mode** and the relevant source (**STL links**, **Backhaul runtime** or **FRP runtime**) to **Enabled**. Review and apply on both nodes. Each Agent briefly restarts. Wait for fresh samples.
+- For ongoing delivery checks, open the connection and choose **Set up monitoring**. Select a source that reaches the listener through the intended path. For **Overview → Delivery**, choose an application check such as HTTP with a known endpoint and expected status. The default TCP check only verifies the endpoint.
+- Use **Monitoring → Quality** for check history. A high sample success rate can hide interruptions while the measuring Agent was offline.
+
 ## Preview limitations
 
 The download above installs **Preview 5**. Overview and Monitoring show observed path health and recent delivery checks. Quality can compare eligible tests across parallel routes when you confirm matching conditions. See the [operator guide](docs/OPERATIONS.md#connections-in-web-and-interactive-console-r1-development) for forwarding checks and the [evaluation record](https://github.com/AChWorks/nodrix/issues/105) for tested scenarios.
 
-Use a dedicated VM for evaluation. A clean Debian 13 VM passed Controller setup and authenticated dashboard checks. In an Incus LXC container, a host-injected systemd drop-in blocked service activation after PostgreSQL and configuration preparation. Field evaluation and final Owner acceptance remain open. Deferred engines and DNS/CDN functionality remain outside R1.
+Use a dedicated VPS or VM for evaluation. Three clean Debian 13 AMD64 VMs passed Preview 5 Controller setup, command and SSH enrollment, and HTTP forwarding over Backhaul and FRP. In an Incus LXC container, a host-injected systemd drop-in blocked service activation after PostgreSQL and configuration preparation. Field evaluation and final Owner acceptance remain open. Deferred engines and DNS/CDN functionality remain outside R1.
 
 Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
 
