@@ -114,12 +114,22 @@ h1 { font-size: var(--page-title); line-height: 1.3; font-weight: 720; letter-sp
 h2 { font-size: var(--section-title); font-weight: 680; line-height: 1.4; }
 h3 { font-size: var(--group-title); font-weight: 650; line-height: 1.4; }
 html[lang=fa] h1,html[lang=fa] .brand,html[lang=fa] .nav-caption { letter-spacing: normal; }
-a { color: var(--accent); text-decoration: none; text-underline-offset: .2em; }
-a:hover { text-decoration: underline; }
-/* Links in prose require a non-color-only affordance; standalone
-   navigation and data links are distinguished by context and weight. */
-:is(p,.field-help,small.sub) a:not(.button,.back-link,.context-link) { text-decoration: underline; }
-:is(td,dd,.record,.section-head) a:not(.button,.back-link) { font-weight: 600; }
+a { color:var(--accent); text-decoration:none; }
+/* Keep a link identifiable without relying solely on color. Prose wraps
+   with its sentence, while standalone actions have their own hit area. */
+:where(main) :is(p,.field-help,small.sub,li) a:not(.button,.back-link,.context-link) {
+  font-weight:600; background:var(--hover); border-radius:5px; padding-inline:.3em;
+  -webkit-box-decoration-break:clone; box-decoration-break:clone; overflow-wrap:anywhere;
+}
+:is(td,dd,.record,.section-head) a:not(.button,.back-link) { font-weight:600; }
+:where(main) :is(td,dd,.record,h2,h3,.link-node,.inventory-name) a:not(.button,.back-link,.context-link),
+:where(main) :is(.ov-legend,.fleet-summary,.op-counts,[data-node-summary]) a {
+  border-radius:5px;
+}
+:where(main) :is(td,dd,.record,h2,h3,.link-node,.inventory-name,.ov-legend,.fleet-summary,.op-counts,[data-node-summary]) a:not(.button,.back-link,.context-link):hover,
+:where(main) :is(p,.field-help,small.sub,li) a:not(.button,.back-link,.context-link):hover {
+  background:var(--hover); box-shadow:0 0 0 2px var(--hover),0 0 0 3px currentColor;
+}
 .back-link { display: inline-flex; align-items: center; gap: var(--s1);
   width: fit-content; max-width: 100%; color: var(--muted); font-size: .875rem; font-weight: 550; }
 .back-link .panel-icon { width: 17px; height: 17px; transform: rotate(180deg); }
@@ -657,10 +667,26 @@ meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
 .fingerprint-command { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); margin-block:var(--s2); }
 .fingerprint-command code { flex:1 1 18rem; overflow-wrap:anywhere; min-width:0; background:var(--sub); border-radius:var(--radius-small); padding:var(--s2); }
 
-/* Compact contextual actions are visibly distinct from documentation links. */
-a.context-link { display:inline-block; font-weight:600; padding:.1em .45em; border:1px solid var(--line); border-radius:var(--radius-small); background:var(--sub); text-decoration:none; }
-a.context-link:hover { border-color:var(--accent); background:var(--hover); text-decoration:none; }
-:is(td,dd,.record,.section-head) a:not(.button,.back-link,.context-link):hover { text-decoration:underline; }
+/* Secondary actions share a quiet surface. Leave navigation, filters
+   with state indicators and primary buttons in their own components. */
+a.context-link, main a.clear-filters,
+main :is(.section-head,.context-actions,.ov-links,.ov-iran,.ov-switch,.ov-scope,.sample-record,.overview-count,.card,fieldset) > a:not(.button,.back-link,.status,.chip) {
+  display:inline-flex; align-items:center; justify-content:center; gap:var(--s2);
+  max-inline-size:100%; min-block-size:var(--compact-control-height); padding:var(--s1) var(--s2);
+  font-weight:600; line-height:1.4; overflow-wrap:anywhere; border-radius:var(--radius-small);
+  background:var(--sub); box-shadow:inset 0 0 0 1px var(--line);
+}
+a.context-link:hover, main a.clear-filters:hover,
+main :is(.section-head,.context-actions,.ov-links,.ov-iran,.ov-switch,.ov-scope,.sample-record,.overview-count,.card,fieldset) > a:not(.button,.back-link,.status,.chip):hover {
+  box-shadow:inset 0 0 0 1px currentColor; background:var(--hover);
+}
+main .section-head > a:not(.button,.back-link,.context-link):not(:has(svg))::after,
+.overview-grid .fleet-tiles a:has(> span)::after {
+  content:""; display:block; flex:none; width:.45em; height:.45em;
+  border-block-start:1.5px solid; border-inline-end:1.5px solid;
+  transform:rotate(var(--next-angle,45deg)); margin-inline-end:2px;
+}
+:is(.section-head,.fleet-tiles):dir(rtl) { --next-angle:-45deg; }
 
 /* Compact fleet and enrollment surfaces */
 .overview-grid .summary-card { gap: var(--s1); }
@@ -863,14 +889,14 @@ main:has([data-network-overview]) { padding:var(--s5); }
 .ov-legend { margin-block-start:auto; }
 .ov-number small { font-size:12px; }
 .overview-grid .fleet-tiles:has(>a:last-child:nth-child(-n+4)) {
-  grid-template-columns:minmax(0,1fr); gap:var(--dense-gap); align-content:start;
+  grid-template-columns:minmax(0,1fr); gap:var(--dense-gap); align-content:start; direction:inherit;
 }
 .overview-grid .fleet-tiles:has(>a:last-child:nth-child(-n+4)) a {
   display:flex; justify-content:space-between; gap:var(--row-gap); max-width:100%; padding:var(--s2) var(--s3); font-size:13px; height:auto; min-height:40px;
 }
-.overview-grid .fleet-tiles a span { flex:none; max-width:48%; font-size:12px; font-weight:500; }
+.overview-grid .fleet-tiles a span { flex:none; margin-inline-start:auto; max-width:48%; font-size:12px; font-weight:500; }
 .overview-grid .fleet-tiles a bdi { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
-.overview-grid .fleet-tiles a:hover { outline:1px solid currentColor; }
+.fleet-tiles a:hover { box-shadow:inset 0 0 0 1px currentColor; }
 [data-network-overview] .summary-card .empty,.ov-extra .empty { margin:0; padding:10px 0; text-align:start; }
 .ov-plot { min-width:0; color:var(--muted); }
 .ov-plot:has(>span:only-child) { display:grid; place-items:center; flex:1; min-height:60px; border-radius:8px; background:var(--sub); }

@@ -96,6 +96,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                                 geometry.push({issue:"compact action target", label:link.textContent.trim(), width:r.width, height:r.height});
                         }
                     }
+                    for (const link of document.querySelectorAll("a[href]")) {
+                        if (visible(link) && getComputedStyle(link).textDecorationLine.includes("underline"))
+                            geometry.push({issue:"underlined link", label:link.textContent.trim()});
+                    }
                     const contentFlow = [];
                     for (const parent of document.querySelectorAll("main .card:not(.metric,.summary-card),main .record:not([data-repeat-row],.section-head),main details[open]")) {
                         if (!visible(parent)) continue;
@@ -152,7 +156,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     failures.push({name,lang,theme,width,actual});
             }
         }
-        for (const nav of [page.locator("aside nav a").first(), page.locator("main nav.tabs a").first()]) {
+        for (const selector of ["aside nav a", "main nav.tabs a", ".fleet-tiles a", ".section-head > a", "main td a", "main p a"]) {
+            const nav = page.locator(selector).first();
             if (await nav.isVisible()) {
                 await nav.hover();
                 if (await nav.evaluate(el => getComputedStyle(el).textDecorationLine.includes("underline")))
