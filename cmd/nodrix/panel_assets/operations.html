@@ -48,6 +48,58 @@
 <button type="button" data-refresh hidden aria-label="{{t .Lang "ov_refresh"}}" title="{{t .Lang "ov_refresh"}}">{{template "panel_icon" "refresh"}}</button></div></div>
 <p role="status" data-retry hidden>{{t .Lang "ov_retry"}}</p>
 {{with .Ops.MonitoringOverview}}{{$o:=.}}
+<section class="overview-signal" data-overview-findings>
+<a href="/monitoring?view=incidents&amp;state=active" class="{{if .RecordedFindings}}ov-alert{{end}}">{{template "panel_icon" "alert"}}{{t $.Lang "ov_find"}} <bdi>{{.RecordedFindings}}</bdi></a>
+{{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL false .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
+<div class="context-actions"><a href="/connectivity/connections?state=active">{{t $.Lang "connections"}} <bdi>{{countTotal .Connections}}</bdi></a><a href="/monitoring?view=services">{{t $.Lang "services"}} <bdi>{{countTotal .Services}}</bdi></a><a href="/operations">{{template "panel_icon" "operations"}}{{t $.Lang "operations"}}</a></div></section>
+<section class="card ov-board">
+<div class="section-head"><h2>{{t $.Lang "qt_overview"}}</h2>
+{{if .ConnectionPreview}}<span class="pulse-state" data-signal="{{if eq .Responding (len .ConnectionPreview)}}observed{{else}}unconfirmed{{end}}">{{t $.Lang "qt_responding"}} <bdi dir="ltr">{{.Responding}} / {{len .ConnectionPreview}}</bdi></span>{{end}}<a class="pulse-link" href="/monitoring?view=quality">{{t $.Lang "qt_title"}} {{template "panel_icon" "chevron-right"}}</a></div>
+<div class="ov-tools" hidden><div class="ov-switch">
+<button type="button" data-view="connections">{{t $.Lang "ov_tunnels"}}</button>
+<button type="button" data-view="fleet">{{t $.Lang "ov_fleet"}}</button>
+<a href="/monitoring/reachability">{{t $.Lang "ov_probes"}}{{template "panel_icon" "chevron-right"}}</a></div>
+<details class="pulse-search"><summary>{{t $.Lang "qt_search"}}</summary><div class="ov-controls">
+<input type="search" aria-label="{{t $.Lang "ov_search"}}" placeholder="{{t $.Lang "ov_search"}}">
+<span class="select-control"><select aria-label="{{t $.Lang "status"}}"><option value="">{{t $.Lang "ov_filter"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>
+<button type="button" data-exceptions aria-pressed="false">{{t $.Lang "ov_except"}}</button>
+<output dir="ltr"></output><button type="button" data-clear>{{t $.Lang "ov_clear"}}</button></div></details></div>
+<div data-board="connections">
+{{if gt (countTotal .Connections) (len .ConnectionPreview)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .ConnectionPreview) (countTotal .Connections)}} <a href="/connectivity/connections?state=active">{{t $.Lang "ov_all"}}</a></div>{{end}}
+{{if .ConnectionPreview}}{{end}}
+{{$traffic:=false}}{{range .ConnectionPreview}}{{if .Traffic}}{{$traffic = true}}{{end}}{{end}}
+{{if .ConnectionPreview}}<div class="table-wrap"><table><thead><tr>
+<th>{{t $.Lang "ov_tunnel"}}</th><th>{{t $.Lang "ov_delivery"}}</th><th>{{t $.Lang "qt_stability"}}</th><th>{{t $.Lang "qt_measured"}}</th>{{if $traffic}}<th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th>{{end}}<th>{{t $.Lang "ov_evidence"}}</th>
+</tr></thead><tbody>{{range .ConnectionPreview}}
+<tr data-state="{{.State}}" data-delivery="{{.Delivery}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
+<td><span class="pulse-state" data-signal="{{.Delivery}}">{{t $.Lang (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span></td>
+<td><a class="pulse-history" href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}" title="{{t $.Lang "qt_detail"}} · {{or .Name .ID}}">{{range .Samples}}
+<span class="pulse-strip" dir="ltr" title="{{.Check.ID}} · {{t $.Lang "qt_samples"}}">{{range .Outcomes}}<i data-outcome="{{.}}" aria-hidden="true"></i>{{end}}</span>
+<small>{{if .Outcomes}}<bdi dir="ltr">{{.Successful}} / {{len .Outcomes}}</bdi> {{t $.Lang "qt_pass"}} · {{end}}<bdi>{{.Check.ID}}</bdi>{{if not .Check.ObservedAt.IsZero}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi>{{end}}</small>
+{{else}}{{t $.Lang "qt_detail"}}{{end}}</a></td>
+<td><div class="pulse-pair">{{template "pulse_speed" (dict "lang" $.Lang "base" "/monitoring" "rows" .Latest)}}</div></td>
+{{if $traffic}}<td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Ingress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td><td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Egress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td>{{end}}
+<td><a data-recorded href="{{connectionLink false .Kind .ID}}">{{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></td></tr>{{end}}
+</tbody></table></div><div class="pulse-key"><span>{{t $.Lang "qt_samples"}}</span><span class="pulse-state" data-signal="observed">{{t $.Lang "qt_pass"}}</span><span class="pulse-state" data-signal="issue">{{t $.Lang "path_result_issue"}}</span><span class="pulse-state" data-signal="unconfirmed">{{t $.Lang "path_result_unconfirmed"}}</span><span class="pulse-state">{{t $.Lang "unknown"}}</span></div>
+<small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
+<div data-board="fleet" data-overview-capacity>
+{{if gt (countTotal .Contacts) (len .Fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .Fleet.Nodes.Items) (countTotal .Contacts)}} <a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></div>{{end}}
+{{$fleet:=.Fleet}}{{$location:=false}}{{$ipv4:=false}}
+{{range .Fleet.Nodes.Items}}{{if nodeLocation .}}{{$location = true}}{{end}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
+{{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
+<th>{{t $.Lang "node"}}</th>{{if $location}}<th>{{t $.Lang "ov_city"}}</th>{{end}}<th>{{t $.Lang "status"}}</th><th>CPU</th><th>RAM</th><th>{{t $.Lang "ov_disk"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th><th>{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th>IPv4</th>{{end}}</tr></thead><tbody>
+{{range .Fleet.Nodes.Items}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
+{{$contact:=nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}
+<tr data-state="{{$contact}}"><td><a href="/monitoring?node={{.Node}}">{{template "node_name" .}}</a></td>{{if $location}}<td>{{or (nodeLocation .) "—"}}</td>{{end}}
+<td><span class="status s-{{$contact}}">{{if $contact}}{{t $.Lang (printf "node_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
+<td>{{with $rate}}{{percent .CPU}}{{else}}—{{end}}</td>
+{{if and $res $res.Capacity}}<td>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
+<td>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
+{{template "fleet_rates" $rate}}
+<td class="ov-sample">{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
+{{if $ipv4}}<td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}
+</tbody></table></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}
+</div><p hidden data-empty class="empty">{{t $.Lang "ov_empty"}}</p></section>
 <div class="workspace-grid overview-grid">
 <section class="card summary-card" data-overview-management data-overview-contact>
 <div class="section-head"><h2>{{t $.Lang "ov_nodes"}}</h2><a href="/monitoring">{{t $.Lang "ov_all"}}</a></div>
@@ -68,51 +120,6 @@
 <span data-lifecycle-bucket="{{.State}}" {{if not .Count}}hidden{{end}} class="ov-dot s-{{.State}}" title="{{t $.Lang (printf "overview_lifecycle_%s" .State)}}">{{.Count}} {{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else if eq .State "inactive"}}{{t $.Lang "ov_off"}}{{else if eq .State "mixed"}}{{t $.Lang "ov_mixed"}}{{else}}{{t $.Lang "ov_unknown"}}{{end}}</span>{{end}}</div></section>
 {{template "traffic_card" (dict "Lang" $.Lang "overview" true "traffic" .Traffic "at" .AsOf "total" (countTotal .Contacts) "preview" (len .Fleet.Summary.Preview))}}</div>
 {{template "automatic_checks" (dict "page" $ "overview" true)}}
-<section class="overview-signal" data-overview-findings>
-<a href="/monitoring?view=incidents&amp;state=active" class="{{if .RecordedFindings}}ov-alert{{end}}">{{template "panel_icon" "alert"}}{{t $.Lang "ov_find"}} <bdi>{{.RecordedFindings}}</bdi></a>
-{{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL false .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
-<div class="context-actions"><a href="/connectivity/connections?state=active">{{t $.Lang "connections"}} <bdi>{{countTotal .Connections}}</bdi></a><a href="/monitoring?view=services">{{t $.Lang "services"}} <bdi>{{countTotal .Services}}</bdi></a><a href="/operations">{{template "panel_icon" "operations"}}{{t $.Lang "operations"}}</a></div></section>
-<section class="card ov-board">
-<div class="ov-tools" hidden><div class="ov-switch">
-<button type="button" data-view="connections">{{t $.Lang "ov_tunnels"}}</button>
-<button type="button" data-view="fleet">{{t $.Lang "ov_fleet"}}</button>
-<a href="/monitoring/reachability">{{t $.Lang "ov_probes"}}{{template "panel_icon" "chevron-right"}}</a></div>
-<div class="ov-controls">
-<input type="search" aria-label="{{t $.Lang "ov_search"}}" placeholder="{{t $.Lang "ov_search"}}">
-<span class="select-control"><select aria-label="{{t $.Lang "status"}}"><option value="">{{t $.Lang "ov_filter"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>
-<button type="button" data-exceptions aria-pressed="false">{{t $.Lang "ov_except"}}</button>
-<output dir="ltr"></output><button type="button" data-clear>{{t $.Lang "ov_clear"}}</button></div></div>
-<div data-board="connections">
-{{if gt (countTotal .Connections) (len .ConnectionPreview)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .ConnectionPreview) (countTotal .Connections)}} <a href="/connectivity/connections?state=active">{{t $.Lang "ov_all"}}</a></div>{{end}}
-{{if .ConnectionPreview}}<p class="sub ov-note">{{t $.Lang "ov_note"}}</p>{{end}}
-{{$traffic:=false}}{{range .ConnectionPreview}}{{if .Traffic}}{{$traffic = true}}{{end}}{{end}}
-{{if .ConnectionPreview}}<div class="table-wrap"><table><thead><tr>
-<th>{{t $.Lang "ov_tunnel"}}</th><th>{{t $.Lang "ov_path"}}</th><th>{{t $.Lang "ov_engine"}}</th><th>{{t $.Lang "ov_delivery"}}</th>{{if $traffic}}<th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th>{{end}}<th>{{t $.Lang "ov_evidence"}}</th>
-</tr></thead><tbody>{{range .ConnectionPreview}}
-<tr data-state="{{.State}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a></td>
-<td><bdi dir="ltr">{{or .Path "—"}}</bdi></td><td><bdi>{{or .Engine "—"}}</bdi></td>
-<td><span class="status s-unknown" title="{{t $.Lang "ov_no_delivery"}}">{{t $.Lang "ov_no_delivery"}}</span></td>
-{{if $traffic}}<td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Ingress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td><td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Egress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td>{{end}}
-<td><a data-recorded href="{{connectionLink false .Kind .ID}}">{{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></td></tr>{{end}}
-</tbody></table></div>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
-<div data-board="fleet" data-overview-capacity>
-{{if gt (countTotal .Contacts) (len .Fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .Fleet.Nodes.Items) (countTotal .Contacts)}} <a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></div>{{end}}
-{{$fleet:=.Fleet}}{{$location:=false}}{{$ipv4:=false}}
-{{range .Fleet.Nodes.Items}}{{if nodeLocation .}}{{$location = true}}{{end}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
-{{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
-<th>{{t $.Lang "node"}}</th>{{if $location}}<th>{{t $.Lang "ov_city"}}</th>{{end}}<th>{{t $.Lang "status"}}</th><th>CPU</th><th>RAM</th><th>{{t $.Lang "ov_disk"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th><th>{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th>IPv4</th>{{end}}</tr></thead><tbody>
-{{range .Fleet.Nodes.Items}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
-{{$contact:=nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}
-<tr data-state="{{$contact}}"><td><a href="/monitoring?node={{.Node}}">{{template "node_name" .}}</a></td>{{if $location}}<td>{{or (nodeLocation .) "—"}}</td>{{end}}
-<td><span class="status s-{{$contact}}">{{if $contact}}{{t $.Lang (printf "node_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
-<td>{{with $rate}}{{percent .CPU}}{{else}}—{{end}}</td>
-{{if and $res $res.Capacity}}<td>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
-<td>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
-{{template "fleet_rates" $rate}}
-<td class="ov-sample">{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
-{{if $ipv4}}<td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}
-</tbody></table></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}
-</div><p hidden data-empty class="empty">{{t $.Lang "ov_empty"}}</p></section>
 <div class="ov-links"><a href="/node-onboarding">{{t $.Lang "node_add"}}</a><a href="/connectivity/connections/new">{{t $.Lang "connection_new"}}</a>
 <a href="/operations?state=uncertain">{{t $.Lang "overview_uncertain_operations"}}</a><a href="/monitoring?view=incidents">{{t $.Lang "monitoring_incidents"}} · {{.IncidentDomains}}</a></div>
 <details class="card ov-extra" {{if or $.Ops.MonitoringRates $.Ops.OverviewLinkUnavailable}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "ov_more"}}</summary>
@@ -196,6 +203,13 @@
 <div class="context-actions">{{if $inspection}}<a href="{{monitoringBase .Human}}">{{t .Lang "monitoring_fleet"}}</a>{{end}}{{if and (or (not .Human) .HumanView.CanResources) (or (not .Ops.MonitoringCatalog) (ne .Ops.MonitoringCatalog.View "engines"))}}<a class="button" href="{{monitoringBase .Human}}?view=engines&amp;node={{.Ops.Query.Node}}">{{t .Lang "mt_engines"}}</a>{{end}}{{if not .Human}}<a class="button" href="/monitoring/reachability?node={{.Ops.Query.Node}}">{{t .Lang "reachability"}}</a><a class="button" href="/connectivity/path-qualification?node={{.Ops.Query.Node}}">{{t .Lang "path_test_list"}}</a><a class="button" href="/monitoring/retention">{{t .Lang "monitoring_retention"}}</a>{{end}}</div></div>
 {{template "monitoring_tabs" .}}
 {{if .Ops.MonitoringCatalog}}{{template "monitoring_catalog" .}}{{else}}
+{{with .Ops.MonitoringIncidents}}
+<div class="pulse-alerts"><a href="{{monitoringBase $.Human}}?view=incidents&amp;state=active">{{t $.Lang "qt_active"}}
+{{with .Domains}}<strong>{{len .Items}}{{if .NextCursor}}+{{end}}</strong></a>
+{{range .Items}}<span class="pulse-state" data-signal="issue"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi> · {{t $.Lang (printf "monitoring_incident_state_%s" .Checkpoint.ActiveState)}}</span>{{end}}
+{{else}}</a><span>{{t $.Lang "read_unavailable"}}</span>{{end}}</div>
+{{end}}
+{{if .Ops.Quality}}{{template "pulse_report" .}}{{end}}
 {{if .Ops.MonitoringFleet}}{{template "monitoring_fleet" .}}{{end}}
 {{with .Ops.MonitoringNode}}{{template "monitoring_runtime_detail" (dict "lang" $.Lang "node" .Node "epoch" .Epoch "at" .AsOf "owner" (not $.Human) "page" $)}}{{else}}{{if and .Ops.Monitoring .Ops.Monitoring.Collection}}<section class="card"><h2>{{t .Lang "telemetry_runtime_title"}}</h2>{{template "human_monitoring_failure" (dict "page" . "failure" .Ops.Monitoring.Collection)}}</section>{{end}}{{end}}
 {{if and (not .Ops.MonitoringNode) .Ops.Node .Ops.ReadComplete}}<section class="card"><div class="section-head"><h2><a href="/nodes/{{.Ops.Node.Node}}"><bdi>{{.Ops.Node.Node}}</bdi></a></h2><a href="/connectivity?node={{.Ops.Node.Node}}">{{t .Lang "connectivity"}}</a></div>{{template "node_inventory" .}}</section>{{end}}

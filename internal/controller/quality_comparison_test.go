@@ -200,3 +200,81 @@ func TestQualityComparisonWorkloadIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestQualityAlternatePorts(t *testing.T) {
+	at := time.Now()
+	for _, role := range []string{"sender", "receiver"} {
+		for _, variant := range []string{"same", "https", "http_with_endpoint", "udp_echo", "dns", "unasserted", "not_selected", "ambiguous", "stale", "other_target", "other_check", "other_backend", "other_host", "other_profile", "fence", "scope", "transport"} {
+			t.Run(role+"/"+variant, func(t *testing.T) {
+				reads := map[string]pathRankingRead{}
+				var connections []QualityStability
+				for i, id := range []string{"one", "two"} {
+					read := rankFixture(id, "baseline", float64(100+i), 100, at)
+					read.Scope = "current_retained_dependencies_match"
+					d := &read.View.Intent.Directions[0]
+					d.Sender.Dependencies = []protocol.ProbeDependency{{Node: d.Sender.Node, Resource: id, Fence: 1}}
+					d.Receiver.Dependencies = []protocol.ProbeDependency{{Node: d.Receiver.Node, Resource: id, Fence: 1}}
+					d.Protocol = "tcp"
+					d.Service = &protocol.PathService{Entry: "10.0.0.1:3232", ConnectorRole: role}
+					if i == 1 {
+						d.Service.Entry = "10.0.0.1:3434"
+						switch variant {
+						case "other_host":
+							d.Service.Entry = "10.0.0.3:3434"
+						case "other_backend":
+							d.Port++
+						case "other_profile":
+							d.DurationSeconds++
+						case "scope":
+							read.Scope = "current_nodes_no_managed_dependencies_selected"
+						}
+					}
+					m := read.View.Directions[0].Receiver
+					profile := d.ServiceProfile()
+					m.Service, m.ServiceProfile, m.ServiceListener = d.Service, &profile, d.ListenerAddress()
+					m.Workload.Protocol, m.Workload.Version = "TCP", "paired-tcp/1"
+					reads[id] = read
+					node := d.Sender.Node
+					if role == "receiver" {
+						node = d.Receiver.Node
+					}
+					kind := "http"
+					if variant == "udp_echo" || variant == "dns" || variant == "https" {
+						kind = variant
+					}
+					c := QualityCheck{Check: ConnectionCheck{Kind: kind, Node: node, Target: d.Service.Entry, State: "delivery_reply", Layer: "application"}, deps: []protocol.ProbeDependency{d.Sender.Dependencies[0], d.Receiver.Dependencies[0]}, AlternateSHA256: "exact"}
+					if i == 1 {
+						switch variant {
+						case "not_selected":
+							continue
+						case "stale":
+							c.Check.State = "delivery_stale"
+						case "other_target":
+							c.Check.Target = "10.0.0.1:6666"
+						case "other_check":
+							c.AlternateSHA256 = "other"
+						case "fence":
+							c.deps[1].Fence++
+						case "transport":
+							c.Check.Layer = "transport"
+						}
+					}
+					sel := QualityStability{Kind: "workflow", ID: id, Checks: []QualityCheck{c}}
+					if variant == "http_with_endpoint" {
+						endpoint := c
+						endpoint.Check.Kind, endpoint.Check.Layer = "tcp", "endpoint"
+						sel.Checks = []QualityCheck{endpoint, c}
+					}
+					if variant == "ambiguous" && i == 1 {
+						sel.Checks = append(sel.Checks, c)
+					}
+					connections = append(connections, sel)
+				}
+				rows := compareQualityRows([]string{"one", "two"}, reads, at.Add(-time.Minute), at, at, variant != "unasserted", connections...)
+				if (rows[0].Group != 0 && rows[0].Group == rows[2].Group && rows[2].BestSpeed) != (variant == "same" || variant == "https" || variant == "http_with_endpoint") || rows[0].Service.Entry != "10.0.0.1:3232" {
+					t.Fatalf("unexpected grouping or endpoint rewrite %v %v", rows[0], rows[2])
+				}
+			})
+		}
+	}
+}

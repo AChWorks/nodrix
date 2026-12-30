@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/evidence"
@@ -56,7 +57,7 @@ type QualityComparison struct {
 // compareQuality reads only selected runs. Both receipts must fall in
 // [from,until). The caller can assert comparable external conditions,
 // but cannot override the checks on observed workloads or attachments.
-func (s *Store) compareQuality(ctx context.Context, tx pgx.Tx, at time.Time, q QualityQuery, principal *accessPrincipal) ([]QualityComparison, error) {
+func (s *Store) compareQuality(ctx context.Context, tx pgx.Tx, at time.Time, q QualityQuery, principal *accessPrincipal, connections []QualityStability) ([]QualityComparison, error) {
 	ids := q.RunIDs
 	if len(ids) == 0 {
 		return []QualityComparison{}, nil
@@ -71,7 +72,7 @@ func (s *Store) compareQuality(ctx context.Context, tx pgx.Tx, at time.Time, q Q
 			return nil, err
 		}
 	}
-	return compareQualityRows(ids, reads, q.From, q.Until, at, q.Comparable), nil
+	return compareQualityRows(ids, reads, q.From, q.Until, at, q.Comparable, connections...), nil
 }
 
 // Check the same immutable reads used for the report. A missing run must
@@ -141,9 +142,35 @@ func qualityRow(r pathRankingRead, d PathDirectionResult, from, until, at time.T
 	return row
 }
 
+// An alternate TCP ingress port can represent the same workload only
+// after explicit attestation and an exact, current connection lookup.
+// Compare private copies so the reported endpoints remain unchanged.
+func (links qualityLinks) comparisonInput(row *QualityComparison, m evidence.ReceiverMeasurement) evidence.ReceiverMeasurement {
+	if row.Service == nil || m.Service == nil || *row.Service != *m.Service || row.Protocol != "tcp" || row.Scope != "current_retained_dependencies_match" || m.ServiceListener == "" || m.ServiceProfile == nil {
+		return m
+	}
+	v := links.unique(row).check
+	if v == nil || v.Check.Layer != "application" || v.AlternateSHA256 == "" {
+		return m
+	}
+	switch checkSignal(v.Check) {
+	case "observed", "issue", "unconfirmed":
+	default:
+		return m
+	}
+	host, _, err := net.SplitHostPort(m.Service.Entry)
+	if err != nil {
+		return m
+	}
+	service := *m.Service
+	service.Entry = host + "#" + v.AlternateSHA256
+	m.Service = &service
+	return m
+}
+
 // Partition by observed receiver settings before checking each candidate
 // with the shared comparator. Distinct direct path addresses in the same
-// family may be compared. Translated services retain exact endpoints.
+// family may be compared. Translated services retain exact backend endpoints.
 func qualityBucket(v PathRunView, m *evidence.ReceiverMeasurement) string {
 	source, _ := protocol.ParseProbeAddress(m.Source)
 	destination, _ := protocol.ParseProbeAddress(m.Destination)
@@ -178,7 +205,7 @@ func qualitySenderSettings(v PathRunView, d PathDirectionResult) string {
 	return ""
 }
 
-func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, until, at time.Time, comparable bool) []QualityComparison {
+func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, until, at time.Time, comparable bool, connections ...QualityStability) []QualityComparison {
 	rows := []QualityComparison{}
 	type sample struct {
 		index     int
@@ -219,6 +246,7 @@ func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, un
 	}
 	groups := []*group{}
 	buckets := map[string]*group{}
+	links := indexQuality(connections)
 	for _, selected := range samples {
 		row, d := &rows[selected.index], selected.direction
 		m := d.Receiver
@@ -234,6 +262,8 @@ func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, un
 			continue
 		}
 		v := reads[row.RunID].View
+		normalized := links.comparisonInput(row, *m)
+		m = &normalized
 		key := qualityBucket(v, m)
 		g := buckets[key]
 		if g == nil {

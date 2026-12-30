@@ -31,10 +31,13 @@ type MonitoringOverview struct {
 }
 
 // OverviewConnectionTile is a bounded, Owner-only projection of the same
-// recorded lifecycle evidence used for totals. It makes no delivery claim.
+// recorded lifecycle evidence used for totals, with independent observations.
 type OverviewConnectionTile struct {
 	Kind, ID, Name, State, Path, Engine string
 	Traffic                             []ConnectionListTraffic
+	Delivery                            string
+	Samples                             []DeliverySamples
+	Latest                              []QualityComparison
 }
 
 type MonitoringInstanceCount struct {
@@ -178,11 +181,13 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 	kinds, progress := map[string]int64{}, map[string]int64{}
 	var members [][]CreationPairMember
 	var tiles []OverviewConnectionTile
+	var preview []ConnectionSummary
 	count := func(c ConnectionSummary, _ []accessPair, selected []CreationPairMember) (bool, error) {
 		if !c.Retired {
 			kinds[c.Kind]++
 			members = append(members, selected)
 			if int64(len(tiles)) < s.operatingDefaults().ConnectionPreview {
+				preview = append(preview, c)
 				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name, Path: strings.Join(c.Nodes, " ↔ "), Engine: strings.Join(c.Engines, " + ")})
 			}
 			if c.Progress != nil {
@@ -204,12 +209,17 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 	}
 	// Owner-only snapshot. Keep endpoint directions separate; summing
 	// members would double-count bytes traversing both peers.
-	rates := make([]ConnectionSummary, len(tiles))
+	rates := preview
 	if err := s.fillOptionalConnectionListTraffic(ctx, tx, rates, members[:len(tiles)], nil); err != nil {
 		return err
 	}
 	for i := range rates {
 		tiles[i].Traffic = rates[i].Traffic
+	}
+	if len(tiles) > 0 {
+		if err := s.overviewDelivery(ctx, tx, out.AsOf, preview, members[:len(tiles)], tiles); err != nil {
+			return err
+		}
 	}
 	var connections, workflowProgress []OperationalCount
 	for _, kind := range []string{"group", "workflow"} {

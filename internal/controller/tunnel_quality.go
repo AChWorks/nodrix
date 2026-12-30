@@ -8,7 +8,7 @@ import (
 )
 
 // The selected measurements and current connections are independent evidence.
-// Only the scoring step may join them, using exact directional dependencies.
+// Only exact matches may join them, using exact directional dependencies.
 type QualityQuery struct {
 	From        time.Time           `json:"from"`
 	Until       time.Time           `json:"until"`
@@ -107,7 +107,7 @@ func (s *Store) tunnelQuality(ctx context.Context, q QualityQuery, p *accessPrin
 			add(n)
 		}
 	}
-	rows, err := s.compareQuality(ctx, tx, at, q, p)
+	rows, err := s.compareQuality(ctx, tx, at, q, p, r.Connections)
 	if err != nil {
 		return empty, err
 	}
@@ -143,9 +143,7 @@ func (s *Store) tunnelQuality(ctx context.Context, q QualityQuery, p *accessPrin
 		}
 		r.CurrentNodes = append(r.CurrentNodes, node)
 	}
-	if q.Comparable {
-		r.score()
-	}
+	r.score()
 	for i := range r.Measurements {
 		m := &r.Measurements[i]
 		switch {

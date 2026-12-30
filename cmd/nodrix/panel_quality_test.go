@@ -32,9 +32,9 @@ func qualityFixture() *panelQuality {
 		}}
 }
 func TestPanelQuality(t *testing.T) {
-	for _, raw := range []string{"", "&connection=group:prod&run=base&speed=2&comparable=1", "&history_window=date&from=2026-12-29T00:00&until=2026-12-30T00:00&gap=15s&run=test"} {
+	for _, raw := range []string{"", "&comparable=1", "&speed=1", "&connection=group:prod&run=base&speed=2&comparable=1", "&history_window=date&from=2026-12-29T00:00&until=2026-12-30T00:00&gap=15s&run=test"} {
 		var o panelOperations
-		if ok, e := monitoringCatalogQuery(httptest.NewRequest("GET", "/monitoring?view=quality"+raw, nil), &o); !ok || e != nil || o.Quality == nil {
+		if ok, e := monitoringCatalogQuery(httptest.NewRequest("GET", "/monitoring?view=quality"+raw, nil), &o); !ok || e != nil || o.Quality == nil || o.Quality.Automatic != (raw == "") {
 			t.Fatal(raw, e)
 		}
 	}
@@ -53,9 +53,38 @@ func TestPanelQuality(t *testing.T) {
 		if e := tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
 			t.Fatal(e)
 		}
+		if i, j := strings.Index(b.String(), "pulse-summary"), strings.Index(b.String(), "quality-form"); i < 0 || j < i {
+			t.Fatal("report should precede filters")
+		}
 		for _, s := range []string{"unique-incident", "87.50%", "97.00 Mbps", "31.12 ms", "60.00 s", "/connectivity/path-qualification", panelText(l, "qt_outside_window")} {
 			if !strings.Contains(b.String(), s) {
 				t.Fatalf("missing %s: %s", l, s)
+			}
+		}
+	}
+}
+
+func TestPanelQualityMissingHistory(t *testing.T) {
+	tpl, e := newPanelTemplate()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, state := range []string{"unknown", "empty", "denied"} {
+			v := panelPresentationFixture(lang, "monitoring_quality")
+			c := controller.QualityCheck{HistoryAvailable: state != "denied"}
+			if state == "unknown" {
+				c.Hours = []controller.MonitoringHour{{Probe: &controller.HourProbe{Unknown: 1}}}
+				c.Unknown = 1
+			}
+			v.Ops.Quality.Report.Connections[0].Checks = []controller.QualityCheck{c}
+			var b bytes.Buffer
+			if e := tpl.ExecuteTemplate(&b, "pulse_report", v); e != nil {
+				t.Fatal(e)
+			}
+			got := b.String()
+			if strings.Contains(got, "<meter") || strings.Contains(got, panelText(lang, "qt_no_samples")) != (state == "empty") || strings.Contains(got, panelText(lang, "qt_hidden")) != (state == "denied") || strings.Contains(got, "1 / 0 / 0") != (state == "unknown") {
+				t.Fatal(lang, state)
 			}
 		}
 	}

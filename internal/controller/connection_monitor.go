@@ -193,7 +193,7 @@ func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Tim
 
 // A period report may retain the authorized current definition alongside
 // the projection. Do not rediscover probes with separate visibility rules.
-func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember, principal *accessPrincipal, detail bool, selected func(ConnectionCheck, *protocol.ProbeConfiguration)) error {
+func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember, principal *accessPrincipal, detail bool, selected func(int, ConnectionCheck, *protocol.ProbeConfiguration)) error {
 	byID := map[string][]int{}
 	var ids, nodes []string
 	for i, r := range rows {
@@ -283,7 +283,7 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 				}
 				row.Checks = append(row.Checks, check)
 				if selected != nil {
-					selected(check, v.Configuration)
+					selected(i, check, v.Configuration)
 				}
 			}
 		}

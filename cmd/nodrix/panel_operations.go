@@ -633,6 +633,7 @@ func (p *panel) operationalMonitoring(w http.ResponseWriter, r *http.Request, s 
 			p.fail(w, r, v, "monitoring.fleet", err)
 			return
 		}
+		p.loadFleetQuality(w, ctx, &v, s)
 		p.render(w, r, v, 200)
 		return
 	}
