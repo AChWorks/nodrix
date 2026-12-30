@@ -423,13 +423,13 @@ func (c *operatorConsole) frpForm(v url.Values) error {
 // recovery command retains its original contract.
 func (c *operatorConsole) recoveryMenu() error {
 	items := recoveryMenuActions()
+	page := 0
 	for {
-		c.heading("Backup and recovery", "پشتیبان‌گیری و بازیابی")
+		var rows []string
 		for i, e := range items {
-			fmt.Fprintf(c.out, "%d. %s\n", i+1, c.tr(e.en, e.fa))
+			rows = append(rows, fmt.Sprintf("%d. %s", i+1, c.tr(e.en, e.fa)))
 		}
-		c.line("0. Back", "0. بازگشت")
-		v, err := c.ask("Select (/back)", "انتخاب (/back)", "")
+		v, err := c.menuChoice(&page, "Backup and recovery", "پشتیبان‌گیری و بازیابی", rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select (/back)", "انتخاب (/back)"))
 		if err != nil {
 			return err
 		}

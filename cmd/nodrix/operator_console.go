@@ -56,15 +56,10 @@ func (c *operatorConsole) line(en, fa string) {
 	fmt.Fprintln(c.out, c.tr(en, fa))
 }
 
-func (c *operatorConsole) heading(en, fa string) {
-	if c.full {
-		fmt.Fprint(c.out, "\x1b[2J\x1b[H")
-	}
-	title := "NODRIX"
-	if c.color {
-		title = "\x1b[1;36mNODRIX\x1b[0m"
-	}
-	fmt.Fprintln(c.out, title+"  |  "+c.tr(en, fa))
+// Return the visible heading for menu layout without terminal control codes.
+func (c *operatorConsole) heading(en, fa string) string {
+	var header strings.Builder
+	fmt.Fprintln(&header, "NODRIX  |  "+c.tr(en, fa))
 	if info, ok := debug.ReadBuildInfo(); ok {
 		version := info.Main.Version
 		for _, setting := range info.Settings {
@@ -72,13 +67,13 @@ func (c *operatorConsole) heading(en, fa string) {
 				version = setting.Value
 			}
 		}
-		fmt.Fprintln(c.out, c.tr("Build:", "نسخه:"), version)
+		fmt.Fprintln(&header, c.tr("Build:", "نسخه:"), version)
 	}
 	if c.role != "" {
-		fmt.Fprintln(c.out, c.tr("Role:", "نقش:"), c.role)
+		fmt.Fprintln(&header, c.tr("Role:", "نقش:"), c.role)
 	}
 	if c.socket != "" {
-		fmt.Fprintln(c.out, c.tr("Local socket:", "سوکت محلی:"), strconv.Quote(c.socket))
+		fmt.Fprintln(&header, c.tr("Local socket:", "سوکت محلی:"), strconv.Quote(c.socket))
 		state := c.tr("not observed", "هنوز بررسی نشده")
 		switch c.lastLocalResponse {
 		case "received":
@@ -86,9 +81,15 @@ func (c *operatorConsole) heading(en, fa string) {
 		case "failed":
 			state = c.tr("last request failed", "آخرین درخواست ناموفق بود")
 		}
-		fmt.Fprintln(c.out, c.tr("Local API:", "API محلی:"), state)
+		fmt.Fprintln(&header, c.tr("Local API:", "API محلی:"), state)
 	}
-	fmt.Fprintln(c.out, strings.Repeat("-", 32))
+	header.WriteString(strings.Repeat("-", 32))
+	text := header.String()
+	if c.full {
+		fmt.Fprint(c.out, "\x1b[2J\x1b[H")
+	}
+	fmt.Fprintln(c.out, strings.Replace(text, "NODRIX", terminalStatusLabel("NODRIX", "36", c.color), 1))
+	return text
 }
 
 // One read at a time. Context cancellation ends this console, rather than
@@ -583,7 +584,7 @@ func (c *operatorConsole) menu(installOnly bool) error {
 		if err != nil && !errors.Is(err, errConsoleBack) {
 			c.result(nil, err)
 		}
-		if choice == "4" || err != nil && !errors.Is(err, errConsoleBack) {
+		if (choice == "4" || err != nil) && !errors.Is(err, errConsoleBack) {
 			if _, e := c.ask("Enter to return", "برای بازگشت Enter بزنید", ""); e != nil && !errors.Is(e, errConsoleBack) {
 				if errors.Is(e, io.EOF) {
 					return nil
@@ -624,13 +625,13 @@ func (c *operatorConsole) operationsMenu() error {
 		actions[a.action] = a
 	}
 	groups := consoleGroups(c.role)
+	page := 0
 	for {
-		c.heading("Operations and monitoring", "عملیات و مانیتورینگ")
+		var rows []string
 		for i, g := range groups {
-			fmt.Fprintf(c.out, "%d. %s\n", i+1, c.tr(g.en, g.fa))
+			rows = append(rows, fmt.Sprintf("%d. %s", i+1, c.tr(g.en, g.fa)))
 		}
-		c.line("0. Back", "0. بازگشت")
-		v, err := c.ask("Select", "انتخاب", "")
+		v, err := c.menuChoice(&page, "Operations and monitoring", "عملیات و مانیتورینگ", rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select", "انتخاب"))
 		if err != nil {
 			return err
 		}
@@ -656,8 +657,9 @@ func (c *operatorConsole) operationsMenu() error {
 }
 
 func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleAction) error {
+	page := 0
 	for {
-		c.heading(g.en, g.fa)
+		var rows []string
 		for i, id := range g.actions {
 			a := actions[id]
 			if id == "guided-connection" {
@@ -681,10 +683,9 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 			} else if id == "guided-registration" {
 				a = consoleAction{en: "Guided node registration (digests)", fa: "ثبت راهنمای نود (Digestها)"}
 			}
-			fmt.Fprintf(c.out, "%d. %s\n", i+1, c.tr(a.en, a.fa))
+			rows = append(rows, fmt.Sprintf("%d. %s", i+1, c.tr(a.en, a.fa)))
 		}
-		c.line("0. Back", "0. بازگشت")
-		v, err := c.ask("Select (/back)", "انتخاب (/back)", "")
+		v, err := c.menuChoice(&page, g.en, g.fa, rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select (/back)", "انتخاب (/back)"))
 		if err != nil {
 			return err
 		}

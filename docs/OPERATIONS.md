@@ -334,6 +334,11 @@ offers EN/FA menus, numeric selection (including Persian digits),
 and bidirectional display depend on the terminal emulator. Noninteractive
 structured CLI commands and JSON output are unchanged.
 
+**After Preview 5** long numbered menus adapt to the terminal height.
+Use `/next` and `/prev` when the page indicator appears, or enter the
+original option number from any page. Line mode prints the entire menu.
+Use `/back` at either log prompt to return immediately.
+
 **Installation & setup** composes the existing local lifecycle operations.
 Prepare new Controller or Agent configuration using the guide. Controller
 selects an epoch, existing database connection (a protected DSN text file,
