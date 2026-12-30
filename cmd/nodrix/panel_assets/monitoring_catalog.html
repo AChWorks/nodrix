@@ -6,6 +6,7 @@
 {{if or (not .Human) .HumanView.CanMonitorConnections}}<a href="{{$base}}?view=connections" {{if eq $view "connections"}}aria-current="page"{{end}}>{{t .Lang "connections"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorServices}}<a href="{{$base}}?view=services" {{if eq $view "services"}}aria-current="page"{{end}}>{{t .Lang "services"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorPaths}}<a href="{{$base}}?view=paths" {{if eq $view "paths"}}aria-current="page"{{end}}>{{t .Lang "mt_measurements"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanQuality}}<a href="{{$base}}?view=quality" {{if eq $view "quality"}}aria-current="page"{{end}}>{{t .Lang "qt_title"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorIncidents}}<a href="{{$base}}?view=incidents" {{if eq $view "incidents"}}aria-current="page"{{end}}>{{t .Lang "monitoring_incidents"}}</a>{{end}}
 </nav>
 {{end}}
@@ -38,10 +39,13 @@
 {{if and (eq $c.View "connections") (or .Ops.Connection .Ops.Connections)}}<p hidden data-check-error role="status">{{t .Lang "monitor_retry"}}</p>{{end}}
 {{if eq $c.View "engines"}}
 {{template "monitoring_instances" .}}
+{{else if eq $c.View "quality"}}
+{{if .Ops.Quality}}{{template "quality" .}}{{end}}
 {{else if eq $c.View "incidents"}}
 {{template "monitoring_incidents" .}}
 {{else if $c.ID}}
 <nav class="context-actions"><a class="button" href="{{monitoringCatalogURL . "" ""}}">{{t .Lang "monitoring_back_to_list"}}</a>
+{{if and .Ops.Connection (not .Ops.Connection.Retired) (or (not .Human) .HumanView.CanQuality)}}<a class="button" href="{{$base}}?view=quality&amp;connection={{.Ops.Connection.Kind}}:{{.Ops.Connection.ID}}">{{t .Lang "qt_title"}}</a>{{end}}
 {{if .Ops.Connection}}<a class="button" href="{{connectionLink .Human .Ops.Connection.Kind .Ops.Connection.ID}}">{{t .Lang "connection_detail"}}</a>{{end}}
 {{if .Ops.Service}}<a class="button" href="{{if .Human}}/human/services/edit{{else}}/connectivity/services/edit{{end}}?id={{.Ops.Service.Record.ID}}">{{if or (not .Human) (.HumanView.CanEditService .Ops.Service)}}{{t .Lang "service_edit"}}{{else}}{{t .Lang "details"}}{{end}}</a>{{end}}
 {{if and (not .Human) .Ops.PathRun}}<a class="button" href="/connectivity/path-qualification/{{.Ops.PathRun.Intent.ID}}">{{t .Lang "path_detail"}}</a>{{end}}</nav>

@@ -516,13 +516,17 @@ func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *
 	serviceOnly := create("operator-associated-service", serviceGrants)
 	editor := create("operator-associated-editor", append(append([][3]string{}, serviceGrants...), [3]string{"service_save", "*", "service:" + id}))
 	otherEditor := create("operator-associated-other-editor", append(append([][3]string{}, serviceGrants...), [3]string{"service_save", "*", "service:another-service"}))
-	full := create("operator-associated-full", append(append([][3]string{}, serviceGrants...), [3]string{"diagnosis", node, link.Key()}, [3]string{"path_runs", "*", "*"}, [3]string{"path_run", "*", "*"}))
+	full := create("operator-associated-full", append(append([][3]string{}, serviceGrants...), [3]string{"diagnosis", node, link.Key()}, [3]string{"path_runs", "*", "*"}, [3]string{"path_run", "*", "*"}, [3]string{"tunnel_quality", "*", "*"}))
+	serviceOnly.get("/human/monitoring?view=quality&connection=group:"+id, 403)
 	for _, lang := range []string{"en", "fa"} {
 		for _, client := range []*panelTestClient{owner, full} {
 			prefix := "/human/monitoring"
 			if client == owner {
 				prefix = "/monitoring"
 			}
+			report := client.get(prefix+"?view=quality&connection=group:"+id+"&run=fixture-assoc-forward&lang="+lang, 200)
+			requirePanelText(t, report, panelText(lang, "qt_window"))
+			requirePanelText(t, report, panelText(lang, "qt_receiver_evidence_unqualified"))
 			connection := client.get(prefix+"?view=connections&kind=group&id="+id+"&lang="+lang, 200)
 			requirePanelText(t, connection, "data-runtime-components")
 			requirePanelText(t, connection, "UNKNOWN")

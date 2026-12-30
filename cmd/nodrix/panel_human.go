@@ -47,6 +47,7 @@ type panelHumanView struct {
 	CanEngineDiscovery, ResourcesUnavailable                   bool
 	CanMonitoring                                              bool
 	CanMonitorConnections, CanMonitorServices, CanMonitorPaths bool
+	CanQuality                                                 bool
 	CanMonitorIncidents, CanIncidentTimeline                   bool
 	CanServices, CanServiceSave, CanConnections                bool
 	CanConnectionNew, CanConnectionSave, CanConnectionCorrect  bool
@@ -234,6 +235,9 @@ func humanNav(v *panelHumanView, a controller.HumanAccount) {
 		}
 		if g.Operation == "path_runs" || g.Operation == "path_run" || g.Operation == "*" {
 			v.CanMonitorPaths, v.CanMonitoring = true, true
+		}
+		if g.Operation == "tunnel_quality" || g.Operation == "*" {
+			v.CanQuality, v.CanMonitoring = true, true
 		}
 		if g.Operation == "jobs" || g.Operation == "*" {
 			v.CanJobs = true

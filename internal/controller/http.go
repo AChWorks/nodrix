@@ -252,6 +252,25 @@ func (s *Store) LocalWithOwnerCreation(requestTimeout time.Duration, owner func(
 		}
 		localapi.JSON(w, 200, v)
 	})
+	m.HandleFunc("POST /v1/tunnel-quality", func(w http.ResponseWriter, r *http.Request) {
+		var q QualityQuery
+		if err := localapi.Decode(r, &q); err != nil {
+			s.invalid(w, r, "quality.decode", err, "invalid quality query JSON")
+			return
+		}
+		if err := q.Validate(); err != nil {
+			s.invalid(w, r, "quality.validate", err, "check the report window, weights and unique selections")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+		defer cancel()
+		report, err := s.TunnelQuality(ctx, q)
+		if err != nil {
+			s.sendError(w, r, err)
+			return
+		}
+		localapi.JSON(w, http.StatusOK, report)
+	})
 	m.HandleFunc("POST /v1/path-rank", func(w http.ResponseWriter, r *http.Request) {
 		var q PathRankingQuery
 		if err := localapi.Decode(r, &q); err != nil {

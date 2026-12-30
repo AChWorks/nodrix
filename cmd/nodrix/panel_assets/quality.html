@@ -1,0 +1,84 @@
+{{define "quality"}}
+{{$l := .Lang}}{{$x := .Ops.Quality}}{{$base := monitoringBase .Human}}
+<section class="card quality">
+<div class="section-head"><h2>{{t $l "qt_heading"}}</h2>{{if not .Human}}<a class="button" href="/connectivity/path-qualification">{{t $l "path_qualification"}}</a>{{else if .HumanView.CanMonitorPaths}}<a class="button" href="{{$base}}?view=paths">{{t $l "mt_measurements"}}</a>{{end}}</div>
+<p class="sub">{{t $l "qt_hint"}}</p>
+<form method="get" action="{{$base}}" class="quality-form">
+<input type="hidden" name="view" value="quality">
+<div class="inline-form"><label>{{t $l "time_range_label"}}<span class="select-control"><select name="history_window">
+<option value="past_hour" {{if eq $x.Window "past_hour"}}selected{{end}}>{{t $l "past_hour"}}</option>
+<option value="past_day" {{if eq $x.Window "past_day"}}selected{{end}}>{{t $l "past_day"}}</option>
+<option value="past_week" {{if eq $x.Window "past_week"}}selected{{end}}>{{t $l "past_week"}}</option>
+<option value="past_month" {{if eq $x.Window "past_month"}}selected{{end}}>{{t $l "past_month"}}</option>
+<option value="date" {{if eq $x.Window "date"}}selected{{end}}>{{t $l "date_custom"}}</option>
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<fieldset class="date-fields" data-auth-when="history_window:date"><div class="two-col">
+<label>{{t $l "monitoring_from"}}<input name="from" {{with historyFilterDate $x.From}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
+<label>{{t $l "monitoring_until"}}<input name="until" {{with historyFilterDate $x.Until}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
+</div></fieldset></div>
+<div class="two-col">
+<div><h3>{{t $l "connections"}}</h3>
+<div class="quality-options">{{range $x.Connections}}<label class="quality-check"><input type="checkbox" name="connection" value="{{.ID}}" {{if .Checked}}checked{{end}}><span><bdi dir="auto">{{.Title}}</bdi>{{if .Detail}}<small class="sub"><bdi dir="ltr">{{.Detail}}</bdi></small>{{end}}</span></label>{{else}}<p class="sub">{{t $l "mt_no_connection"}}</p>{{end}}</div>
+{{if $x.MoreConnections}}<button class="button" name="more_connections" value="{{$x.MoreConnections}}">{{t $l "qt_more"}}</button>{{end}}</div>
+<div><h3>{{t $l "qt_runs"}}</h3>
+<div class="quality-options">{{range $x.Runs}}<label class="quality-check"><input type="checkbox" name="run" value="{{.ID}}" {{if .Checked}}checked{{end}}><span><bdi dir="auto">{{.Title}}</bdi>{{if .Detail}}<small class="sub"><bdi dir="ltr">{{.Detail}}</bdi></small>{{end}}</span></label>{{else}}<p class="sub">{{t $l "mt_no_runs"}}</p>{{end}}</div>
+{{if $x.MoreRuns}}<button class="button" name="more_runs" value="{{$x.MoreRuns}}">{{t $l "qt_more"}}</button>{{end}}</div>
+</div>
+<details class="record"><summary>{{t $l "mt_exact"}}</summary><div class="two-col">
+<label>{{t $l "qt_ids"}}<input dir="ltr" name="extra_connections" placeholder="workflow:… group:…"></label>
+<label>{{t $l "qt_runids"}}<input dir="ltr" name="extra_runs"></label></div></details>
+<label class="quality-check"><input type="checkbox" name="comparable" value="1" {{if $x.Query.Comparable}}checked{{end}}><span>{{t $l "qt_confirm"}}</span></label>
+<details class="record" {{if or $x.Query.Weights.Speed $x.Query.Weights.Latency $x.Query.Weights.Stability $x.Gap}}open{{end}}><summary>{{t $l "qt_weights"}}</summary>
+<p class="sub">{{t $l "qt_formula"}}</p><p class="sub">{{t $l "qt_scale"}}</p>
+<div class="inline-form">
+<label>{{t $l "qt_speed"}}<input type="number" step="any" min="0" dir="ltr" name="speed" value="{{$x.Query.Weights.Speed}}"></label>
+<label>{{t $l "qt_latency"}}<input type="number" step="any" min="0" dir="ltr" name="latency" value="{{$x.Query.Weights.Latency}}"></label>
+<label>{{t $l "qt_stability"}}<input type="number" step="any" min="0" dir="ltr" name="stability" value="{{$x.Query.Weights.Stability}}"></label>
+<label>{{t $l "qt_gap"}}<input name="gap" dir="ltr" placeholder="30s" value="{{$x.Gap}}"></label></div></details>
+<div class="context-actions"><button class="primary" name="report" value="1">{{t $l "qt_show"}}</button><a class="button" href="{{$base}}?view=quality">{{t $l "mt_filters"}}</a></div>
+</form></section>
+{{with $x.Report}}
+<section class="card quality"><h2>{{t $l "qt_window"}}</h2>
+<p><bdi dir="ltr">{{date .From}} → {{date .Until}}</bdi></p>
+<details class="record"><summary>{{t $l "mt_scope"}}</summary><p class="sub">{{t $l "qt_notice"}}</p></details>
+{{if .CurrentNodes}}<h3>{{t $l "qt_resources"}}</h3><div class="quality-grid">{{range .CurrentNodes}}<div><strong><bdi>{{.Node}}</bdi></strong><p dir="ltr">CPU {{qualityValue .CPU 100 "%"}} · RAM {{qualityValue .RAM 100 "%"}}</p>{{if not .ObservedAt.IsZero}}<small class="sub"><bdi>{{date .ObservedAt}}</bdi></small>{{end}}</div>{{end}}</div>{{end}}</section>
+{{if .Measurements}}
+<section class="card quality"><h2>{{t $l "qt_runs"}}</h2><p class="sub">{{t $l "qt_direction"}}</p>
+<div class="table-wrap"><table><thead><tr><th>{{t $l "qt_run"}}</th><th>{{t $l "qt_speed"}}</th><th>{{t $l "qt_latency"}}</th><th>{{t $l "qt_udp"}}</th><th>{{t $l "qt_stability"}}</th><th>{{t $l "qt_score"}}</th><th>{{t $l "qt_group"}}</th></tr></thead><tbody>
+{{range .Measurements}}
+<tr><td data-label="{{t $l "qt_run"}}"><a href="{{$base}}?view=paths&amp;id={{.RunID}}"><bdi dir="ltr">{{if .Sender}}{{.Sender}} → {{.Receiver}}{{else}}{{.RunID}}{{end}}</bdi></a>
+<details><summary><bdi>{{.Protocol}}</bdi> · {{t $l "details"}}</summary><small class="sub"><bdi>{{.RunID}}</bdi>{{if .Sender}}<br><bdi dir="ltr">{{.Source}} → {{.Destination}} · {{.Port}}</bdi><br><bdi dir="ltr">{{.DurationSeconds}} s × {{.Streams}}</bdi>{{end}}{{if .ReceivedAt}}<br><bdi>{{date .ReceivedAt}}</bdi>{{end}}{{if .ConnectionID}}<br><bdi>{{.ConnectionKind}}:{{.ConnectionID}}</bdi>{{end}}</small></details></td>
+<td data-label="{{t $l "qt_speed"}}"><bdi dir="ltr">{{qualityValue .GoodputBPS 0.000001 " Mbps"}}</bdi>{{if .BestSpeed}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
+<td data-label="{{t $l "qt_latency"}}"><bdi dir="ltr">{{qualityValue .RTTMS 1 " ms"}}</bdi>{{if .BestLatency}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
+<td data-label="{{t $l "qt_udp"}}"><bdi dir="ltr">{{qualityValue .LossPercent 1 "%"}} / {{qualityValue .JitterMS 1 " ms"}}</bdi></td>
+<td data-label="{{t $l "qt_stability"}}"><bdi dir="ltr">{{qualityValue .Stability 100 "%"}}</bdi></td>
+<td data-label="{{t $l "qt_score"}}"><bdi>{{qualityValue .Score 1 ""}}</bdi>{{if and .Group (not .Score)}}<small class="sub">{{t $l (printf "qt_%s" .ScoreState)}}</small>{{end}}{{if .BestScore}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
+<td data-label="{{t $l "qt_group"}}">{{if .Group}}{{.Group}}{{if .LatencyGroup}}<small class="sub"><bdi>RTT · {{.LatencyGroup}}</bdi></small>{{end}}{{else}}{{t $l (printf "qt_%s" .State)}}{{end}}</td></tr>
+{{end}}</tbody></table></div></section>{{end}}
+{{range $c := .Connections}}
+<section class="card quality"><div class="section-head"><h2><a href="{{$base}}?view=connections&amp;kind={{.Kind}}&amp;id={{.ID}}"><bdi>{{if .Name}}{{.Name}}{{else}}{{.ID}}{{end}}</bdi></a></h2><small class="sub"><bdi>{{.Kind}} · {{.ID}} · r{{.Revision}}</bdi></small></div>
+{{range .Checks}}
+<div class="record"><div class="section-head"><h3><bdi dir="ltr">{{.Check.Node}} → {{.Check.Target}}</bdi></h3><span class="status"><bdi>{{.Provider}} · {{.Check.Kind}} · {{.Check.ID}}</bdi></span></div>
+{{if .HistoryAvailable}}
+<div class="quality-grid">
+<div>{{t $l "qt_success"}}<strong><bdi>{{qualityValue .SuccessFraction 100 "%"}}</bdi></strong>{{if .Group}}<span class="status">{{t $l "qt_group"}} {{.Group}}{{if .BestStability}} · {{t $l "qt_best"}}{{end}}</span>{{end}}</div>
+<div>{{t $l "qt_misses"}}<strong><bdi dir="ltr">{{.Failed}} / {{.Unanswered}}</bdi></strong></div>
+<div>{{t $l "qt_missing"}}<strong><bdi dir="ltr">{{.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></strong></div>
+<div>{{t $l "qt_total"}}<strong><bdi dir="ltr">{{qualityValue .DowntimeSeconds 1 " s"}}</bdi></strong></div>
+<div>{{t $l "qt_mean"}}<strong><bdi dir="ltr">{{qualityValue .MeanRecoverySeconds 1 " s"}}</bdi></strong></div>
+</div>
+{{if and (not .Group) $x.Query.Comparable .Hours}}<p class="sub">{{t $l "qt_no_peer"}}</p>{{end}}
+{{if .Hours}}<details class="record"><summary>{{t $l "qt_trend"}} · {{t $l "qt_pass"}} {{.Success}}</summary>
+<p class="sub"><bdi dir="ltr">{{date .First}} → {{date .Last}}</bdi> · {{t $l "qt_cadence"}} <bdi dir="ltr">{{.Interval}} / {{.MaxGap}}</bdi></p>
+<div class="table-wrap"><table><thead><tr><th>UTC</th><th>{{t $l "qt_success"}}</th><th>{{t $l "qt_pass"}}</th><th>{{t $l "qt_misses"}}</th><th>{{t $l "qt_missing"}}</th></tr></thead>
+<tbody>{{range .Hours}}<tr><td data-label="UTC"><bdi>{{date .Hour}}</bdi></td><td data-label="{{t $l "qt_success"}}">{{if .Probe.SuccessFraction}}<meter min="0" max="1" value="{{.Probe.SuccessFraction}}" aria-label="{{t $l "qt_success"}}"></meter> {{end}}<bdi>{{qualityValue .Probe.SuccessFraction 100 "%"}}</bdi></td><td data-label="{{t $l "qt_pass"}}">{{.Probe.Success}}</td><td data-label="{{t $l "qt_misses"}}"><bdi dir="ltr">{{.Probe.Failed}} / {{.Probe.Unanswered}}</bdi></td><td data-label="{{t $l "qt_missing"}}"><bdi dir="ltr">{{.Probe.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></td></tr>{{end}}</tbody></table></div></details>
+{{else}}<p class="sub">{{t $l "qt_no_samples"}}</p>{{end}}
+{{if not $c.IncidentsAvailable}}<p class="sub">{{t $l "qt_hidden"}}</p>{{else if .Incidents}}
+<h3>{{t $l "monitoring_incidents"}}</h3><div class="table-wrap"><table><thead><tr><th>{{t $l "state"}}</th><th>{{t $l "qt_start"}}</th><th>{{t $l "qt_end"}}</th><th>{{t $l "qt_span"}}</th></tr></thead>
+<tbody>{{range .Incidents}}<tr><td data-label="{{t $l "state"}}">{{t $l (printf "qt_%s" .State)}}{{if .Partial}} · {{t $l "qt_partial"}}{{end}}<small class="sub"><bdi>{{.PolicyID}} · {{.ID}}</bdi></small></td><td data-label="{{t $l "qt_start"}}"><bdi>{{date .OpenedAt}}</bdi></td><td data-label="{{t $l "qt_end"}}">{{if .ResolvedAt}}<bdi>{{date .ResolvedAt}}</bdi>{{else}}—{{end}}</td><td data-label="{{t $l "qt_span"}}"><bdi dir="ltr">{{qualityValue .Seconds 1 " s"}}</bdi></td></tr>{{end}}</tbody></table></div>
+{{else}}<p class="sub">{{if .PolicyCount}}{{t $l "qt_no_incidents"}}{{else}}{{t $l "qt_no_policy"}}{{end}}</p>{{end}}
+{{else}}<p class="sub">{{t $l "qt_hidden"}}</p>{{end}}</div>
+{{else}}<p class="sub">{{t $l "qt_no_checks"}}</p>{{end}}
+</section>{{end}}
+{{end}}
+{{end}}

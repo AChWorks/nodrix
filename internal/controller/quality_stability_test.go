@@ -1,0 +1,269 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/AChWorks/nodrix/internal/evidence"
+	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
+)
+
+func TestQualityStabilityComparability(t *testing.T) {
+	source := ConnectionCheck{Node: "agent-a"}
+	def := protocol.ProbeDefinition{Interval: "1m", Spec: protocol.NativeProbeSpec{Kind: "http", Layer: "application", ID: "check", Address: "192.0.2.1", Port: 8080, Dependencies: []protocol.ProbeDependency{{Node: "agent-a"}}}}
+	c := protocol.ProbeConfiguration{State: "local", Effective: &def}
+	v := newQualityCheck(source, &c, 0)
+	if v.MaxGap != 3*time.Minute || len(v.deps) != 1 || len(def.Spec.Dependencies) != 1 {
+		t.Fatal("definition lost")
+	}
+	def.Spec.ID = "check2"
+	def.Interval = "60s"
+	def.Spec.Dependencies[0].Node = "other"
+	if newQualityCheck(source, &c, time.Minute).ComparisonSHA256 != v.ComparisonSHA256 {
+		t.Fatal("equivalent settings")
+	}
+	def.Spec.Port++
+	other := newQualityCheck(source, &c, time.Minute)
+	if other.ComparisonSHA256 == v.ComparisonSHA256 || other.AlternateSHA256 != v.AlternateSHA256 || other.MaxGap != time.Minute {
+		t.Fatal("alternate ingress")
+	}
+	for _, change := range []func(*protocol.ProbeDefinition){
+		func(d *protocol.ProbeDefinition) { d.Spec.Address = "2001:db8::1" },
+		func(d *protocol.ProbeDefinition) { d.Spec.ExpectedStatus = 204 },
+		func(d *protocol.ProbeDefinition) { d.Spec.SourceLocation.Network = "different" },
+		func(d *protocol.ProbeDefinition) {
+			d.Spec.Service = &protocol.ProbeObjectRef{ID: "another", Revision: "2"}
+		},
+		func(d *protocol.ProbeDefinition) { d.Interval = "5s" },
+	} {
+		d := def.Clone()
+		change(&d)
+		c.Effective = &d
+		if newQualityCheck(source, &c, 0).AlternateSHA256 == v.AlternateSHA256 {
+			t.Fatal("unequal settings compared")
+		}
+	}
+}
+
+func TestQualityStabilitySeries(t *testing.T) {
+	v := QualityCheck{}
+	v.summarizeHours()
+	if v.SuccessFraction != nil || v.First != nil {
+		t.Fatal("empty coverage")
+	}
+	h := MonitoringHistory{MaxGap: time.Minute}
+	var st hourlyState
+	base := time.Date(2026, 1, 8, 10, 59, 59, 0, time.UTC)
+	for i, o := range []string{"unavailable", "success", "unexpected_response", "timeout"} {
+		st.add(&h, testHourSample(base.Add(time.Duration(i)*time.Second), int64(i+1), o))
+	}
+	st.add(&h, testHourSample(base.Add(2*time.Minute), 5, "success"))
+	v.Hours = h.Hours
+	v.summarizeHours()
+	if len(v.Hours) != 2 || !v.First.Equal(base) || !v.Last.Equal(base.Add(2*time.Minute)) || v.Gaps != 1 || v.Unknown != 1 || v.Success != 2 || v.Failed != 1 || v.Unanswered != 1 || *v.SuccessFraction != 0.5 {
+		t.Fatal(v)
+	}
+}
+
+func TestQualityStabilityIncidentIntervals(t *testing.T) {
+	at := func(v int) time.Time { return time.Unix(int64(v), 0).UTC() }
+	var c QualityCheck
+	add := func(start, end int, partial bool) {
+		r := at(end)
+		c.appendIncident(QualityIncident{OpenedAt: at(start), ResolvedAt: &r, Partial: partial}, at(20), at(100))
+	}
+	add(7, 20, false)
+	add(100, 150, false)
+	add(35, 43, false)
+	add(10, 25, false)
+	add(30, 40, false)
+	add(32, 36, false)
+	add(45, 50, false)
+	add(55, 65, true)
+	add(88, 112, false)
+	c.appendIncident(QualityIncident{OpenedAt: at(98), State: "open"}, at(20), at(100))
+	c.summarizeIncidents(at(20), at(100))
+	if len(c.Incidents) != 8 || *c.DowntimeSeconds != 35 || *c.MeanRecoverySeconds != 9 || c.Incidents[5].Seconds != nil || c.Incidents[7].Seconds != nil {
+		t.Fatal(c)
+	}
+}
+
+// Standalone private fixture: retained data, not a live provider evaluation.
+func TestQualityStabilityPostgres(t *testing.T) {
+	dsn := os.Getenv("NODRIX_TEST_QUALITY_DSN")
+	if dsn == "" {
+		t.Skip("requires dedicated private PostgreSQL quality fixture")
+	}
+	cfg, e := pgx.ParseConfig(dsn)
+	if e != nil || cfg.Database != "nodrix_stage_b_test_quality" || !filepath.IsAbs(cfg.Host) || cfg.Password != "" {
+		t.Fatal("select empty private socket database")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, e := pgx.ConnectConfig(ctx, cfg)
+	must(e)
+	var n int
+	must(db.QueryRow(ctx, "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname='public'").Scan(&n))
+	db.Close(ctx)
+	if n != 0 {
+		t.Fatal("fixture not empty")
+	}
+	s, e := Open(ctx, dsn, "quality-test")
+	must(e)
+	defer s.Close()
+	exec := func(sql string, args ...any) { t.Helper(); _, err := s.db.Exec(ctx, sql, args...); must(err) }
+	const src = "node-a"
+	path := PathIncidentScope{Kind: "group", ID: "connection-a", Revision: 1}
+	doc := ConnectionDocument{Name: "Quality connection"}
+	spec := protocol.NativeProbeSpec{Kind: "http", ID: "probe-a", Layer: "application", Address: "127.0.0.1", Port: 8080, PathRef: &protocol.ProbeObjectRef{ID: path.ID, Revision: "1"}}
+	for _, node := range []string{src, "node-b"} {
+		cert, secret := protocol.Digest([]byte(node)), node+"-fixture-only-enrollment-secret"
+		must(s.Register(ctx, protocol.NodeRegistration{Node: node, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}))
+		_, err := s.Join(ctx, cert, protocol.Join{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Secret: secret})
+		must(err)
+		doc.Members = append(doc.Members, InspectSelection{Node: node, Resource: "backhaul:quality", OperationID: "op", Epoch: s.epoch, WriterGeneration: s.writerGeneration, Source: "central", Fence: 1})
+		spec.Dependencies = append(spec.Dependencies, protocol.ProbeDependency{Node: node, Epoch: s.epoch, Resource: "backhaul:quality", Fence: 1, SpecSHA256: protocol.Digest([]byte(node))})
+	}
+	digest, e := catalogDigest(ConnectionChange{ID: path.ID, CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ConnectionDocument: doc}, "fixture")
+	must(e)
+	exec(`INSERT INTO connection_revisions(id,revision,writer_generation,document,change_sha256,actor) VALUES($1,1,$2,$3,$4,'fixture')`, path.ID, s.writerGeneration, doc, digest)
+	def := protocol.ProbeDefinition{Spec: spec, Interval: "5s"}
+	cat := protocol.ProbeCatalog{Version: protocol.Version, Node: src, Epoch: s.epoch, WriterGeneration: s.writerGeneration, Known: true, Sampling: true, Definitions: []protocol.ProbeConfiguration{{ID: spec.ID, State: "local", Effective: &def, Local: &def, ScheduledCollection: true}}}
+	must(cat.Validate())
+	exec("UPDATE nodes SET probe_catalog=$1,probe_catalog_at=clock_timestamp() WHERE id=$2", cat, src)
+	exec("INSERT INTO telemetry_streams(node,epoch,stream,last_sequence,accepted_sequence) VALUES ($1,$2,'stream',5,5)", src, s.epoch)
+	base := time.Now().UTC().Truncate(time.Second).Add(-time.Minute)
+	rule := sampledFixtureRule()
+	rule.Connection = &path
+	rule.Selection.Revision = def.Digest()
+	policy := ProbeHealthPolicy{ID: "policy-a", Revision: "revision", Rule: rule}
+	for j := 1; j <= 5; j++ {
+		at := base.Add(time.Duration(j) * 5 * time.Second)
+		o := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: src, Epoch: s.epoch, Resource: spec.Resource(), StartedAt: at, ObservedAt: at, RuntimeOrder: protocol.RuntimeOrder{Series: "quality", Sequence: uint64(j)}}, Spec: spec, SpecSHA256: spec.Revision(), ConfigurationRevision: def.Digest(), ConfigurationOrigin: "local", Stage: "http", Outcome: "success", Reason: "observed_response", Connected: true, LocalEndpoint: "127.0.0.1:2345", HTTPStatus: 200}
+		if j == 2 || j == 3 {
+			o.Outcome, o.Reason, o.HTTPStatus = "unexpected_response", "unexpected_status", 503
+		}
+		if j == 1 {
+			o.ConfigurationRevision = protocol.Digest([]byte("older"))
+		}
+		raw, err := json.Marshal(o)
+		must(err)
+		exec(`INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,received_at,payload,payload_sha256) VALUES($1,$2,'stream',$3,$4,$5,$5,$5,$6,$7)`, src, s.epoch, j, spec.Resource(), at, raw, protocol.Digest(raw))
+		plan, err := s.prepareProbeHealth(ctx, policy)
+		must(err)
+		pos := runtimePosition{ref: CounterObservationRef{Stream: "stream", Sequence: int64(j), ReceivedAt: at, PayloadSHA256: protocol.Digest(raw)}, order: o.RuntimeOrder, before: at.UnixNano(), after: at.UnixNano()}
+		state, reason := classifyProbeOutcome(o)
+		member := ProbeHealthMember{State: state, Reason: reason, Health: ConfiguredProbeHealth{position: &pos, RetainedProbe: &ProbeReport{Observation: &o}}}
+		_, err = s.finishProbeHealth(ctx, policy, plan, member, at, nil)
+		must(err)
+	}
+	sel := QualityConnection{Kind: path.Kind, ID: path.ID}
+	read := func(p *accessPrincipal, from, until time.Time) QualityStability {
+		t.Helper()
+		v, e := s.tunnelQuality(ctx, QualityQuery{From: from, Until: until, Connections: []QualityConnection{sel}}, p)
+		must(e)
+		return v.Connections[0]
+	}
+	end := base.Add(time.Minute)
+	all := read(nil, base, end)
+	if len(all.Checks) != 1 {
+		t.Fatal("checks", all)
+	}
+	c := all.Checks[0]
+	if c.Success != 2 || c.Failed != 2 || c.PolicyCount != 1 || len(c.Incidents) != 1 || c.DowntimeSeconds == nil || *c.DowntimeSeconds != 10 || *c.MeanRecoverySeconds != 10 {
+		t.Fatal(c)
+	}
+	clipped := read(nil, base.Add(18*time.Second), base.Add(25*time.Second)).Checks[0]
+	if clipped.Success != 1 || clipped.Failed != 0 || *clipped.DowntimeSeconds != 7 || clipped.MeanRecoverySeconds != nil {
+		t.Fatal(clipped)
+	}
+	var p accessPrincipal
+	allow := func(op string) { p.Grants = append(p.Grants, AccessGrant{Operation: op, Node: "*", Resource: "*"}) }
+	allow("tunnel_quality")
+	if _, err := s.tunnelQuality(ctx, QualityQuery{From: base, Until: end, Connections: []QualityConnection{sel}}, &p); !errors.Is(err, ErrDenied) {
+		t.Fatal("missing connection grant", err)
+	}
+	allow("connection_detail")
+	if v := read(&p, base, end); len(v.Checks) != 0 {
+		t.Fatal("probe disclosure")
+	}
+	allow("probe_health")
+	if v := read(&p, base, end); len(v.Checks) != 1 || v.Checks[0].HistoryAvailable || v.Checks[0].SuccessFraction != nil {
+		t.Fatal("history disclosure", v)
+	}
+	allow("history")
+	allow("incidents")
+	if v := read(&p, base, end); v.IncidentsAvailable || v.Checks[0].Success != 2 || len(v.Checks[0].Incidents) != 0 {
+		t.Fatal("timeline disclosure", v)
+	}
+	allow("incident_transitions")
+	if v := read(&p, base, end); !v.IncidentsAvailable || len(v.Checks[0].Incidents) != 1 {
+		t.Fatal("full grants", v)
+	}
+	// Compare the local CLI transport and the operation shared by API, MCP and scoped panel reads.
+	data, e := json.Marshal(QualityQuery{From: base, Until: end, Connections: []QualityConnection{sel}})
+	must(e)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/v1/tunnel-quality", bytes.NewReader(data))
+	req.Header.Set("Content-Type", "application/json")
+	s.Local(time.Minute).ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	var local QualityReport
+	must(json.Unmarshal(rec.Body.Bytes(), &local))
+	reg, e := s.accessOperations(nil)
+	must(e)
+	scoped, e := reg["tunnel_quality"].invoke(ctx, p, data)
+	must(e)
+	for _, report := range []QualityReport{local, scoped.(QualityReport)} {
+		if len(report.Connections) != 1 || len(report.Connections[0].Checks) != 1 {
+			t.Fatal("missing quality evidence")
+		}
+		check := report.Connections[0].Checks[0]
+		if check.SuccessFraction == nil || *check.SuccessFraction != .5 || check.DowntimeSeconds == nil || *check.DowntimeSeconds != 10 {
+			t.Fatal("operation parity")
+		}
+	}
+	exec("UPDATE nodes SET probe_catalog_at=clock_timestamp()-interval '1 day' WHERE id=$1", src)
+	expired := read(nil, base, end).Checks[0]
+	if expired.SuccessFraction == nil || *expired.SuccessFraction != .5 || checkSignal(expired.Check) != "unknown" {
+		t.Fatal("stale catalog must preserve just history", expired)
+	}
+	exec("UPDATE nodes SET probe_catalog_at=clock_timestamp() WHERE id=$1", src)
+	// A temporary return to a previous local definition must break
+	// continuity even if the receipt times would otherwise fit the gap.
+	exec("UPDATE telemetry_observations SET received_at=$1 WHERE sequence=1", base.Add(17*time.Second))
+	interrupted := read(nil, base, end).Checks[0]
+	if interrupted.Discontinuities == 0 || interrupted.Success != 2 || interrupted.Failed != 2 {
+		t.Fatal("missing interruption", interrupted)
+	}
+	// Retention of policy transitions is independent from raw attempts.
+	exec("DELETE FROM telemetry_observations WHERE node=$1", src)
+	pruned := read(nil, base, end).Checks[0]
+	if pruned.SuccessFraction != nil || pruned.DowntimeSeconds == nil || *pruned.DowntimeSeconds != 10 {
+		t.Fatal("fabricated coverage or lost confirmed transitions", pruned)
+	}
+	// A changed current probe must not inherit a previous revision's incident.
+	def.Interval = "15s"
+	exec("UPDATE nodes SET probe_catalog=$1,probe_catalog_at=clock_timestamp() WHERE id=$2", cat, src)
+	changed := read(nil, base, end).Checks[0]
+	if changed.Revision == c.Revision || changed.PolicyCount != 0 || len(changed.Incidents) != 0 || changed.DowntimeSeconds != nil {
+		t.Fatal("cross-revision leak", changed)
+	}
+
+}

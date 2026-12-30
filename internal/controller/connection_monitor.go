@@ -188,6 +188,12 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 // Search just the visible nodes' current catalogs, then qualify matching
 // observations in one batch using the existing causal and authority checks.
 func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember, principal *accessPrincipal, detail bool) error {
+	return s.projectConnectionChecks(ctx, tx, at, p, rows, groups, principal, detail, nil)
+}
+
+// A period report may retain the authorized current definition alongside
+// the projection. Do not rediscover probes with separate visibility rules.
+func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember, principal *accessPrincipal, detail bool, selected func(ConnectionCheck, *protocol.ProbeConfiguration)) error {
 	byID := map[string][]int{}
 	var ids, nodes []string
 	for i, r := range rows {
@@ -276,6 +282,9 @@ func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Tim
 					history = append(history, checkHistory{row: i, index: len(row.Checks), head: v.RetainedProbe.Observation})
 				}
 				row.Checks = append(row.Checks, check)
+				if selected != nil {
+					selected(check, v.Configuration)
+				}
 			}
 		}
 	}

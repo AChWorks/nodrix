@@ -11,6 +11,7 @@ func TestMonitoringOperationsRequests(t *testing.T) {
 		options      opsOptions
 		method, path string
 	}{
+		{"tunnel-quality", opsOptions{}, http.MethodPost, "/v1/tunnel-quality"},
 		{"probe-health", opsOptions{node: "node-a", id: "probe-a", sourceAge: "30s"}, http.MethodGet, "/v1/nodes/node-a/probes/probe-a/health?source_age=30s"},
 		{"incidents", opsOptions{node: "node-a", policyID: "policy-a", limit: 2, cursor: "next"}, http.MethodGet, "/v1/monitoring/incidents?cursor=next&limit=2&node=node-a&policy=policy-a"},
 		{"incident-transitions", opsOptions{policyID: "policy-a", policyRevision: "r1", incidentDomain: "digest", afterSequence: "2"}, http.MethodGet, "/v1/monitoring/incident-transitions?after_sequence=2&domain=digest&policy=policy-a&revision=r1"},
