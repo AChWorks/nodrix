@@ -175,26 +175,7 @@ type stlSavedLink struct {
 		MaterialMTU       int `json:"material_mtu"`
 		PlannedRuntimeMTU int `json:"planned_runtime_mtu"`
 	} `json:"masque,omitempty"`
-	Spoof *struct {
-		OuterProtocol    string                `json:"outer_protocol"`
-		TxProfile        string                `json:"tx_profile"`
-		Role             string                `json:"role"`
-		LocalAlternates  string                `json:"local_alternates"`
-		PeerAlternates   string                `json:"peer_alternates"`
-		PrivateMTU       protocol.STLMTUPolicy `json:"private_mtu"`
-		ManageIngress    bool                  `json:"manage_ingress"`
-		DiscoveryPPS     int                   `json:"discovery_pps"`
-		BackgroundPPS    int                   `json:"background_pps"`
-		ListenPort       uint16                `json:"listen_port"`
-		PeerPort         uint16                `json:"peer_port"`
-		BindIPv4         string                `json:"bind_ipv4"`
-		BindPort         uint16                `json:"bind_port"`
-		BindAlternates   string                `json:"bind_alternates"`
-		IngressInterface string                `json:"ingress_interface"`
-		Interface        string                `json:"interface"`
-		LocalPublicKey   string                `json:"local_public_key"`
-		PeerPublicKey    string                `json:"peer_public_key"`
-	} `json:"spoof,omitempty"`
+	Spoof     *protocol.STLSpoofConfig `json:"spoof,omitempty"`
 	WireGuard *struct {
 		LocalPublicKey      string   `json:"local_public_key"`
 		PeerPublicKey       string   `json:"peer_public_key"`

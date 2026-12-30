@@ -22,6 +22,7 @@ type STLCarrierLink struct {
 	WSS                 *STLWSSConfig    `json:"wss,omitempty"`
 	QUIC                *STLQUICConfig   `json:"quic,omitempty"`
 	MASQUE              *STLMASQUEConfig `json:"masque,omitempty"`
+	Spoof               *STLSpoofConfig  `json:"spoof,omitempty"`
 }
 type STLWSSConfig struct {
 	Role           string `json:"role"`
@@ -50,7 +51,7 @@ type STLMASQUEConfig struct {
 
 func (l Link) IsCarrier() bool {
 	switch l.Backend {
-	case STLModeWSS, STLModeQUIC, STLModeMASQUE:
+	case STLModeWSS, STLModeQUIC, STLModeMASQUE, STLModeSpoof:
 		return true
 	}
 	return false
@@ -65,7 +66,7 @@ func (l Link) IsProtectedSTL() bool {
 // topology, credential or runtime admission.
 func (l Link) validateCarrier() error {
 	c := l.Carrier
-	if c == nil || !ValidSTLProviderToken(c.ProviderIncarnation, "i1:") ||
+	if c == nil || (c.Spoof != nil) != (l.Backend == STLModeSpoof) || !ValidSTLProviderToken(c.ProviderIncarnation, "i1:") ||
 		c.Interface == "" || len(c.Interface) > 15 || c.Interface == "." || c.Interface == ".." ||
 		strings.ContainsAny(c.Interface, "/:\x00\r\n\t ") || l.IPsec != nil || l.Key != nil || l.UDPPort != 0 ||
 		l.Native != nil && l.Native.GRE != nil {
@@ -88,6 +89,13 @@ func (l Link) validateCarrier() error {
 			}
 		} else if c.QUIC == nil || c.WSS != nil || c.QUIC.PublicHTTP3 == nil || !rolePort(c.QUIC.Role, c.QUIC.UDPPort, c.QUIC.ForwardUDPPort) {
 			return errors.New("incomplete public QUIC role or listener configuration")
+		}
+	case STLModeSpoof:
+		if c.WSS != nil || c.QUIC != nil || c.MASQUE != nil || l.WireGuard != nil {
+			return errors.New("select only the committed Spoof configuration")
+		}
+		if err := l.validateSpoof(); err != nil {
+			return err
 		}
 	case STLModeMASQUE:
 		m := c.MASQUE
