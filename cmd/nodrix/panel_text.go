@@ -289,6 +289,7 @@ var panelMessages = map[string][2]string{
 	"login":                      {"Sign in", "ورود"},
 	"owner":                      {"Owner", "مدیر"},
 	"password":                   {"Password", "رمز عبور"},
+	"form_too_large":             {"This form exceeds the %d-byte limit. Reduce the submitted data or ask the administrator to raise the form size limit.", "حجم فرم از حد مجاز %d بایت بیشتر است. حجم داده‌ها را کاهش دهید یا از مدیر بخواهید حد مجاز فرم را افزایش دهد."},
 	"invalid_login":              {"Incorrect login or password.", "نام کاربری یا رمز عبور نادرست است."},
 	"logout":                     {"Sign out", "خروج"},
 	"offline":                    {"Independent recovery mode", "حالت مستقل بازیابی"},

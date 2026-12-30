@@ -104,7 +104,9 @@ function bindSSHPeerSelection(form, listen, signal) {
         const response = await fetch("/node-onboarding/ssh/peer", {
           method:"POST", credentials:"same-origin", cache:"no-store", body:payload, signal
         });
-        const data = await response.json();
+        const data = response.status === 413
+          ? {error:parsePanelHTML(await response.text()).querySelector("#panel-error p")?.textContent}
+          : await response.json();
         if (signal.aborted || seq !== serial) return;
         if (key !== (action === "observe" ? observeKey(prefix) : choicesKey(prefix))) {
           status.textContent = "";
@@ -1950,9 +1952,10 @@ function enableReadNavigation() {
       if (installation!==job) return;
       const finalURL=new URL(response.url);
       const type=response.headers.get("Content-Type")||"";
-      if (finalURL.origin!==location.origin || !type.includes("text/html") || ![200,422].includes(response.status)) throw Error("unconfirmed");
+      if (finalURL.origin!==location.origin || !type.includes("text/html") || ![200,413,422].includes(response.status)) throw Error("unconfirmed");
       const next=parsePanelHTML(await response.text());
       if (installation!==job) return;
+      if (response.status===413 && !next.querySelector("#panel-error")) throw Error("unconfirmed");
       const required=[".topbar","#navigation","#nav-toggle","#nav-drawer",".skip","#main"];
       if (required.some(selector=>!next.querySelector(selector)) ||
         next.querySelector(".owner-label bdi")?.textContent!==document.querySelector(".owner-label bdi")?.textContent ||
@@ -2447,7 +2450,9 @@ function bindOverview(root, signal) {
     }
   }
   refresh.onclick = () => update(true);
-  const timer = setInterval(() => update(false),60000);
+  const delay = Number(document.getElementById("main").dataset.overviewRefreshMs);
+  if (!delay) return;
+  const timer = setInterval(() => update(false), delay);
   signal.addEventListener("abort", () => clearInterval(timer), {once:true});
 }
 
@@ -2490,6 +2495,9 @@ function bindConnectionUpdates(signal) {
   if (!notice) return;
   const session = 'form[action="/logout"] input[name="csrf"]';
   const selector = "[data-connection-live]";
+  const timers = document.getElementById("main").dataset;
+  const delay = Number(timers.connectionRefreshMs), timeout = Number(timers.connectionTimeoutMs);
+  if (!delay || !timeout) return;
   let loading = false;
   async function update() {
     if (loading || document.hidden || signal.aborted || !notice.isConnected) return;
@@ -2497,7 +2505,7 @@ function bindConnectionUpdates(signal) {
     const request = new AbortController();
     const cancel = () => request.abort();
     signal.addEventListener("abort", cancel, {once:true});
-    const deadline = setTimeout(cancel, 15000);
+    const deadline = setTimeout(cancel, timeout);
     try {
       const response = await fetch(location.href, {signal:request.signal,cache:"no-store",redirect:"error"});
       if (!response.ok) throw Error("read");
@@ -2531,7 +2539,7 @@ function bindConnectionUpdates(signal) {
       loading = false;
     }
   }
-  const timer = setInterval(update,30000);
+  const timer = setInterval(update, delay);
   signal.addEventListener("abort",()=>clearInterval(timer),{once:true});
   document.addEventListener("visibilitychange",update,{signal});
 }

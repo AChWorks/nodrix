@@ -129,6 +129,7 @@ func (p *panel) humanRoutes() {
 }
 
 func (p *panel) withHuman(h ownerHandler) http.HandlerFunc {
+	h = p.withPanelForm(h)
 	return p.withSession(func(w http.ResponseWriter, r *http.Request, s panelSession) {
 		if s.Human == nil || p.backup == nil || p.backup.store == nil {
 			http.Error(w, panelText(panelLang(r), "human_session_required"), 403)

@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -33,6 +34,9 @@ import (
 // mTLS and of the database being restored. A new destination provisions its
 // own human owner. The browser never receives this configuration or its hash.
 type panelConfig struct {
+	FormBytes int64 `json:"form_bytes,omitempty"`
+	panelTimers
+
 	AgentMirrorURL        string                       `json:"agent_mirror_url,omitempty"`
 	SSHOnboardingProfiles string                       `json:"ssh_onboarding_profiles,omitempty"`
 	SSHOnboardingCatalog  string                       `json:"ssh_onboarding_catalog,omitempty"`
@@ -124,7 +128,45 @@ func panelLoopback(host string) bool {
 	return strings.EqualFold(host, "localhost") || (net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback())
 }
 
+// Only the three positive, effective browser timer values are sent to
+// the view. Never attach installation configuration to a panel page.
+type panelTimers struct {
+	OverviewRefreshMS   int64 `json:"overview_refresh_ms,omitempty"`
+	ConnectionRefreshMS int64 `json:"connection_refresh_ms,omitempty"`
+	ConnectionTimeoutMS int64 `json:"connection_timeout_ms,omitempty"`
+}
+
+func (t panelTimers) Effective() panelTimers {
+	if t.OverviewRefreshMS == 0 {
+		t.OverviewRefreshMS = 60000
+	}
+	if t.ConnectionRefreshMS == 0 {
+		t.ConnectionRefreshMS = 30000
+	}
+	if t.ConnectionTimeoutMS == 0 {
+		t.ConnectionTimeoutMS = 15000
+	}
+	return t
+}
+
+func (p panelConfig) formBytes() int64 {
+	if p.FormBytes == 0 {
+		return 10 << 20 // net/http ParseForm default
+	}
+	return p.FormBytes
+}
+
 func (p panelConfig) validate() error {
+	if p.FormBytes < 0 {
+		return panelError("form_bytes", "Select a positive form size in bytes or the default.")
+	}
+	// Browser timers convert delays to signed 32-bit milliseconds. Avoid wraparound into a hot loop.
+	for _, ms := range []int64{p.OverviewRefreshMS, p.ConnectionRefreshMS, p.ConnectionTimeoutMS} {
+		if ms < 0 || ms > math.MaxInt32 {
+			return panelError("refresh", "Select browser delays from 1 to 2147483647 milliseconds or the default.")
+		}
+	}
+
 	host, port, err := net.SplitHostPort(p.Listen)
 	if err != nil || port == "" {
 		return panelError("listen", "Select a host and port, for example 127.0.0.1:7788.")
@@ -364,6 +406,10 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	target := f.String("controller-config", "", "optional independently selected destination configuration")
 	ingress := f.String("trusted-ingress", "", "comma-separated trusted source CIDRs for a remote HTTPS ingress")
 	loginWorkers := f.Int("login-workers", 0, "concurrent password verifications (default 2; excess waits rather than denying a login)")
+	formBytes := f.Int64("form-bytes", 0, "URL-encoded form body bytes (default 10 MiB)")
+	overviewRefresh := f.Int64("overview-refresh-ms", 0, "Overview refresh interval in milliseconds (default 60000)")
+	connectionRefresh := f.Int64("connection-refresh-ms", 0, "connection refresh interval in milliseconds (default 30000)")
+	connectionTimeout := f.Int64("connection-timeout-ms", 0, "connection refresh timeout in milliseconds (default 15000)")
 	pgRestore := f.String("pg-restore", "", "locally trusted native pg_restore executable")
 	psql := f.String("psql", "", "locally trusted native psql executable")
 	dbService := f.String("db-service", "", "locally trusted native PostgreSQL service")
@@ -397,6 +443,20 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		}
 		return out
 	}
+	applyBrowserOptions := func(p *panelConfig) {
+		if selected["form-bytes"] {
+			p.FormBytes = *formBytes
+		}
+		if selected["overview-refresh-ms"] {
+			p.OverviewRefreshMS = *overviewRefresh
+		}
+		if selected["connection-refresh-ms"] {
+			p.ConnectionRefreshMS = *connectionRefresh
+		}
+		if selected["connection-timeout-ms"] {
+			p.ConnectionTimeoutMS = *connectionTimeout
+		}
+	}
 	switch args[0] {
 	case "init":
 		password := panelToken()
@@ -420,6 +480,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			return diagnostic.Wrap("panel.password_hash", err)
 		}
 		p := panelConfig{Listen: *listen, PublicURL: *public, State: *state, Catalog: *catalog, Owner: *owner, PasswordHash: hash, SessionLifetime: *session, Cert: *cert, Key: *key, ACMEDomain: *acme, ACMEEmail: *email, AcceptACMETerms: *terms, TrustedIngress: ingressNetworks(), LoginWorkers: *loginWorkers, NativeRestore: controller.NativeDumpProfile{Executable: *pgRestore, Service: *dbService, ServiceFile: *dbServiceFile}, Psql: *psql, SSHOnboardingCatalog: *sshCatalog, SSHOnboardingProfiles: *sshProfiles, SSHCredentialKey: *sshKey, AgentMirrorURL: *mirror}
+		applyBrowserOptions(&p)
 		var initialAddress string
 		if selected["initial-ip"] {
 			initialAddress, err = initialPanelEndpoint(&p, *initialIP, selected["listen"])
@@ -537,6 +598,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			if selected["trusted-ingress"] {
 				p.TrustedIngress = ingressNetworks()
 			}
+			applyBrowserOptions(&p)
 			if selected["login-workers"] {
 				p.LoginWorkers = *loginWorkers
 			}
