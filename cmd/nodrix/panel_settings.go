@@ -147,14 +147,6 @@ func startBackupWorkers(ctx context.Context, store *controller.Store, g backupGe
 	if g.telemetryRetentionInvalid {
 		slog.Warn("telemetry retention disabled; invalid optional policy")
 	}
-	if p := g.telemetryRetention; p != nil {
-		launch(func() { store.RunTelemetryRetentionUntil(ctx, stop, *p) })
-	}
-	for _, p := range g.retention {
-		if !p.Paused {
-			launch(func() { controller.RunBackupRetentionUntil(ctx, stop, p) })
-		}
-	}
 	go func() { wg.Wait(); close(w.done) }()
 	return w
 }
@@ -175,6 +167,7 @@ type backupManager struct {
 	ready          chan struct{}
 	ctx            context.Context
 	workers        backupWorkers
+	retention      controller.RetentionWorkers
 
 	machineListener machineListenerObservation
 	panelPath       string
@@ -194,6 +187,8 @@ func (m *backupManager) generationState() (backupGeneration, bool, bool) {
 }
 func (m *backupManager) run(ctx context.Context) {
 	m.ctx = ctx
+	m.retention.Pause()
+	m.retention.Resume(ctx, m.store, m.current.retention, m.current.telemetryRetention)
 	m.workers = m.startWorkers(ctx, m.store, m.current)
 	close(m.ready)
 	<-ctx.Done()
@@ -204,6 +199,7 @@ func (m *backupManager) run(ctx context.Context) {
 	m.workers.stop()
 	m.mu.Unlock()
 	<-m.workers.done
+	m.retention.Wait()
 	m.manual.Wait()
 }
 
@@ -252,6 +248,11 @@ func (m *backupManager) finishGeneration(g backupGeneration, uncertain bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.uncertain = uncertain
+	if uncertain || m.ctx.Err() != nil {
+		m.retention.Resume(m.ctx, m.store, nil, nil)
+	} else {
+		m.retention.Resume(m.ctx, m.store, g.retention, g.telemetryRetention)
+	}
 	if !uncertain {
 		m.current = g
 		if m.ctx.Err() == nil {
@@ -383,6 +384,7 @@ func (m *backupManager) apply(ctx context.Context, revision string, edit func(ma
 	m.applying = true
 	m.workers.stop()
 	m.mu.Unlock()
+	m.retention.Pause()
 	<-m.workers.done
 	m.manual.Wait()
 	if m.ctx.Err() != nil {

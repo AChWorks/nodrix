@@ -92,7 +92,9 @@ native work. Confirm enabled scheduled delivery or cleanup deliberately. For man
 
 A maximum age accepts whole days (for example `30d`, each day is 24 hours) or an existing duration such as `168h`. The panel stores native durations. Leave an unused limit blank. An archive is selected if it is older than the cutoff **or** falls outside the newest count. Zero can select every eligible file. Review each reason and confirm another usable copy before deletion. Changing limits requires a new preview. Language changes preserve the original cutoff and recheck the selected files.
 
-For automatic cleanup, review the catalog, limits and check interval separately. An enabled policy checks immediately on startup or activation and waits after each run. Save paused to keep automatic cleanup off.
+For automatic cleanup, review the catalog, limits and check interval separately. A first activation or a change to age, count or interval can delete archives immediately. The next check waits the selected interval after each attempt, including a check that found nothing to delete. Saving other settings preserves that deadline. Save paused to stop automatic cleanup. Resuming the same policy or restarting the Controller observes the remaining delay and checks once if overdue.
+
+Keep each private `.nodrix-retention-*` timer with its catalog. A missing timer means first use. An interrupted check or a clock that moved backwards defers cleanup for a full interval when the Controller restarts. If the timer cannot be read or validated, inspect the Controller diagnostics and restore the protected catalog before the next check. Timer files do not prove deletion. Use the operation history to inspect outcomes.
 
 Backups shows observed local file sizes independently of delivery. The
 verification timestamp links to a catalog import receipt. Opening a local

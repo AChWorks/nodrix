@@ -422,3 +422,58 @@ func TestBackupRetentionConcurrentRecordObservation(t *testing.T) {
 		t.Fatal("lost independent evidence", invalid, err)
 	}
 }
+
+func TestBackupRetentionRestartEvidence(t *testing.T) {
+	dir := t.TempDir()
+	entry := retentionFixtureBackup(t, dir, catalogFixture(t))
+	path := filepath.Join(backupDirectory(dir, entry.ID), backupArchive)
+	zero := 0
+	p := BackupRetentionPolicy{ID: "daily", Catalog: dir, MaxArtifacts: &zero, SweepInterval: time.Hour}
+	name := filepath.Join(dir, p.clockName())
+	for _, state := range []string{"corrupt", "symlink", "wrong_policy", "missing_state", "interrupted", "clock_regression"} {
+		t.Run(state, func(t *testing.T) {
+			defer os.Remove(name)
+			clock := retentionClock{ID: p.ID, Policy: p.clockPolicy(), At: time.Now().UTC().Add(-2 * time.Hour), State: retentionFinished}
+			switch state {
+			case "wrong_policy":
+				clock.ID = "other"
+			case "missing_state":
+				clock.State = ""
+			case "interrupted":
+				clock.State = retentionPending
+			case "clock_regression":
+				clock.At = time.Now().UTC().Add(time.Hour)
+			}
+			raw, err := json.Marshal(clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state == "corrupt" {
+				raw = []byte("invalid")
+			}
+			if state == "symlink" {
+				err = os.Symlink(path, name)
+			} else {
+				err = os.WriteFile(name, raw, 0600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			op, delay, err := scheduledRetention(t.Context(), p, new(retentionClock))
+			wantErr := state != "interrupted" && state != "clock_regression"
+			if (err != nil) != wantErr || delay != p.SweepInterval || op.ID != "" {
+				t.Fatalf("unsafe restart admission: op=%s delay=%s err=%v", op.ID, delay, err)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatal("archive changed", err)
+			}
+			if state == "symlink" {
+				if _, err := os.Readlink(name); err != nil {
+					t.Fatal("marker replaced", err)
+				}
+			} else if retained, e := os.ReadFile(name); e != nil || string(raw) != string(retained) {
+				t.Fatal("evidence overwritten", e)
+			}
+		})
+	}
+}

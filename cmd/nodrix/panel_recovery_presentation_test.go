@@ -168,6 +168,34 @@ func TestPanelFailedImportCleanup(t *testing.T) {
 	}
 }
 
+func writePanelCatalogFixture(t *testing.T, catalog string, at time.Time, size int, id, checksum string, body []byte) {
+	t.Helper()
+	dir := filepath.Join(catalog, "backup-"+id)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	events := map[string]any{
+		"operation.json": controller.RecoveryOperationStart{Version: 1, ID: id, CreatedAt: at},
+		"result.json": controller.BackupCompletion{ID: id, At: at, State: controller.BackupCompleted, Artifact: &controller.BackupArtifact{
+			FormatVersion: 1, DatabaseScope: "full_database", SnapshotAt: at, SchemaVersion: 1, Bytes: uint64(size), SHA256: checksum,
+		}},
+	}
+	for name, event := range events {
+		raw, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if body != nil {
+		if err := os.WriteFile(filepath.Join(dir, "backup.zip"), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestPanelSelectedCatalogBackupImport(t *testing.T) {
 	root := t.TempDir()
 	c := panelTestConfig(t, root)
@@ -182,30 +210,7 @@ func TestPanelSelectedCatalogBackupImport(t *testing.T) {
 	at := time.Date(2026, 12, 14, 1, 20, 0, 0, time.UTC)
 	makeBackup := func(id, checksum string, body []byte) {
 		t.Helper()
-		dir := filepath.Join(c.Catalog, "backup-"+id)
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		events := map[string]any{
-			"operation.json": controller.RecoveryOperationStart{Version: 1, ID: id, CreatedAt: at},
-			"result.json": controller.BackupCompletion{ID: id, At: at, State: controller.BackupCompleted, Artifact: &controller.BackupArtifact{
-				FormatVersion: 1, DatabaseScope: "full_database", SnapshotAt: at, SchemaVersion: 1, Bytes: uint64(len(data)), SHA256: checksum,
-			}},
-		}
-		for name, event := range events {
-			raw, err := json.Marshal(event)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if body != nil {
-			if err := os.WriteFile(filepath.Join(dir, "backup.zip"), body, 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
+		writePanelCatalogFixture(t, c.Catalog, at, len(data), id, checksum, body)
 	}
 	good, changed, missing, invalid := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)
 	makeBackup(good, hex.EncodeToString(digest[:]), data)

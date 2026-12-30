@@ -245,9 +245,11 @@ Owner Monitoring also offers **Telemetry retention**, using the existing
 protected Controller configuration generation. No deletion policy is
 enabled by default. The operator selects receipt age, sweep cadence and
 batch size, explicitly confirms recurring deletion, and saves the exact
-configuration revision. The previous worker stops admission between bounded
-batches; the existing generation transition waits for admitted work,
-publishes the protected configuration and starts one replacement worker.
+configuration revision. Settings updates drain the current bounded batch
+before publication. An unrelated edit preserves the running worker, its
+sweep cutoff and the remaining delay. Enabling or changing the policy
+starts one worker with a fresh cutoff. Controller startup also evaluates
+the enabled policy.
 Disabling stops future deletion without restoring already-pruned history.
 Invalid optional retention does not stop management or newly block
 unrelated settings. Stream frontiers and management receipts are preserved;

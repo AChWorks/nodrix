@@ -188,7 +188,7 @@ func TestNativePanelTelemetryRetention(t *testing.T) {
 	if !g.telemetryRetentionInvalid || len(history()) != 3 {
 		t.Fatal("unrelated edit changed retention")
 	}
-	form := url.Values{"revision": {g.revision}, "mode": {"enable"}, "max_age": {"1h"}, "sweep_interval": {"20ms"}, "batch_rows": {"1"}}
+	form := url.Values{"revision": {g.revision}, "mode": {"enable"}, "max_age": {"1h"}, "sweep_interval": {"1h"}, "batch_rows": {"1"}}
 	p.post("/monitoring/retention", form, 422)
 	form.Set("confirm", "yes")
 	form.Set("max_age", "bad")
@@ -226,6 +226,23 @@ func TestNativePanelTelemetryRetention(t *testing.T) {
 	if len(page.Streams) != 1 || page.Streams[0].AcceptedSequence != 3 || page.Streams[0].PrunedCount != 2 {
 		t.Fatal("stream frontier not preserved")
 	}
+	// Make the last observation eligible only for a NEW cutoff, even if
+	// the first sweep still has a final zero-row batch in flight.
+	_, err = db.Exec(ctx, "UPDATE telemetry_observations SET received_at=clock_timestamp()-interval '1 hour' WHERE node=$1 AND stream=$2 AND sequence=3", node, stream)
+	must(err)
+	must(m.apply(ctx, g.revision, func(fields map[string]json.RawMessage) error {
+		return updatePolicyRow(fields, "backup_schedules", g.schedules[0].ID, func(row map[string]json.RawMessage) error {
+			setPolicy(row, "interval", "12h")
+			return nil
+		})
+	}))
+	g, _ = m.snapshot()
+	time.Sleep(120 * time.Millisecond)
+	if rows := history(); len(rows) != 1 || rows[0].Sequence != 3 {
+		t.Fatal("unrelated settings edit triggered telemetry deletion before the next sweep")
+	}
+	_, err = db.Exec(ctx, "UPDATE telemetry_observations SET received_at=clock_timestamp() WHERE node=$1 AND stream=$2 AND sequence=3", node, stream)
+	must(err)
 	p.post("/monitoring/retention", url.Values{"revision": {g.revision}, "mode": {"disable"}}, 303)
 	g, _ = m.snapshot()
 	if g.telemetryRetention != nil || g.telemetryRetentionInvalid {
@@ -252,6 +269,7 @@ func TestNativePanelTelemetryRetention(t *testing.T) {
 	var locked int64
 	must(hold.QueryRow(ctx, "SELECT sequence FROM telemetry_observations WHERE node=$1 AND stream=$2 AND sequence=4 FOR UPDATE", node, stream).Scan(&locked))
 	form.Set("revision", g.revision)
+	form.Set("sweep_interval", "20ms")
 	p.post("/monitoring/retention", form, 303)
 	g, _ = m.snapshot()
 	wait := func(what string, predicate func() bool) {
@@ -306,5 +324,5 @@ func TestNativePanelTelemetryRetention(t *testing.T) {
 	if !bytes.Equal(raw, g.material.Config) || strings.Contains(string(raw), `"telemetry_retention"`) || len(g.schedules) != 1 || !g.schedules[0].Paused {
 		t.Fatal("persisted generation/other settings mismatch")
 	}
-	t.Log("NATIVE_TELEMETRY_RETENTION_PANEL_PASS: protected generation, invalid and stale rejection, explicit confirmation, actual receipt-age pruning, retained frontier/jobs, disable, admitted batch drain and persisted readback")
+	t.Log("NATIVE_TELEMETRY_RETENTION_PANEL_PASS: protected generation, invalid and stale rejection, explicit confirmation, actual receipt-age pruning, unrelated edit preserved cadence, retained frontier/jobs, disable, admitted batch drain and persisted readback")
 }
