@@ -36,6 +36,7 @@ func (p *ConnectionProbePlan) add(node, address string, port, end uint16, method
 
 func (p *ConnectionProbePlan) targets(records []protocol.Resource) {
 	var server, bind string
+	var listener *protocol.FRPServer
 	var clients []protocol.FRPProxy
 	for i, r := range records {
 		node := p.Dependencies[i].Node
@@ -61,6 +62,7 @@ func (p *ConnectionProbePlan) targets(records []protocol.Resource) {
 					server = "-"
 				} else {
 					server = node
+					listener = f.Server
 					bind = f.Server.EffectiveProxyBind()
 				}
 			}
@@ -69,9 +71,18 @@ func (p *ConnectionProbePlan) targets(records []protocol.Resource) {
 			}
 		}
 	}
-	if protocol.ValidID(server) {
+	if protocol.ValidID(server) && listener != nil {
+		shared := map[uint16]bool{}
 		for _, proxy := range clients {
 			if !proxy.IsEnabled() {
+				continue
+			}
+			if protocol.FRPRoutedProxy(proxy.Protocol) {
+				port := listener.RoutePort(proxy.Protocol)
+				if port != 0 && !shared[port] {
+					shared[port] = true
+					p.add(server, bind, port, port, "tcp")
+				}
 				continue
 			}
 			m := "tcp"

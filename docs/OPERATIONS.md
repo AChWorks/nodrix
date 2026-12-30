@@ -3316,7 +3316,7 @@ which v0.72.0 and v0.73.0 accept. Existing binaries remain operator-selected.
   timing and stream limits, and matching UDP packet sizes. The server also
   has per-client port limits, user connection timeout and detailed errors.
   The client supports dial timeouts and the custom TLS first-byte setting.
-- Each TCP or UDP proxy can carry its own `options`, for example
+- Each enabled or disabled proxy can carry its own `options`, for example
   `{"enabled":true,"use_compression":true,"use_encryption":true,"bandwidth_limit":"1MB","bandwidth_limit_mode":"server","health_check_type":"tcp","health_check_interval":5}`.
   HTTP checks can use `health_check_path`. Keep credentials out of paths.
   Select PROXY protocol v1/v2 only for a compatible backend. Disabled proxies
@@ -3325,8 +3325,27 @@ which v0.72.0 and v0.73.0 accept. Existing binaries remain operator-selected.
 - FRP options negotiate `frp_options_v1` and command v14, including replacement
   targets, material creation and lifecycle operations. Older peers cannot run
   an option-stripped command. The transport setting `tcp_mux` controls stream
-  multiplexing. HTTP, HTTPS and TCPMux proxy routing, visitors, plugins,
-  OIDC and new secret-bearing fields are outside this management surface.
+  multiplexing independently of TCPMux proxy routing. Visitors, plugins,
+  OIDC and new secret-bearing fields remain separate.
+
+#### Shared FRP listeners
+
+Use server options `vhost_http_port`, `vhost_https_port` and
+`tcp_mux_http_connect_port`. Set `subdomain_host` for short names.
+HTTP and HTTPS can share the same control socket when bind addresses
+match. For encrypted TCP control sharing with HTTPS, explicitly set
+`disable_custom_tls_first_byte` to false on frpc so ordinary TLS selects
+the SNI route. TCPMux needs its own HTTP CONNECT listener. Set
+`tcp_mux_passthrough` if the backend needs the CONNECT request.
+
+In the panel or guided CLI select the proxy type and enter domains and
+HTTP path prefixes as CSV lists. The API uses a per-proxy `route` object,
+for example `{"custom_domains":["web.example.org"],"locations":["/app"],"host_header_rewrite":"backend.example.org"}`.
+Use `subdomain` for a short name. Omit the dedicated remote port or use 0.
+HTTPS passes TLS through to the backend, which supplies the certificate.
+Registration compares a digest of the selected public route. A TCP socket
+check tests the shared listener only. Exercise each host and path separately.
+Routing requires `frp_routing_v1` and command v15 on affected operations.
 
 Server `allow_ports` is optional; an omitted or empty list preserves native
 FRP registration policy. Explicit ranges are compact local TCP and UDP

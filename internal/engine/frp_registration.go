@@ -31,12 +31,13 @@ type FRPRegisteredClient struct {
 	Online   bool   `json:"online"`
 }
 type FRPRegisteredProxy struct {
-	Name       string  `json:"name"`
-	User       string  `json:"user,omitempty"`
-	ClientID   string  `json:"client_id,omitempty"`
-	Protocol   string  `json:"protocol"`
-	Phase      string  `json:"phase"`
-	RemotePort *uint16 `json:"remote_port,omitempty"`
+	Name        string  `json:"name"`
+	User        string  `json:"user,omitempty"`
+	ClientID    string  `json:"client_id,omitempty"`
+	Protocol    string  `json:"protocol"`
+	Phase       string  `json:"phase"`
+	RemotePort  *uint16 `json:"remote_port,omitempty"`
+	RouteSHA256 string  `json:"route_sha256,omitempty"`
 }
 type FRPRegistrationReading struct {
 	Source   string                `json:"source"`
@@ -72,7 +73,7 @@ func (r FRPRegistrationReading) Validate() error {
 	}
 	proxies := map[string]bool{}
 	for _, p := range r.Proxies {
-		if p.Name == "" || p.Protocol == "" || p.Phase == "" || proxies[p.Name] || p.RemotePort != nil && *p.RemotePort == 0 {
+		if p.Name == "" || p.Protocol == "" || p.Phase == "" || proxies[p.Name] || p.RouteSHA256 != "" && (!protocol.ValidDigest(p.RouteSHA256) || !protocol.FRPRoutedProxy(p.Protocol) || p.RemotePort != nil) || p.RemotePort != nil && *p.RemotePort == 0 {
 			return errors.New("invalid or duplicate FRP proxy observation")
 		}
 		proxies[p.Name] = true
@@ -86,11 +87,16 @@ type nativeFRPClientRow struct {
 	Key, User, ClientID, RunID string
 	Online                     *bool
 }
+type nativeFRPRoute struct {
+	CustomDomains, Locations                                   []string
+	Subdomain, HostHeaderRewrite, Multiplexer, RouteByHTTPUser string
+}
 type nativeFRPProxyRow struct {
 	Name, User, ClientID string
 	Spec                 struct {
-		Type     string
-		TCP, UDP *struct{ RemotePort *uint16 }
+		Type                string
+		HTTP, HTTPS, TCPMux *nativeFRPRoute
+		TCP, UDP            *struct{ RemotePort *uint16 }
 	}
 	Status struct{ Phase string }
 }
@@ -103,7 +109,16 @@ func projectFRPClient(v nativeFRPClientRow) (FRPRegisteredClient, bool) {
 }
 func projectFRPProxy(v nativeFRPProxyRow) (FRPRegisteredProxy, bool) {
 	p := FRPRegisteredProxy{Name: v.Name, User: v.User, ClientID: v.ClientID, Protocol: v.Spec.Type, Phase: v.Status.Phase}
+	var route *nativeFRPRoute
 	switch p.Protocol {
+	case "http":
+		route = v.Spec.HTTP
+	case "https":
+		route = v.Spec.HTTPS
+	case "tcpmux":
+		if m := v.Spec.TCPMux; m != nil && m.Multiplexer == "httpconnect" && m.RouteByHTTPUser == "" {
+			route = m
+		}
 	case "tcp":
 		if v.Spec.TCP != nil {
 			p.RemotePort = v.Spec.TCP.RemotePort
@@ -112,6 +127,9 @@ func projectFRPProxy(v nativeFRPProxyRow) (FRPRegisteredProxy, bool) {
 		if v.Spec.UDP != nil {
 			p.RemotePort = v.Spec.UDP.RemotePort
 		}
+	}
+	if route != nil {
+		p.RouteSHA256 = (protocol.FRPRoute{CustomDomains: route.CustomDomains, Subdomain: route.Subdomain, Locations: route.Locations, HostHeaderRewrite: route.HostHeaderRewrite}).Digest()
 	}
 	return p, p.Name != "" && p.Protocol != "" && p.Phase != "" && (p.RemotePort == nil || *p.RemotePort != 0)
 }

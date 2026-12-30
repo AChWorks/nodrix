@@ -33,3 +33,14 @@ func TestConnectionProbePausedRequiresCurrentCatalog(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestFRPSharedProbe(t *testing.T) {
+	p := ConnectionProbePlan{Dependencies: []protocol.ProbeDependency{{Node: "a"}, {Node: "b"}}}
+	p.targets([]protocol.Resource{
+		{FRP: &protocol.FRP{Server: &protocol.FRPServer{Control: "10.2.3.4:7000", Options: protocol.FRPServerOptions{VhostHTTPPort: 7000, VhostHTTPSPort: 7000}}}},
+		{FRP: &protocol.FRP{Client: &protocol.FRPClient{Proxies: []protocol.FRPProxy{{Protocol: "http"}, {Protocol: "https"}, {Protocol: "tcpmux"}}}}},
+	})
+	if len(p.Targets) != 1 || p.Targets[0].Port != 7000 || p.Targets[0].Method != "tcp" {
+		t.Fatal(p.Targets)
+	}
+}

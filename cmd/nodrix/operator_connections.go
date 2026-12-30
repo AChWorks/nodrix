@@ -226,15 +226,14 @@ func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
 			return nil
 		}
 		row := url.Values{}
-		if err := c.connectionFields(row, keys...); err != nil {
-			return err
-		}
 		columns := keys
 		if slices.Equal(keys, connectionProxyBase) {
-			if err := c.guidedFRPOptions(row, "proxy", true); err != nil {
+			if err := c.guidedFRPProxy(row, true); err != nil {
 				return err
 			}
 			columns = slices.Concat(keys, frpProxyOptionKeys)
+		} else if err := c.connectionFields(row, keys...); err != nil {
+			return err
 		}
 		if err := c.appendConnectionRow(v, row, columns); err != nil {
 			return err

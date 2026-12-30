@@ -288,6 +288,9 @@ func (c *operatorConsole) guidedFRPOptions(v url.Values, scope string, pair bool
 			answer = ""
 		}
 		v.Set(option.Key, answer)
+		if option.Key == "frp_server_vhost_https_port" && answer != "" {
+			c.line(panelText("en", "frp_https_share_hint"), panelText("fa", "frp_https_share_hint"))
+		}
 		if option.Key == "frp_client_protocol" && answer == "wss" {
 			c.line(panelText("en", "frp_wss_hint"), panelText("fa", "frp_wss_hint"))
 		}
@@ -296,6 +299,53 @@ func (c *operatorConsole) guidedFRPOptions(v url.Values, scope string, pair bool
 		}
 	}
 	return nil
+}
+
+// Creation and edit use the same prompts. A protocol change replaces
+// only the incompatible addressing fields, keeping all common options.
+func (c *operatorConsole) guidedFRPProxy(row url.Values, pair bool) error {
+	prefix := "frp_proxy_"
+	if pair {
+		prefix = "proxy_"
+	}
+	if err := c.formFields(row, consoleField{prefix + "name", panelText("en", "frp_proxy_name"), panelText("fa", "frp_proxy_name"), true}); err != nil {
+		return err
+	}
+	kind, err := c.choiceLabels(panelText("en", "service_protocol"), panelText("fa", "service_protocol"), protocol.NativeFRPProxyTypes(), row.Get(prefix+"protocol"), frpProxyTypeLabel)
+	if err != nil {
+		return err
+	}
+	row.Set(prefix+"protocol", kind)
+	if err = c.formFields(row, consoleField{prefix + "backend", "Backend host:port", "آدرس و پورت مقصد", true}); err != nil {
+		return err
+	}
+	keys := frpRouteKeys(kind)
+	if len(keys) == 0 {
+		if err = c.formFields(row, consoleField{prefix + "port", panelText("en", "proxy_port"), panelText("fa", "proxy_port"), !pair}); err != nil {
+			return err
+		}
+	} else {
+		row.Set(prefix+"port", "")
+		c.line(panelText("en", "frp_route_hint"), panelText("fa", "frp_route_hint"))
+		if kind == "https" {
+			c.line(panelText("en", "frp_https_hint"), panelText("fa", "frp_https_hint"))
+		}
+	}
+	for _, key := range frpRouteFields {
+		if !slices.Contains(keys, key) {
+			row.Set(key, "")
+			continue
+		}
+		answer, err := c.ask(panelText("en", key), panelText("fa", key), row.Get(key))
+		if err != nil {
+			return err
+		}
+		if answer == "/clear" {
+			answer = ""
+		}
+		row.Set(key, answer)
+	}
+	return c.guidedFRPOptions(row, "proxy", pair)
 }
 
 func (c *operatorConsole) frpForm(v url.Values) error {
@@ -352,10 +402,7 @@ func (c *operatorConsole) frpForm(v url.Values) error {
 				break
 			}
 			row := url.Values{}
-			if e = c.formFields(row, consoleField{"frp_proxy_name", "Proxy name", "نام پروکسی", true}, consoleField{"frp_proxy_protocol", "Protocol tcp/udp", "پروتکل tcp/udp", true}, consoleField{"frp_proxy_backend", "Backend host:port", "آدرس و پورت Backend", true}, consoleField{"frp_proxy_port", "Remote port (0 for selected dynamic allocation)", "پورت مقصد (0 برای تخصیص پویا)", true}); e != nil {
-				return e
-			}
-			if e = c.guidedFRPOptions(row, "proxy", false); e != nil {
+			if e = c.guidedFRPProxy(row, false); e != nil {
 				return e
 			}
 			for _, k := range frpProxyFields {

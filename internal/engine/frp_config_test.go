@@ -21,7 +21,7 @@ func TestFRPNativeRoleConfig(t *testing.T) {
 		ServerAddr: "127.0.0.1", ServerPort: 7000, Auth: auth,
 		Transport: frpClientTransport{Protocol: "tcp", ConnectServerLocalIP: "127.0.0.3",
 			TLS: frpClientTLS{Enable: false, ServerName: "frp.example", UseSystemCA: true}},
-		Proxies: []frpProxyConfig{{Name: "echo", Type: "udp", LocalIP: "localhost", LocalPort: 8000, RemotePort: 9000}},
+		Proxies: []frpProxyConfig{{Name: "echo", Type: "udp", LocalIP: "localhost", LocalPort: 8000, RemotePort: new(uint16(9000))}},
 	}
 	for _, tc := range []struct {
 		name                string
@@ -56,7 +56,7 @@ func TestFRPNativeRoleConfig(t *testing.T) {
 }
 
 func TestFRPNativeLiteralData(t *testing.T) {
-	c := frpClientConfig{ServerAddr: "example.invalid", ServerPort: 9000, Proxies: []frpProxyConfig{{Name: "literal-{{.Envs.FIXTURE}}-{{{", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 8000, RemotePort: 9001}}}
+	c := frpClientConfig{ServerAddr: "example.invalid", ServerPort: 9000, Proxies: []frpProxyConfig{{Name: "literal-{{.Envs.FIXTURE}}-{{{", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 8000, RemotePort: new(uint16(9001))}}}
 	raw, err := renderFRPClient(c)
 	if err != nil || strings.Contains(string(raw), "{{") {
 		t.Fatal("native template opener retained", err)

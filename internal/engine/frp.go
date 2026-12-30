@@ -50,6 +50,8 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 			BindAddr: host, BindPort: port, ProxyBindAddr: s.EffectiveProxyBind(),
 			KCPBindPort: o.KCPBindPort, QUICBindPort: o.QUICBindPort, UDPPacketSize: o.UDPPacketSize,
 			MaxPortsPerClient: o.MaxPortsPerClient, UserConnTimeout: o.UserConnTimeout, DetailedErrorsToClient: o.DetailedErrorsToClient,
+			VhostHTTPPort: o.VhostHTTPPort, VhostHTTPSPort: o.VhostHTTPSPort, VhostHTTPTimeout: o.VhostHTTPTimeout,
+			TCPMuxHTTPConnectPort: o.TCPMuxHTTPConnectPort, TCPMuxPassthrough: o.TCPMuxPassthrough, SubDomainHost: o.SubDomainHost,
 			Transport: frpServerTransport{
 				TLS:    frpServerTLS{Force: s.ForceTLS},
 				TCPMux: o.TCPMux, TCPMuxKeepaliveInterval: o.TCPMuxKeepaliveInterval, TCPKeepalive: o.TCPKeepalive,
@@ -94,8 +96,8 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 		for _, p := range c.Proxies {
 			h, n := protocol.SplitFRPEndpoint(p.Backend)
 			o := p.Options
-			native.Proxies = append(native.Proxies, frpProxyConfig{
-				Name: p.Name, Type: p.Protocol, LocalIP: h, LocalPort: n, RemotePort: p.RemotePort, Enabled: o.Enabled,
+			proxy := frpProxyConfig{
+				Name: p.Name, Type: p.Protocol, LocalIP: h, LocalPort: n, Enabled: o.Enabled,
 				Transport: frpProxyTransport{
 					UseEncryption: o.UseEncryption, UseCompression: o.UseCompression,
 					BandwidthLimit: o.BandwidthLimit, BandwidthLimitMode: o.BandwidthLimitMode, ProxyProtocolVersion: o.ProxyProtocolVersion,
@@ -104,7 +106,17 @@ func frpDefinition(v protocol.Resource) (frpNativeDefinition, error) {
 					Type: o.HealthCheckType, TimeoutSeconds: o.HealthCheckTimeout, MaxFailed: o.HealthCheckMaxFailed,
 					IntervalSeconds: o.HealthCheckInterval, Path: o.HealthCheckPath,
 				},
-			})
+			}
+			if route := p.Route; route != nil {
+				proxy.CustomDomains, proxy.Subdomain = route.CustomDomains, route.Subdomain
+				proxy.Locations, proxy.HostHeaderRewrite = route.Locations, route.HostHeaderRewrite
+				if p.Protocol == "tcpmux" {
+					proxy.Multiplexer = "httpconnect"
+				}
+			} else {
+				proxy.RemotePort = &p.RemotePort
+			}
+			native.Proxies = append(native.Proxies, proxy)
 		}
 		d.Client = &native
 	}
@@ -217,6 +229,8 @@ func (b FRP) Claims(v protocol.Resource) []string {
 
 // The TCP listener accepts WebSocket after any external WSS termination.
 // KCP and QUIC each require a UDP socket on the same bind address.
+// Include independently configured server route sockets in the same
+// inventory. Client registration never owns or releases those sockets.
 type frpControlBind struct {
 	transport, network, endpoint string
 }
@@ -235,6 +249,13 @@ func (s frpServerConfig) controlBinds() []frpControlBind {
 	}
 	if s.QUICBindPort != 0 {
 		out = append(out, frpControlBind{"quic", "udp", endpoint(s.QUICBindPort)})
+	}
+	ports := protocol.FRPServerOptions{
+		VhostHTTPPort: s.VhostHTTPPort, VhostHTTPSPort: s.VhostHTTPSPort, TCPMuxHTTPConnectPort: s.TCPMuxHTTPConnectPort,
+	}
+	for _, r := range ports.RouteListeners(s.BindAddr, s.ProxyBindAddr, s.BindPort) {
+		addr := net.JoinHostPort(s.ProxyBindAddr, strconv.Itoa(int(r.Port)))
+		out = append(out, frpControlBind{r.Kind, "tcp", addr})
 	}
 	return out
 }

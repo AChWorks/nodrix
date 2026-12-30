@@ -93,6 +93,13 @@ func connectionReviewDisposition(lang, state string) string {
 	}
 }
 
+func frpProxyTypeLabel(kind string) string {
+	if kind == "tcpmux" {
+		return "TCPMux (HTTP CONNECT)"
+	}
+	return strings.ToUpper(kind)
+}
+
 // Project the exact reviewed command into operator-readable inputs. The
 // original signed selection remains the only source of admission. In a
 // native pairing, Reservation exposes planned public inputs, not committed
@@ -254,12 +261,24 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 			v.Destination = true
 			for _, p := range cl.Proxies {
 				remote := fmt.Sprint(p.RemotePort)
-				if p.RemotePort == 0 {
+				if route := p.Route; route != nil {
+					hosts := slices.Clone(route.CustomDomains)
+					if route.Subdomain != "" {
+						hosts = append(hosts, panelText(lang, "frp_proxy_subdomain")+" "+route.Subdomain)
+					}
+					remote = strings.Join(hosts, ", ")
+					if len(route.Locations) > 0 {
+						remote += " [" + frpRouteList(route.Locations) + "]"
+					}
+				} else if p.RemotePort == 0 {
 					remote = panelText(lang, "connection_review_dynamic_port")
 				}
-				add("frp_proxy", fmt.Sprintf("%s (%s): %s → %s", p.Name, strings.ToUpper(p.Protocol), remote, p.Backend))
+				add("frp_proxy", fmt.Sprintf("%s (%s): %s → %s", p.Name, frpProxyTypeLabel(p.Protocol), remote, p.Backend))
 				if p.IsEnabled() {
 					v.Routes = append(v.Routes, v.Fields[len(v.Fields)-1])
+				}
+				if p.Route != nil {
+					add("frp_proxy_host_header_rewrite", p.Route.HostHeaderRewrite)
 				}
 				reviewOptions(frpProxyOptions(&p.Options))
 			}

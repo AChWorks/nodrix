@@ -1238,16 +1238,31 @@ function bindPanelView() {
     update();
   }
 
+  // On a deliberate change, suspend incompatible routing inputs while
+  // submitting a blank placeholder in the same row. Restore the draft
+  // if the operator switches back. Initial errors stay editable.
+  const suspendedRoutes = new WeakMap();
   // Keep each proxy column aligned across rows. Hide only empty options
   // so existing settings stay visible and editable after a selection change.
   for (const form of new Set([...document.querySelectorAll("[data-frp-when]")].map(el => el.closest("form")))) {
-    const update = () => {
+    const update = event => {
       for (const field of form.querySelectorAll("[data-frp-when]")) {
         const [key, values] = field.dataset.frpWhen.split(":");
         const scope = field.closest("[data-repeat-row]") || form;
         const value = scope.querySelector('[name="' + key + '"]')?.value || "";
         const active = values === "*" ? !!value : values.split(",").includes(value);
-        field.hidden = !active && !field.querySelector("input,select")?.value;
+        const input = field.querySelector("input,select");
+        if (input && event?.type === "change" && event.target.name === key &&
+            scope.contains(event.target) && (key === "proxy_protocol" || key === "frp_proxy_protocol")) {
+          if (!active && input.value) {
+            suspendedRoutes.set(input, input.value);
+            input.value = "";
+          } else if (active && suspendedRoutes.has(input)) {
+            input.value = suspendedRoutes.get(input);
+            suspendedRoutes.delete(input);
+          }
+        }
+        field.hidden = !active && !input?.value;
       }
     };
     listen(form,"change",update);

@@ -40,7 +40,7 @@ type FRPRuntimeObserver interface {
 }
 
 // Keep the existing local control evidence contract. A server is ready
-// only if the same process owns every configured control listener.
+// only if the same process owns all control and shared route listeners.
 func frpControlEvidence(controls []frpControlBind, expected map[string]*ListenerEvidence) ListenerEvidence {
 	if len(controls) == 1 {
 		return *expected[controls[0].claim()]
@@ -133,9 +133,9 @@ func readFRPSockets(raw string, controls []frpControlBind, pid int, reservations
 
 func frpSocketReadiness(r FRPSocketReading) (bool, string) {
 	if !r.Complete || r.Control.State != "verified" || !r.Control.OwnedMatch {
-		return false, "FRP control listener absent, conflicting or unverified"
+		return false, "FRP server listener absent, conflicting or unverified"
 	}
-	return true, "FRP control listener verified; remote proxy registration and payload not measured"
+	return true, "FRP server listeners verified; remote proxy registration and payload not measured"
 }
 
 func (b FRP) ObserveFRPRuntime(ctx context.Context, v protocol.Resource) (FRPRuntimeReading, error) {
@@ -155,7 +155,7 @@ func (b FRP) ObserveFRPRuntime(ctx context.Context, v protocol.Resource) (FRPRun
 }
 
 func frpProfile(role, transport string) ModeProfile {
-	p := ModeProfile{Mode: transport, Layer: "l4", Role: role, Control: transport, AddressFamily: "endpoint_dependent", PayloadDirection: "both_within_session", Payload: []string{"tcp", "udp"}, Security: "configured_token_and_explicit_tls", Dependency: "independent_client_registration", Parameters: []Parameter{configParameter("frp.credential", "local_credential_reference", "instance")}}
+	p := ModeProfile{Mode: transport, Layer: "l4", Role: role, Control: transport, AddressFamily: "endpoint_dependent", PayloadDirection: "both_within_session", Payload: protocol.NativeFRPProxyTypes(), Security: "configured_token_and_explicit_tls", Dependency: "independent_client_registration", Parameters: []Parameter{configParameter("frp.credential", "local_credential_reference", "instance")}}
 	switch transport {
 	case "tcp":
 		p.Control = "tcp_session"

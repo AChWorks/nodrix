@@ -141,7 +141,15 @@ func AssessFRPProxyRegistration(s ManagedFRPEvidence, server, client RuntimeExpe
 		out.State, out.Reason = "historical", "offline_native_registration"
 		return out, nil
 	}
-	if !row.Online || row.RunID == "" || row.RunID == row.ClientID || p.Phase != "online" || p.RemotePort == nil ||
+	online := row.Online && row.RunID != "" && row.RunID != row.ClientID && p.Phase == "online"
+	if protocol.FRPRoutedProxy(selected.Protocol) {
+		out.State, out.Reason = "ambiguous", "native_session_or_route_unqualified"
+		if online && p.RemotePort == nil && selected.Route != nil && p.RouteSHA256 == selected.Route.Digest() {
+			out.State, out.Reason = "matched", "native_registration_matches_selected_intent"
+		}
+		return out, nil
+	}
+	if !online || p.RemotePort == nil ||
 		(selected.RemotePort != 0 && selected.RemotePort != *p.RemotePort) {
 		out.State, out.Reason = "ambiguous", "native_session_or_port_unqualified"
 		return out, nil

@@ -26,7 +26,7 @@ func TestFRPProjectionClaims(t *testing.T) {
 	}
 	client := protocol.Resource{Engine: "frp", Instance: "cli", FRP: &protocol.FRP{Credential: "token", Client: &protocol.FRPClient{Server: "[2001:db8::1]:7000", Source: "10.8.1.1", EnableTLS: true, ServerName: "fixture.invalid", Proxies: []protocol.FRPProxy{{Name: "literal-{{name}}", Protocol: "udp", Backend: "127.0.0.1:53", RemotePort: 0}}}}}
 	d, err = frpDefinition(client)
-	if err != nil || d.Client.ServerAddr != "2001:db8::1" || d.Client.LoginFailExit != nil || d.Client.Proxies[0].RemotePort != 0 || d.Client.Transport.ConnectServerLocalIP != "10.8.1.1" {
+	if err != nil || d.Client.ServerAddr != "2001:db8::1" || d.Client.LoginFailExit != nil || d.Client.Proxies[0].RemotePort == nil || *d.Client.Proxies[0].RemotePort != 0 || d.Client.Transport.ConnectServerLocalIP != "10.8.1.1" {
 		t.Fatal("native client projection", err)
 	}
 	raw, _, err := d.render(t.TempDir())
@@ -207,5 +207,111 @@ func TestFRPUDPControlListeners(t *testing.T) {
 		if len(r.Observed) != 1 || !r.Observed[0].Reserved || r.Observed[0].Bind != "udp:127.0.0.1:8000" {
 			t.Fatal("control or registration counted as proxy", r)
 		}
+	}
+}
+
+func TestFRPNativeRoutingProjection(t *testing.T) {
+	render := func(f protocol.FRP) string {
+		t.Helper()
+		f.Credential = "token"
+		d, err := frpDefinition(protocol.Resource{Engine: "frp", Instance: "routes", FRP: &f})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _, err := d.render("/private")
+		if err != nil || strings.Contains(string(raw), "{{") {
+			t.Fatal("route projection", err)
+		}
+		return string(raw)
+	}
+	server := render(protocol.FRP{Server: &protocol.FRPServer{Control: "127.0.0.1:7000", Options: protocol.FRPServerOptions{
+		VhostHTTPPort: 8000, VhostHTTPSPort: 8001, VhostHTTPTimeout: new(int64(15)),
+		TCPMuxHTTPConnectPort: 8002, TCPMuxPassthrough: new(false), SubDomainHost: "apps.invalid",
+	}}})
+	for _, want := range []string{`"vhostHTTPPort":8000`, `"vhostHTTPSPort":8001`, `"vhostHTTPTimeout":15`,
+		`"tcpmuxHTTPConnectPort":8002`, `"tcpmuxPassthrough":false`, `"subDomainHost":"apps.invalid"`} {
+		if !strings.Contains(server, want) {
+			t.Error("missing native server field", want)
+		}
+	}
+	client := render(protocol.FRP{Client: &protocol.FRPClient{Server: "127.0.0.1:7000", Proxies: []protocol.FRPProxy{
+		{Name: "web", Protocol: "http", Backend: "localhost:8000", Route: &protocol.FRPRoute{CustomDomains: []string{"a.invalid", "b.invalid"}, Subdomain: "app", Locations: []string{"/api", "/{{literal}}"}, HostHeaderRewrite: "backend.invalid"}},
+		{Name: "tls", Protocol: "https", Backend: "localhost:8001", Route: &protocol.FRPRoute{Subdomain: "tls"}},
+		{Name: "connect", Protocol: "tcpmux", Backend: "localhost:8002", Route: &protocol.FRPRoute{CustomDomains: []string{"tunnel.invalid"}}},
+		{Name: "dynamic", Protocol: "tcp", Backend: "localhost:8003"},
+	}}})
+	var got struct{ Proxies []any }
+	var want []any
+	if err := json.Unmarshal([]byte(client), &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`[
+		{"name":"web","type":"http","localIP":"localhost","localPort":8000,"customDomains":["a.invalid","b.invalid"],"subdomain":"app","locations":["/api","/{{literal}}"],"hostHeaderRewrite":"backend.invalid"},
+		{"name":"tls","type":"https","localIP":"localhost","localPort":8001,"subdomain":"tls"},
+		{"name":"connect","type":"tcpmux","localIP":"localhost","localPort":8002,"customDomains":["tunnel.invalid"],"multiplexer":"httpconnect"},
+		{"name":"dynamic","type":"tcp","localIP":"localhost","localPort":8003,"remotePort":0}
+	]`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Proxies, want) {
+		t.Fatal("native route fields", got.Proxies)
+	}
+}
+
+func TestFRPRouteListeners(t *testing.T) {
+	s := &protocol.FRPServer{Control: "127.0.0.1:7000", ProxyBind: "127.0.0.2", Options: protocol.FRPServerOptions{
+		VhostHTTPPort: 7000, VhostHTTPSPort: 7001, TCPMuxHTTPConnectPort: 7002,
+	}}
+	v := protocol.Resource{Engine: "frp", Instance: "routes", FRP: &protocol.FRP{Credential: "token", Server: s}}
+	want := []string{"tcp:127.0.0.1:7000", "tcp:127.0.0.2:7000", "tcp:127.0.0.2:7001", "tcp:127.0.0.2:7002"}
+	if got := (FRP{}).Claims(v); !reflect.DeepEqual(got, want) {
+		t.Fatal("server route claims", got)
+	}
+	d, err := frpDefinition(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const owned = " 0.0.0.0:* users:((\"frps\",pid=123,fd=3))\n"
+	const control = "tcp LISTEN 0 128 127.0.0.1:7000" + owned
+	const web = "tcp LISTEN 0 128 127.0.0.2:7000" + owned
+	const tls = "tcp LISTEN 0 128 127.0.0.2:7001" + owned
+	const mux = "tcp LISTEN 0 128 127.0.0.2:7002" + owned
+	for _, tc := range []struct{ raw, state string }{
+		{control + web + tls + mux, "verified"},
+		{control + tls + mux, "partial"},
+		{control + web + mux, "partial"},
+		{control + web + tls, "partial"},
+		{control + web + tls + strings.Replace(mux, "pid=123", "pid=456", 1), "conflict"},
+		{control + web + mux + strings.Split(tls, " users:")[0] + "\n", "unknown"},
+	} {
+		r := readFRPSockets(tc.raw, d.Server.controlBinds(), 123, nil, true)
+		ready, _ := frpSocketReadiness(r)
+		if ready != (tc.state == "verified") || r.Control.State != tc.state || r.Control.ExpectedPorts != 4 || len(r.Observed) != 0 {
+			t.Fatal("route listener ownership", tc.state, r)
+		}
+	}
+	s.ProxyBind = ""
+	s.Options.VhostHTTPSPort = 7000
+	if got := (FRP{}).Claims(v); !reflect.DeepEqual(got, []string{"tcp:127.0.0.1:7000", "tcp:127.0.0.1:7002"}) {
+		t.Fatal("shared route claims", got)
+	}
+	d, err = frpDefinition(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := readFRPSockets(control+strings.Replace(mux, "127.0.0.2", "127.0.0.1", 1), d.Server.controlBinds(), 123, nil, true)
+	if ready, _ := frpSocketReadiness(r); !ready || r.Control.ExpectedPorts != 2 || len(r.Observed) != 0 {
+		t.Fatal("shared socket ownership", r)
+	}
+
+	// FRP defaults a blank control address to 0.0.0.0 before comparing
+	// literal addresses. Other wildcard spellings overlap but do not mux.
+	s.Control, s.ProxyBind = ":7000", "0.0.0.0"
+	if got := (FRP{}).Claims(v); !reflect.DeepEqual(got, []string{"tcp:[::]:7000", "tcp:[::]:7002"}) {
+		t.Fatal("shared default bind", got)
+	}
+	s.ProxyBind = "::"
+	if _, err := frpDefinition(v); err == nil {
+		t.Fatal("different native wildcard addresses shared a socket")
 	}
 }

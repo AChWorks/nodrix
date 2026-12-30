@@ -13,7 +13,7 @@ const ResourceFeatureSTLPairingWriterRecovery = "stl_pairing_writer_recovery_v1"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureFRPOptions, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLSpoof, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureFRPOptions, ResourceFeatureFRPRouting, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLSpoof, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -122,6 +122,14 @@ const CommandNativeBackhaulVersion = 4
 const CommandFRPOptionsVersion = 14
 const ResourceFeatureFRPOptions = "frp_options_v1"
 
+const CommandFRPRoutingVersion = 15
+const ResourceFeatureFRPRouting = "frp_routing_v1"
+
+func (c Command) usesFRPRouting() bool {
+	target := c.ConfigurationTarget()
+	return c.Resource.FRP != nil && c.Resource.FRP.UsesRouting() || target != nil && target.FRP != nil && target.FRP.UsesRouting()
+}
+
 func (c Command) usesFRPOptions() bool {
 	target := c.ConfigurationTarget()
 	return c.Resource.FRP != nil && c.Resource.FRP.UsesTransportOptions() ||
@@ -129,6 +137,9 @@ func (c Command) usesFRPOptions() bool {
 }
 
 func (c Command) WireVersion() int {
+	if c.usesFRPRouting() {
+		return CommandFRPRoutingVersion
+	}
 	if c.usesFRPOptions() {
 		return CommandFRPOptionsVersion
 	}
@@ -172,6 +183,9 @@ func (c Command) WireVersion() int {
 }
 
 func (c Command) ResourceFeatureSupported(features []string) bool {
+	if c.usesFRPRouting() && (!slices.Contains(features, ResourceFeatureFRPRouting) || !slices.Contains(features, ResourceFeatureFRPOptions)) {
+		return false
+	}
 	if c.usesFRPOptions() && !slices.Contains(features, ResourceFeatureFRPOptions) {
 		return false
 	}
