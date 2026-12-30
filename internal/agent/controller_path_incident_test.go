@@ -17,6 +17,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 // Two logical paths on authenticated Agents. The engine adapter is a
@@ -205,15 +206,59 @@ func testPathIncidents(t *testing.T, ctx context.Context, s *controller.Store, a
 			t.Fatal("path alert", msg)
 		}
 	}
+	// Fixture rows stand in for already completed public checks. No provider
+	// request is made. Read the same connection detail used by operators.
+	db, err := pgx.Connect(ctx, os.Getenv("NODRIX_TEST_PG_DSN"))
+	must(err)
+	defer db.Close(ctx)
+	public := func(request, iran, reason string) {
+		t.Helper()
+		result := evidence.ExternalMeasurement{State: "complete", Observations: []evidence.ExternalObservation{
+			{ID: "ir1", Location: evidence.ProbeLocation{Country: "ir", ASN: 64512}, Outcome: iran, Reason: reason},
+			{ID: "at1", Location: evidence.ProbeLocation{Country: "at", ASN: 64513}, Outcome: "observed", Reason: "tcp_connected"},
+		}}
+		_, e := db.Exec(ctx, `INSERT INTO external_checks
+ (writer_generation,request_id,kind,connection_id,revision,actor,change_sha256,provider,method,address,port,started_at,completed_at,measurement)
+ VALUES ($1,$2,'group',$3,1,'fixture',$4,'check_host','tcp','192.0.2.1',443,now(),now(),$5)`, s.WriterGeneration(), request, groups[0].ID, protocol.Digest([]byte(request)), result)
+		must(e)
+	}
+	detail := func(i int) controller.ConnectionDetail {
+		t.Helper()
+		d, e := s.ReadConnectionDetail(ctx, controller.ConnectionSelection{Kind: "group", ID: groups[i].ID})
+		must(e)
+		return d
+	}
+	checkLayers := func(application, signal, iran string) {
+		t.Helper()
+		d := detail(0)
+		if d.Health == nil || d.Health.Application != application || d.Health.Public != signal || d.External == nil || d.External.Iran != iran || d.External.Other != "observed" {
+			t.Fatalf("first path: health=%+v public=%+v", d.Health, d.External)
+		}
+		other := detail(1)
+		if other.Health == nil || other.Health.Application != "observed" || other.Health.Public != "unmeasured" || other.External != nil {
+			t.Fatalf("sibling path: health=%+v public=%+v", other.Health, other.External)
+		}
+	}
+	public("path-observed", "observed", "tcp_connected")
 	tick(503, 200, 0)
 	tick(503, 200, 1)
 	tick(503, 200, 1)
+	checkLayers("issue", "observed", "observed")
 	send("open", false)
 	tick(200, 200, 1)
 	tick(200, 200, 2)
 	send("resolved", false)
 	if list()[0].Message.Incident != list()[1].Message.Incident {
 		t.Fatal("lost incident correlation")
+	}
+	// Conflicting regional observations alone cannot reopen either path.
+	public("path-regional", "unconfirmed", "tcp_timeout")
+	tick(200, 200, 2)
+	tick(200, 200, 2)
+	checkLayers("observed", "mixed", "unconfirmed")
+	d := detail(0)
+	if len(d.Checks) != 1 || d.Checks[0].LastFailureAt == nil || d.Checks[0].RecoveredAt == nil || !d.Checks[0].RecoveredAt.After(*d.Checks[0].LastFailureAt) {
+		t.Fatal("missing private failure and recovery", d.Checks)
 	}
 	tick(503, 503, 2)
 	tick(503, 503, 4)
@@ -270,6 +315,9 @@ func testPathIncidents(t *testing.T, ctx context.Context, s *controller.Store, a
 	groups[0].Name = "edited"
 	_, err = s.SaveConnection(ctx, groups[0], "local-uid:0")
 	must(err)
+	if d := detail(0); d.Revision != 2 || d.External != nil || len(d.Checks) != 0 {
+		t.Fatal("edited path inherited evidence", d.Revision, d.External, d.Checks)
+	}
 	results := s.EvaluateProbeHealthPolicies(ctx, policies)
 	for _, r := range results {
 		must(r.Err)
