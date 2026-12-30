@@ -4811,8 +4811,13 @@ shows the exact interval before confirmation. Manage check opens the native reco
 its actions. Local-file ownership still requires explicit adoption of the
 exact definition before a controller edit.
 
-Enable the relevant Agent telemetry sources (`stl_links`, `backhaul_runtime`,
-`frp_runtime`) for local runtime evidence. For a safe, operator-selected
+If delivery works but local readiness is unknown, check **Collection settings**
+on each member node. Inspect the reported sources, last sample time and
+freshness. Preview 5's ordinary profile needs the relevant local source
+(`stl_links`, `backhaul_runtime` or `frp_runtime`) enabled explicitly.
+A completed creation workflow records verified setup operations. The
+automatic read-only inspection can still be queued. Neither result proves
+current application delivery. For a safe, operator-selected
 endpoint use the existing scheduled reachability configuration above.
 For manual configuration, use `overlay` for ICMP, `endpoint` for TCP or TLS,
 or set `layer` to `application` and choose HTTP(S) with an expected status,
