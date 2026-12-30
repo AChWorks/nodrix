@@ -28,16 +28,18 @@ def check_pty(args, term, input_steps, expected, *, color=None, clear=None, widt
     output = bytearray()
     deadline = time.monotonic() + 8
 
-    def read_until(marker):
-        while marker not in output:
+    def read_until(marker, start):
+        while output.find(marker, start) < 0:
             if time.monotonic() > deadline:
                 raise AssertionError(f"prompt not received: {marker!r}: {output!r}")
             if select.select([master], [], [], .1)[0]:
                 output.extend(os.read(master, 65536))
 
     try:
+        start = 0
         for marker, reply in input_steps:
-            read_until(marker.encode())
+            read_until(marker.encode(), start)
+            start = len(output)
             os.write(master, reply.encode())
         while time.monotonic() < deadline:
             if select.select([master], [], [], .1)[0]:
@@ -73,8 +75,17 @@ check_pty([], "xterm-256color", [("Select (/back to return): ", "0\n")], ["NODRI
 check_pty([], "dumb", [("Select (/back to return): ", "0\n")], ["Operator console"], color=False, clear=False)
 check_pty(["tui", "-lang", "fa"], "xterm", [("انتخاب (/back برای بازگشت): ", "۰\n")], ["کنسول مدیریت", "خروج"], color=False, clear=True, no_color=True)
 check_pty(["install", "-plain", "-lang", "fa"], "xterm", [("انتخاب (/back): ", "۰\n")], ["نصب و راه‌اندازی", "Worker"], color=False, clear=False)
+check_pty(["install", "-role", "controller"], "xterm", [
+    ("/next Next", "/next\n"), ("2/", "/prev\n"), ("1/", "21\n"),
+    ("Select: ", "0\n"), ("Select (/back): ", "0\n"),
+], ["Recover existing Agent", "/prev Previous"])
+check_pty(["tui", "-role", "controller"], "xterm", [
+    ("Select (/back to return): ", "4\n"), ("Exact installed systemd unit", "/back\n"),
+    ("Select (/back to return): ", "0\n"),
+], ["Operator console"])
+check_pty(["install"], "dumb", [("Select (/back): ", "0\n")], ["21. Recover existing Agent"], clear=False)
 line = subprocess.run([binary, "tui", "-plain"], input=b"0\n", capture_output=True, timeout=5)
 assert line.returncode == 0 and b"Operator console" in line.stdout and b"\x1b" not in line.stdout
 no_args = subprocess.run([binary], input=b"", capture_output=True, timeout=5)
 assert no_args.returncode != 0 and b"Operator console" not in no_args.stdout
-print("PASS: actual executable; four PTY entry/locale/display cases and two line-mode cases (not installed effects or visual bidi qualification)")
+print("PASS: actual executable; seven PTY entry/locale/display cases and two line-mode cases (not installed effects or visual bidi qualification)")

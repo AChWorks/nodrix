@@ -447,13 +447,13 @@ func (c *operatorConsole) installMenu() error {
 		{"Observe and prepare missing native packages", "بررسی و آماده‌سازی بسته‌های بومی ناموجود", "native-package", false},
 		{"Recover existing Agent identity / management routes", "بازیابی هویت و مسیر مدیریت Agent موجود", "agent-recovery", false},
 	}
+	page := 0
 	for {
-		c.heading("Installation & setup", "نصب و راه‌اندازی")
+		var rows []string
 		for i, a := range actions {
-			fmt.Fprintf(c.out, "%2d. %s\n", i+1, c.tr(a.en, a.fa))
+			rows = append(rows, fmt.Sprintf("%2d. %s", i+1, c.tr(a.en, a.fa)))
 		}
-		c.line("0. Back / exit", "0. بازگشت یا خروج")
-		v, err := c.ask("Select (/back)", "انتخاب (/back)", "")
+		v, err := c.menuChoice(&page, "Installation & setup", "نصب و راه‌اندازی", rows, c.tr("0. Back / exit", "0. بازگشت یا خروج"), c.tr("Select (/back)", "انتخاب (/back)"))
 		if err != nil {
 			return err
 		}
@@ -502,7 +502,10 @@ func (c *operatorConsole) installMenu() error {
 		if errors.Is(err, io.EOF) || c.ctx.Err() != nil {
 			return err
 		}
-		if err != nil && !errors.Is(err, errConsoleBack) {
+		if errors.Is(err, errConsoleBack) {
+			continue
+		}
+		if err != nil {
 			c.result(nil, err)
 		}
 		if _, err = c.ask("Enter to return (/back)", "برای بازگشت Enter بزنید (/back)", ""); err != nil && !errors.Is(err, errConsoleBack) {
