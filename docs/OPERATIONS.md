@@ -4,6 +4,11 @@ Use [Getting started](../README.md#getting-started) for the short user
 journey. This document is the detailed operations reference; select the
 section that matches the task.
 
+**Which instructions apply?** The [Preview installer](../README.md#2-install-the-controller)
+selects [Preview 5](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.5).
+This guide also covers development builds from `main`. Sections marked
+**After Preview 5** describe changes absent from that download.
+
 | Task | Section |
 | --- | --- |
 | Local setup / dashboard | [Controller](#fresh-controller-host-setup), [launcher](#release-bound-controller-launcher), [console](#local-interactive-console) |
@@ -1124,15 +1129,18 @@ and queued publications across disconnected operation and reconnection.
 
 ## Explicit single-node Remote Update
 
-In the owner panel use **Settings → Updates** to compare the running
+On Preview 5, use the Controller owner commands `agent-update` and
+`agent-update-status` below or the granted machine operations
+`agent_update` and `agent_update_status`. Controller updates and rollback
+use the [local deployment procedure](#local-deployment-preparation-and-activation-r1-development-contract).
+
+**After Preview 5** the owner can also use **Settings → Updates** to compare the running
 Controller executable with each Agent's last authenticated observation.
 Choose the node, enter the exact target and local source name, review the
 impact and confirm. The same request ID follows the operation through
 activation and reconnect. A runtime observation cannot establish that a
 source is installed on that Agent. If the result is unclear, look up the
-same ID first. Machine clients use `agent_update` and `agent_update_status`
-with existing node grants. Controller updates and rollback use the
-[local deployment procedure](#local-deployment-preparation-and-activation-r1-development-contract).
+same ID first.
 
 The Controller owner selects one operation ID, enrolled node, release, platform,
 exact accepted artifact identity (byte count and SHA-256), and a locally named
@@ -3840,11 +3848,17 @@ view retains the original operation or diagnostic identity.
 
 ## Operational logs and native retention
 
-Open **Operations → Rejected or uncertain** to see jobs requiring review.
-Filter by node, ID or resource and creation time. For an uncertain job
-check current state before considering a retry. For a rejection inspect
-the receipt and settings. The detail still requires the exact job grants.
+In **Operations** on Preview 5, filter by `rejected` and `uncertain`
+separately. For example, run
+`nodrix ops -socket /run/nodrix-controller/api.sock -state rejected jobs`,
+then repeat with `-state uncertain`. The `jobs` catalog operation accepts
+the same individual states.
+For an uncertain job check current state before considering a retry. For
+a rejection inspect the receipt and settings. Job details require the
+corresponding grants.
 
+**After Preview 5** use **Operations → Rejected or uncertain** for both
+states together. You can also filter jobs by creation time.
 The local CLI accepts `nodrix ops -socket /run/nodrix-controller/api.sock -state attention jobs`.
 Add RFC3339 `-from` and `-until` before `jobs` for an inclusive start and
 exclusive end. The HTTPS API and MCP share the same `jobs` input, e.g.
@@ -4047,10 +4061,14 @@ in the initial issue/rotation preview, not included in submitted fields
 or the language-switch view, and never available from later metadata.
 If it was lost before submission, cancel and prepare another credential.
 For an uncertain submission, inspect the retained Client/revision before
-retrying; do not blindly issue again. The page distinguishes a disabled listener, a pending
-observation, the actual bound address and a failed activation stage. The
-owner can review the local HTTPS setup steps. Verify the certificate and
-reachability from the client, then request the catalog and a granted read.
+retrying. Preview 5 shows the configured listener address when enabled.
+Check Controller logs for startup failures.
+
+**After Preview 5** the page also shows local HTTPS setup steps and
+distinguishes a disabled listener, a pending observation, the actual
+bound address and a failed activation stage. On either build, verify
+the certificate and reachability from the client, then request the
+catalog and a granted read.
 
 ### Human accounts and linked API/MCP authority
 
@@ -4814,9 +4832,10 @@ application delivery. The read does not enqueue probes or effects.
 
 In the owner panel, choose Monitoring during New Connection review or
 open Set up monitoring on an existing connection. Set up later preserves
-the connection-only workflow. For a single connection choose a method,
-origin, available listener and (for HTTP) expected response. Leaving the
-status blank accepts 2xx. The optional next step waits for current
+the connection-only workflow. On Preview 5, choose the method during
+review and set the origin, destination and any expected HTTP status
+in the subsequent check form. Leaving the status blank accepts 2xx.
+The optional next step waits for current
 records. A blocked setup links back to the connection. Pick an entry or
 direction, check the destination, change the method or interval as needed,
 then review and confirm the signed check. Saving a connection never
@@ -4824,10 +4843,13 @@ implicitly submits a measurement. The review binds the exact plan snapshot
 and has a separate confirmation action. The job receipt, scheduled collection
 and latest response are separate states.
 
-For scoped clients read `connection_detail` and the authorized `authority`
-snapshot for each dependency. Check source, current fence, presence and
-operation identity. Copy the matching `spec_sha256` directly from the
-snapshot. Review the check via `operation_preview` before `operation_submit`,
+**After Preview 5** the single-connection review also offers the origin,
+available listener and expected HTTP status. Scoped clients can now read
+`spec_sha256` directly from each authorized `authority` snapshot. Preview 5
+omits this field. Check the dependency against `connection_detail`,
+including source, current fence, presence and operation identity.
+Copy the matching digest without re-encoding the resource.
+Review the check via `operation_preview` before `operation_submit`,
 then inspect the job and `probe_definition` or `probe_health`.
 
 Private links suggest ICMP to the overlay peer. Backhaul and FRP suggest
@@ -6385,8 +6407,14 @@ No raw URL, probe configuration or provider response body is included.
 
 ### Optional alerting and delivery operations
 
-In **Settings → Alerts and notifications**, choose an existing reported
-check, review an incident rule and add a Telegram or SMTP channel. New
+On Preview 5, configure `probe_health_policies` and `alerting` locally
+on the Controller. Use `alert-configuration`, `alert-test` and
+`alert-deliveries` on the owner socket as shown below. An explicit test attempts
+real delivery to the selected destination, even if paused.
+
+**After Preview 5** open **Settings → Alerts and notifications** in the
+owner panel. Choose an existing reported check, review an incident rule
+and add a Telegram or SMTP channel. New
 rules and channels start paused. Connect a rule to a channel for opening
 and recovery events. Use an explicit test to verify delivery even while
 paused. Enable only the selected rules, channels and automatic notifications
@@ -6588,11 +6616,8 @@ automatically sent again. Attempt records contain safe stage,
 provider code, delay and receipt ID, not raw provider descriptions,
 credential contents or credential-bearing URLs.
 
-No Web/MCP interaction change is introduced by these owner-local
-operations. Installed configuration, real external recipient
-qualification and fleet-scale performance require separate
-acceptance; cross-incident digest/aggregation policy remains a
-separate presentation/delivery decision.
+A local test does not qualify external recipients or fleet-scale performance.
+Cross-incident aggregation remains a separate delivery decision.
 
 ### Recovery-bound native plans (internal development contract)
 
