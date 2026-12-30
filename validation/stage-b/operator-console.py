@@ -4,6 +4,7 @@
 No services, database, real operation submission, or elevated access.
 """
 import errno
+import json
 import fcntl
 import os
 import pty
@@ -84,8 +85,35 @@ check_pty(["tui", "-role", "controller"], "xterm", [
     ("Select (/back to return): ", "0\n"),
 ], ["Operator console"])
 check_pty(["install"], "dumb", [("Select (/back): ", "0\n")], ["21. Recover existing Agent"], clear=False)
+check_pty(["tui", "-role", "controller"], "xterm", [
+    ("Select (/back to return): ", "/info\n"), ("Enter to return: ", "\n"),
+    ("Select (/back to return): ", "6\n"), ("Language: en / fa", "other\n"),
+    ("Unknown language.", "fa\n"), ("انتخاب (/back برای بازگشت): ", "۰\n"),
+], ["Local socket:", "Build:", "کنسول مدیریت"], clear=True)
+check_pty(["install", "-role", "agent", "-no-color"], "xterm", [
+    ("Select (/back): ", "21\n"), ("Select: ", "typo\n"),
+    ("Unknown selection.", "0\n"), ("Select (/back): ", "0\n"),
+], ["Recover existing Agent"], color=False, clear=True)
+
+def cli(*args):
+    return subprocess.run([binary, *args], input=b"", capture_output=True, timeout=5)
+
+for args in [[], ["setup"], ["panel"], ["panel", "check"], ["recovery"],
+             ["deployment-local"], ["deployment-worker"], ["enrollment"], ["ops"],
+             ["install"], ["tui"], ["access"], ["controller"], ["agent"]]:
+    result = cli(*args, "-help")
+    assert result.returncode == 0 and (result.stdout or result.stderr), args
+    if args == ["install"]:
+        assert b"Usage of install:" in result.stdout
+assert cli("--version").stdout.startswith(b"NODRIX ")
+wrong = cli("unexpected-command")
+assert wrong.returncode != 0 and b"nodrix -help" in wrong.stderr
+invalid = cli("ops", "-socket", "/missing", "-limit", "invalid-input", "nodes")
+assert invalid.returncode != 0 and not invalid.stdout
+assert b"invalid-input" not in invalid.stderr
+assert json.loads(invalid.stderr)["stage"] == "ops.arguments"
 line = subprocess.run([binary, "tui", "-plain"], input=b"0\n", capture_output=True, timeout=5)
 assert line.returncode == 0 and b"Operator console" in line.stdout and b"\x1b" not in line.stdout
 no_args = subprocess.run([binary], input=b"", capture_output=True, timeout=5)
 assert no_args.returncode != 0 and b"Operator console" not in no_args.stdout
-print("PASS: actual executable; seven PTY entry/locale/display cases and two line-mode cases (not installed effects or visual bidi qualification)")
+print("PASS: actual executable; nine PTY cases, two line-mode cases, CLI help and safe errors (not installed effects or visual bidi qualification)")

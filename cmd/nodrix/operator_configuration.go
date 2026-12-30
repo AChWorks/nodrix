@@ -95,7 +95,7 @@ func (c *operatorConsole) createConfiguration() error {
 	if role == deployment.ControllerRole || mode == "local-only" {
 		epochDefault = diagnostic.NewRequestID()
 	}
-	epoch, err := c.required("Selected epoch (existing Controller epoch when enrolling)", "Epoch انتخابی (برای ثبت نود، Epoch کنترلر موجود)", epochDefault)
+	epoch, err := c.identifier("Selected epoch (existing Controller epoch when enrolling)", "Epoch انتخابی (برای ثبت نود، Epoch کنترلر موجود)", epochDefault)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (c *operatorConsole) createConfiguration() error {
 		}
 	}
 	if role == deployment.ControllerRole {
-		fields["listen"], err = c.required("Management TLS listen host:port", "آدرس مدیریت TLS به‌شکل host:port", "127.0.0.1:7443")
+		fields["listen"], err = c.endpoint("Management TLS listen host:port", "آدرس مدیریت TLS به‌شکل host:port", "127.0.0.1:7443")
 		if err != nil {
 			return err
 		}
@@ -151,7 +151,7 @@ func (c *operatorConsole) createConfiguration() error {
 		}
 		fields["local_owners"] = owners
 	} else {
-		fields["node"], err = c.required("Node ID", "شناسه نود", "")
+		fields["node"], err = c.identifier("Node ID", "شناسه نود", "")
 		if err != nil {
 			return err
 		}

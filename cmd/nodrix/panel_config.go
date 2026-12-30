@@ -426,6 +426,9 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	mirror := f.String("agent-mirror-url", "", "optional HTTPS Agent release mirror base directory")
 
 	if err := f.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if f.NArg() != 0 || *path == "" {

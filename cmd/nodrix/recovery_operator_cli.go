@@ -47,7 +47,7 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 	if len(args) == 0 {
 		return guidedRecovery(ctx, in, out, prompts)
 	}
-	if args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	if helpArgument(args[0]) || (args[0] == "node" && len(args) == 2 && helpArgument(args[1])) {
 		_, err := io.WriteString(out, recoveryUsage)
 		return err
 	}
@@ -202,6 +202,20 @@ type recoveryMenuAction struct {
 
 // The two interactive presentations share exact structured command
 // selections, fields and effect-confirmation semantics.
+func (a recoveryMenuAction) optionalField(field string) bool {
+	switch field {
+	case "agent-config", "replacement", "previous", "writer-generation", "controller-client-ca", "registration", "history-scope", "references":
+		return true
+	case "client-cert":
+		return !a.confirm
+	case "config":
+		return a.args[0] == "plan" || a.args[0] == "status"
+	case "plan":
+		return a.args[0] == "plan"
+	}
+	return false
+}
+
 func recoveryMenuActions() []recoveryMenuAction {
 	return []recoveryMenuAction{
 		{"Plan", "برنامه بازیابی", []string{"plan"}, []string{"archive", "config", "plan", "agent-config"}, false},

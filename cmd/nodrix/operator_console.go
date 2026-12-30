@@ -56,40 +56,77 @@ func (c *operatorConsole) line(en, fa string) {
 	fmt.Fprintln(c.out, c.tr(en, fa))
 }
 
-// Return the visible heading for menu layout without terminal control codes.
-func (c *operatorConsole) heading(en, fa string) string {
-	var header strings.Builder
-	fmt.Fprintln(&header, "NODRIX  |  "+c.tr(en, fa))
+func buildRevision() string {
 	if info, ok := debug.ReadBuildInfo(); ok {
-		version := info.Main.Version
 		for _, setting := range info.Settings {
 			if setting.Key == "vcs.revision" {
-				version = setting.Value
+				return setting.Value
 			}
 		}
-		fmt.Fprintln(&header, c.tr("Build:", "نسخه:"), version)
+		if info.Main.Version != "" {
+			return info.Main.Version
+		}
 	}
+	return "(devel)"
+}
+
+func (c *operatorConsole) apiState() (string, string) {
+	switch c.lastLocalResponse {
+	case "received":
+		return c.tr("last request succeeded", "آخرین درخواست موفق بود"), "32"
+	case "failed":
+		return c.tr("last request failed", "آخرین درخواست ناموفق بود"), "31"
+	case "rejected":
+		return c.tr("last request rejected", "آخرین درخواست رد شد"), "33"
+	case "unknown":
+		return c.tr("submission unknown", "نتیجه ارسال نامشخص"), "33"
+	}
+	return c.tr("not observed", "هنوز بررسی نشده"), ""
+}
+
+func (c *operatorConsole) details() {
+	fmt.Fprintln(c.out, c.tr("Build:", "نسخه:"), buildRevision())
 	if c.role != "" {
-		fmt.Fprintln(&header, c.tr("Role:", "نقش:"), c.role)
+		fmt.Fprintln(c.out, c.tr("Role:", "نقش:"), c.role)
 	}
 	if c.socket != "" {
-		fmt.Fprintln(&header, c.tr("Local socket:", "سوکت محلی:"), strconv.Quote(c.socket))
-		state := c.tr("not observed", "هنوز بررسی نشده")
-		switch c.lastLocalResponse {
-		case "received":
-			state = c.tr("last request succeeded", "آخرین درخواست موفق بود")
-		case "failed":
-			state = c.tr("last request failed", "آخرین درخواست ناموفق بود")
-		}
-		fmt.Fprintln(&header, c.tr("Local API:", "API محلی:"), state)
+		fmt.Fprintln(c.out, c.tr("Local socket:", "سوکت محلی:"), strconv.Quote(c.socket))
+		state, _ := c.apiState()
+		fmt.Fprintln(c.out, c.tr("Local API:", "API محلی:"), state)
 	}
-	header.WriteString(strings.Repeat("-", 32))
-	text := header.String()
-	if c.full {
-		fmt.Fprint(c.out, "\x1b[2J\x1b[H")
+}
+
+func (c *operatorConsole) heading(en, fa string) string {
+	title := "NODRIX  |  " + c.tr(en, fa)
+	if !c.full {
+		fmt.Fprintln(c.out, title)
+		c.details()
+		fmt.Fprintln(c.out, strings.Repeat("-", 32))
+		return ""
 	}
-	fmt.Fprintln(c.out, strings.Replace(text, "NODRIX", terminalStatusLabel("NODRIX", "36", c.color), 1))
-	return text
+	rev := buildRevision()
+	if protocol.ValidDigest(rev) || len(rev) == 40 {
+		rev = rev[:8]
+	}
+	meta := rev + "  /info"
+	if c.role != "" {
+		meta = c.role + "  " + meta
+	}
+	fmt.Fprint(c.out, "\x1b[2J\x1b[H")
+	fmt.Fprintln(c.out, terminalStatusLabel("NODRIX", "36", c.color)+"  |  "+c.tr(en, fa))
+	fmt.Fprintln(c.out, meta)
+	header := title + "\n" + meta
+	if c.socket != "" {
+		state, color := c.apiState()
+		status := "API · " + state
+		fmt.Fprintln(c.out, terminalStatusLabel(status, color, c.color && color != ""))
+		header += "\n" + status
+	}
+	return header
+}
+
+func (c *operatorConsole) warning(en, fa string) {
+	fmt.Fprintln(c.out, terminalStatusLabel(c.tr(en, fa), "33", c.color))
 }
 
 // One read at a time. Context cancellation ends this console, rather than
@@ -145,26 +182,37 @@ func (c *operatorConsole) required(en, fa, fallback string) (string, error) {
 		if v != "" {
 			return v, nil
 		}
-		c.line("A value is required; /back returns to the menu.", "مقدار لازم است؛ برای بازگشت /back را وارد کنید.")
+		c.warning("A value is required; /back returns to the menu.", "مقدار لازم است؛ برای بازگشت /back را وارد کنید.")
+	}
+}
+
+func (c *operatorConsole) yesNo(en, fa string) (bool, error) {
+	for {
+		v, err := c.ask(en+" (yes/no)", fa+" (بله/خیر یا yes/no)", "no")
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(v) {
+		case "yes", "بله":
+			return true, c.ctx.Err()
+		case "no", "خیر":
+			return false, nil
+		default:
+			c.warning("Choose yes or no.", "بله یا خیر را انتخاب کنید.")
+		}
 	}
 }
 
 func (c *operatorConsole) confirm(en, fa string) error {
-	for {
-		v, err := c.ask(en+" (yes/no)", fa+" (بله/خیر یا yes/no)", "no")
-		if err != nil {
-			return err
-		}
-		switch strings.ToLower(v) {
-		case "yes", "بله":
-			return c.ctx.Err()
-		case "no", "خیر":
-			c.line("Canceled; no new action requested.", "لغو شد؛ عملیات جدیدی درخواست نشد.")
-			return errConsoleBack
-		default:
-			c.line("Choose yes or no.", "بله یا خیر را انتخاب کنید.")
-		}
+	yes, err := c.yesNo(en, fa)
+	if err != nil {
+		return err
 	}
+	if !yes {
+		c.line("Canceled; no new action requested.", "لغو شد؛ عملیات جدیدی درخواست نشد.")
+		return errConsoleBack
+	}
+	return nil
 }
 
 func consoleNumber(v string) (int, error) {
@@ -185,8 +233,20 @@ func (c *operatorConsole) show(v any) error {
 }
 
 func (c *operatorConsole) noteLocalResponse(err error) {
-	c.lastLocalResponse = "received"
-	if err != nil {
+	if err == nil {
+		c.lastLocalResponse = "received"
+		return
+	}
+	var failure *opsFailure
+	if !errors.As(err, &failure) {
+		return
+	} // Argument or document errors precede transport.
+	switch failure.outcome {
+	case "request_rejected":
+		c.lastLocalResponse = "rejected"
+	case "submission_unknown":
+		c.lastLocalResponse = "unknown"
+	default:
 		c.lastLocalResponse = "failed"
 	}
 }
@@ -207,11 +267,21 @@ func (c *operatorConsole) result(raw []byte, err error) {
 		var failure *opsFailure
 		if errors.As(err, &failure) {
 			fmt.Fprintln(c.out, "outcome:", failure.outcome)
+			if failure.status != 0 {
+				fmt.Fprintln(c.out, "HTTP", failure.status)
+			}
 			if failure.requestID != "" {
 				fmt.Fprintln(c.out, "request_id:", failure.requestID)
 			}
-			if failure.outcome == "submission_unknown" {
-				c.line("Inspect the retained operation ID before retrying.", "پیش از تلاش مجدد، شناسه عملیات ثبت‌شده را بررسی کنید.")
+			switch {
+			case failure.outcome == "submission_unknown":
+				c.warning("Inspect the retained operation ID before retrying.", "پیش از تلاش مجدد، شناسه عملیات ثبت‌شده را بررسی کنید.")
+			case failure.status == 0:
+				c.warning("Check the service, local socket and its permissions (/info).", "سرویس، مسیر سوکت و مجوز آن را بررسی کنید (/info).")
+			case failure.status == 401 || failure.status == 403:
+				c.warning("Check permissions for the selected account.", "مجوز حساب انتخاب‌شده را بررسی کنید.")
+			case failure.outcome == "request_rejected":
+				c.warning("Check the selected record and request fields.", "رکورد و مقادیر درخواست را بررسی کنید.")
 			}
 		}
 	} else {
@@ -317,7 +387,7 @@ func (c *operatorConsole) chooseSocket() error {
 			return err
 		}
 		if role != "controller" && role != "agent" {
-			c.line("Choose controller or agent.", "controller یا agent را انتخاب کنید.")
+			c.warning("Choose controller or agent.", "controller یا agent را انتخاب کنید.")
 			continue
 		}
 		def := "/run/nodrix-" + role + "/api.sock"
@@ -334,7 +404,7 @@ func (c *operatorConsole) chooseSocket() error {
 				c.lastLocalResponse = ""
 				return nil
 			}
-			c.line("Use an absolute socket path.", "مسیر مطلق سوکت را وارد کنید.")
+			c.warning("Use an absolute socket path.", "مسیر مطلق سوکت را وارد کنید.")
 		}
 	}
 }
@@ -355,13 +425,7 @@ func consoleReadDocument(path string) ([]byte, error) {
 func (c *operatorConsole) ops(a consoleAction) error {
 	args := []string{"-socket", c.socket}
 	for _, field := range a.fields {
-		var v string
-		var err error
-		if field.required {
-			v, err = c.required(field.en, field.fa, "")
-		} else {
-			v, err = c.ask(field.en, field.fa, "")
-		}
+		v, err := c.field(field, "", a.action)
 		if err != nil {
 			return err
 		}
@@ -371,13 +435,16 @@ func (c *operatorConsole) ops(a consoleAction) error {
 	}
 	var raw []byte
 	if a.body {
-		path, err := c.required("Protected typed JSON document path", "مسیر سند JSON ساخت‌یافته و محافظت‌شده", "")
-		if err != nil {
-			return err
-		}
-		raw, err = consoleReadDocument(path)
-		if err != nil {
-			return err
+		for {
+			path, err := c.absPath("Protected typed JSON document path", "مسیر سند JSON ساخت‌یافته و محافظت‌شده", "")
+			if err != nil {
+				return err
+			}
+			raw, err = consoleReadDocument(path)
+			if err == nil {
+				break
+			}
+			c.inputError(err)
 		}
 		fmt.Fprintln(c.out, "SHA256:", protocol.Digest(raw))
 	}
@@ -402,7 +469,12 @@ func (c *operatorConsole) dispatchChecked(a consoleAction, args []string, raw []
 	err := runOpsCommand(c.ctx, append(args, a.action), bytes.NewReader(raw), &result, &messages)
 	c.noteLocalResponse(err)
 	if err == nil {
-		c.operationSummary(a.action, result.Bytes())
+		if c.full && !a.prepare && !a.confirm && c.readSummary(a.action, result.Bytes()) {
+			return c.summaryPrompt(result.Bytes())
+		}
+		if !c.full {
+			c.operationSummary(a.action, result.Bytes())
+		}
 	}
 	c.result(result.Bytes(), err)
 	if err != nil || !a.prepare {
@@ -438,14 +510,11 @@ func (c *operatorConsole) dispatchChecked(a consoleAction, args []string, raw []
 }
 
 func (c *operatorConsole) retainPrepared(prepared []byte, member string) error {
-	destination, err := c.ask("Optional new private directory to retain exact prepared command", "پوشه خصوصی جدید اختیاری برای ذخیره عملیات دقیق آماده‌شده", "")
+	destination, err := c.optionalAbsolute("Optional new private directory to retain exact prepared command", "پوشه خصوصی جدید اختیاری برای ذخیره عملیات دقیق آماده‌شده")
 	if err != nil {
 		return err
 	}
 	if destination != "" {
-		if !filepath.IsAbs(destination) {
-			return consoleInstallError("select an absolute private command directory")
-		}
 		published, e := privatefs.Publish(c.ctx, destination, "console.prepared", ".nodrix-prepared-", func(root *os.Root, _ string) error {
 			return privatefs.WriteFile(root, member, 0600, func(w io.Writer) error { _, e := w.Write(prepared); return e })
 		})
@@ -464,34 +533,39 @@ func (c *operatorConsole) logs() error {
 	if c.role != "" {
 		fallback = "nodrix-" + c.role + ".service"
 	}
-	unit, err := c.required("Exact installed systemd unit", "نام دقیق سرویس نصب‌شده systemd", fallback)
+	unit, err := c.checked("Exact installed systemd unit", "نام دقیق سرویس نصب‌شده systemd", fallback, true, func(v string) bool { return filepath.Base(v) == v && !strings.ContainsAny(v, "*?[\r\n\t\x00") }, "Use one exact unit name, without paths or wildcards.", "نام دقیق یک سرویس را بدون مسیر یا کاراکتر عام وارد کنید.")
 	if err != nil {
 		return err
 	}
-	if filepath.Base(unit) != unit || strings.ContainsAny(unit, "*?[\r\n\t\x00") {
-		return diagnostic.Known("console.logs", "validation", errors.New("select one exact service unit"))
+	for {
+		since, err := c.ask("Since (e.g. -15min, optional)", "از زمان (مثلاً -15min، اختیاری)", "")
+		if err != nil {
+			return err
+		}
+		args := []string{"--unit=" + unit, "--no-pager", "--output=short-iso-precise"}
+		if since != "" {
+			args = append(args, "--since="+since)
+		}
+		// Native read-only access; no shell or privilege elevation. The native
+		// client enforces its own permissions and existing journal policy.
+		cmd := exec.CommandContext(c.ctx, "journalctl", args...)
+		cmd.Stdout = c.out
+		cmd.Env = append(os.Environ(), "LC_MESSAGES=C")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		if err = cmd.Run(); err != nil {
+			if since != "" && strings.HasPrefix(stderr.String(), "Failed to parse timestamp:") {
+				c.warning("Invalid time. Try -15min or leave empty.", "زمان نامعتبر است. ‎-15min وارد کنید یا خالی بگذارید.")
+				continue
+			}
+			return diagnostic.WithDetail("console.journalctl", "system", c.tr("Cannot read logs. Check the unit, time and journal permissions.", "خواندن لاگ ممکن نشد. سرویس، زمان و مجوز journal را بررسی کنید."), err)
+		}
+		return nil
 	}
-	since, err := c.ask("Since (journalctl date/duration, optional)", "از زمان (اختیاری، قالب journalctl)", "")
-	if err != nil {
-		return err
-	}
-	args := []string{"--unit=" + unit, "--no-pager", "--output=short-iso-precise"}
-	if since != "" {
-		args = append(args, "--since="+since)
-	}
-	// Native read-only access; no shell or privilege elevation. The native
-	// client enforces its own permissions and existing journal policy.
-	cmd := exec.CommandContext(c.ctx, "journalctl", args...)
-	cmd.Stdout = c.out
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err = cmd.Run(); err != nil {
-		return diagnostic.Wrap("console.journalctl", err)
-	}
-	return nil
 }
 
 func (c *operatorConsole) menu(installOnly bool) error {
+	page := 0
 	for {
 		if err := c.ctx.Err(); err != nil {
 			return err
@@ -499,81 +573,67 @@ func (c *operatorConsole) menu(installOnly bool) error {
 		if installOnly {
 			return c.installMenu()
 		}
-		c.heading("Operator console", "کنسول مدیریت")
-		daily := func() {
-			c.line("3. Operations and monitoring", "3. عملیات و مانیتورینگ")
-			c.line("4. Native service logs", "4. لاگ سرویس‌های بومی")
-			c.line("5. Backup and recovery", "5. پشتیبان‌گیری و بازیابی")
+		setup := []string{
+			c.tr("1. Installation & setup", "1. نصب و راه‌اندازی"),
+			c.tr("2. Select Controller / Agent socket", "2. انتخاب سوکت Controller یا Agent"),
+		}
+		daily := []string{
+			c.tr("3. Operations and monitoring", "3. عملیات و مانیتورینگ"),
+			c.tr("4. Native service logs", "4. لاگ سرویس‌های بومی"),
+			c.tr("5. Backup and recovery", "5. پشتیبان‌گیری و بازیابی"),
 		}
 		if c.role != "" {
-			c.line("Daily tasks", "کارهای روزمره")
-			daily()
-			c.line("Setup and preferences", "راه‌اندازی و تنظیمات")
+			if _, height := c.size(); !c.full || height >= 16 {
+				daily[0] = c.tr("Daily tasks", "کارهای روزمره") + "\n" + daily[0]
+				setup[0] = c.tr("Setup and preferences", "راه‌اندازی و تنظیمات") + "\n" + setup[0]
+			}
+			setup, daily = daily, setup
 		}
-		c.line("1. Installation & setup", "1. نصب و راه‌اندازی")
-		c.line("2. Select Controller / Agent socket", "2. انتخاب سوکت Controller یا Agent")
-		if c.role == "" {
-			daily()
-		}
-		c.line("6. Language (EN / FA)", "6. زبان (EN / FA)")
+		rows := append(setup, daily...)
+		rows = append(rows, c.tr("6. Language (EN / FA)", "6. زبان (EN / FA)"))
 		localAgent := c.role == "controller" && c.localRoles.agent.found
 		if localAgent {
-			c.line("7. Local Agent", "7. Agent محلی")
+			rows = append(rows, c.tr("7. Local Agent", "7. Agent محلی"))
 		}
-		c.line("0. Exit", "0. خروج")
-		choice, err := c.ask("Select (/back to return)", "انتخاب (/back برای بازگشت)", "")
-		if n, e := consoleNumber(choice); e == nil {
-			choice = strconv.Itoa(n)
-		}
-		if errors.Is(err, io.EOF) || errors.Is(err, errConsoleBack) || choice == "0" && err == nil {
+		choice, err := c.menuChoice(&page, "Operator console", "کنسول مدیریت", rows, c.tr("0. Exit", "0. خروج"), c.tr("Select (/back to return)", "انتخاب (/back برای بازگشت)"))
+		if errors.Is(err, io.EOF) || errors.Is(err, errConsoleBack) || choice == 0 && err == nil {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		switch choice {
-		case "1":
+		case 1:
 			err = c.installMenu()
-		case "2":
+		case 2:
 			err = c.chooseSocket()
-		case "3":
+		case 3:
 			if c.socket == "" {
 				err = c.chooseSocket()
 			}
 			if err == nil {
 				err = c.operationsMenu()
 			}
-		case "4":
+		case 4:
 			err = c.logs()
-		case "5":
+		case 5:
 			err = c.recoveryMenu()
-		case "6":
-			var lang string
-			lang, err = c.ask("Language: en / fa", "زبان: en / fa", c.lang)
-			if err == nil {
+		case 6:
+			for {
+				var lang string
+				lang, err = c.ask("Language: en / fa", "زبان: en / fa", c.lang)
+				if err != nil {
+					break
+				}
+				lang = strings.ToLower(lang)
 				if lang == "en" || lang == "fa" {
 					c.lang = lang
-				} else {
-					c.line("Unknown language.", "زبان نامعتبر است.")
-					if c.full {
-						_, err = c.ask("Enter to continue", "برای ادامه Enter بزنید", "")
-					}
+					break
 				}
+				c.warning("Unknown language. Choose en or fa.", "زبان نامعتبر است. en یا fa وارد کنید.")
 			}
-		case "7":
-			if localAgent {
-				err = c.localAgentMenu()
-				break
-			}
-			fallthrough
-		default:
-			c.line("Unknown selection; choose a displayed action.", "انتخاب نامعتبر است؛ یکی از گزینه‌ها را انتخاب کنید.")
-			if c.full {
-				if _, e := c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
-					return e
-				}
-			}
-			continue
+		case 7:
+			err = c.localAgentMenu()
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -584,7 +644,7 @@ func (c *operatorConsole) menu(installOnly bool) error {
 		if err != nil && !errors.Is(err, errConsoleBack) {
 			c.result(nil, err)
 		}
-		if (choice == "4" || err != nil) && !errors.Is(err, errConsoleBack) {
+		if (choice == 4 || err != nil) && !errors.Is(err, errConsoleBack) {
 			if _, e := c.ask("Enter to return", "برای بازگشت Enter بزنید", ""); e != nil && !errors.Is(e, errConsoleBack) {
 				if errors.Is(e, io.EOF) {
 					return nil
@@ -631,22 +691,12 @@ func (c *operatorConsole) operationsMenu() error {
 		for i, g := range groups {
 			rows = append(rows, fmt.Sprintf("%d. %s", i+1, c.tr(g.en, g.fa)))
 		}
-		v, err := c.menuChoice(&page, "Operations and monitoring", "عملیات و مانیتورینگ", rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select", "انتخاب"))
+		n, err := c.menuChoice(&page, "Operations and monitoring", "عملیات و مانیتورینگ", rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select", "انتخاب"))
 		if err != nil {
 			return err
 		}
-		if n, e := consoleNumber(v); e == nil && n == 0 {
+		if n == 0 {
 			return nil
-		}
-		n, e := consoleNumber(v)
-		if e != nil || n < 1 || n > len(groups) {
-			c.line("Unknown selection.", "انتخاب نامعتبر است.")
-			if c.full {
-				if _, e = c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
-					return e
-				}
-			}
-			continue
 		}
 		g := groups[n-1]
 		err = c.actionMenu(g, actions)
@@ -685,22 +735,12 @@ func (c *operatorConsole) actionMenu(g consoleGroup, actions map[string]consoleA
 			}
 			rows = append(rows, fmt.Sprintf("%d. %s", i+1, c.tr(a.en, a.fa)))
 		}
-		v, err := c.menuChoice(&page, g.en, g.fa, rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select (/back)", "انتخاب (/back)"))
+		n, err := c.menuChoice(&page, g.en, g.fa, rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select (/back)", "انتخاب (/back)"))
 		if err != nil {
 			return err
 		}
-		if n, e := consoleNumber(v); e == nil && n == 0 {
+		if n == 0 {
 			return nil
-		}
-		n, e := consoleNumber(v)
-		if e != nil || n < 1 || n > len(g.actions) {
-			c.line("Unknown selection.", "انتخاب نامعتبر است.")
-			if c.full {
-				if _, e = c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
-					return e
-				}
-			}
-			continue
 		}
 		id := g.actions[n-1]
 		if id == "guided-connection" {
@@ -746,7 +786,11 @@ func runOperatorConsole(ctx context.Context, args []string, in io.Reader, out io
 }
 
 func runOperatorConsoleWithRoles(ctx context.Context, args []string, in io.Reader, out io.Writer, interactive, installOnly bool, localRoles operatorLocalRoles) error {
-	f := flag.NewFlagSet("tui", flag.ContinueOnError)
+	name := "tui"
+	if installOnly {
+		name = "install"
+	}
+	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(out)
 	lang := f.String("lang", "en", "en or fa")
 	role := f.String("role", "", "controller or agent")

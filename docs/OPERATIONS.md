@@ -334,7 +334,25 @@ offers EN/FA menus, numeric selection (including Persian digits),
 and bidirectional display depend on the terminal emulator. Noninteractive
 structured CLI commands and JSON output are unchanged.
 
-**After Preview 5** long numbered menus adapt to the terminal height.
+**After Preview 5** use `nodrix -help` for the command list,
+`nodrix version` for the complete build revision and `nodrix ops -help`
+for available operations. Put flags before the action. For example,
+`nodrix ops -socket /run/nodrix-controller/api.sock -limit 10 nodes`.
+Service reads and submissions still use the selected socket's permissions.
+
+In full-screen menus the heading shows the selected role, short build
+revision and last local request outcome. This is not a service health
+check. Enter `/info` at a numbered menu for full build and socket details.
+Correct invalid choices and supported field errors at the prompt, or
+cancel with `/back`. An invalid entry does not resubmit a request.
+Check the operation ID before retrying an uncertain submission.
+
+Overview, node lists, connections, jobs and local adapter discovery
+offer a summary in full-screen mode for recognized responses. At the
+details prompt, `/json` displays the full response without a second request.
+Line mode and `nodrix ops` retain the detailed output.
+
+Long numbered menus adapt to the terminal height.
 Use `/next` and `/prev` when the page indicator appears, or enter the
 original option number from any page. Line mode prints the entire menu.
 Use `/back` at either log prompt to return immediately.
