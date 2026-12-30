@@ -57,6 +57,22 @@ access path. `nodrix panel password -config "$PANEL"` provisions a replacement
 password, applied on restart. Agent credentials, TLS and listener are
 independent.
 
+Both the Controller panel and `nodrix panel recovery` can start with an
+unavailable backup catalog. Private configuration, service identity, panel
+state and listener checks still apply. Sign in and use **Restore** to import
+a trusted ZIP independently. The panel does not recreate a missing catalog
+at startup or switch to another one. Check the intended mount, ownership
+and access as the service account. Restore the directory and reload, or
+select another configured catalog. An explicit `panel check` still checks
+access to the default catalog.
+
+To change the panel default, select an existing trusted private directory
+as the service account. For example, after verifying the intended mount,
+run `nodrix panel configure -config "$PANEL" -catalog /mnt/recovery/backups`.
+Restart the selected Controller or standalone panel to apply the change.
+This does not move archives or change schedule or retention paths. Review
+those separately before allowing scheduled work on a replacement mount.
+
 For ordinary live management, append `-panel-config "$PANEL"` to the
 Controller's existing command. With systemd, use a local reviewed service
 override for the selected configuration and the optional panel argument;

@@ -262,7 +262,9 @@ func panelPrivateDir(path string, create bool) error {
 	return nil
 }
 
-// Publish a new protected local config without replacing an existing file.
+// Check storage when explicitly provisioning, selecting or checking it.
+// Panel startup only needs private state. Catalog operations reopen the
+// configured path themselves, including after a mount becomes available.
 func panelCatalogDir(path string, create bool) error {
 	if create {
 		if err := os.MkdirAll(path, 0700); err != nil {
@@ -582,6 +584,9 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 				p.Owner = *owner
 			}
 		} else {
+			if selected["catalog"] {
+				p.Catalog = *catalog
+			}
 			if selected["listen"] {
 				p.Listen = *listen
 			}
@@ -642,6 +647,11 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			return err
 		}
 		if args[0] == "configure" {
+			if selected["catalog"] {
+				if err := panelCatalogDir(p.Catalog, false); err != nil {
+					return err
+				}
+			}
 			if _, err := panelTLS(p); err != nil {
 				return err
 			}
@@ -694,9 +704,6 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			return err
 		}
 		if err := panelPrivateDir(p.State, false); err != nil {
-			return err
-		}
-		if err := panelCatalogDir(p.Catalog, false); err != nil {
 			return err
 		}
 		h, err := newPanel(ctx, p, nil, *target)
