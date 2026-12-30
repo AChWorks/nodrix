@@ -4799,11 +4799,11 @@ Checks outside that scope are omitted from both the rows and the summary.
 The two optional times on detail also require matching `history` access.
 No additional write or probe permissions follow from connection access.
 
-For an observed response or issue, detail looks back over up to 64 recent
-retained observations per check. Within the current source series and
+For an observed response or issue, detail reads retained observations
+for each authorized check. Within the current source series and
 definition, `last_failure_at` is the most recent observed issue. On a
 successful check, `recovered_at` is the first observed success after that
-issue in the window. These source times describe samples. An absent time
+issue. These source times describe samples. An absent time
 can reflect incomplete history, ambiguous order or permissions. Use
 Reachability history for a longer investigation. The read changes neither
 retention nor incident state.

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -63,13 +64,55 @@ func TestConnectionFailureWindow(t *testing.T) {
 			h := checkHistory{head: &head}
 			f := failure
 			tc.change(&f)
-			for _, o := range []evidence.ProbeEvidence{sample(4, "success"), other, head, sample(3, "no_reply"), f, sample(7, "refused")} {
+			samples := []evidence.ProbeEvidence{sample(4, "success"), other, head, sample(3, "no_reply"), f, sample(7, "refused")}
+			slices.SortFunc(samples, func(a, b evidence.ProbeEvidence) int { return b.ObservedAt.Compare(a.ObservedAt) })
+			for _, o := range samples {
 				h.add(o)
 			}
 			c := ConnectionCheck{State: "delivery_reply"}
 			h.project(&c)
 			if tc.want {
 				if c.LastFailureAt == nil || c.RecoveredAt == nil || c.LastFailureAt.Unix() != 2 || c.RecoveredAt.Unix() != 4 {
+					t.Fatal(c)
+				}
+			} else if c.LastFailureAt != nil || c.RecoveredAt != nil {
+				t.Fatal(c)
+			}
+		})
+	}
+}
+
+func TestConnectionHistoryTimestampTies(t *testing.T) {
+	at := time.Unix(100, 0)
+	head := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{ObservedAt: at.Add(time.Microsecond), RuntimeOrder: protocol.RuntimeOrder{Series: "run", Sequence: 5}}, SpecSHA256: "current", Outcome: "success"}
+	for _, tc := range []struct {
+		name          string
+		failureOffset time.Duration
+		want          bool
+	}{
+		{"equal", 0, true}, {"submicrosecond", -time.Nanosecond, true}, {"regression", time.Nanosecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := checkHistory{head: &head}
+			h.add(head)
+			recovery := head
+			recovery.RuntimeOrder.Sequence = 4
+			recovery.ObservedAt = at.Add(500 * time.Nanosecond)
+			failure := recovery
+			failure.RuntimeOrder.Sequence = 3
+			failure.ObservedAt = recovery.ObservedAt.Add(tc.failureOffset)
+			failure.Outcome = "refused"
+			h.add(failure)
+			h.add(recovery)
+			old := failure
+			old.RuntimeOrder.Sequence = 2
+			old.ObservedAt = at.Add(-time.Second)
+			old.SpecSHA256 = "old"
+			h.add(old)
+			c := ConnectionCheck{State: "delivery_reply"}
+			h.project(&c)
+			if tc.want {
+				if c.LastFailureAt == nil || !c.LastFailureAt.Equal(failure.ObservedAt) || c.RecoveredAt == nil || !c.RecoveredAt.Equal(recovery.ObservedAt) {
 					t.Fatal(c)
 				}
 			} else if c.LastFailureAt != nil || c.RecoveredAt != nil {

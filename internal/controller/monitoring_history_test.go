@@ -168,11 +168,14 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 	if v := read(); len(v.Hours) != 0 || v.LastSourceFreshness != "unknown" {
 		t.Fatal("expected empty", v)
 	}
-	publish := func(i int64, series string) {
+	publish := func(i int64, series string) evidence.ProbeEvidence {
 		poll, e := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"frp"}, ResourceFeatures: protocol.ResourceFeatures()})
 		must(e)
 		now := time.Now().UTC()
 		v := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: node, Epoch: s.epoch, Resource: p.Resource(), StartedAt: now, ObservedAt: now, SourceAnchor: poll.SourceAnchor, RuntimeOrder: protocol.RuntimeOrder{Series: series, Sequence: uint64(i)}}, Spec: p, SpecSHA256: p.Revision(), Stage: "connect", Outcome: "success", Reason: "observed_response", Connected: true, LocalEndpoint: "127.0.0.1:2345"}
+		if i == 32 || i == 109 {
+			v.Outcome, v.Reason, v.Connected = "refused", "connection_refused", false
+		}
 		if i == 2 {
 			v.Outcome, v.Reason, v.Connected = "timeout", "attempt_deadline", false
 		}
@@ -181,6 +184,7 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 		route, feature := protocol.ObservationCompatibility(raw)
 		_, e = s.AcceptTelemetry(ctx, node, protocol.TelemetryPublication{TelemetryPosition: protocol.TelemetryPosition{Version: protocol.Version, Node: node, Epoch: s.epoch, Stream: "stream", Sequence: i, LastSequence: i, PayloadSHA256: protocol.Digest(raw)}, Observation: raw, TypedRouteAttachment: route, ResourceFeature: feature})
 		must(e)
+		return v
 	}
 	for i := int64(1); i <= 3; i++ {
 		publish(i, "series")
@@ -279,6 +283,31 @@ func TestMonitoringHistoryPostgres(t *testing.T) {
 		if len(page.Observations) != 25 || page.Observations[0].Sequence != seq || page.Observations[24].Sequence != seq-24 || page.NextCursor == "" {
 			t.Fatalf("recent page did not advance to %d", seq)
 		}
+	}
+	// A retained failure and its first recovery must survive longer runs
+	// of success. Newer observations from another series must not mask them.
+	failed := publish(32, "restarted")
+	recovered := publish(33, "restarted")
+	var head evidence.ProbeEvidence
+	for seq := int64(34); seq <= 107; seq++ {
+		head = publish(seq, "restarted")
+	}
+	other := publish(108, "other")
+	ongoing := publish(109, "other")
+	tx, _, err := beginBrowse(ctx, s)
+	must(err)
+	defer tx.Rollback(ctx)
+	rows := []ConnectionSummary{{Checks: []ConnectionCheck{{State: "delivery_reply"}, {State: "delivery_reply"}, {State: "delivery_issue"}}}}
+	must(s.fillCheckHistory(ctx, tx, rows, []checkHistory{{head: &head}, {index: 1, head: &other}, {index: 2, head: &ongoing}}))
+	checkTimes := rows[0].Checks[0]
+	if checkTimes.LastFailureAt == nil || !checkTimes.LastFailureAt.Equal(failed.ObservedAt) || checkTimes.RecoveredAt == nil || !checkTimes.RecoveredAt.Equal(recovered.ObservedAt) {
+		t.Fatalf("retained sequence 32/33 not projected: %v, %v", checkTimes.LastFailureAt, checkTimes.RecoveredAt)
+	}
+	if c := rows[0].Checks[1]; c.LastFailureAt != nil || c.RecoveredAt != nil {
+		t.Fatal("history crossed the head or source series", c)
+	}
+	if c := rows[0].Checks[2]; c.LastFailureAt == nil || !c.LastFailureAt.Equal(ongoing.ObservedAt) || c.RecoveredAt != nil {
+		t.Fatal("current issue misclassified", c)
 	}
 }
 
