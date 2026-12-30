@@ -36,6 +36,17 @@ type localConfigurationResult struct {
 	Prerequisites *installationApplicationPrerequisites `json:"prerequisites,omitempty"`
 }
 
+// Check the TCP port without opening a listener or resolving the host.
+// Numeric port zero and local service names are valid listen selections.
+func validListenAddress(address string) bool {
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	_, err = net.LookupPort("tcp", port)
+	return err == nil
+}
+
 func validateConfigurationPreparation(role deployment.Role, mode string, raw []byte, directory string) (string, error) {
 	if !identityDirectory(directory) {
 		return "", lifecycleArgument("select a new absolute configuration directory")
@@ -46,7 +57,7 @@ func validateConfigurationPreparation(role deployment.Role, mode string, raw []b
 		if err != nil || mode != "controller" || !protocol.ValidID(c.Epoch) || !filepath.IsAbs(c.Socket) {
 			return "", lifecycleArgument("select valid Controller configuration, epoch, socket and request settings")
 		}
-		if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+		if !validListenAddress(c.Listen) {
 			return "", lifecycleArgument("select a Controller listen host:port")
 		}
 		for _, path := range []string{c.TLS.Cert, c.TLS.Key, c.TLS.CA} {

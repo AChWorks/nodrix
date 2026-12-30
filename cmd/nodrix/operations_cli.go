@@ -152,6 +152,9 @@ var opsCommands = map[string]opsCommand{
 
 func printOpsUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: nodrix ops -socket /absolute/socket [options] ACTION")
+	fmt.Fprintln(w, "Put flags before ACTION. Examples:")
+	fmt.Fprintln(w, "  nodrix ops -socket /run/nodrix-controller/api.sock -limit 10 nodes")
+	fmt.Fprintln(w, "  nodrix ops -socket /run/nodrix-agent/api.sock local-capabilities")
 	var reads, inputs, measures, cancels, revokes []string
 	for action, cmd := range opsCommands {
 		switch {
@@ -169,7 +172,28 @@ func printOpsUsage(w io.Writer) {
 	}
 	names := func(actions []string) string {
 		slices.Sort(actions)
-		return strings.Join(actions, " ")
+		var b strings.Builder
+		for _, name := range actions {
+			b.WriteString("\n  " + name)
+			path := opsCommands[name].path
+			if strings.Contains(path, "{node}") {
+				b.WriteString("  (-node)")
+			}
+			if strings.Contains(path, "{id}") {
+				b.WriteString("  (-id)")
+			}
+			switch name {
+			case "address-review":
+				b.WriteString("  (-address)")
+			case "authority", "path-dependency":
+				b.WriteString("  (-node -resource)")
+			case "local-resource":
+				b.WriteString("  (-resource)")
+			case "incident-transitions":
+				b.WriteString("  (-policy -revision -domain)")
+			}
+		}
+		return b.String()
 	}
 	fmt.Fprintln(w, "Read:", names(reads))
 	fmt.Fprintln(w, "JSON on stdin:", names(inputs))
@@ -180,10 +204,15 @@ func printOpsUsage(w io.Writer) {
 
 func (o opsOptions) request(action string) (string, string, error) {
 	cmd, ok := opsCommands[action]
-	invalid := errors.New("unknown operation or required identity missing; see nodrix ops -help")
 	path := cmd.path
-	if !ok || (strings.Contains(path, "{node}") && o.node == "") || (strings.Contains(path, "{id}") && o.id == "") {
-		return "", "", invalid
+	if !ok {
+		return "", "", errors.New("unknown operation; see nodrix ops -help")
+	}
+	if strings.Contains(path, "{node}") && o.node == "" {
+		return "", "", errors.New("supply -node before the action")
+	}
+	if strings.Contains(path, "{id}") && o.id == "" {
+		return "", "", errors.New("supply -id before the action")
 	}
 	path = strings.ReplaceAll(path, "{node}", url.PathEscape(o.node))
 	path = strings.ReplaceAll(path, "{id}", url.PathEscape(o.id))
@@ -214,7 +243,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 		add("group", o.group)
 	case "address-review":
 		if o.address == "" {
-			return "", "", invalid
+			return "", "", errors.New("supply -address before the action")
 		}
 		add("address", o.address)
 		add("replacement", o.replacement)
@@ -237,7 +266,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 		add("state", o.state)
 	case "authority", "path-dependency":
 		if o.node == "" || o.resource == "" {
-			return "", "", invalid
+			return "", "", errors.New("supply -node and -resource before the action")
 		}
 		add("node", o.node)
 		add("resource", o.resource)
@@ -269,7 +298,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 			page()
 		} else {
 			if o.policyID == "" || o.policyRevision == "" || o.incidentDomain == "" {
-				return "", "", invalid
+				return "", "", errors.New("supply -policy, -revision and -domain before the action")
 			}
 			add("domain", o.incidentDomain)
 			add("after_sequence", o.afterSequence)
@@ -300,7 +329,7 @@ func (o opsOptions) request(action string) (string, string, error) {
 		}
 	case "local-resource":
 		if o.resource == "" {
-			return "", "", invalid
+			return "", "", errors.New("supply -resource before local-resource")
 		}
 		add("key", o.resource)
 	}
@@ -350,21 +379,37 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.incidentID, "incident", "", "notification incident ID")
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
-	f.Usage = func() {
-		f.SetOutput(stderr)
-		defer f.SetOutput(io.Discard)
-		printOpsUsage(stderr)
-		f.PrintDefaults()
-	}
+	f.Usage = func() {} // Keep parser diagnostics separate from explicit help.
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			f.SetOutput(stderr)
+			printOpsUsage(stderr)
+			f.PrintDefaults()
 			return nil
 		}
-		return diagnostic.WithDetail("ops.arguments", "validation", "invalid CLI arguments; see nodrix ops -help", err)
+		detail := "invalid CLI arguments; see nodrix ops -help"
+		// Never expose the argument or a raw parser error in logs.
+		switch {
+		case strings.Contains(err.Error(), "for flag -limit:"):
+			detail = "use an integer for -limit"
+		case strings.Contains(err.Error(), "for flag -timeout:"):
+			detail = "use a duration for -timeout such as 5s"
+		}
+		return diagnostic.WithDetail("ops.arguments", "validation", detail, err)
 	}
-	if f.NArg() != 1 || !filepath.IsAbs(o.socket) || o.limit < 0 || o.timeout < 0 {
-		f.Usage()
-		return diagnostic.Known("ops.arguments", "validation", errors.New("select an absolute socket, valid options and one action"))
+	var problem string
+	switch {
+	case f.NArg() != 1:
+		problem = "select one action after all flags; see nodrix ops -help"
+	case !filepath.IsAbs(o.socket):
+		problem = "supply -socket with an absolute path"
+	case o.limit < 0:
+		problem = "use a nonnegative -limit (0 uses the server default)"
+	case o.timeout < 0:
+		problem = "use a nonnegative -timeout such as 5s"
+	}
+	if problem != "" {
+		return diagnostic.Known("ops.arguments", "validation", errors.New(problem))
 	}
 	action := f.Arg(0)
 	method, path, err := o.request(action)

@@ -1,5 +1,4 @@
-// nodrix is the initial Linux machine runtime. Public interactive UX is
-// intentionally not defined by these experimental management interfaces.
+// nodrix provides the Linux runtime, local CLI and interactive operator console.
 package main
 
 import (
@@ -679,11 +678,74 @@ func runTelemetry(ctx context.Context, j *agent.Journal, c agentConfig, tc telem
 	}
 }
 
+const commandUsage = `Usage: nodrix COMMAND [options]
+  nodrix                         Interactive console on a terminal
+  tui | install                  Operator menu or installation menu (-lang en|fa)
+  setup controller|agent         Install a verified release
+  ops                            Read state or submit via a local socket
+  panel                          Configure the web panel and owner access
+  enrollment | access            Register nodes or prepare delegated access
+  recovery                       Backup and recovery
+  deployment-local | deployment-worker
+                                 Prepare or activate a deployment
+  wireguard-local | ipsec-local | carrier-local
+                                 Local link management
+  controller | agent             Role console, or service with -config FILE
+  restore-network -config FILE   Restore network resources
+  version                        Show the build revision
+
+Use nodrix COMMAND -help for options. Examples:
+  nodrix tui -lang fa
+  nodrix ops -socket /run/nodrix-controller/api.sock nodes
+  nodrix ops -socket /run/nodrix-agent/api.sock local-capabilities
+`
+
+func helpArgument(arg string) bool {
+	switch arg {
+	case "help", "-h", "--help", "-help":
+		return true
+	}
+	return false
+}
+
+func commandInfo(args []string, out io.Writer) bool {
+	if len(args) == 1 {
+		if helpArgument(args[0]) {
+			fmt.Fprint(out, commandUsage)
+			return true
+		}
+		switch args[0] {
+		case "version", "--version", "-version":
+			fmt.Fprintln(out, "NODRIX", buildRevision())
+			return true
+		}
+	}
+	if len(args) != 2 || !helpArgument(args[1]) {
+		return false
+	}
+	switch args[0] {
+	case "panel":
+		fmt.Fprintln(out, "Usage: nodrix panel init|configure|password|check|recovery -help")
+	case "setup":
+		fmt.Fprintln(out, "Usage: nodrix setup controller|agent -help\nUse the verified launcher to supply the release version and SHA-256.")
+	case "deployment-local":
+		fmt.Fprintln(out, "Usage: nodrix deployment-local -action ACTION -plan /absolute/plan.json\nExamples: install-preview, update-prepare, unit-status. See docs/OPERATIONS.md for plan fields and effects.")
+	case "deployment-worker":
+		fmt.Fprintln(out, "Usage: nodrix deployment-worker -store STORE -status ID | -store STORE -prepared ID | -plan FILE [-plan-sha256 DIGEST]\nA plan executes an activation. Inspect the retained operation before retrying.")
+	default:
+		return false
+	}
+	return true
+}
+
 func main() {
 	// Secret-bearing config belongs to the service user; don't inherit a
 	// permissive umask for state, WAL or generated files.
 	syscall.Umask(0077)
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if commandInfo(os.Args[1:], os.Stdout) {
+		return
+	}
 	if args, installOnly, console := operatorInvocation(os.Args[1:], operatorTerminal()); console {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
@@ -814,13 +876,20 @@ func main() {
 		return
 	}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: nodrix [controller|agent] (interactive) | nodrix controller|agent|restore-network -config /absolute/path | nodrix tui | nodrix install | nodrix setup controller|agent -help | nodrix enrollment -help | nodrix recovery | nodrix panel | nodrix access -help | nodrix ops -help | nodrix wireguard-local -help | nodrix ipsec-local -help | nodrix carrier-local -help")
+		fmt.Fprint(os.Stderr, commandUsage)
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "controller", "agent", "restore-network":
+	default:
+		fmt.Fprintln(os.Stderr, "Unknown command. Use nodrix -help.")
 		os.Exit(2)
 	}
 	f := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	path := f.String("config", "", "service configuration file")
 	panelPath := f.String("panel-config", "", "optional local dashboard configuration (Controller only)")
 	if e := f.Parse(os.Args[2:]); e != nil || f.NArg() != 0 || *path == "" {
+		fmt.Fprintln(os.Stderr, "Select a service configuration with -config FILE. Use nodrix "+os.Args[1]+" -help.")
 		os.Exit(2)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

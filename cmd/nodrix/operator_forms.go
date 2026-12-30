@@ -13,6 +13,7 @@ import (
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
+	"github.com/AChWorks/nodrix/internal/recovery"
 )
 
 func (c *operatorConsole) choice(en, fa string, options []string, fallback string) (string, error) {
@@ -44,13 +45,7 @@ func (c *operatorConsole) choiceLabels(en, fa string, options []string, fallback
 
 func (c *operatorConsole) formFields(values url.Values, fields ...consoleField) error {
 	for _, f := range fields {
-		var v string
-		var err error
-		if f.required {
-			v, err = c.required(f.en, f.fa, values.Get(f.key))
-		} else {
-			v, err = c.ask(f.en, f.fa, values.Get(f.key))
-		}
+		v, err := c.field(f, values.Get(f.key), "resource")
 		if err != nil {
 			return err
 		}
@@ -109,7 +104,7 @@ func (c *operatorConsole) guidedResource() error {
 			consoleField{"underlay_local", "Local underlay IPv4", "IPv4 بستر محلی", true},
 			consoleField{"underlay_peer", "Peer underlay IPv4", "IPv4 بستر مقابل", true},
 			consoleField{"local", "Local tunnel CIDR", "CIDR تانل محلی", true},
-			consoleField{"peer", "Peer tunnel IPv4", "IPv4 تانل مقابل", true}); err != nil {
+			consoleField{"peer", "Peer tunnel CIDR", "CIDR تانل مقابل", true}); err != nil {
 			return err
 		}
 		if stlModeGRE(backend) {
@@ -221,16 +216,13 @@ func (c *operatorConsole) guidedResource() error {
 		// Local authorization is still the kernel peer and Agent grants.
 		// The existing selected route additionally binds the intended
 		// node/epoch without requiring a separate capability-read grant.
-		command.Node, err = c.required("Expected local Agent node ID", "شناسه مورد انتظار Agent محلی", "")
+		command.Node, err = c.identifier("Expected local Agent node ID", "شناسه مورد انتظار Agent محلی", "")
 		if err != nil {
 			return err
 		}
-		command.Epoch, err = c.required("Expected local Agent epoch", "Epoch مورد انتظار Agent محلی", "")
+		command.Epoch, err = c.identifier("Expected local Agent epoch", "Epoch مورد انتظار Agent محلی", "")
 		if err != nil {
 			return err
-		}
-		if !protocol.ValidID(command.Node) || !protocol.ValidID(command.Epoch) {
-			return consoleInstallError("select valid node and epoch")
 		}
 		if err = c.show(command); err != nil {
 			return err
@@ -244,6 +236,7 @@ func (c *operatorConsole) guidedResource() error {
 		}
 		var result bytes.Buffer
 		err = runOpsRequest(c.ctx, c.socket, "local-operation", http.MethodPost, "/v1/operations/selected", bytes.NewReader(raw), &result)
+		c.noteLocalResponse(err)
 		c.result(result.Bytes(), err)
 		return nil
 	}
@@ -419,6 +412,40 @@ func (c *operatorConsole) frpForm(v url.Values) error {
 	return c.formFields(v, consoleField{"frp_certificate", "Local certificate reference (optional)", "مرجع گواهی محلی (اختیاری)", false}, consoleField{"frp_key", "Local key reference (optional)", "مرجع کلید محلی (اختیاری)", false}, consoleField{"frp_trusted_ca", "Local CA reference (optional)", "مرجع CA محلی (اختیاری)", false})
 }
 
+// Source inspection needs only an archive. With a destination, ask for
+// the plan output before inspecting the database, in both entry points.
+func (c *operatorConsole) recoveryFields(x recoveryMenuAction) ([]string, error) {
+	args := slices.Clone(x.args)
+	destination := false
+	for _, f := range x.fields {
+		if x.args[0] == "plan" && !destination && (f == "plan" || f == "agent-config") {
+			continue
+		}
+		var err error
+		var val string
+		switch {
+		case f == "manifest-sha256":
+			val, err = c.digest(f, "ورودی "+f)
+		case f == "history-scope":
+			val, err = c.checked("history-scope (full_database / without_telemetry_history, optional)", "دامنه سوابق (full_database / without_telemetry_history، اختیاری)", "", false, func(s string) bool { return recovery.BackupHistoryScope(s).Valid() }, "Choose full_database or without_telemetry_history. Empty includes all history.", "full_database یا without_telemetry_history را انتخاب کنید. مقدار خالی همه سوابق را شامل می‌شود.")
+		case x.optionalField(f):
+			val, err = c.ask(f+" (optional)", "ورودی "+f+" (اختیاری)", "")
+		default:
+			val, err = c.required(f, "ورودی "+f, "")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if val != "" {
+			if f == "config" {
+				destination = true
+			}
+			args = append(args, "-"+f, val)
+		}
+	}
+	return args, nil
+}
+
 // Localized presentation of existing recovery CLI. The separate structured
 // recovery command retains its original contract.
 func (c *operatorConsole) recoveryMenu() error {
@@ -429,44 +456,24 @@ func (c *operatorConsole) recoveryMenu() error {
 		for i, e := range items {
 			rows = append(rows, fmt.Sprintf("%d. %s", i+1, c.tr(e.en, e.fa)))
 		}
-		v, err := c.menuChoice(&page, "Backup and recovery", "پشتیبان‌گیری و بازیابی", rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select (/back)", "انتخاب (/back)"))
+		n, err := c.menuChoice(&page, "Backup and recovery", "پشتیبان‌گیری و بازیابی", rows, c.tr("0. Back", "0. بازگشت"), c.tr("Select (/back)", "انتخاب (/back)"))
 		if err != nil {
 			return err
 		}
-		if n, e := consoleNumber(v); e == nil && n == 0 {
+		if n == 0 {
 			return nil
 		}
-		n, e := consoleNumber(v)
-		if e != nil || n < 1 || n > len(items) {
-			c.line("Unknown selection.", "انتخاب نامعتبر است.")
-			if c.full {
-				if _, e = c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
-					return e
-				}
-			}
-			continue
-		}
 		x := items[n-1]
-		args := slices.Clone(x.args)
-		for _, f := range x.fields {
-			var val string
-			val, err = c.ask(f, "ورودی "+f, "")
-			if err != nil {
-				break
-			}
-			if val != "" {
-				args = append(args, "-"+f, val)
-			}
-		}
+		args, err := c.recoveryFields(x)
 		if err == nil && x.confirm {
 			err = c.confirm("Confirm exact selection, prerequisites, isolation and recovery choices?", "انتخاب دقیق، پیش‌نیازها، جداسازی و شرایط بازیابی تأیید می‌شود؟")
 			if err == nil {
 				args = append(args, "-confirm")
 			}
 			if err == nil && x.args[0] == "resume" {
-				var ans string
-				ans, err = c.ask("If completion is uncertain, independently verified termination and restored data? (yes/no)", "اگر نتیجه نامشخص است، پایان عملیات و داده بازیابی‌شده مستقلاً بررسی شده است؟ (yes/no)", "no")
-				if err == nil && ans == "yes" {
+				var ans bool
+				ans, err = c.yesNo("If completion is uncertain, independently verified termination and restored data?", "اگر نتیجه نامشخص است، پایان عملیات و داده بازیابی‌شده مستقلاً بررسی شده است؟")
+				if err == nil && ans {
 					args = append(args, "-accept-reconciled")
 				}
 			}

@@ -12,19 +12,15 @@ import (
 // The TUI uses the same local identity and management selection consumers,
 // not a parallel installer, registration manager or JSON writer.
 func (c *operatorConsole) preparedAgentRecovery() error {
-	c.heading("Recover existing Agent", "بازیابی Agent موجود")
-	c.line("1. Export retained public request", "1. دریافت درخواست عمومی ثبت‌شده")
-	c.line("2. Finalize retained public response", "2. نهایی‌سازی پاسخ عمومی ثبت‌شده")
-	c.line("3. Inspect or edit management routes", "3. مشاهده یا ویرایش مسیرهای مدیریت")
-	c.line("4. Connect an existing local-only Agent", "4. اتصال Agent محلی موجود به کنترلر")
-	c.line("0. Back", "0. بازگشت")
-	choice, err := c.required("Select", "انتخاب", "")
+	page := 0
+	n, err := c.menuChoice(&page, "Recover existing Agent", "بازیابی Agent موجود", []string{
+		c.tr("1. Export retained public request", "1. دریافت درخواست عمومی ثبت‌شده"),
+		c.tr("2. Finalize retained public response", "2. نهایی‌سازی پاسخ عمومی ثبت‌شده"),
+		c.tr("3. Inspect or edit management routes", "3. مشاهده یا ویرایش مسیرهای مدیریت"),
+		c.tr("4. Connect an existing local-only Agent", "4. اتصال Agent محلی موجود به کنترلر"),
+	}, c.tr("0. Back", "0. بازگشت"), c.tr("Select", "انتخاب"))
 	if err != nil {
 		return err
-	}
-	n, err := consoleNumber(choice)
-	if err != nil || n < 0 || n > 4 {
-		return consoleInstallError("select an available recovery action")
 	}
 	switch n {
 	case 0:

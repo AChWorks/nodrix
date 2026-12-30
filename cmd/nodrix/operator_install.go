@@ -11,7 +11,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
@@ -35,7 +34,7 @@ func (c *operatorConsole) absPath(en, fa, fallback string) (string, error) {
 		if filepath.IsAbs(v) {
 			return filepath.Clean(v), nil
 		}
-		c.line("Use an absolute local path.", "مسیر محلی مطلق را وارد کنید.")
+		c.warning("Use an absolute local path.", "مسیر محلی مطلق را وارد کنید.")
 	}
 }
 
@@ -48,7 +47,7 @@ func (c *operatorConsole) digest(en, fa string) (string, error) {
 		if protocol.ValidDigest(v) {
 			return v, nil
 		}
-		c.line("Enter an accepted SHA-256 (64 lowercase hexadecimal characters).", "SHA-256 تأییدشده (۶۴ کاراکتر هگز کوچک) را وارد کنید.")
+		c.warning("Enter an accepted SHA-256 (64 lowercase hexadecimal characters).", "SHA-256 تأییدشده (۶۴ کاراکتر هگز کوچک) را وارد کنید.")
 	}
 }
 
@@ -61,7 +60,7 @@ func (c *operatorConsole) installRole() (deployment.Role, error) {
 		if v == "controller" || v == "agent" {
 			return deployment.Role(v), nil
 		}
-		c.line("Choose controller or agent.", "controller یا agent را انتخاب کنید.")
+		c.warning("Choose controller or agent.", "controller یا agent را انتخاب کنید.")
 	}
 }
 
@@ -85,30 +84,34 @@ func (c *operatorConsole) createInstallPlanFrom(release bool) error {
 	if err != nil {
 		return err
 	}
-	unitPath, err := c.absPath("Exact selected destination unit", "مسیر دقیق سرویس مقصد", "/etc/systemd/system/nodrix-"+string(role)+".service")
-	if err != nil {
-		return err
-	}
-	adopt, err := c.ask("Adopt an existing exact compatible unit? (yes/no)", "سرویس سازگار موجود پذیرفته شود؟ (yes/no)", "no")
-	if err != nil {
-		return err
-	}
-	if adopt != "yes" && adopt != "no" {
-		return consoleInstallError("select yes or no")
-	}
-	unitSource := unitPath
-	if adopt != "yes" {
-		unitSource, err = c.absPath("Reviewed local unit source", "فایل سرویس محلی بررسی‌شده", "")
+	var unitPath, unitSource string
+	var raw []byte
+	var adopt bool
+	for {
+		unitPath, err = c.absPath("Exact selected destination unit", "مسیر دقیق سرویس مقصد", "/etc/systemd/system/nodrix-"+string(role)+".service")
 		if err != nil {
 			return err
 		}
-	}
-	raw, err := readLocalUnitSource(unitSource)
-	if err != nil {
-		return err
-	}
-	if len(raw) == 0 {
-		return consoleInstallError("selected unit source is missing or empty")
+		adopt, err = c.yesNo("Adopt an existing exact compatible unit?", "سرویس سازگار موجود پذیرفته شود؟")
+		if err != nil {
+			return err
+		}
+		unitSource = unitPath
+		if !adopt {
+			unitSource, err = c.absPath("Reviewed local unit source", "فایل سرویس محلی بررسی‌شده", "")
+			if err != nil {
+				return err
+			}
+		}
+		raw, err = readLocalUnitSource(unitSource)
+		if err == nil && len(raw) > 0 {
+			break
+		}
+		if err != nil {
+			c.inputError(err)
+		} else {
+			c.warning("Unit file missing or empty. Check the destination and source.", "فایل سرویس موجود نیست یا خالی است. مسیر مقصد و مبدأ را بررسی کنید.")
+		}
 	}
 	unitIdentity, err := artifact.Hash(c.ctx, bytes.NewReader(raw))
 	if err != nil {
@@ -122,25 +125,41 @@ func (c *operatorConsole) createInstallPlanFrom(release bool) error {
 	if role == deployment.AgentRole {
 		accountDefault, groupDefault = "root", "nodrix-local"
 	}
-	account, err := c.required("Existing execution account", "حساب اجرای موجود", accountDefault)
-	if err != nil {
-		return err
-	}
-	u, err := user.Lookup(account)
-	if err != nil {
-		return diagnostic.Wrap("console.install.account", err)
+	var u *user.User
+	for {
+		account, err := c.required("Existing execution account", "حساب اجرای موجود", accountDefault)
+		if err != nil {
+			return err
+		}
+		u, err = user.Lookup(account)
+		if err == nil {
+			break
+		}
+		var missing user.UnknownUserError
+		if !errors.As(err, &missing) {
+			return diagnostic.Wrap("console.install.account", err)
+		}
+		c.warning("Select an existing local account.", "کاربر محلی موجود را انتخاب کنید.")
 	}
 	uid, err := strconv.ParseUint(u.Uid, 10, 32)
 	if err != nil {
 		return diagnostic.Wrap("console.install.uid", err)
 	}
-	group, err := c.required("Existing execution group", "گروه اجرای موجود", groupDefault)
-	if err != nil {
-		return err
-	}
-	g, err := user.LookupGroup(group)
-	if err != nil {
-		return diagnostic.Wrap("console.install.group", err)
+	var g *user.Group
+	for {
+		group, err := c.required("Existing execution group", "گروه اجرای موجود", groupDefault)
+		if err != nil {
+			return err
+		}
+		g, err = user.LookupGroup(group)
+		if err == nil {
+			break
+		}
+		var missing user.UnknownGroupError
+		if !errors.As(err, &missing) {
+			return diagnostic.Wrap("console.install.group", err)
+		}
+		c.warning("Select an existing local group.", "گروه محلی موجود را انتخاب کنید.")
 	}
 	gid, err := strconv.ParseUint(g.Gid, 10, 32)
 	if err != nil {
@@ -148,54 +167,57 @@ func (c *operatorConsole) createInstallPlanFrom(release bool) error {
 	}
 	var selected localLifecyclePlan
 	if release {
-		path, err := c.absPath("Protected exact release selection and acquisition sources", "فایل خصوصی انتخاب دقیق نسخه و منابع دریافت", "")
-		if err != nil {
-			return err
+		for {
+			path, err := c.absPath("Protected exact release selection and acquisition sources", "فایل خصوصی انتخاب دقیق نسخه و منابع دریافت", "")
+			if err != nil {
+				return err
+			}
+			var source struct {
+				Release        *deployment.ReleaseExecutable  `json:"release,omitempty"`
+				Sources        []deployment.ArtifactSource    `json:"sources,omitempty"`
+				ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
+			}
+			raw, err := readIdentityPrivate(path)
+			if err != nil {
+				c.inputError(err)
+				continue
+			}
+			if decodeConfig(bytes.NewReader(raw), &source) != nil || (source.Release == nil) == (source.ReleaseInstall == nil) {
+				c.warning("Select a protected JSON file with exactly one release source method.", "فایل JSON محافظت‌شده را با یک روش دریافت نسخه انتخاب کنید.")
+				continue
+			}
+			selected.Release, selected.Sources, selected.ReleaseInstall = source.Release, source.Sources, source.ReleaseInstall
+			break
 		}
-		var source struct {
-			Release        *deployment.ReleaseExecutable  `json:"release,omitempty"`
-			Sources        []deployment.ArtifactSource    `json:"sources,omitempty"`
-			ReleaseInstall *deployment.ReleaseInstallPlan `json:"release_install,omitempty"`
-		}
-		raw, err := readIdentityPrivate(path)
-		if err != nil {
-			return err
-		}
-		if err = decodeConfig(bytes.NewReader(raw), &source); err != nil {
-			return consoleInstallError("review protected release selection")
-		}
-		if (source.Release == nil) == (source.ReleaseInstall == nil) {
-			return consoleInstallError("select exactly one release acquisition method")
-		}
-		selected.Release, selected.Sources, selected.ReleaseInstall = source.Release, source.Sources, source.ReleaseInstall
 	} else {
-		source, err := c.absPath("Independently accepted local executable", "فایل اجرایی محلی تأییدشده", "")
-		if err != nil {
-			return err
+		for {
+			source, err := c.absPath("Independently accepted local executable", "فایل اجرایی محلی تأییدشده", "")
+			if err != nil {
+				return err
+			}
+			expected, err := c.digest("Accepted executable SHA-256", "SHA-256 تأییدشده فایل اجرایی")
+			if err != nil {
+				return err
+			}
+			obs, err := deployment.Observe(c.ctx, source, nil)
+			if err != nil {
+				return err
+			}
+			if obs.Disk.File == nil || obs.Disk.File.Identity.SHA256 != expected {
+				c.warning("SHA-256 mismatch. Check the file and the independently accepted digest.", "هش SHA-256 تطابق ندارد. فایل و هش تأییدشده را بررسی کنید.")
+				continue
+			}
+			selected.Artifact, selected.Source = obs.Disk.File.Identity, source
+			break
 		}
-		expected, err := c.digest("Accepted executable SHA-256", "SHA-256 تأییدشده فایل اجرایی")
-		if err != nil {
-			return err
-		}
-		obs, err := deployment.Observe(c.ctx, source, nil)
-		if err != nil {
-			return err
-		}
-		if obs.Disk.File == nil || obs.Disk.File.Identity.SHA256 != expected {
-			return consoleInstallError("selected executable does not match independently accepted SHA-256")
-		}
-		selected.Artifact, selected.Source = obs.Disk.File.Identity, source
 	}
-	operation, err := c.required("New or retained exact operation ID", "شناسه دقیق عملیات جدید یا ثبت‌شده", diagnostic.NewRequestID())
+	operation, err := c.identifier("New or retained exact operation ID", "شناسه دقیق عملیات جدید یا ثبت‌شده", diagnostic.NewRequestID())
 	if err != nil {
 		return err
 	}
-	if !protocol.ValidID(operation) {
-		return consoleInstallError("invalid operation identity")
-	}
 	p := localLifecyclePlan{
 		Store: store, Unit: &deployment.NativeUnitPlan{Fragment: deployment.UnitFragment{Role: role, Path: unitPath, Identity: unitIdentity}},
-		UnitSource: unitSource, AdoptUnit: adopt == "yes", Artifact: selected.Artifact, Source: selected.Source, Release: selected.Release, Sources: selected.Sources, ReleaseInstall: selected.ReleaseInstall,
+		UnitSource: unitSource, AdoptUnit: adopt, Artifact: selected.Artifact, Source: selected.Source, Release: selected.Release, Sources: selected.Sources, ReleaseInstall: selected.ReleaseInstall,
 		Activation:       &localDeploymentPlan{Operation: operation, Binding: deployment.SystemdBinding{Role: role, Unit: filepath.Base(unitPath), Config: conf, UID: uint32(uid), GID: uint32(gid)}},
 		RetainWorkerPlan: true,
 	}
@@ -203,14 +225,11 @@ func (c *operatorConsole) createInstallPlanFrom(release bool) error {
 		p.UnitSource = ""
 	}
 	if role == deployment.ControllerRole {
-		panel, err := c.ask("Optional prepared panel configuration path", "مسیر اختیاری پیکربندی آماده پنل", "")
+		panel, err := c.optionalAbsolute("Optional prepared panel configuration path", "مسیر اختیاری پیکربندی آماده پنل")
 		if err != nil {
 			return err
 		}
 		if panel != "" {
-			if !filepath.IsAbs(panel) {
-				return consoleInstallError("select absolute panel configuration")
-			}
 			p.Activation.Binding.Arguments = []string{"controller", "-config", conf, "-panel-config", panel}
 		}
 	}
@@ -239,12 +258,8 @@ func (c *operatorConsole) createInstallPlanFrom(release bool) error {
 }
 
 func (c *operatorConsole) installPlan() error {
-	path, err := c.absPath("Protected installation plan JSON", "مسیر برنامه نصب JSON محافظت‌شده", "")
+	p, err := c.readPlan("Protected installation plan JSON", "مسیر برنامه نصب JSON محافظت‌شده")
 	if err != nil {
-		return err
-	}
-	var p localLifecyclePlan
-	if err = readSelectedConfig(path, &p); err != nil {
 		return err
 	}
 	if p.SourceTimeout < 0 {
@@ -279,12 +294,8 @@ func (c *operatorConsole) installPlan() error {
 }
 
 func (c *operatorConsole) updatePlan() error {
-	path, err := c.absPath("Protected exact update / rollback preparation plan", "برنامه محافظت‌شده آماده‌سازی به‌روزرسانی یا بازگشت", "")
+	p, err := c.readPlan("Protected exact update / rollback preparation plan", "برنامه محافظت‌شده آماده‌سازی به‌روزرسانی یا بازگشت")
 	if err != nil {
-		return err
-	}
-	var p localLifecyclePlan
-	if err = readSelectedConfig(path, &p); err != nil {
 		return err
 	}
 	if p.Activation == nil || p.SourceTimeout < 0 || !filepath.IsAbs(p.Store) {
@@ -325,7 +336,7 @@ func (c *operatorConsole) worker(action string) error {
 	if err != nil {
 		return err
 	}
-	id, err := c.required("Exact operation ID", "شناسه دقیق عملیات", "")
+	id, err := c.identifier("Exact operation ID", "شناسه دقیق عملیات", "")
 	if err != nil {
 		return err
 	}
@@ -411,11 +422,11 @@ func (c *operatorConsole) enrollment() error {
 	if err != nil {
 		return err
 	}
-	uid, err := c.required("Selected service UID", "شناسه کاربر سرویس (UID)", strconv.Itoa(os.Geteuid()))
+	uid, err := c.accountNumber("Selected service UID", "شناسه کاربر سرویس (UID)", strconv.Itoa(os.Geteuid()))
 	if err != nil {
 		return err
 	}
-	gid, err := c.required("Selected service GID", "شناسه گروه سرویس (GID)", strconv.Itoa(os.Getegid()))
+	gid, err := c.accountNumber("Selected service GID", "شناسه گروه سرویس (GID)", strconv.Itoa(os.Getegid()))
 	if err != nil {
 		return err
 	}
@@ -453,20 +464,12 @@ func (c *operatorConsole) installMenu() error {
 		for i, a := range actions {
 			rows = append(rows, fmt.Sprintf("%2d. %s", i+1, c.tr(a.en, a.fa)))
 		}
-		v, err := c.menuChoice(&page, "Installation & setup", "نصب و راه‌اندازی", rows, c.tr("0. Back / exit", "0. بازگشت یا خروج"), c.tr("Select (/back)", "انتخاب (/back)"))
+		n, err := c.menuChoice(&page, "Installation & setup", "نصب و راه‌اندازی", rows, c.tr("0. Back / exit", "0. بازگشت یا خروج"), c.tr("Select (/back)", "انتخاب (/back)"))
 		if err != nil {
 			return err
 		}
-		if n, e := consoleNumber(v); e == nil && n == 0 {
+		if n == 0 {
 			return nil
-		}
-		n, e := consoleNumber(strings.TrimSpace(v))
-		if e != nil || n < 1 || n > len(actions) {
-			c.line("Unknown selection.", "انتخاب نامعتبر است.")
-			if _, e = c.ask("Enter to continue", "برای ادامه Enter بزنید", ""); e != nil {
-				return e
-			}
-			continue
 		}
 		a := actions[n-1]
 		switch a.action {

@@ -186,11 +186,23 @@ func (q BrowseQuery) Values() url.Values {
 	return v
 }
 
+// BrowseStates returns accepted nonempty filters, including the jobs shortcut.
+func BrowseStates(kind string) []string {
+	if kind == "connections" {
+		return []string{"active", "retired", "all"}
+	}
+	states := []string{"queued", "dispatched", "verified", "rejected", "uncertain"}
+	if kind == "jobs" {
+		states = append(states, "attention")
+	}
+	return states
+}
+
 func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int64, error) {
 	// Reuse the same caller-selected pagination semantics as history.
 	parsed, err := ParseBrowseQuery(kind, q.Values().Encode())
 	if err != nil || q.Limit < 0 || (parsed.Node != "" && !protocol.ValidID(parsed.Node)) || (parsed.Group != "" && !protocol.ValidID(parsed.Group)) || (parsed.Engine != "" && !protocol.ValidID(parsed.Engine)) ||
-		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !(kind == "jobs" && parsed.State == "attention") && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
+		(parsed.State != "" && !slices.Contains(BrowseStates(kind), parsed.State)) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
 	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency, Contact: parsed.Contact, Role: parsed.Role, NativeOnly: q.nativeOnly, Source: parsed.Source, Destination: parsed.Destination, Direction: parsed.Direction, Workload: parsed.Workload, Since: parsed.Since, Until: parsed.Until}
