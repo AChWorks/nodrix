@@ -101,8 +101,12 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		if carrier != "wss" && carrier != "quic" && carrier != "masque" && carrier != "spoof" {
 			return protectedSTLLocalError(mode, "select a native carrier: wss, quic, masque, spoof")
 		}
-		if carrier == "spoof" && *action != "observe" && *action != "status" && *action != "retire" {
-			return protectedSTLLocalError(mode, "Spoof uses its distinct native Setup Code workflow; observation and receipt-bound retirement are available here")
+		if carrier == protocol.STLModeSpoof {
+			switch *action {
+			case "observe", "status", "resource", "adopt", "takeover", "release", "retire":
+			default:
+				return protectedSTLLocalError(mode, "Spoof uses its distinct protected Setup Code workflow")
+			}
 		}
 		if carrier == "masque" && (*action == "create" || *action == "import") {
 			used["certificate-file"], used["private-key-file"], used["web-origin"] = true, true, true

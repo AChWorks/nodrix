@@ -459,6 +459,9 @@ func testMultiNodeFaultMatrix(t *testing.T, ctx context.Context, s *controller.S
 	t.Run("stl_protected_negotiation", func(t *testing.T) {
 		testSTLTuningNegotiation(t, ctx, s, newNode("stl-protected-node", "192.0.2.95", 149, true), "ipsec")
 	})
+	t.Run("stl_spoof_negotiation", func(t *testing.T) {
+		testSTLTuningNegotiation(t, ctx, s, newNode("stl-spoof-node", "192.0.2.222", 322, true), "spoof")
+	})
 	t.Run("stl_carrier_negotiation", func(t *testing.T) {
 		testSTLTuningNegotiation(t, ctx, s, newNode("stl-carrier-node", "192.0.2.96", 150, true), "carrier")
 	})

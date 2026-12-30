@@ -152,7 +152,7 @@ func DecodeSTLPreparation(raw []byte, mode string) (STLPreparation, error) {
 // runtime contract handled the shared resource. Older compatible providers
 // retain ordinary native admission and the existing explicit source path.
 func (s STL) PrepareProviderMode(ctx context.Context, mode string, local func(context.Context, STLCompanionInput) error) (bool, error) {
-	if !slices.Contains(protocol.STLPlainModes(), mode) && !slices.Contains([]string{protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE}, mode) {
+	if !slices.Contains(protocol.STLPlainModes(), mode) && !slices.Contains([]string{protocol.STLModeWireGuard, protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT, protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE, protocol.STLModeSpoof}, mode) {
 		return false, errors.New("unknown selected STL mode")
 	}
 	capabilities, err := s.providerCapabilities(ctx)

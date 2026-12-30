@@ -182,6 +182,18 @@ func (c *addressReferenceCollector) resource(prefix string, r protocol.Resource)
 			if q := l.Carrier.QUIC; q != nil {
 				add("link.carrier.quic.tls_server_name", "tls_identity", addressReviewHost(q.TLSServerName))
 			}
+			if s := l.Carrier.Spoof; s != nil {
+				add("link.carrier.spoof.bind_ipv4", "bind", addressReviewHost(s.BindIPv4))
+				for _, list := range []struct{ field, role, raw string }{
+					{"local_alternates", "local", s.LocalAlternates},
+					{"peer_alternates", "peer", s.PeerAlternates},
+					{"bind_alternates", "bind", s.BindAlternates},
+				} {
+					for i, ep := range strings.Split(list.raw, ",") {
+						add(fmt.Sprintf("link.carrier.spoof.%s[%d]", list.field, i), list.role, addressReviewEndpoint(ep))
+					}
+				}
+			}
 			if m := l.Carrier.MASQUE; m != nil {
 				add("link.carrier.masque.tls_server_name", "tls_identity", addressReviewHost(m.TLSServerName))
 			}

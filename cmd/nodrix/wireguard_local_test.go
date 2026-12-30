@@ -250,7 +250,7 @@ func TestCarrierLocalSelectionRejectsUnsupportedCombinations(t *testing.T) {
 		{"-mode", "wss", "-action", "create", "-request", review, "-handoff", offer, "-certificate-file", "/cert"},
 		{"-mode", "masque", "-action", "resume", "-handoff", offer, "-review", review, "-web-origin", "http://127.0.0.1:8080"},
 		{"-mode", "quic", "-action", "status", "-resource", review},
-		{"-mode", "spoof", "-action", "adopt", "-resource", review, "-operation", "op", "-fence", "0"},
+		{"-mode", "spoof", "-action", "adopt", "-resource", review, "-handoff", offer, "-operation", "op", "-fence", "0"},
 	} {
 		args = append([]string{"-config", cfg}, args...)
 		var out bytes.Buffer

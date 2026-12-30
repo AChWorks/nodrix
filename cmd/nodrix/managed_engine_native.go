@@ -152,6 +152,8 @@ func managedSTLBackends(mode string, preparation engine.STLPreparation) string {
 		return "native"
 	case protocol.STLModeIPsecESP, protocol.STLModeIPsecNATT:
 		return "native"
+	case protocol.STLModeSpoof:
+		return "spoof"
 	case protocol.STLModeMASQUE:
 		return "masque"
 	default:

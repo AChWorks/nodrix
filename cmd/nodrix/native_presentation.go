@@ -37,6 +37,8 @@ func nativeModeLabel(engine, mode string) string {
 			return "IPsec ESP"
 		case protocol.STLModeIPsecNATT:
 			return "IPsec NAT-T"
+		case protocol.STLModeSpoof:
+			return "Spoof Direct TUN"
 		case protocol.STLModeMASQUE:
 			return "MASQUE"
 		case protocol.STLModeL2TPv3:
@@ -169,6 +171,10 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 				port("carrier_port", k.QUIC.UDPPort)
 				port("carrier_forward_udp_port", k.QUIC.ForwardUDPPort)
 				add("carrier_tls_server_name", k.QUIC.TLSServerName)
+			case k.Spoof != nil:
+				add("connection_review_carrier_role", k.Spoof.Role)
+				port("carrier_port", k.Spoof.ListenPort)
+				add("carrier_transport", k.Spoof.OuterProtocol)
 			case k.MASQUE != nil:
 				add("connection_review_carrier_role", k.MASQUE.Role)
 				port("connection_review_tcp_port", k.MASQUE.TCPPort)
