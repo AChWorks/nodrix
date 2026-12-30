@@ -222,6 +222,31 @@ func TestPanelSessionAndOfflineImport(t *testing.T) {
 		t.Fatal(e)
 	}
 	p.upload([]string{badFile}, "ordinary", 422)
+	p.upload([]string{archive, archive}, "ordinary", 422)
+	// A broken closing boundary also leaves no import and no residual ZIP.
+	var broken bytes.Buffer
+	writer := multipart.NewWriter(&broken)
+	if err := writer.WriteField("csrf", p.csrf); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("kind", "ordinary"); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := writer.CreateFormFile("files", "valid.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = stream.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	p.request("POST", "/restore/import", writer.FormDataContentType(), &broken, 422)
+	if entries, err := filepath.Glob(filepath.Join(c.State, "restore-*")); err != nil || len(entries) != 0 {
+		t.Fatalf("rejected upload left state: %v %v", entries, err)
+	}
 	_, loc := p.upload([]string{archive}, "ordinary", 303)
 	if !strings.HasPrefix(loc, "/restore/") {
 		t.Fatal("import locator", loc)

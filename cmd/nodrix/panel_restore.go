@@ -213,16 +213,15 @@ func (p *panel) importBackup(w http.ResponseWriter, r *http.Request, s panelSess
 				err = panelError("restore.upload", "Select one complete native ZIP.")
 				break
 			}
-			result, err = recovery.ReceiveArchive(r.Context(), archive, part, recovery.ArchiveExpectation{}, nil)
-			part.Close()
-			if err == nil {
-				if extra, e := reader.NextPart(); e != io.EOF {
-					if extra != nil {
-						extra.Close()
-					}
-					err = panelError("restore.upload", "For multiple ZIP parts, select multipart import.")
+			// Validate the enclosing form before ReceiveArchive publishes the
+			// private staged bytes. Keep uncertain publication evidence intact.
+			result, err = recovery.ReceiveArchive(r.Context(), archive, part, recovery.ArchiveExpectation{}, func(recovery.ArchiveReceipt) error {
+				if _, nextErr := reader.NextPart(); nextErr != io.EOF {
+					return panelError("restore.upload", "For multiple ZIP parts, select multipart import.")
 				}
-			}
+				return nil
+			})
+			part.Close()
 		case "multipart":
 			var paths []string
 			for {

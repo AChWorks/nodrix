@@ -377,6 +377,17 @@ engine/local/telemetry settings). The public Controller certificate and its
 independently accepted generation can be transferred offline; a public CA
 bundle is not the private signing key.
 
+Before binding, check the saved routes on the stopped Agent with
+`nodrix recovery node management-paths show -config "$ACTUAL_AGENT_CONFIG"`.
+A saved override beside the installed config can still point to the previous
+Controller. Retain a private copy. Verify that the replacement config selects
+a reachable management path, including any required relays. If replacing the
+override with those reviewed routes, run
+`nodrix recovery node management-paths inherit -config "$ACTUAL_AGENT_CONFIG"`
+while stopped. Keep the Agent stopped until the replacement is installed
+after admission. Recheck each relay target against the new Controller
+authority separately. Agent contact alone cannot prove relay readiness.
+
 ```sh
 nodrix recovery node prepare -config "$ACTUAL_AGENT_CONFIG" \
   -replacement "$REPLACEMENT_AGENT_CONFIG" -controller-cert "$DEST_PUBLIC_CERT" \
