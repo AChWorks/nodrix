@@ -128,6 +128,7 @@ var panelMessages = map[string][2]string{
 	"human_settings":            {"Users & Permissions / API & MCP Access", "کاربران و مجوزها / دسترسی API و MCP"},
 	"human_users":               {"Users & Permissions", "کاربران و مجوزها"},
 	"human_account":             {"Account", "حساب کاربری"},
+	"account_invalid_id":        {"Enter a valid account ID. Start with a letter or digit and use only A–Z, a–z, 0–9, hyphens or underscores.", "شناسهٔ حساب را با حرف انگلیسی یا رقم شروع کنید. فقط حروف انگلیسی، رقم‌های 0 تا 9، خط تیره و زیرخط مجازند."},
 	"account_retry":             {"Check the user ID and grant scopes, then re-enter the password to review again.", "شناسهٔ کاربر و محدودهٔ مجوزها را بررسی کنید و برای بازبینی دوباره گذرواژه را وارد کنید."},
 	"human_add_account":         {"Add user", "افزودن کاربر"},
 	"human_edit_account":        {"Edit user and permissions", "ویرایش کاربر و مجوزها"},

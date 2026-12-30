@@ -18,6 +18,7 @@ import (
 // health monitor. Nil components mean the independently scoped read was
 // not available to the principal, never an observed count of zero.
 type NodeFleetSnapshot struct {
+	Epoch string
 	AsOf  time.Time
 	Nodes map[string]*NodeFleetEntry
 }
@@ -110,9 +111,9 @@ func fleetResources(r retainedResult, capacity, history bool) *NodeFleetResource
 	}
 	sample := r.candidate.Observation.(evidence.NodeResourceEvidence)
 	out.ObservedAt = sample.ObservedAt
+	ref := r.candidate.Reference
+	out.head = ref
 	if capacity {
-		ref := r.candidate.Reference
-		out.head = ref
 		v := capacityObservation(sample, evidence.ObservationRef{Stream: ref.Stream, Sequence: ref.Sequence, ReceivedAt: ref.ReceivedAt})
 		out.Capacity = &v
 	}
@@ -183,7 +184,7 @@ func (h *HumanAccess) ReadNodeFleetDetail(ctx context.Context, session HumanAcce
 	return h.store.readNodeFleet(ctx, []string{node}, true, &session, sel)
 }
 func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, session *HumanAccessSession, selection NodeFleetSelection) (NodeFleetSnapshot, error) {
-	out := NodeFleetSnapshot{Nodes: map[string]*NodeFleetEntry{}}
+	out := NodeFleetSnapshot{Epoch: s.epoch, Nodes: map[string]*NodeFleetEntry{}}
 	if len(nodes) == 0 {
 		return out, nil
 	}
@@ -274,7 +275,7 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 		}
 	}
 	// Inventory needs the same independently authorized capacity gauge as
-	// detail. Raw history fields remain detail-only. Inventory interval estimates
+	// detail. Raw history fields remain detail-only. Interval estimates in both views
 	// require independent history authorization.
 	resources, e := s.readFleetResources(ctx, tx, at, nodes, principal, detail)
 	if e != nil {
@@ -283,10 +284,8 @@ func (s *Store) readNodeFleet(ctx context.Context, nodes []string, detail bool, 
 	for id, resource := range resources {
 		out.Nodes[id].Resources = resource
 	}
-	if !detail {
-		if err = s.readFleetCPU(ctx, tx, at, nodes, principal, out.Nodes); err != nil {
-			return NodeFleetSnapshot{}, err
-		}
+	if err = s.readFleetCPU(ctx, tx, at, nodes, principal, out.Nodes); err != nil {
+		return NodeFleetSnapshot{}, err
 	}
 	if len(instanceNodes) > 0 {
 		if err = s.readFleetInstanceCounts(ctx, tx, out.Nodes, instanceNodes, resourceAccess); err != nil {

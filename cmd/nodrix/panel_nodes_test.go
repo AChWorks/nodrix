@@ -297,7 +297,7 @@ func nodeFleetPresentationFixture(human, detail bool) *controller.NodeFleetSnaps
 			entry.Resources.Interfaces = []evidence.NodeInterfaceReading{{Name: "eth-fixture-counters", State: "observed", Ingress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(123456))}}, Egress: evidence.NodeNetworkDirection{DirectionCounters: engine.DirectionCounters{Bytes: opsPtr(uint64(0))}}}}
 		}
 	}
-	out := &controller.NodeFleetSnapshot{AsOf: at, Nodes: map[string]*controller.NodeFleetEntry{"fixture-node": entry, "fixture-stale": {}, "fixture-unknown": {}, "fixture-historical": {}}}
+	out := &controller.NodeFleetSnapshot{Epoch: "fixture-epoch", AsOf: at, Nodes: map[string]*controller.NodeFleetEntry{"fixture-node": entry, "fixture-stale": {}, "fixture-unknown": {}, "fixture-historical": {}}}
 	if !human {
 		out.Nodes["fixture-stale"] = &controller.NodeFleetEntry{Connections: &controller.NodeConnectionCounts{}, Instances: &controller.NodeInstanceCounts{}, Discovery: &controller.NodeFleetDiscovery{NodeFleetObservation: controller.NodeFleetObservation{Selection: controller.RetainedSelection{State: "partial_retained"}}}}
 	}
@@ -419,6 +419,58 @@ func TestNodeConnectionPreviewLimit(t *testing.T) {
 		}
 		if strings.Count(b.String(), "data-node-connection>") != 8 || !strings.Contains(b.String(), fmt.Sprintf(panelText(lang, "node_connection_scope"), 8, 9)) {
 			t.Fatalf("%s preview does not qualify the connection total", lang)
+		}
+	}
+}
+
+func TestNodeDetailSummary(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, nodes := inventoryPresentationFixture()
+	for _, lang := range []string{"en", "fa"} {
+		for _, page := range []string{"node", "human_node"} {
+			v := panelPresentationFixture(lang, page)
+			entry := v.NodeFleet.Nodes[nodes[0].Node]
+			r := entry.Resources
+			r.ObservedAt = at.Add(-45 * time.Second)
+			r.Source.State = "recent"
+			r.HistoryAllowed = true
+			r.Capacity.Filesystems = append(r.Capacity.Filesystems, "/")
+			root := evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(.45)}
+			r.Capacity.Capacity.Filesystems = append(r.Capacity.Capacity.Filesystems, evidence.NodeFilesystemUsage{Used: root})
+			entry.CPU = &controller.NodeFleetCPU{NodeFleetObservation: r.NodeFleetObservation, ObservedAt: r.ObservedAt, Fraction: opsPtr(0.0)}
+			check := func(meters, missing int, want ...string) {
+				t.Helper()
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "node_inventory_summary", map[string]any{"page": v, "node": nodes[0]}); err != nil {
+					t.Fatal(err)
+				}
+				s, _, _ := strings.Cut(b.String(), "</dl>")
+				if strings.Count(s, "<meter ") != meters || strings.Count(s, panelText(lang, "unavailable")) != missing {
+					t.Fatalf("%s/%s expected %d values and %d missing: %s", lang, page, meters, missing, s)
+				}
+				for _, item := range want {
+					if !strings.Contains(s, item) {
+						t.Fatalf("%s/%s missing %q in %s", lang, page, item, s)
+					}
+				}
+			}
+			check(3, 0, `data-contact-state="recent"`, "11:59:40 UTC", "11:59:15 UTC", "0.0%", "30.0%", "45.0%", panelText(lang, "fleet_root"))
+			entry.CPU.ObservedAt = at
+			check(2, 1, "30.0%", "45.0%")
+			entry.CPU = nil
+			r.Capacity.Filesystems[1] = "/other"
+			check(1, 2, "30.0%")
+			r.Source.State = "stale"
+			check(0, 3, `data-contact-state="recent"`, panelText(lang, "cap_state_stale"), "11:59:15 UTC")
+			r.Source.State, r.Receipt.State = "recent", "stale"
+			check(0, 3, panelText(lang, "cap_state_stale"))
+			entry.Resources = nil
+			check(0, 4, `data-contact-state="recent"`)
+			v.NodeFleet = nil
+			check(0, 4, "11:59:40 UTC")
 		}
 	}
 }

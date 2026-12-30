@@ -171,6 +171,9 @@ func (p *panel) humanFailure(w http.ResponseWriter, r *http.Request, v panelPage
 	// Never echo supplied password or credential material in diagnostics.
 	d := diagnostic.Describe(err)
 	v.Error = panelText(v.Lang, "human_change_failed")
+	if d.Stage == "panel.account.id" {
+		v.Error = panelText(v.Lang, "account_invalid_id")
+	}
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
 	if v.HumanView != nil && v.HumanView.Prepared == nil {
 		v.LanguageEN = v.HumanView.Back + "?lang=en"
@@ -404,7 +407,7 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 		}
 	}
 	if !protocol.ValidID(id) {
-		p.humanFailure(w, r, v, errors.New("invalid account"))
+		p.humanFailure(w, r, v, diagnostic.Known("panel.account.id", "validation", errors.New("invalid account")))
 		return
 	}
 	if s.Human == nil && f.Get("expected_revision") != "" || s.Human == nil && f.Get("kind") != "account" {

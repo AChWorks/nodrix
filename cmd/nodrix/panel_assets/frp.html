@@ -10,7 +10,7 @@
 {{$value := ""}}{{if $.values}}{{$value = $.values.Get .Key}}{{else if $.row}}{{$value = or (index $.row .Key) ""}}{{end}}
 {{$listener := and $.pair .ListenerTransport}}
 <label {{with .When $.pair}}{{if $listener}}data-operation-when="{{.}}"{{else}}data-frp-when="{{.}}"{{end}}{{end}}>{{t $.lang .Key}}
-{{if .Choices}}<span class="select-control"><select name="{{.Key}}" dir="ltr">
+{{if .Choices}}<span class="select-control" dir="ltr"><select name="{{.Key}}">
 <option value="">{{t $.lang "frp_login_default"}}</option>
 {{$known := false}}{{range .Choices}}<option value="{{.}}" {{if eq . $value}}{{$known = true}}selected{{end}}>{{.}}</option>{{end}}
 {{if and $value (not $known)}}<option selected value="{{$value}}">{{$value}}</option>{{end}}
@@ -21,7 +21,7 @@
 {{end}}
 {{define "frp_check"}}<label class="check"><input type="checkbox" name="{{.key}}" value="yes" {{if eq (index .page.Ops.Form .key) "yes"}}checked{{end}}>{{t .page.Lang .key}}</label>{{end}}
 {{define "frp_proxy_type"}}
-<label>{{t .lang "service_protocol"}}<span class="select-control"><select name="{{.key}}" dir="ltr">
+<label>{{t .lang "service_protocol"}}<span class="select-control" dir="ltr"><select name="{{.key}}">
 {{$selected := index .row .key}}{{$known := false}}{{range frpProxyTypes}}<option value="{{.}}" {{if eq $selected .}}{{$known = true}}selected{{end}}>{{frpProxyTypeLabel .}}</option>{{end}}
 {{if and $selected (not $known)}}<option selected value="{{$selected}}">{{$selected}}</option>{{end}}
 </select>{{template "panel_icon" "chevron-down"}}</span></label>

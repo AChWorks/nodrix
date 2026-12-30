@@ -325,7 +325,7 @@ func TestNodeFleetPostgres(t *testing.T) {
 	restricted, e := h.ReadNodeFleet(ctx, session, []string{n}, true)
 	must(e)
 	rr := restricted.Nodes[n].Resources
-	if rr == nil || rr.Capacity == nil || rr.HistoryAllowed || rr.LogicalCPUs != nil || len(rr.Interfaces) != 0 {
+	if restricted.Nodes[n].CPU != nil || rr == nil || rr.Capacity == nil || rr.HistoryAllowed || rr.LogicalCPUs != nil || len(rr.Interfaces) != 0 {
 		t.Fatal("capacity grant exposed history", rr)
 	}
 	hidden, e := h.ReadNodeFleetDetail(ctx, session, a, NodeFleetSelection{Connection: &ConnectionSelection{Kind: "workflow", ID: "pair"}, PathRun: run.ID})
@@ -1135,13 +1135,18 @@ func TestNodeFleetPostgres(t *testing.T) {
 	}
 	updated = account
 	updated.Revision = diagnostic.NewRequestID()
-	updated.Grants = append(append([]AccessGrant{}, account.Grants...), AccessGrant{Operation: "nodes", Node: b, Resource: "*"})
+	updated.Grants = append(append([]AccessGrant{}, account.Grants...), AccessGrant{Operation: "nodes", Node: b, Resource: "*"}, AccessGrant{Operation: "node", Node: b, Resource: "*"})
 	account, e = s.SaveHumanAccount(ctx, HumanAccountChange{HumanAccount: updated, ExpectedRevision: account.Revision}, actor)
 	must(e)
 	cpuHuman, e := h.ReadNodeFleet(ctx, session, []string{b}, false)
 	must(e)
 	if cpuHuman.Nodes[b].CPU != nil {
 		t.Fatal("CPU history exposed without grant", cpuHuman.Nodes[b].CPU)
+	}
+	detailHuman, e := h.ReadNodeFleetDetail(ctx, session, b, NodeFleetSelection{})
+	must(e)
+	if detailHuman.Nodes[b].CPU != nil || detailHuman.Nodes[b].Resources != nil {
+		t.Fatal("node detail exposed telemetry without grant")
 	}
 	denied, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Search: b})
 	must(e)
@@ -1157,6 +1162,13 @@ func TestNodeFleetPostgres(t *testing.T) {
 	must(e)
 	if cpuHuman.Nodes[b].CPU == nil || cpuHuman.Nodes[b].CPU.Fraction == nil || *cpuHuman.Nodes[b].CPU.Fraction != .625 {
 		t.Fatal("authorized retained CPU interval missing", cpuHuman.Nodes[b].CPU)
+	}
+	detailHuman, e = h.ReadNodeFleetDetail(ctx, session, b, NodeFleetSelection{})
+	must(e)
+	bDetail := detailHuman.Nodes[b]
+	if detailHuman.Epoch != s.epoch || bDetail.Resources == nil || bDetail.Resources.Capacity != nil || bDetail.CPU == nil || !bDetail.CPU.Fresh() ||
+		!bDetail.CPU.ObservedAt.Equal(bDetail.Resources.ObservedAt) || bDetail.CPU.Fraction == nil || *bDetail.CPU.Fraction != .625 {
+		t.Fatal("detail did not reuse the history-only sample for CPU", bDetail.CPU)
 	}
 	authorized, e := h.ReadMonitoringFleet(ctx, session, BrowseQuery{Search: b})
 	must(e)

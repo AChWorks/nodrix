@@ -23,7 +23,7 @@
 {{if $loc}}<td data-label="{{t $p.Lang "ov_city"}}"><bdi>{{or (nodeLocation .) "—"}}</bdi></td>{{end}}
 <td data-label="{{t $p.Lang "overview_management_coverage"}}">{{with nodeContact . $.epoch $.at}}<span data-contact-state="{{.}}" class="status s-{{.}}">{{t $p.Lang (printf "monitoring_contact_%s" .)}}</span>{{else}}<span class="status s-{{nodeState .}}">{{t $p.Lang (nodeState .)}}</span>{{end}}</td>
 {{if $p.NodeFleet}}
-<td data-label="CPU" data-node-cpu>{{if and $entry $entry.CPU $entry.CPU.Fresh (ne $entry.CPU.Fraction nil)}}{{template "fleet_cpu_meter" (dict "lang" $p.Lang "value" $entry.CPU.Fraction)}}{{else}}—{{end}}</td>
+<td data-label="CPU" data-node-cpu>{{if and $entry $entry.CPU $entry.CPU.Fresh (ne $entry.CPU.Fraction nil)}}{{template "node_fraction_meter" (dict "label" (t $p.Lang "monitoring_rate_cpu") "value" $entry.CPU.Fraction)}}{{else}}—{{end}}</td>
 {{if and $entry $entry.Resources $entry.Resources.Capacity}}
 {{with $entry.Resources}}<td data-label="RAM" data-node-capacity>{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.Capacity.MemoryUnavailable)}}</td>
 <td data-label="{{t $p.Lang "ov_disk"}}">{{template "fleet_disks" (dict "lang" $p.Lang "capacity" .Capacity)}}</td>{{end}}
@@ -42,7 +42,7 @@
 {{if and $entry $entry.Resources}}<div><strong>{{t $p.Lang "ov_sample"}}</strong>{{with $entry.Resources}}{{with .Capacity}}<p>RAM · {{capacity .Capacity.MemoryUnavailable}}</p>{{range $i,$fs:=.Capacity.Filesystems}}<p>{{t $p.Lang "mount_point"}} · {{template "mount_name" (dict "lang" $p.Lang "path" (index $entry.Resources.Capacity.Filesystems $i))}} · {{capacity $fs.Used}}</p>{{end}}{{end}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{end}}{{end}}</div>{{end}}
 <div><strong>{{t $p.Lang "node_observed_addresses"}}</strong>{{with $entry}}{{template "node_fleet_addresses" (dict "page" $p "discovery" .Discovery)}}{{else}}—{{end}}</div>
 <div><strong>{{t $p.Lang "node_catalog_counts"}}</strong>{{template "node_fleet_counts" (dict "page" $p "entry" $entry)}}</div>
-<div><strong>{{t $p.Lang "monitoring_rate_cpu"}}</strong>{{if and $entry $entry.CPU}}{{with $entry.CPU}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if ne .Fraction nil}}{{if not .Fresh}}{{template "fleet_cpu_meter" (dict "lang" $p.Lang "value" .Fraction)}}{{end}}<small>{{t $p.Lang "node_cpu_interval_estimate"}} · <bdi>{{date .ObservedAt}}</bdi></small>{{end}}{{end}}{{else}}—{{end}}</div>
+<div><strong>{{t $p.Lang "monitoring_rate_cpu"}}</strong>{{if and $entry $entry.CPU}}{{with $entry.CPU}}{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{if ne .Fraction nil}}{{if not .Fresh}}{{template "node_fraction_meter" (dict "label" (t $p.Lang "monitoring_rate_cpu") "value" .Fraction)}}{{end}}<small>{{t $p.Lang "node_cpu_interval_estimate"}} · <bdi>{{date .ObservedAt}}</bdi></small>{{end}}{{end}}{{else}}—{{end}}</div>
 {{end}}</div></details></td></tr>{{end}}</tbody></table></div>{{else}}
 {{$filtered := false}}{{if $p.Human}}{{with $p.HumanView}}{{if or .Query.Search .Query.Group .Query.Contact .Query.Role .Query.Cursor}}{{$filtered = true}}{{end}}{{end}}{{else}}{{with $p.Ops}}{{if or .Query.Search .Query.Group .Query.Contact .Query.Role .Query.Cursor}}{{$filtered = true}}{{end}}{{end}}{{end}}
 {{if and .complete (not $p.Human) (not $filtered)}}<div class="empty"><p>{{t $p.Lang "ui_nodes_empty"}}</p><a class="button" href="/node-onboarding">{{t $p.Lang "node_add"}}</a></div>{{else}}<p class="empty">{{if .complete}}{{t $p.Lang "no_operational_records"}}{{else}}{{t $p.Lang "read_unavailable"}}{{end}}</p>{{end}}{{end}}
@@ -55,11 +55,29 @@
 </div></div>{{end}}
 {{if .nodes}}<details class="inventory-guide"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "node_metrics_guide"}}</summary><p>{{t $p.Lang "node_metrics_note"}}</p>{{if not $p.Human}}<p>{{t $p.Lang "inventory_notice"}}</p>{{end}}{{if $p.NodeFleet}}{{template "node_fleet_scope" $p}}{{end}}<p class="sub">{{t $p.Lang "node_contact_notice"}} <bdi>{{nodeContactWindow}}</bdi>.</p></details>{{end}}
 {{end}}
+{{define "node_overview_metric"}}
+<div><dt>{{.label}}</dt><dd>{{if .value}}{{template "node_fraction_meter" .}}{{else}}{{t .lang "unavailable"}}{{end}}</dd></div>
+{{end}}
 {{define "node_inventory_summary"}}
-{{$p := .page}}{{$n := .node}}<dl>
+{{$p:=.page}}{{$n:=.node}}{{$entry:=nodeFleetEntry $p.NodeFleet $n.Node}}
+{{$r:=and $entry $entry.Resources}}{{$fresh:=and $r $r.Fresh (not $r.ObservedAt.IsZero)}}
+{{$capacity:=and $fresh $r.CapacityAllowed $r.Capacity}}
+{{$ram:=and $capacity $capacity.Capacity.MemoryUnavailable}}
+{{$cpu:=and $fresh $r.HistoryAllowed $entry.CPU $entry.CPU.Fresh ($entry.CPU.ObservedAt.Equal $r.ObservedAt) $entry.CPU.Fraction}}
+<dl class="node-overview-metrics">
+<div class="node-timing"><dt>{{t $p.Lang "last_contact"}}</dt><dd>
+{{with $n.LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}
+{{with $p.NodeFleet}}{{with nodeContact $n .Epoch .AsOf}}<span data-contact-state="{{.}}" class="status s-{{.}}">{{t $p.Lang (printf "monitoring_contact_%s" .)}}</span>{{end}}{{end}}
+</dd></div>
+<div class="node-timing"><dt>{{t $p.Lang "ov_sample"}}</dt><dd>
+{{if and $r (not $r.ObservedAt.IsZero)}}<bdi>{{date $r.ObservedAt}}</bdi>{{else}}{{t $p.Lang "unavailable"}}{{end}}
+{{with $r}}{{template "node_sample_summary" (dict "page" $p "ob" .)}}{{end}}</dd></div>
+{{template "node_overview_metric" (dict "lang" $p.Lang "label" (t $p.Lang "node_cpu_estimate") "value" $cpu)}}
+{{template "node_overview_metric" (dict "lang" $p.Lang "label" (t $p.Lang "node_ram_usage") "value" (and $ram (eq $ram.State "observed") $ram.UsedFraction))}}
+{{template "node_overview_metric" (dict "lang" $p.Lang "label" (t $p.Lang "fleet_root") "value" (and $capacity $capacity.RootUsage))}}
+</dl>
+<dl>
 <dt>{{t $p.Lang "state"}}</dt><dd><span class="status s-{{nodeState $n}}">{{t $p.Lang (nodeState $n)}}</span></dd>
-<dt>{{t $p.Lang "last_contact"}}</dt><dd>{{with $n.LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</dd>
-{{with nodeFleetEntry $p.NodeFleet $n.Node}}{{with .Resources}}{{$ob:=.}}{{with .Capacity}}<dt>{{t $p.Lang "node_observed_resources"}}</dt><dd>{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}{{template "node_fleet_observation" (dict "page" $p "ob" $ob)}}</dd>{{end}}{{end}}{{end}}
 <dt>{{t $p.Lang "node_id"}}</dt><dd><bdi dir="ltr">{{$n.Node}}</bdi></dd>
 {{with nodeLocation $n}}<dt>{{t $p.Lang "node_location"}}</dt><dd><bdi dir="auto">{{.}}</bdi></dd>{{end}}
 </dl><details><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "details"}}</summary><dl><dt>{{t $p.Lang "reported_adapters"}}</dt><dd>{{template "node_adapters" (dict "page" $p "node" $n)}}</dd><dt>{{t $p.Lang "management_reported"}}</dt><dd>{{template "node_reported_route" (dict "page" $p "node" $n)}}</dd>{{with $n.LastRuntime}}<dt>{{t $p.Lang "node_reported_platform"}}</dt><dd><bdi dir="ltr">{{.Identity.OS}} / {{.Identity.Arch}}</bdi></dd><dt>{{t $p.Lang "received_at"}}</dt><dd><bdi>{{date .ReceivedAt}}</bdi></dd>{{if .Identity.Artifact.SHA256}}<dt>{{t $p.Lang "node_agent_artifact"}}</dt><dd><bdi class="mono" dir="ltr">{{.Identity.Artifact.SHA256}}</bdi></dd>{{end}}{{end}}<dt>{{t $p.Lang "writer"}}</dt><dd class="mono"><bdi>{{$n.WriterGeneration}}</bdi></dd>{{with $n.Metadata}}<dt>{{t $p.Lang "groups"}}</dt><dd>{{range .Groups}}{{if not $p.Human}}<a class="chip" href="/nodes?group={{.}}"><bdi>{{.}}</bdi></a>{{else}}<span class="chip"><bdi>{{.}}</bdi></span>{{end}} {{else}}{{t $p.Lang "unknown"}}{{end}}</dd><dt>{{t $p.Lang "labels"}}</dt><dd>{{range $k,$v:=.Labels}}<span class="chip"><bdi>{{$k}}: {{$v}}</bdi></span> {{else}}{{t $p.Lang "unknown"}}{{end}}</dd>{{end}}</dl><p class="sub">{{t $p.Lang "inventory_notice"}} {{t $p.Lang "management_reported_help"}}</p></details>
@@ -252,6 +270,6 @@
 {{if $e.PathUnavailable}}<section class="card" id="node-path-evidence"><p>{{t $p.Lang "node_selected_evidence_unavailable"}}</p></section>{{else}}{{with $e.SelectedPath}}<div id="node-path-evidence">{{template "path_results" (dict "lang" $p.Lang "view" .)}}{{if not $p.Human}}<a class="button" href="/connectivity/path-qualification/{{.Intent.ID}}">{{t $p.Lang "path_qualification"}}</a>{{end}}</div>{{end}}{{end}}
 {{end}}
 
-{{define "fleet_cpu_meter"}}<div class="capacity-reading"><strong>{{percent .value}}</strong><meter min="0" max="1" value="{{.value}}" aria-label="{{t .lang "monitoring_rate_cpu"}}"></meter></div>{{end}}
+{{define "node_fraction_meter"}}<div class="capacity-reading"><strong>{{percent .value}}</strong><meter min="0" max="1" value="{{.value}}" aria-label="{{.label}}"></meter></div>{{end}}
 
 {{define "inventory_sample"}}{{if .ob.Fresh}}<bdi title="{{date .ob.ObservedAt}}">{{sampleAge .page.NodeFleet.AsOf .ob.ObservedAt}}</bdi>{{else}}{{template "node_sample_summary" .}}{{if not .ob.ObservedAt.IsZero}}<small>{{date .ob.ObservedAt}}</small>{{end}}{{end}}{{end}}

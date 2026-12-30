@@ -39,7 +39,7 @@
 <input type="hidden" name="expected_revision" value="{{with .Selected}}{{.Revision}}{{end}}">
 {{$fields := or .AccountDraft .Selected}}
 {{if .AccountDraft}}<p class="sub">{{t $.Lang "account_retry"}}</p>{{end}}
-<div class="two-col account-fields"><label>{{t $.Lang "human_account"}}<input name="account" dir="ltr" value="{{with $fields}}{{.ID}}{{end}}" required {{if .Selected}}readonly{{end}}></label>
+<div class="two-col account-fields"><div class="field"><label for="account-id">{{t $.Lang "human_account"}}</label><input id="account-id" name="account" dir="ltr" value="{{with $fields}}{{.ID}}{{end}}" required {{if .Selected}}readonly{{else}}aria-describedby="account-id-help" {{if eq $.FailureStage "panel.account.id"}}aria-invalid="true"{{end}}{{end}}>{{if not .Selected}}<small class="field-help" id="account-id-help">{{t $.Lang "node_id_hint"}}</small>{{end}}</div>
 <div class="field"><label for="account-password">{{t $.Lang "password"}}</label><input id="account-password" type="password" name="password" autocomplete="new-password" {{if not .Selected}}required{{else}}aria-describedby="account-password-help"{{end}}>{{if .Selected}}<small class="field-help" id="account-password-help">{{t $.Lang "human_password_help"}}</small>{{end}}</div></div>
 <div class="context-actions"><label class="check"><input type="checkbox" name="enabled" value="yes" {{if $fields}}{{if $fields.Enabled}}checked{{end}}{{else}}checked{{end}}>{{t $.Lang "human_account_enabled"}}</label>
 <label class="check"><input type="checkbox" name="api_enabled" value="yes" {{with $fields}}{{if .APIEnabled}}checked{{end}}{{end}}>API</label>

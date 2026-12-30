@@ -163,3 +163,22 @@ func TestConsoleOperationSummariesPreserveEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceReferencePreservesFullSelection(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, id := range []string{"stl:edge", "backhaul:transfer-0123456789abcdef0123456789abcdef"} {
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "resource_reference", map[string]string{"lang": lang, "id": id}); err != nil {
+				t.Fatal(err)
+			}
+			body := b.String()
+			if !strings.Contains(body, ">"+id+"</bdi>") || strings.Contains(body, "<details") != (len(id) > 30) {
+				t.Fatalf("unexpected %s resource disclosure for %s: %s", lang, id, body)
+			}
+		}
+	}
+}
