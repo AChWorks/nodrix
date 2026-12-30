@@ -670,14 +670,14 @@ meter::-moz-meter-bar { background: currentColor; border-radius: 3px; }
 /* Secondary actions share a quiet surface. Leave navigation, filters
    with state indicators and primary buttons in their own components. */
 a.context-link, main a.clear-filters,
-main :is(.section-head,.context-actions,.ov-links,.ov-iran,.ov-switch,.ov-scope,.sample-record,.overview-count,.card,fieldset) > a:not(.button,.back-link,.status,.chip) {
+main :is(.section-head,.context-actions,.ov-links,.ov-iran,.ov-switch,.ov-scope,.sample-record,.overview-count,.card,fieldset) > a:not(.button,.back-link,.status,.chip,.method-choice) {
   display:inline-flex; align-items:center; justify-content:center; gap:var(--s2);
   max-inline-size:100%; min-block-size:var(--compact-control-height); padding:var(--s1) var(--s2);
   font-weight:600; line-height:1.4; overflow-wrap:anywhere; border-radius:var(--radius-small);
   background:var(--sub); box-shadow:inset 0 0 0 1px var(--line);
 }
 a.context-link:hover, main a.clear-filters:hover,
-main :is(.section-head,.context-actions,.ov-links,.ov-iran,.ov-switch,.ov-scope,.sample-record,.overview-count,.card,fieldset) > a:not(.button,.back-link,.status,.chip):hover {
+main :is(.section-head,.context-actions,.ov-links,.ov-iran,.ov-switch,.ov-scope,.sample-record,.overview-count,.card,fieldset) > a:not(.button,.back-link,.status,.chip,.method-choice):hover {
   box-shadow:inset 0 0 0 1px currentColor; background:var(--hover);
 }
 main .section-head > a:not(.button,.back-link,.context-link):not(:has(svg))::after,
