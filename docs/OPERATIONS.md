@@ -296,7 +296,7 @@ returns to the Controller. This is discovery, not service readiness.
 Explicit role/socket selections remain available for stopped services and
 custom deployments. The native service forms with `-config` are unchanged.
 
-Preview 4 publishes `/usr/local/bin/nodrix` for an
+Preview 5 publishes `/usr/local/bin/nodrix` for an
 ordinary owned native installation, through an owned alias in the shared
 version store. It follows the selected Controller version when both roles
 are installed, otherwise the installed Agent version. No additional
@@ -472,7 +472,7 @@ and the same existing immutable executable store, Controller trust/config,
 IP-SAN dashboard certificate, owner, default SSH onboarding catalog/profile,
 and native systemd ownership/activation contracts. The default dashboard
 is HTTPS on port 7788, the Agent management listener is on 7790.
-In Preview 4, interactive native setup prompts for the
+In Preview 5, interactive native setup prompts for the
 initial Owner name (Enter selects the default) and a password (Enter
 generates one). Custom password entry is not echoed and requires
 confirmation. The secret is retained in the existing protected setup
@@ -483,7 +483,7 @@ the current Owner and password hash. Take care when recording a terminal
 session. A changed or removed credential is not reset or reconstructed.
 Retrying the same retained setup reuses omitted Owner/password-file
 choices; an explicitly different selection still requires reconciliation.
-In Preview 4, fresh/unpublished setup
+In Preview 5, fresh/unpublished setup
 checks the selected machine and dashboard TCP binds together before
 creating installation state, and validates an explicit certificate/key
 before provisioning the database. These are observations, not port
@@ -502,7 +502,7 @@ Controller account. NODRIX's native automatic TLS remains TLS-ALPN-01
 on public TCP 443, independent of the selected local forwarded bind.
 Use `-non-interactive`, or `-json`, for automation without prompts or
 credential display. The existing explicit `-owner` and `-password-file`
-options remain available. Use the matching Preview 4 launcher and native executable for these prompts.
+options remain available. Use the matching Preview 5 launcher and native executable for these prompts.
 The short result identifies the selected dashboard endpoint, public
 certificate and root-only initial password file. Retrieve the public
 certificate over the independently authenticated administrative channel
@@ -537,13 +537,13 @@ HTTPS ingress path. The native first-install probe attempts HTTPS with the selec
 and normal system CA trust; it reports a specific unconfirmed readiness
 error if certificate issuance or the HTTPS endpoint is not ready. Local
 verified HTTPS is not proof of external reachability. The repository bootstrap explicitly selects the HTTPS method before
-invoking the verified Preview 4 launcher: automatic TLS is the
+invoking the verified Preview 5 launcher: automatic TLS is the
 recommended default on public port 443 (CA consent remains explicit),
 existing ingress uses an already configured same-host reverse proxy,
 and existing certificate/key uses direct native HTTPS on the selected
 port. The latter two are independently selectable; no proxy is created
 or public reachability inferred. The main bootstrap is pinned to the verified
-Preview 4 launcher.
+Preview 5 launcher.
 Saved SSH credentials are opt-in
 (`-save-ssh-credentials`); no SSH password/key is required to set up
 the Controller. Agent artifacts in the generated default profile are
@@ -1736,7 +1736,7 @@ operations. A locally finalized receipt remains usable offline.
 
 #### Controller panel: Add node
 
-Preview 4 retains four **Add node** paths: **Install with command**,
+Preview 5 retains four **Add node** paths: **Install with command**,
 **SSH-assisted installation**, **Connect existing Agent**, and **Manual / Offline
 installation**. The independent flows require the matching release launcher and executable;
 Preview 1 does not provide them.
@@ -1908,7 +1908,7 @@ replace an admitted identity; use the existing prepared configuration/
 identity recovery path. The initial failed invocation can also return
 the corresponding manual command to the authorized Owner. No automatic
 retry of native setup or parallel installation executor is added.
-Progress-enabled installation requires the matching Preview 4 launcher;
+Progress-enabled installation requires the matching Preview 5 launcher;
 previously published assets remain unchanged.
 
 For **Manual / Offline installation**, use the selected offline record to
@@ -1971,7 +1971,7 @@ not a newly generated replacement.
 
 **Installation profile selection**
 
-In Preview 4, the panel
+In Preview 5, the panel
 automatically selects and shows the exact available profile when
 only one is compatible; multiple available profiles are offered in
 a selector. The profile describes verified Agent release bytes,
