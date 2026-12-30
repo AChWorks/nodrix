@@ -57,7 +57,7 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		actions = "create, preview, import, resume, recover-handoff, intent, observe, retire, takeover, adopt, release"
 	}
 	if mode == "carrier" {
-		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release, retire; WSS: replacement-plan, supersede, reconcile-original/vacant/repair-vacant/removed/cold-boot, arm-cold-boot; QUIC: reconcile-original/cold-boot; MASQUE: reconcile; Spoof: observe/status/retire"
+		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release, retire; WSS: replacement-plan, supersede, reconcile-original/vacant/repair-vacant/removed/cold-boot, arm-cold-boot; QUIC: reconcile-original/cold-boot; MASQUE: reconcile; Spoof: observe/status/resource/takeover/adopt/release/retire"
 		f.StringVar(&carrier, "mode", "", "native carrier: wss, quic, masque, spoof")
 		f.StringVar(&local.CertificateFile, "certificate-file", "", "MASQUE local listener certificate path")
 		f.StringVar(&local.PrivateKeyFile, "private-key-file", "", "MASQUE local listener private key path")

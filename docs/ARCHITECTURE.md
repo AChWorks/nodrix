@@ -109,8 +109,10 @@ or proof of peer traffic. The existing Journal and native ownership
 boundary continue to own admission of any later effect. Native receipts
 and local read models are not managed Resource adoption. QUIC's boundary-correlated
 saved observation is distinct from a canonical Link lease; Spoof's
-native Setup Code and unsupported generic activation are distinct
-contracts. Do not weaken managed ownership/revision or infer claims from
+Setup Code stays provider-local. Committed Spoof resources require
+a separate codec feature and canonical activation evidence. The TUN
+interface and private peer route are distinct from the management endpoint
+and any provider-local Source inventory. Do not weaken managed ownership/revision or infer claims from
 unavailable provider metadata to expose another mode. The existing
 Journal and authorization also own typed reviewed carrier creation.
 The reviewed public reservation is distinct from the actual committed

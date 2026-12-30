@@ -5025,7 +5025,7 @@ the exact operation before repeating it.
 
 | Surface | Native implemented scope | Not implied |
 | --- | --- | --- |
-| Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts, reviewed automatic WireGuard/IPsec/WSS/QUIC/MASQUE pairing and import, exact guarded terminal compensation | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, installed automatic pairing across every provider, arbitrary engine/provider management or automatic Service rebinding |
+| Controller / Agent | Typed STL GRE and IPIP (native/FOU/GUE), L2TPv3, WireGuard, IPsec ESP/NAT-T, WireGuard WSS/QUIC and MASQUE through their compatible native contracts, adopted Spoof Direct TUNs with verified attachment; Backhaul TCP/TCPMUX/WS/WSS/WSMUX/WSSMUX/UDP with native mappings/options; FRP forwarding; logical IPv4 and engine-neutral route bindings; independent engine installation/selection/migration, native lifecycle, enrollment, exact receipts, local authority, adapter discovery, directed manual path/probe operations and retained evidence; durable reviewed pair creation/correction, unified logical connections and explicit Service binding; recipient-bound protected native handoff delivery and durable receipts, reviewed automatic WireGuard/IPsec/WSS/QUIC/MASQUE pairing and import, exact guarded terminal compensation | Universal mode/environment or traffic support, managed Spoof attachment without a native witness, installed automatic pairing across every provider, arbitrary engine/provider management or automatic Service rebinding |
 | Web | Overview, profile-based Add node, prepared-bundle onboarding, node registration/details/revoke, labels/groups, revisioned logical services and endpoints, per-node discovery and contact evidence, scoped native resource/operation workflows covering all plain STL modes, native Backhaul transports and role-specific options, FRP and typed route attachments, independent instance lifecycle inspection/review, contextual FRP registration diagnosis, manual path qualification and schedules, retained monitoring and recovery/storage/settings, owner-local delegated Client lifecycle, human login/session isolation, Owner account administration, own API/MCP channel and linked credential administration, scoped node/resource/job, logical-service, connection, retained workflow-history, monitoring and contextual Doctor reads, versioned node metadata and logical-service catalog edits; unified Connections list/detail, plain-STL/direct/reused and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP reviewed creation with native role/transport options and per-end tuning, metadata grouping, typed rejected-member correction and exact dependency correction, scoped member inspection/lifecycle, Backhaul/FRP native configuration edit, targeted repair and STL tuning, durable Owner and scoped human continuation | Universal protected material/role transitions and advanced correction, installed generated-profile Web/SSH onboarding and installed Web pairing acceptance, implicit OS account/grant provisioning, live topology/health, automatic path optimization, complete alert/chart policy presentation, DNS/CDN or comprehensive provider-specific native editing/replacement workflows |
 | Interactive CLI / TUI | Local role selection, EN/FA menus, guided private initial configuration, Node identity, local/release first-install and retained-worker preparation/confirmation, native lifecycle and enrollment preparation, guided native resource operations sharing the Web native mode catalogs and form compiler, independent instance lifecycle operations, optional Controller trust generation, explicit APT preview/apply and reuse, guided path/probe definitions, local WireGuard selected-document workflow, delegated-client and local Owner human-account/linked-connection private preparation and confirmed admission, typed metadata/service document operations, logs/recovery; guided unified Connections, direct/reused/plain-STL and WireGuard/IPsec/WSS/QUIC/MASQUE Quick Link + optional Backhaul/FRP, review/status, typed rejected-member correction and ordinary native edits | Universal protected material transitions and advanced failure/dependency correction, full public-bootstrap and independent Agent install/join, other native package-manager integration, all advanced workflows as forms, installed visual/operational acceptance, complete Web settings or complete delegated human operator parity |
 | Structured CLI / local API | Fresh Controller local host setup, dedicated native database provisioning, resumable local installation with actual process/panel readiness, native owner reads, typed preview/queue/inspect, local native discovery and diagnosis, FRP correlation, protected operator-local native workflows and owner-authorized protected Agent handoff delivery, engine preparation/version selection and typed single-node remote update, local Agent operations, durable reviewed pair/correction and unified connection catalog with native detail, independent lifecycle, explicit Service binding, owner-local delegated client management and human-account/linked-connection reads, private preparation and exact submission over the local Unix API | Complete delegated human operator CLI parity, arbitrary remote local-owner access or universal native protected material automation |
@@ -5149,7 +5149,7 @@ gaps block R1. Deferred field, recovery and matrix coverage is not a release gat
 | STL GRE/FOU | Actual two-peer and five-peer native private Linux lifecycle, source-bound FIB and receive mappings; TCP/UDP in both directions, GRE standby and sibling continuity, exact stopped removal; exact candidate and STL v0.1.41 in the authorized Debian 13 guest; connected 60-second per-protocol bidirectional load with actual Controller/Agent/PostgreSQL management, telemetry and concurrent API reads; native Agent/Controller restart and alternate/partition continuity | Independent physical-host, field performance and larger/longer workload remain separate. Mapped unprivileged user namespaces cannot establish the required kernel authority for FOU mutation; module presence alone is not qualification |
 | STL GRE/GUE, IPIP/FOU/GUE, L2TPv3 | All seven plain profiles, including these modes, exercised in paired isolated native Linux namespaces: exact provider creation/readback, tuning, lifecycle, route witness, scoped removal and bidirectional ICMP; actual native bound database restore with synthetic management effects | End-to-end application TCP/UDP evidence for remaining compositions, installed operator journey and independent-host acceptance; ICMP is not application traffic |
 | STL WSS / QUIC / MASQUE / IPsec ESP and NAT-T | Actual A/B private installed native lifecycles with acknowledged Controller/Agent operations, receiver-hash-confirmed TCP/UDP and scoped retirements; separate selected native MASQUE recovery, WSS arming and protected handoff recovery fixtures | WSS positive post-reboot/extinction reconciliation and distinct QUIC/IPsec positive native reconciliation; installed protected cross-node transfer/native import and complete installed operator journey; no WAN, continuous-session or new reboot acceptance |
-| STL Spoof | NODRIX local observe/status/retire contract audited against STL v0.1.41; exact saved intent/incarnation/revision and native lease evidence | STL [v0.1.42](https://github.com/ach1992/simple-tun-link/releases/tag/v0.1.42) introduced canonical Pause/Resume/Restart and verified private attachment/current-generation status, retained in [v0.1.43](https://github.com/ach1992/simple-tun-link/blob/v0.1.43/docs/CLI.md#L883). Upstream contract evidence is not NODRIX integration qualification; managed Spoof creation is deferred beyond R1. Preserve existing local capabilities. |
+| STL Spoof | Existing committed Links support protected resource projection, explicit ownership, native lifecycle, TX queue, peer attachment, monitoring and guarded removal. See [managed carriers](#managed-carriers-through-the-shared-api-and-cli). | Setup Code creation and import remain local to STL. No ordinary Quick Link or general prefix routing. |
 | Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
 | Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart; installed FRP ordinary native edit, port-conflict correction, exact terminal automatic cleanup and independent TCP/UDP payload | Every protected pairing/provider combination and advanced operator correction/recovery; synthetic native-effect fixtures do not certify installed traffic |
@@ -6563,8 +6563,8 @@ do not claim a canonical observation lease. Managed QUIC uses the exact
 provider revision correlated by this mode-specific observation; each
 mutation still needs its native precondition. Spoof's distinct Setup Code
 workflow remains provider-local; `-mode spoof` exposes saved intent,
-status and receipt-bound retirement, with no invented universal
-pause/resume support. Native diagnostics preserve optional helper, guard,
+status, public resource selection, explicit ownership operations and
+receipt-bound retirement. Native diagnostics preserve optional helper, guard,
 interface, handshake, queue, runtime and private-L3 evidence as supplied
 by the provider. Spoof status also preserves the provider's helper
 executable generation, adaptive MTU, selected-path quality, recovery stage
@@ -6702,19 +6702,32 @@ automatic migration of NODRIX-managed resources.
 Exact installed carrier lifecycle and retirement evidence is recorded in
 [R1 #69](https://github.com/AChWorks/nodrix/issues/69); do not extend that
 evidence to distinct protected crash/replacement or recovery workflows.
-The separate Spoof setup and management workflow is not represented as
-one of these managed carrier resources in R1. The audited STL v0.1.41
-contract lacked the later verified attachment and canonical activation
-operations. STL [v0.1.42](https://github.com/ach1992/simple-tun-link/releases/tag/v0.1.42)
-introduced canonical Pause, Resume and Restart and verified private
-attachment/current-generation status; the published [v0.1.43 CLI contract](https://github.com/ach1992/simple-tun-link/blob/v0.1.43/docs/CLI.md#L883)
-retains that evidence. This is an upstream contract observation, not
-qualification of those operations in NODRIX. Preserve existing local
-observation, diagnostics and retirement. Managed Spoof creation and
-further engine coverage are explicitly deferred beyond R1 by
-[R1 #69](https://github.com/AChWorks/nodrix/issues/69). No forced upgrade,
-guessed ownership identity, duplicate lifecycle or inferred application
-reachability.
+### Spoof Direct TUN ownership
+
+Keep the existing management address independent of the data plane.
+Source files stay local to STL. The local bind can differ from the public
+endpoint under NAT. Keep the original confidential Setup Code outside
+resource documents, jobs, audit records and command arguments.
+
+For a Link already provisioned by STL, use `carrier-local -mode spoof`
+with `-action resource` and the exact Link ID on each endpoint. Review
+the public resource and follow the ownership procedure above. The Agent
+requires `stl_native_spoof_v1` in addition to the protected carrier
+contract. Verify the selected incarnation, saved revision and canonical
+local activation again before a change. Use the normal instance controls
+for stop, start, restart or removal. A stopped TUN can be absent from the
+kernel while its configuration and reservations remain owned. The native
+private MTU is observed separately from editable TX queue settings.
+Only the private peer host is an eligible new route destination. Check
+actual application traffic following a restart even if the TUN is up.
+
+The [selected release](https://github.com/ach1992/simple-tun-link/blob/v0.1.45/cmd/stl/link_capabilities.go)
+and [v0.1.46](https://github.com/ach1992/simple-tun-link/blob/v0.1.46/cmd/stl/link_capabilities.go)
+advertise both UDP and native Spoof encapsulations with a dedicated
+Setup Code contract. STL allocates the Link ID during creation. Neither
+release exposes the reviewed Quick Link creation and preview contract
+for this mode. Preserve an interrupted setup for native reconciliation.
+Never substitute another creation or infer ownership from addresses.
 
 For regression of shared STL management, the existing isolated
 `validation/stage-b/stl-native-plain.sh` defaults to one GRE/FOU manager
