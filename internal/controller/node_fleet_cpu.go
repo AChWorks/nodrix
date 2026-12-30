@@ -117,6 +117,15 @@ func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time,
 	var selected, gaugeOnly []string
 	for _, node := range nodes {
 		history := p == nil || p.allows("history", node, protocol.TelemetryNodeResource, "")
+		// Detail already selected the history-authorized resource sample.
+		// Only a fresh head needs an interval for the current summary.
+		if r := entries[node].Resources; history && r != nil && r.HistoryAllowed {
+			if r.Fresh() {
+				entries[node].CPU = &NodeFleetCPU{NodeFleetObservation: r.NodeFleetObservation, ObservedAt: r.ObservedAt}
+				heads[node] = r.head
+			}
+			continue
+		}
 		if fleet != nil && fleet.Resources[node] != nil {
 			r := fleet.Resources[node]
 			if !r.Fresh() || r.Capacity == nil {

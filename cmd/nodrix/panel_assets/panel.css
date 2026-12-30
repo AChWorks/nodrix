@@ -1672,3 +1672,17 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 @media (min-width:1100px) {
   .ds-grid { grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr); }
 }
+
+.node-overview-metrics { display:flex; flex-wrap:wrap; gap:var(--s3) var(--s4); margin-block-end:var(--s4); }
+.node-overview-metrics > div { flex:1 1 9rem; min-width:0; }
+.node-overview-metrics > .node-timing { flex-basis:12rem; }
+.node-overview-metrics dd { margin-block-start:var(--s1); }
+.node-overview-metrics dd > bdi { display:block; font-variant-numeric:tabular-nums; }
+.node-overview-metrics .sample-summary { margin:0; }
+.node-overview-metrics .sample-summary summary { padding:0; }
+.node-overview-metrics .capacity-reading { background:transparent; padding:0; gap:var(--s1); }
+@media (max-width:560px) {
+  .node-overview-metrics > div { flex-basis:100%; display:grid; grid-template-columns:1fr 1fr; gap:var(--s2); align-items:start; }
+  .node-overview-metrics > .node-timing { flex-basis:100%; }
+  .node-overview-metrics dd { min-width:0; margin:0; }
+}

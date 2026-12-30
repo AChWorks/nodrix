@@ -128,6 +128,8 @@ var panelOperationMessages = map[string][2]string{
 	"node_fleet_notice":                  {"Counts reflect visible retained records, not running workloads. Associated peers are distinct catalog participants; a dash means unavailable or outside scope.", "شمارش‌ها مربوط به سوابق قابل مشاهده‌اند، نه سرویس‌های در حال اجرا. همتاها اعضای متمایز کاتالوگ‌اند؛ خط تیره یعنی داده ناموجود یا خارج از محدوده دسترسی."},
 	"node_address_type":                  {"Type", "نوع"},
 	"node_report_details":                {"Report details", "جزئیات گزارش"},
+	"node_cpu_estimate":                  {"CPU (interval estimate)", "مصرف تخمینی CPU در بازه"},
+	"node_ram_usage":                     {"RAM (total − available)", "رم (کل منهای در دسترس)"},
 	"node_ram":                           {"RAM", "رم"},
 	"node_swap":                          {"Swap", "حافظهٔ مبادله"},
 	"node_zero_capacity":                 {"No capacity configured", "ظرفیت تنظیم نشده است"},
