@@ -144,7 +144,17 @@ func spoofSetupFailure(r spoofSetupReview, command, id string) error {
 		r.PeerVerified == nil || *r.PeerVerified || r.Provisioned != nil || r.PeerConnected != nil || r.Confirmation != "" {
 		return errSpoofUnconfirmed
 	}
+	if e := r.Evidence; e != nil && r.ID == id && *r.Retain && r.Role == "" && r.Proof == "" &&
+		(command == "create-spoof" && r.Phase == "preflight_failed" || command == "import-spoof" && r.Phase == "reconciliation_required") &&
+		(e.Stage == "preflight" || e.Stage == "inspect" || e.Stage == "plan") && e.HostMutation == "not_attempted" && e.DesiredState == "no_commit_attempted" && e.Rollback == "not_required" && e.CredentialProvision == "" {
+		return NoEffect(errors.New("provider preflight rejected setup before credential or host mutation"))
+	}
 	switch r.Phase {
+	case "input_rejected":
+		// The provider sets retain before entering the publication transaction.
+		if command == "create-spoof" && !*r.Retain && r.Evidence == nil && r.Role == "" && r.Proof == "" {
+			return NoEffect(errors.New("provider rejected setup before publication"))
+		}
 	case "source_unavailable":
 		// v2 rejects missing Source data before staging. Create has no ID
 		// selected yet. Import retains the reviewed original on failure.
@@ -281,6 +291,24 @@ func applySpoofSetup(ctx context.Context, s spoofSetupProvider, c protocol.STLCa
 	return nil
 }
 
+// A pristine provider rejection can release a new reservation only
+// when readback agrees. A pending continuation never takes this path.
+func confirmSpoofRejection(ctx context.Context, s spoofSetupProvider, id, output string, err error) error {
+	if !IsNoEffect(err) {
+		return err
+	}
+	if output != "" {
+		if _, e := os.Lstat(output); !errors.Is(e, os.ErrNotExist) {
+			return errSpoofUnconfirmed
+		}
+	}
+	i, e := s.savedIntent(ctx, id)
+	if checkNewQuickPairingIntent(i, e) != nil || i.ID != id || len(i.RemovalReceipts) != 0 || len(i.RecoveryReceipts) != 0 {
+		return errSpoofUnconfirmed
+	}
+	return err
+}
+
 func createSpoofSetup(ctx context.Context, s spoofSetupProvider, p protocol.STLQuickPairing, path string) (protocol.Resource, error) {
 	var empty protocol.Resource
 	if err := checkSpoofSetup(ctx, s, p); err != nil {
@@ -296,7 +324,7 @@ func createSpoofSetup(ctx context.Context, s spoofSetupProvider, p protocol.STLQ
 		return empty, NoEffect(err)
 	}
 	if err := applySpoofSetup(ctx, s, *p.Carrier, "create", path, ""); err != nil {
-		return empty, err
+		return empty, confirmSpoofRejection(ctx, s, p.Handoff.LinkID, path, err)
 	}
 	original, err := ReadOriginalHandoff(path)
 	if err != nil {
@@ -329,7 +357,7 @@ func importSpoofSetup(ctx context.Context, s spoofSetupProvider, p protocol.STLQ
 		}
 		entered = true
 		if e = applySpoofSetup(ctx, s, *p.Carrier, "import", path, r.Confirmation); e != nil {
-			return e
+			return confirmSpoofRejection(ctx, s, p.Handoff.LinkID, "", e)
 		}
 		v, e = verifySpoofCommit(ctx, s, p, path, digest, spoofRecovery{sender: &sender})
 		return e

@@ -139,6 +139,13 @@ func (c STLCarrierCreate) validateSpoofCreate() error {
 		!strings.HasSuffix(c.Local, "/32") || !strings.HasSuffix(c.Peer, "/32") {
 		return errors.New("select Spoof private IPv4 host routes and public endpoints")
 	}
+	for _, raw := range []string{c.Local, c.Peer} {
+		prefix, err := netip.ParsePrefix(raw)
+		ip := prefix.Addr()
+		if err != nil || !ip.Is4() || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() || ip.String() == c.UnderlayLocal || ip.String() == c.UnderlayPeer {
+			return errors.New("select private IPv4 hosts distinct from the real endpoints")
+		}
+	}
 	if _, err := spoofEndpoints(c.UnderlayLocal, c.Spoof.ListenPort, c.Spoof.LocalAlternates); err != nil {
 		return err
 	}
@@ -146,7 +153,7 @@ func (c STLCarrierCreate) validateSpoofCreate() error {
 		return err
 	}
 	if c.MTU != nil {
-		if c.MTU.Mode != "auto" && c.MTU.Mode != "manual" {
+		if c.MTU.Mode != "auto" && (c.MTU.Mode != "manual" || c.MTU.Bytes < 576 || c.MTU.Bytes > 65431) {
 			return errors.New("invalid private Spoof MTU policy")
 		}
 		return c.MTU.Validate()

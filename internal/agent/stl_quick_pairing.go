@@ -307,6 +307,9 @@ func (j *Journal) reconcileQuickPairing(ctx context.Context, tx *sql.Tx, c proto
 	// Record the actual old effect even if the request disconnected.
 	// Reconciliation was authorized before the native continuation.
 	if effectErr != nil && !absent {
+		if old.QuickPairing.Selection.Handoff.Mode == protocol.STLModeSpoof {
+			return terminal(done, tx, c, source, s, "rejected", "protected setup remains unresolved, check the retained original and selected Link on the Agent")
+		}
 		return terminal(done, tx, c, source, s, "rejected", "original pairing remains unresolved: "+effectErr.Error())
 	}
 	prior, err := j.finishQuickPairing(done, tx, old, oldSource, s, p, v, effectErr, absent, true)

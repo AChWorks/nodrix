@@ -321,6 +321,16 @@ func TestSpoofSetupUncertainPublication(t *testing.T) {
 	if !IsNoEffect(spoofSetupFailure(r, r.Operation, providerFixtureID)) {
 		t.Fatal("lost preflight rejection")
 	}
+	r.Phase = "input_rejected"
+	r.ID = providerFixtureID
+	if !IsNoEffect(spoofSetupFailure(r, r.Operation, providerFixtureID)) {
+		t.Fatal("pre-publication rejection not distinguished")
+	}
+	r.Retain = new(true)
+	if IsNoEffect(spoofSetupFailure(r, r.Operation, providerFixtureID)) {
+		t.Fatal("retained result treated as absent")
+	}
+	r.Retain = new(false)
 	r.Evidence = &stlOperationEvidence{DesiredState: "committed"}
 	if IsNoEffect(spoofSetupFailure(r, r.Operation, providerFixtureID)) {
 		t.Fatal("contradictory rejection")
@@ -358,5 +368,42 @@ func TestSpoofSetupRequiresSelectedCapabilityAndPreview(t *testing.T) {
 	b.changeReview = func(m map[string]any) { m["confirmation"] = protocol.Digest([]byte(strings.TrimSpace(setupBytes))) }
 	if _, err = importSpoofSetup(ctx, b, p, sender, []byte(setupBytes)); err == nil || len(b.effects) != 0 {
 		t.Fatal("silently refreshed confirmation")
+	}
+}
+
+func TestSpoofPreflightReservation(t *testing.T) {
+	ctx := t.Context()
+	for op, phase := range map[string]string{"create-spoof": "preflight_failed", "import-spoof": "reconciliation_required"} {
+		f := newSetupFixture(t, op == "import-spoof")
+		e := &stlOperationEvidence{Stage: "plan", HostMutation: "not_attempted", DesiredState: "no_commit_attempted", Rollback: "not_required"}
+		r := spoofSetupReview{Schema: 1, Operation: op, Phase: phase, ID: providerFixtureID, Retain: new(true), PeerVerified: new(false), Evidence: e}
+		path := ""
+		if op == "create-spoof" {
+			path = filepath.Join(t.TempDir(), "offer")
+		}
+		rejected := func() bool {
+			return IsNoEffect(confirmSpoofRejection(ctx, f, providerFixtureID, path, spoofSetupFailure(r, op, providerFixtureID)))
+		}
+		if !rejected() {
+			t.Fatal("preflight conflict retained reservation", op)
+		}
+		e.CredentialProvision = "attempted"
+		if rejected() {
+			t.Fatal("credential staging ignored")
+		}
+		e.CredentialProvision = ""
+		if path != "" {
+			if os.WriteFile(path, []byte(setupBytes), 0600) != nil {
+				t.Fatal("fixture")
+			}
+			if rejected() {
+				t.Fatal("published output ignored")
+			}
+			path = ""
+		}
+		f.intent = f.committed
+		if rejected() {
+			t.Fatal("committed identity ignored")
+		}
 	}
 }

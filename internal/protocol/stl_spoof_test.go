@@ -47,3 +47,23 @@ func TestSpoofResourceCodec(t *testing.T) {
 		t.Fatal("mixed modes")
 	}
 }
+
+func TestSpoofSetupProviderInputs(t *testing.T) {
+	c := STLCarrierCreate{LinkID: "lnk_1234567890abcdef1234567890abcdef", UnderlayLocal: "192.0.2.1", UnderlayPeer: "192.0.2.2", Local: "10.0.0.1/32", Peer: "10.0.0.2/32", Spoof: &STLSpoofCreate{ListenPort: 5000, PeerPort: 5001}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"127.0.0.1/32", "192.0.2.1/32", "192.0.2.2/32"} {
+		v := c
+		v.Peer = host
+		if v.Validate() == nil {
+			t.Fatal("invalid host admitted", host)
+		}
+	}
+	for _, size := range []int{575, 576, 65431, 65432} {
+		c.MTU = &STLMTUPolicy{Mode: "manual", Bytes: size}
+		if (c.Validate() == nil) != (size == 576 || size == 65431) {
+			t.Fatal("MTU boundary", size)
+		}
+	}
+}

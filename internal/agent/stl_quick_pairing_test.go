@@ -600,11 +600,44 @@ func TestSpoofJournalLostResult(t *testing.T) {
 	}
 	run(c, "uncertain")
 	run(c, "uncertain")
+	path, err := j.generatedHandoffDestination(ctx, p.Handoff)
+	if err != nil || os.Rename(path, path+".saved") != nil {
+		t.Fatal("cannot exercise missing original")
+	}
+	missing := c
+	missing.ID, missing.Action = "missing", "reconcile"
+	r, err := j.Execute(ctx, missing, "remote", nil)
+	if err != nil || r.State != "rejected" || bytes.Contains([]byte(r.Detail), []byte(filepath.Dir(path))) || a.creates != 1 || a.recoveries != 0 {
+		t.Fatal("unsafe missing original recovery", r.State, err)
+	}
+	if err = os.Rename(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
 	reconcile := c
 	reconcile.ID, reconcile.Action = "recover", "reconcile"
 	run(reconcile, "verified")
 	run(c, "verified")
 	if a.creates != 1 || a.recoveries != 1 {
 		t.Fatal("unexpected repeated effect", a.creates, a.recoveries)
+	}
+}
+
+func TestSpoofJournalPreflightReleasesClaims(t *testing.T) {
+	ctx := t.Context()
+	p := quickPairFixtureSelection("spoof", "lnk_1234567890abcdef1234567890abcdef")
+	a := &quickPairFixture{native: map[string]protocol.Resource{}, fault: "no-effect"}
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "a", "epoch-a", engine.Registry{"stl": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	c := quickPairFixtureCommand(p, "a", "creator")
+	r, err := j.Execute(ctx, c, "remote", nil)
+	if err != nil || r.State != "rejected" || a.creates != 1 {
+		t.Fatal("preflight", err, r.State)
+	}
+	var claims int
+	if err = j.db.QueryRowContext(ctx, "SELECT count(*) FROM claims WHERE resource=?", c.Resource.Key()).Scan(&claims); err != nil || claims != 0 {
+		t.Fatal("reservation retained", err)
 	}
 }
