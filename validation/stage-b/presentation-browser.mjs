@@ -96,6 +96,14 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                                 geometry.push({issue:"compact action target", label:link.textContent.trim(), width:r.width, height:r.height});
                         }
                     }
+                    for (const link of document.querySelectorAll("main td > a[href]:has(+ details)")) {
+                        if (!visible(link)) continue;
+                        const r = link.getBoundingClientRect();
+                        const summary = link.nextElementSibling.querySelector(":scope > summary");
+                        if (Math.min(r.width, r.height) < 24 ||
+                            (summary && visible(summary) && r.bottom > summary.getBoundingClientRect().top + 0.5))
+                            geometry.push({issue:"table link beside disclosure",width:r.width,height:r.height});
+                    }
                     for (const link of document.querySelectorAll("a[href]")) {
                         if (visible(link) && getComputedStyle(link).textDecorationLine.includes("underline"))
                             geometry.push({issue:"underlined link", label:link.textContent.trim()});
