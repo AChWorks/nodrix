@@ -408,7 +408,7 @@ details.record[open]:not([data-repeat-row]) { padding-block-end: var(--s3); }
   main :is(td,dd,.section-head,.context-actions,.ov-links,.ov-iran,.ov-legend,.fleet-summary,
            .overview-count,.op-counts,[data-node-summary],.bk-metrics,.path-meta) a:not(.button),
   main a.context-link, main p > a[href^="/operations/"], main li > a[href^="#finding-"],
-  main .card > a:not(.button) {
+  main .card > a:not(.button,.method-choice) {
     min-inline-size:var(--compact-control-height); min-block-size:var(--compact-control-height);
     max-inline-size:100%; overflow-wrap:anywhere;
     display:inline-block; padding-block:var(--s2);

@@ -100,6 +100,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                         if (visible(link) && getComputedStyle(link).textDecorationLine.includes("underline"))
                             geometry.push({issue:"underlined link", label:link.textContent.trim()});
                     }
+                    for (const choice of document.querySelectorAll("a.method-choice")) {
+                        if (visible(choice) && getComputedStyle(choice).display !== "grid")
+                            geometry.push({issue:"installation choice alignment"});
+                    }
                     const contentFlow = [];
                     for (const parent of document.querySelectorAll("main .card:not(.metric,.summary-card),main .record:not([data-repeat-row],.section-head),main details[open]")) {
                         if (!visible(parent)) continue;
