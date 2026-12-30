@@ -253,19 +253,20 @@ func TestConnectionListNativeEvidencePresentation(t *testing.T) {
 			{Node: "alpha", Resource: "backhaul:one", Mode: "tcp", Role: "client", State: "local_not_ready", Reason: "unobserved", SourceFreshness: "stale", ReceiptFreshness: "recent", ReceivedAt: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)},
 			{Node: "beta", Resource: "frp:two", State: "not_read", Reason: "monitoring_diagnosis_scope"},
 			{Node: "gamma", Resource: "stl:three", State: "unknown", Reason: "selection_changed"},
+			{Node: "delta", Resource: "frp:four", State: "unknown", Reason: "no_retained_observation"},
 		}
-		page := panelPage{Page: "connections", Lang: lang, Ops: &panelOperations{ReadComplete: true, Connections: []controller.ConnectionSummary{{Kind: "group", ID: "one", Name: "Example", Members: 3, NativeEvidence: members}}}}
+		page := panelPage{Page: "connections", Lang: lang, Ops: &panelOperations{ReadComplete: true, Connections: []controller.ConnectionSummary{{Kind: "group", ID: "one", Name: "Example", Members: 4, NativeEvidence: members}}}}
 		var out bytes.Buffer
 		if err := tpl.ExecuteTemplate(&out, "connections", page); err != nil {
 			t.Fatal(err)
 		}
 		got := out.String()
-		for _, want := range []string{"Backhaul: TCP", "client", panelText(lang, "doctor_state_local_not_ready"), panelText(lang, "connection_freshness_stale"), panelText(lang, "connection_freshness_recent"), "2026-12-01 12:00:00 UTC", panelText(lang, "connection_list_not_read"), panelText(lang, "selection_changed"), panelText(lang, "connection_list_unavailable"), panelText(lang, "connection_list_native_notice"), panelText(lang, "connection_list_traffic_unavailable")} {
+		for _, want := range []string{"/monitoring/nodes/delta/collection", panelText(lang, "no_retained_observation"), "Backhaul: TCP", "client", panelText(lang, "doctor_state_local_not_ready"), panelText(lang, "connection_freshness_stale"), panelText(lang, "connection_freshness_recent"), "2026-12-01 12:00:00 UTC", panelText(lang, "connection_list_not_read"), panelText(lang, "selection_changed"), panelText(lang, "connection_list_unavailable"), panelText(lang, "connection_list_native_notice"), panelText(lang, "connection_list_traffic_unavailable")} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("%s: missing %q", lang, want)
 			}
 		}
-		if strings.Contains(got, "rates=1") || strings.Contains(got, "doctor_state_local_ready") {
+		if strings.Contains(got, "no_retained_observation") || strings.Contains(got, "/monitoring/nodes/beta/collection") || strings.Contains(got, "rates=1") || strings.Contains(got, "doctor_state_local_ready") {
 			t.Fatalf("%s: invented traffic or readiness", lang)
 		}
 	}

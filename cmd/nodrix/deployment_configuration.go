@@ -105,13 +105,15 @@ func ordinaryAgentRuntimeDefaults(requestBytes int64, requestTimeout time.Durati
 		fields["certificates"] = "/var/lib/nodrix-agent/certificates"
 		// New ordinary profiles need a recent discovery snapshot for the
 		// optional connection planner. Reuse the existing collector/spool,
-		// with editable capacity sampling for the root filesystem.
+		// with editable capacity sampling and passive checks of managed
+		// engines. No probe targets or active tests are created here.
 		// Existing/custom configurations (including explicit disable) are
 		// never changed by this defaults function.
 		fields["telemetry"] = map[string]any{
 			"sample_delay": "30s", "sample_timeout": "30s", "buffer_bytes": 4 * ordinaryRequestBytes,
 			"node_resources":      map[string]any{"filesystem_paths": []string{"/"}},
-			"engine_capabilities": map[string]any{"interval": "10m"}, "stl_links": false,
+			"engine_capabilities": map[string]any{"interval": "10m"},
+			"stl_links":           true, "backhaul_runtime": true, "frp_runtime": true,
 		}
 	}
 	return fields

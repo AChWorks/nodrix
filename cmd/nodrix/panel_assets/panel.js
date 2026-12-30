@@ -2317,14 +2317,14 @@ function bindOverview(root, signal) {
     const search = tools.querySelector("input");
     const states = tools.querySelector("select");
     let rows = [];
-    const status = row => row.querySelector(current==="connections"?"td:last-child a":".status")?.textContent.trim() || "";
+    const status = row => row.querySelector(current==="connections"?"[data-recorded]":".status")?.textContent.trim() || "";
     function filter() {
       const text = search.value.trim().toLowerCase();
       filters.set(current, [search.value, states.value]);
       for (const row of rows) {
         row.hidden = !row.textContent.toLowerCase().includes(text) ||
           Boolean(states.value && status(row) !== states.value) ||
-          (exceptions.has(current) && (current==="fleet" ? row.dataset.state==="recent" : row.dataset.state==="running" && row.dataset.delivery==="observed"));
+          (exceptions.has(current) && (current==="fleet" ? row.dataset.state==="recent" : row.dataset.state==="running" && row.dataset.delivery==="observed" && row.dataset.localReady==="true"));
       }
       except.setAttribute("aria-pressed",String(exceptions.has(current)));
       tools.querySelector("output").textContent = rows.filter(row=>!row.hidden).length+" / "+rows.length;

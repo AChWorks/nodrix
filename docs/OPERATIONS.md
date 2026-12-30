@@ -4817,6 +4817,13 @@ on each member node for the reported sources. Find sample times in
 freshness in the connection details. Preview 5's ordinary profile needs
 the relevant local source
 (`stl_links`, `backhaul_runtime` or `frp_runtime`) enabled explicitly.
+Fresh ordinary profiles built from the current source enable passive STL,
+Backhaul and FRP monitoring for managed resources. The editable 30-second
+sample delay is shared between managed reads. With several resources a
+full round takes longer. See [monitoring cadence](#monitoring-cadence-and-hourly-history).
+Existing profiles and custom templates keep their settings. No application
+probe is created by this default.
+
 A completed creation workflow records verified setup operations. The
 automatic read-only inspection can still be queued. Neither result proves
 current application delivery. For a safe, operator-selected
@@ -5625,8 +5632,10 @@ selection or failover follows from this result.
 
 ### Tunnel quality and stability reports
 
-**Overview** separates the recorded engine state from current application
-delivery. Each history strip shows up to 12 retained attempts in receipt
+**Overview** shows recent local engine checks separately from the recorded
+lifecycle and application delivery. The response issue count covers displayed
+paths with at least one current application error. Open policy findings
+depend on configured incident rules. A zero count cannot establish uptime. Each history strip shows up to 12 retained attempts in receipt
 order under the same check definition. The most recent matching receiver
 speed in the configured recent job preview appears separately per protocol
 and direction. Missing matches are unknown. Check the measurement timestamp

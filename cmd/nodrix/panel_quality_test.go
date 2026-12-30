@@ -56,7 +56,7 @@ func TestPanelQuality(t *testing.T) {
 		if i, j := strings.Index(b.String(), "pulse-summary"), strings.Index(b.String(), "quality-form"); i < 0 || j < i {
 			t.Fatal("report should precede filters")
 		}
-		for _, s := range []string{"unique-incident", "87.50%", "97.00 Mbps", "31.12 ms", "60.00 s", "/connectivity/path-qualification", panelText(l, "qt_outside_window")} {
+		for _, s := range []string{panelText(l, "qt_sample_scope"), panelText(l, "qt_success"), "unique-incident", "87.50%", "97.00 Mbps", "31.12 ms", "60.00 s", "/connectivity/path-qualification", panelText(l, "qt_outside_window")} {
 			if !strings.Contains(b.String(), s) {
 				t.Fatalf("missing %s: %s", l, s)
 			}
