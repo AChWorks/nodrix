@@ -42,6 +42,10 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	if err != nil || len(values["view"]) != 1 {
 		return true, controller.ErrBrowseQuery
 	}
+	if view == "quality" {
+		ops.Quality, err = qualityQuery(values)
+		return true, err
+	}
 	if view == "incidents" {
 		ops.MonitoringIncidents, err = monitoringIncidentQuery(values)
 		return true, err
@@ -202,8 +206,12 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 	var failure *humanCatalogFailure
 	var next string
 	switch c.View {
-	case "incidents":
-		failure = p.loadMonitoringIncidents(w, ctx, s, &v)
+	case "incidents", "quality":
+		if c.View == "quality" {
+			failure = p.loadQuality(w, ctx, s, &v)
+		} else {
+			failure = p.loadMonitoringIncidents(w, ctx, s, &v)
+		}
 		if failure != nil {
 			setHumanCatalogFailure(&v, failure)
 			p.render(w, r, v, failure.Status)

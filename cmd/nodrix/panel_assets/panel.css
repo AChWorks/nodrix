@@ -1741,3 +1741,28 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .automatic-checks form input[type=number] { width:10rem; }
 .automatic-checks form input[type=checkbox] { min-height:var(--check-size); width:var(--check-size); padding:0; }
 .automatic-checks form button.primary { color:var(--accent-ink); background:var(--accent); }
+
+/* A report can contain long, user-defined connection and test IDs. */
+.quality { overflow-wrap:anywhere }
+.quality-form { display:grid; gap:var(--s3); grid-template-columns:minmax(0,1fr) }
+.quality-options { max-block-size:16rem; overflow:auto; padding:3px; border:1px solid var(--line); border-radius:var(--radius-small) }
+.quality-options .sub { margin:0 }
+.quality .quality-check { display:flex; align-items:center; gap:var(--s3); padding:var(--s2) var(--s3); min-height:44px; cursor:pointer; border-radius:var(--radius-small) }
+.quality-check:has(:checked), .quality-check:hover { background:var(--sub) }
+.quality-check span { min-width:0 }
+.quality-options > p { padding-inline:var(--s3) }
+.quality .date-fields { min-inline-size:0 }
+.quality-grid { display:grid; gap:var(--s2); grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)) }
+.quality-grid > div { padding:var(--s3); background:var(--sub); border-radius:var(--radius-small); color:var(--muted) }
+.quality-grid strong { display:block; font-size:1.08rem; color:var(--ink); margin-block-start:var(--s1) }
+.quality-grid p { margin-block:var(--s1) }
+.quality .table-wrap { max-width:100% }
+@media (min-width:801px) {
+  .quality td { min-width:6rem }
+  .quality td:first-child { min-width:9rem }
+}
+@media (max-width:800px) {
+  .quality td > * { max-inline-size:100% }
+}
+.quality td bdi { white-space:normal }
+.quality meter { accent-color:var(--accent); max-width:100% }

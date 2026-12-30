@@ -86,6 +86,7 @@ var opsCommands = map[string]opsCommand{
 	"route-plan-prepare":               {opsSubmit, "/v1/route-plans"},
 	"route-plan-cancel":                {opsCancel, "/v1/route-plans/{id}/cancel"},
 	"route-plan-submit":                {opsSubmit, "/v1/route-plans/submit"},
+	"tunnel-quality":                   {opsQuery, "/v1/tunnel-quality"},
 	"path-rank":                        {opsQuery, "/v1/path-rank"},
 	"path-submit":                      {opsSubmit, "/v1/path-runs"},
 	"path-preview":                     {opsQuery, "/v1/path-runs/preview"},

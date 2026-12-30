@@ -585,6 +585,12 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return s.CancelPathRun(ctx, v.ID)
 	}))
+	add(addAccess(reg, "tunnel_quality", "Read selected connection stability and compare retained directed tests.", "all selected participants and independent evidence grants", false, func(ctx context.Context, p accessPrincipal, q QualityQuery) (QualityReport, error) {
+		if q.Validate() != nil {
+			return QualityReport{}, accessInvalid()
+		}
+		return s.tunnelQuality(ctx, q, &p)
+	}))
 	add(addAccess(reg, "path_rank", "Compare exact selected retained path runs.", "all compared endpoint hosts", false, func(ctx context.Context, p accessPrincipal, v PathRankingQuery) (any, error) {
 		ids := []string{v.ReferenceRunID}
 		for _, c := range v.Candidates {

@@ -245,6 +245,33 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 			t.Fatal(d)
 		}
 	}
+	// Read the same retained reports through the quality view. There are
+	// two independent comparisons, not a synthesized best two-way path.
+	qualityQuery := controller.QualityQuery{
+		From: v.CreatedAt.Add(-time.Second), Until: rank.AsOf.Add(time.Second), Comparable: true,
+		RunIDs:  []string{baseline.ID, repeat.ID, alt.ID},
+		Weights: controller.QualityWeights{Speed: 1},
+	}
+	quality, err := s.TunnelQuality(ctx, qualityQuery)
+	if err != nil || len(quality.Measurements) != 6 {
+		t.Fatal("quality capture count", len(quality.Measurements), err)
+	}
+	groups := map[string]int{}
+	leaders := map[string]bool{}
+	for _, m := range quality.Measurements {
+		if m.State != "qualified" || m.GoodputBPS == nil || *m.GoodputBPS <= 0 || m.JitterMS == nil || m.LossPercent == nil || m.RTTMS != nil || m.Group == 0 || m.Attachment != "observed_at_boundaries" || m.Score == nil || m.BestSpeed != m.BestScore {
+			t.Fatal("unexpected directional quality", m)
+		}
+		if prev := groups[m.Direction]; prev != 0 && prev != m.Group {
+			t.Fatal("split compatible directions", m)
+		}
+		groups[m.Direction] = m.Group
+		leaders[m.Direction] = leaders[m.Direction] || m.BestSpeed
+	}
+	if !leaders["a_to_b"] || !leaders["b_to_a"] || groups["a_to_b"] == groups["b_to_a"] {
+		t.Fatal("missing or mixed directional comparisons", leaders, groups)
+	}
+	t.Log("QUALITY_NATIVE_PASS retained repeated and alternative loopback endpoints, separate UDP directions, speed-only scoring")
 	// Use the same actual independently captured UDP reports while the
 	// selected primary has no retained sample. Advisory ranking still
 	// requires a comparable reference; recovery evidence must not.
@@ -366,6 +393,15 @@ func testCoordinatedPathMTLS(t *testing.T, ctx context.Context, s *controller.St
 	recovery, err = s.AssessRecoveryPaths(ctx, recoveryQuery)
 	if err != nil || recovery.Candidates[1].State != "unqualified" || recovery.Candidates[2].State != "unqualified" || recovery.Candidates[2].Evidence.Samples[0].Scope != "node_not_current" {
 		t.Fatal("recovery used revoked retained scope", recovery, err)
+	}
+	quality, err = s.TunnelQuality(ctx, qualityQuery)
+	if err != nil || len(quality.Measurements) != 6 {
+		t.Fatal("revoked quality scope", err)
+	}
+	for _, m := range quality.Measurements {
+		if m.State != "historical_or_unverified_scope" || m.Score != nil || m.BestSpeed || m.Group != 0 {
+			t.Fatal("ranked revoked quality evidence", m)
+		}
 	}
 	t.Log("PATH_RANK_REVOKED_SCOPE_PASS")
 	t.Log("COORDINATED_PATH_MTLS_NATIVE_PASS reciprocal UDP/TCP, one concurrency slot, exact readiness, actual independent reports, lost ACK, cancellation and management continuity")

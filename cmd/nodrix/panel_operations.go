@@ -22,6 +22,7 @@ import (
 )
 
 type panelOperations struct {
+	Quality                                            *panelQuality
 	Automatic                                          *panelAutomaticChecks
 	PickerIntent                                       string
 	ManagementPaths                                    *panelManagementPaths

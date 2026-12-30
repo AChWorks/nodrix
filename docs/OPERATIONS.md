@@ -5616,6 +5616,69 @@ appropriate existing observation sources; they are not inferred from
 throughput. No change to Web interactions, no automatic repair, route
 selection or failover follows from this result.
 
+### Tunnel quality and stability reports
+
+In **Monitoring → Quality**, select one or more connections, saved Network
+Tests or both. Each current connection also links to its report. Pick a
+preset or a custom UTC window. Use **Show report** for a read-only snapshot.
+A saved report URL retains selections and optional weights. Relative windows
+move on reload. The usual Network Tests review and scheduling flow controls
+traffic. Viewing this report starts no measurements or repairs.
+
+The same Controller read is available through local `POST /v1/tunnel-quality`,
+`nodrix ops -socket /absolute/socket tunnel-quality` (JSON on stdin) and
+the scoped `tunnel_quality` operation for Web, API and MCP clients. Example
+input with illustrative IDs and times follows. Omit either selection list
+to read the other independently.
+
+```json
+{
+  "from": "2026-12-30T08:00:00Z",
+  "until": "2026-12-30T09:00:00Z",
+  "connections": [{"kind":"group","id":"path-one"},{"kind":"workflow","id":"path-two"}],
+  "run_ids": ["baseline","alternative"],
+  "comparable": true,
+  "weights": {"speed": 2, "latency": 1, "stability": 1}
+}
+```
+
+Select unique current connections by kind and ID. Receipt windows include
+the start and exclude the end. The two receipts of a qualified measurement
+must both fit. Current CPU and memory are independent whole-node context
+outside the historical window. A missing value stays unknown.
+
+- A connection shows each visible check separately with provider, source,
+  target, layer, revision and sample coverage. Hourly success uses observed
+  successes divided by successes, definite failures and unanswered attempts.
+  Unknowns, missing hours and discontinuities cannot establish uptime. The
+  optional `max_gap_ns` overrides the default of three check intervals.
+- Confirmed durations use retained policy transitions for the exact check.
+  Overlapping closed spans count once per check. The total is clipped to
+  the window. Mean recovery uses complete spans only. An open or interrupted
+  event does not acquire an invented recovery. Do not sum across checks.
+- Set `comparable` only for equivalent purposes and external conditions.
+  The report groups matched receiver workloads separately per direction.
+  Best marks include ties. TCP RTT requires compatible single-stream sender
+  evidence. Packet loss and jitter belong to the measured UDP direction.
+  Stability groups compare compatible checks on different connections with
+  the same source and peer, matching cadence and covered windows.
+- Weights are optional nonnegative relative values. Zero omits a metric.
+  With all weights zero the report shows separate measurements only.
+  Speed uses the observed rate divided by the group maximum, latency the
+  group minimum RTT divided by observed RTT, and stability the measured
+  success fraction. The weighted mean is expressed out of 100. See
+  `score_state` if no score is available. A stability contribution requires
+  a unique matching check with the same full versioned dependencies and
+  direction, and comparable coverage. A shared pair of nodes is insufficient.
+  This is advisory evidence. It cannot prove the actual kernel route.
+- Scoped access requires `tunnel_quality` and the corresponding
+  `connection_detail` or `path_run` grants across the participants.
+  Check visibility, history, node capacity, incident and transition
+  permissions remain separate. Exact IDs work without list grants.
+  External observer results stay separate from private delivery. New
+  observers must retain their own provider identity, scope, direction,
+  time and comparability semantics.
+
 ### Assisted active/primary and alternative review
 
 The same `path-rank` request optionally accepts

@@ -293,6 +293,7 @@ func consoleActions(role string) []consoleAction {
 		{action: "alert-deliveries", en: "Notification deliveries", fa: "ارسال اعلان‌ها", fields: []consoleField{fieldCursor, fieldLimit}},
 		{action: "path-runs", en: "Path qualification history", fa: "تاریخچه ارزیابی مسیر", fields: []consoleField{fieldNodeOptional, fieldSearch, fieldCursor, fieldLimit}},
 		{action: "path-run", en: "Exact path result", fa: "نتیجه دقیق مسیر", fields: []consoleField{fieldID}},
+		{action: "tunnel-quality", en: "Tunnel quality and stability", fa: "کیفیت و پایداری تونل‌ها", body: true},
 		{action: "path-rank", en: "Compare retained path evidence", fa: "مقایسه شواهد مسیرها", body: true},
 		{action: "path-submit", en: "Queue typed path qualification", fa: "درخواست ارزیابی مسیر", body: true, confirm: true},
 		{action: "path-submit-prepared", en: "Submit retained prepared path", fa: "ارسال مسیر آماده‌شده ذخیره‌شده", body: true, confirm: true},
@@ -612,7 +613,7 @@ func consoleGroups(role string) []consoleGroup {
 		{"Operations and jobs", "عملیات و کارها", []string{"jobs", "job", "cancel-measurement", "agent-update", "agent-update-status"}},
 		{"Monitoring and Doctor", "مانیتورینگ و عیب‌یابی", []string{"diagnosis", "frp-registration", "capacity", "streams", "history", "probes", "probe-definitions", "incidents", "alert-configuration", "alert-deliveries", "guided-probe", "probe-definition", "probe-health"}},
 		{"Users, permissions and API / MCP access", "کاربران، مجوزها و دسترسی API / MCP", []string{"human-accounts", "human-account", "human-connections", "human-account-save", "human-connection-save", "access-list", "access-client", "guided-access", "access-save", "access-revoke"}},
-		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel", "guided-path", "path-submit-prepared"}},
+		{"Paths and transitions", "مسیرها و تغییر مسیر", []string{"path-runs", "path-run", "tunnel-quality", "path-rank", "path-submit", "path-cancel", "route-plan", "route-plan-prepare", "route-plan-submit", "route-plan-cancel", "guided-path", "path-submit-prepared"}},
 		{"Resources and services", "منابع و سرویس‌ها", []string{"resources", "authority", "guided-resource", "preview", "submit", "inspect", "services", "service", "service-save", "guided-instance"}},
 	}
 }
