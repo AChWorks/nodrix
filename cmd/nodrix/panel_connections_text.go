@@ -127,7 +127,6 @@ var panelConnectionMessages = map[string][2]string{
 	"multiple_possible_heads":                   {"Latest sample is ambiguous", "آخرین نمونه مشخص نیست"},
 	"incomparable_history":                      {"Sample order is unclear", "ترتیب نمونه‌ها مشخص نیست"},
 	"acquisition_order_unqualified":             {"Sample order could not be verified", "ترتیب نمونه‌ها تأیید نشد"},
-	"local_readiness_unverified":                {"Incomplete engine checks", "بررسی‌های موتور ناقص است"},
 	"local_evidence_unavailable":                {"Local check unavailable", "بررسی محلی در دسترس نیست"},
 	"managed_intent_mismatch_or_unavailable":    {"No sample matching the current configuration", "نمونه‌ای مطابق تنظیمات فعلی وجود ندارد"},
 	"node_not_enrolled":                         {"Node not enrolled", "نود هنوز متصل نشده است"},
