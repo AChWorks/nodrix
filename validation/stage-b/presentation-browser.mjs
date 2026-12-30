@@ -88,7 +88,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                         });
                     }
                     if (innerWidth <= 800) {
-                        const actions = document.querySelectorAll("main a.back-link,main .summary-card .section-head a,main [data-node-summary] a,main .op-counts a,main a.context-link,main p > a[href^='/operations/']");
+                        const actions = document.querySelectorAll("main a.back-link,main .summary-card .section-head a,main [data-node-summary] a,main .op-counts a,main a.context-link,main p > a[href^='/operations/'],main li > a[href^='#finding-']");
                         for (const link of actions) {
                             if (!visible(link)) continue;
                             const r = link.getBoundingClientRect();
