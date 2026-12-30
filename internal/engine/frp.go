@@ -215,8 +215,8 @@ func (b FRP) Claims(v protocol.Resource) []string {
 	return append(claims, frpReservationClaims(*s)...)
 }
 
-// The primary TCP listener also accepts websocket and wss. KCP and QUIC
-// each require a separate UDP socket on the same configured bind address.
+// The TCP listener accepts WebSocket after any external WSS termination.
+// KCP and QUIC each require a UDP socket on the same bind address.
 type frpControlBind struct {
 	transport, network, endpoint string
 }

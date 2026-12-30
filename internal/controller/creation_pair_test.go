@@ -207,19 +207,28 @@ func TestPairMembersSupersededStagesAndCorrection(t *testing.T) {
 func TestPairDraftFRPLoginFailureOrdering(t *testing.T) {
 	retry, exit := false, true
 	for _, tc := range []struct {
-		name    string
-		option  *bool
-		paired  bool
-		ordered bool
+		name, transport string
+		option          *bool
+		paired, ordered bool
 	}{
-		{"omitted", nil, true, true},
-		{"explicit-exit", &exit, true, true},
-		{"explicit-retry", &retry, true, false},
-		{"independent-client", nil, false, false},
+		{"omitted", "", nil, true, true},
+		{"explicit-exit", "tcp", &exit, true, true},
+		{"explicit-retry", "tcp", &retry, true, false},
+		{"independent-client", "", nil, false, false},
+		{"wss-frontend", "wss", nil, true, true},
+		{"translated-kcp", "kcp", &exit, true, true},
+		{"translated-quic", "quic", nil, true, true},
+		{"retry-quic", "quic", &retry, true, false},
+		{"external-wss", "wss", nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := PairEndpoint{Node: "b", Resource: protocol.Resource{Engine: "frp", Instance: "transfer", FRP: &protocol.FRP{Credential: "srv-token", Server: &protocol.FRPServer{Control: "0.0.0.0:7000"}}}}
 			client := PairEndpoint{Node: "a", Resource: protocol.Resource{Engine: "frp", Instance: "transfer", FRP: &protocol.FRP{Credential: "cli-token", Client: &protocol.FRPClient{Server: "server.example:7000", LoginFailExit: tc.option}}}}
+			if tc.transport != "" {
+				server.Resource.FRP.Server.Options = protocol.FRPServerOptions{KCPBindPort: 7001, QUICBindPort: 7002}
+				client.Resource.FRP.Client.Options.Protocol = tc.transport
+				client.Resource.FRP.Client.Server = "edge.example:443"
+			}
 			if !tc.paired {
 				client.Resource.Instance = "external"
 			}

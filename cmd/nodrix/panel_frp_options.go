@@ -215,11 +215,6 @@ func (o frpOption) When(pair bool) string {
 		return ""
 	}
 	switch o.Key {
-	case "frp_proxy_protocol_version":
-		if pair {
-			return "proxy_protocol:tcp"
-		}
-		return "frp_proxy_protocol:tcp"
 	case "frp_proxy_bandwidth_limit_mode":
 		return "frp_proxy_bandwidth_limit:*"
 	case "frp_proxy_health_check_timeout", "frp_proxy_health_check_max_failed", "frp_proxy_health_check_interval":

@@ -21,6 +21,7 @@ func TestFRPPairControlSelection(t *testing.T) {
 			v.Set("transfer", "frp")
 			v.Set("frp_client_protocol", transport)
 			v.Set("proxy_protocol", "udp")
+			v.Set("frp_proxy_protocol_version", "v2")
 			v.Set("proxy_port", "0")
 			v.Set("proxy_name", "dns")
 			v.Set("proxy_backend", "127.0.0.1:5353")
@@ -41,7 +42,7 @@ func TestFRPPairControlSelection(t *testing.T) {
 				}
 				server, client := d.Transfer[0].Resource.FRP.Server, d.Transfer[1].Resource.FRP.Client
 				e := connectionTransferEndpoints(v)
-				if server.Control != bind || server.ControlPort(transport) != port || client.Server != dial || e.Dial != dial || e.Bind != bind || client.Options.Protocol != transport || client.Proxies[0].Protocol != "udp" {
+				if server.Control != bind || server.ControlPort(transport) != port || client.Server != dial || e.Dial != dial || e.Bind != bind || client.Options.Protocol != transport || client.Proxies[0].Protocol != "udp" || client.Proxies[0].Options.ProxyProtocolVersion != "v2" {
 					t.Fatalf("server=%+v client=%+v summary=%+v", server, client, e)
 				}
 				if transport != "quic" && server.Options.QUICBindPort != 0 || transport != "kcp" && server.Options.KCPBindPort != 0 {
@@ -86,7 +87,7 @@ func TestFRPAdvancedForms(t *testing.T) {
 	client["frp_proxy_health_check_type"] = []string{"http", "tcp"}
 	client["frp_proxy_health_check_path"] = []string{"/ready?x=1&y=2", ""}
 	client["frp_proxy_health_check_interval"] = []string{"5", "12"}
-	client["frp_proxy_protocol_version"] = []string{"v2", ""}
+	client["frp_proxy_protocol_version"] = []string{"v1", "v2"}
 	for _, v := range []url.Values{server, client} {
 		cmd, _, err := parseFixtureOperation(t, v)
 		if err != nil {
@@ -102,7 +103,7 @@ func TestFRPAdvancedForms(t *testing.T) {
 			}
 		} else {
 			c := src.FRP.Client
-			if c.Options.Protocol != "quic" || c.Options.WireProtocol != "v2" || *c.Options.HeartbeatTimeout != -1 || *c.Options.DisableCustomTLSFirstByte || c.Proxies[0].IsEnabled() || c.Proxies[1].Options.Enabled != nil || *c.Proxies[1].Options.HealthCheckInterval != 12 || *c.Proxies[1].Options.UseEncryption {
+			if c.Proxies[1].Options.ProxyProtocolVersion != "v2" || c.Options.Protocol != "quic" || c.Options.WireProtocol != "v2" || *c.Options.HeartbeatTimeout != -1 || *c.Options.DisableCustomTLSFirstByte || c.Proxies[0].IsEnabled() || c.Proxies[1].Options.Enabled != nil || *c.Proxies[1].Options.HealthCheckInterval != 12 || *c.Proxies[1].Options.UseEncryption {
 				t.Fatalf("client options %+v", c)
 			}
 		}
@@ -213,5 +214,16 @@ func TestFRPControlCorrection(t *testing.T) {
 	c := draft.Operations[1].Resource.FRP.Client
 	if s.Control != bad.Resource.FRP.Server.Control || s.Options.QUICBindPort != 20111 || c.Server != "10.211.0.1:20111" || c.Options.Protocol != "quic" || !reflect.DeepEqual(c.Proxies, future.Resource.FRP.Client.Proxies) || bad.Resource.FRP.Server.Options.QUICBindPort != 19941 {
 		t.Fatal("correction changed retained options or original intent")
+	}
+}
+
+func TestFRPConsoleUDPProxyHeader(t *testing.T) {
+	for _, pair := range []bool{true, false} {
+		var out bytes.Buffer
+		c := operatorConsole{ctx: context.Background(), lang: "en", in: bufio.NewReader(strings.NewReader("yes\n" + strings.Repeat("\n", 4) + "v2\n\n")), out: &out}
+		row := url.Values{"frp_proxy_protocol": {"udp"}, "proxy_protocol": {"udp"}}
+		if err := c.guidedFRPOptions(row, "proxy", pair); err != nil || row.Get("frp_proxy_protocol_version") != "v2" {
+			t.Fatal(pair, row, err)
+		}
 	}
 }

@@ -86,6 +86,7 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 	n.registry["frp"] = a
 	n.reopen(t, ctx)
 	v := frpServerResource("frp-managed", "127.0.0.1:7000", "127.0.0.2", protocol.FRPPortRange{Start: 8000, End: 65535})
+	v.FRP.Server.Options = protocol.FRPServerOptions{QUICBindPort: 7000, KCPBindPort: 7001, TCPMux: new(false)}
 	enqueue := func(id, action string, r protocol.Resource) protocol.Command {
 		t.Helper()
 		c := cmd(id, action, r, 0)
@@ -106,6 +107,14 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 	p, err := s.Poll(ctx, n.id, report)
 	if err != nil || len(p.Commands) != 1 || p.Commands[0].ID != sibling.ID {
 		t.Fatal("old agent FRP queue boundary", p, err)
+	}
+	// A peer that knows the base FRP codec still cannot run this
+	// command or bypass it with a later inspection of the same resource.
+	old := report
+	old.ResourceFeatures = []string{protocol.ResourceFeatureFRP, protocol.ResourceFeatureFRPRegistration}
+	p, err = s.Poll(ctx, n.id, old)
+	if first.Version != protocol.CommandFRPOptionsVersion || err != nil || len(p.Commands) != 1 || p.Commands[0].ID != sibling.ID {
+		t.Fatal("FRP options queue boundary", p, err)
 	}
 	for _, c := range []protocol.Command{first, second} {
 		job, e := s.Job(ctx, c.ID)
