@@ -3350,8 +3350,8 @@ Routing requires `frp_routing_v1` and command v15 on affected operations.
 Server `allow_ports` is optional; an omitted or empty list preserves native
 FRP registration policy. Explicit ranges are compact local TCP and UDP
 reservations against conflicting managed claims; they do not create sockets,
-guarantee remote registration or exclude unmanaged native clients. Client
-`remote_port:0` requests native dynamic allocation; client intent is not a
+guarantee remote registration or exclude unmanaged native clients. For TCP and UDP,
+`remote_port:0` requests native dynamic allocation. Client intent is not a
 server-side reservation. Observed server sockets identify that process's
 local listeners, not a named remote proxy, authenticated remote peer or
 verified application path. `proxy_bind` inherits the control address when
@@ -3383,7 +3383,8 @@ orphaned instances before reusing a lost-journal resource ID across roles.
 
 Enable `"frp_runtime":true` in the existing telemetry configuration for
 advisory local runtime collection. FRP server readiness requires its
-verified TCP control listener and every configured UDP control listener. Client readiness is local process only.
+verified TCP control listener, each configured UDP control listener and
+each separate virtual host or CONNECT listener. Client readiness is local process only.
 Both peer and service health remain unmeasured. Use independently executed
 TCP/UDP evidence with exact dependency references to assess a path. Role
 artifact discovery and FRP runtime/probe observations negotiate
@@ -3411,9 +3412,9 @@ set `client_id` and `user`; omitted fields preserve native behavior.
 The existing FRP runtime collector verifies the exact owned process,
 configuration snapshot and established local TCP socket before sending
 authentication to the selected native registry. Its paginated observations
-retain only typed identity/session, name/protocol, phase and actual port
-fields; detect observed churn as incomplete, never infer an atomic remote
-snapshot. An explicitly selected server and client revision plus proxy name
+retain typed identity/session, name/protocol, phase and either an observed
+port or a public route digest (`route_sha256`). Observed churn marks a
+snapshot incomplete. These observations are not atomic. An explicitly selected server and client revision plus proxy name
 can be assessed against the exact observation as matched, historical,
 ambiguous, not observed or unavailable. A match is advisory correlation:
 not remote ownership, authentication of the intended client, an admission
@@ -3422,7 +3423,7 @@ qualification remain independent of this comparison.
 
 Registration configuration and explicit native identity fields negotiate
 `frp_registration_v1` in addition to `frp_native_v1`. Commands carrying
-these fields use command encoding version 2; ordinary commands and the
+only these extensions use command encoding version 2. Ordinary commands and the
 session/receipt envelope retain version 1. A lossy old decoder cannot
 execute a projected version-1 intent. Exact incompatible attempts are
 retained; see the existing data-dependent rollback boundaries.
@@ -3430,7 +3431,7 @@ retained; see the existing data-dependent rollback boundaries.
 Use **Operations → New operation → FRP** to prepare a server or client.
 Select role-specific endpoint settings, local material references, optional
 registration/TLS settings and repeatable port ranges or proxies. Zero or
-blank remote port selects native dynamic allocation. Preview/submit retains
+blank TCP/UDP remote port selects native dynamic allocation. Preview/submit retains
 the existing exact writer, fence and signed operation identity. The STL
 form likewise exposes the existing UDP port only for GRE/FOU. Protected
 WireGuard pairing remains its separate native local workflow.

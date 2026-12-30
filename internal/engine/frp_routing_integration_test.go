@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -61,6 +62,19 @@ func testFRPReleaseRouting(t *testing.T, shared bool) {
 		web, tlsEntry = ep.entry, reserve()
 	}
 	mux := reserve()
+	admin, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held = append(held, admin)
+	endpoint := admin.Addr().String()
+	auth := frpWebCredentials{"observer", rand.Text()}
+	credential, _ := json.Marshal(auth)
+	if err = os.WriteFile(filepath.Join(root, "route-admin"), credential, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.Registration = &protocol.FRPRegistrationConfig{Bind: endpoint, Credential: "route-admin"}
+	c.ClientID = "route-client"
 	s.Options = protocol.FRPServerOptions{
 		VhostHTTPPort: web.Port(), VhostHTTPSPort: tlsEntry.Port(), VhostHTTPTimeout: new(int64(5)),
 		TCPMuxHTTPConnectPort: mux.Port(), TCPMuxPassthrough: &shared, SubDomainHost: "apps.invalid",
@@ -113,7 +127,7 @@ func testFRPReleaseRouting(t *testing.T, shared bool) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			inventory := readFRPSockets(string(raw), controls, proc.Process.Pid, nil, true)
+			inventory := readFRPSockets(string(raw), controls, proc.Process.Pid, nil, true, bindClaim("tcp", endpoint))
 			ready, _ := frpSocketReadiness(inventory)
 			return ready && len(inventory.Observed) == 0
 		}, "shared listeners not exclusively owned by frps")
@@ -135,6 +149,14 @@ func testFRPReleaseRouting(t *testing.T, shared bool) {
 		return err == nil && resp.StatusCode == status && (body == "" || string(got) == body)
 	}
 	base := "http://" + web.String()
+	processStart, err := peerProcessStart(proc.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := func() bool {
+		start, e := peerProcessStart(proc.Process.Pid)
+		return e == nil && start == processStart && verifyNativeProcess(proc.Process.Pid, serverBin, filepath.Join(serverFiles.dir, "config.json"), os.Getuid(), os.Getgid()) == nil
+	}
 	checkRoutes := func() {
 		t.Helper()
 		composedWait(ctx, t, func() bool { return request(base+"/api/item", host, 200, "api private.invalid /api/item") }, "HTTP host rewrite or prefix routing failed")
@@ -147,6 +169,29 @@ func testFRPReleaseRouting(t *testing.T, shared bool) {
 		}, "HTTPS SNI pass-through failed")
 		composedWait(ctx, t, func() bool { return frpConnectEcho(ctx, mux, tunnel, shared, 200) }, "CONNECT payload failed")
 		checkListeners()
+		raw, err := exec.CommandContext(ctx, "ss", "-H", "-lntup").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener := ListenerEvidence{State: "absent"}
+		readOwnedListeners(string(raw), map[string]*ListenerEvidence{bindClaim("tcp", endpoint): &listener}, proc.Process.Pid)
+		observer := frpRegistrationHTTP(ctx, endpoint, "ss", proc.Process.Pid, identity)
+		defer observer.CloseIdleConnections()
+		registry := captureFRPRegistration(ctx, observer, endpoint, auth, listener)
+		if registry.State != "observed" || registry.Validate() != nil || len(registry.Proxies) != len(c.Proxies) {
+			t.Fatal("registry unavailable", registry.State, registry.Reason, len(registry.Proxies))
+		}
+		for _, want := range c.Proxies {
+			matched := false
+			for _, got := range registry.Proxies {
+				if got.Name == want.Name && got.Protocol == want.Protocol && got.ClientID == c.ClientID && got.Phase == "online" && got.RemotePort == nil && got.RouteSHA256 == want.Route.Digest() {
+					matched = true
+				}
+			}
+			if !matched {
+				t.Fatal("native route did not match", want.Name)
+			}
+		}
 	}
 	start := func(label string) func() {
 		_, stop := startFRPRelease(t, ctx, root, label, clientBin, filepath.Join(clientFiles.dir, "config.json"))
@@ -166,7 +211,7 @@ func testFRPReleaseRouting(t *testing.T, shared bool) {
 	stopRecovered := start("frpc-reconnected")
 	defer stopRecovered()
 	checkRoutes()
-	t.Logf("verified HTTP path dispatch, subdomain, Host rewrite, HTTPS SNI, CONNECT echo, route misses, withdrawal and recovery with %d owned server sockets", len(controls))
+	t.Logf("verified native route registration, HTTP path dispatch, subdomain, Host rewrite, HTTPS SNI, CONNECT echo, route misses, withdrawal and recovery with %d owned server sockets", len(controls))
 }
 
 // The echo fixture reflects the CONNECT request itself only in native
