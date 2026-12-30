@@ -197,7 +197,11 @@ func TestRecentLinkRatesQuery(t *testing.T) {
 	r := monitoringRatesPresentationFixture(true)
 	window := url.Values{"from": {"2026-12-14T11:00:00Z"}, "until": {"2026-12-15T12:00:00Z"}, "cursor": {"old"}, "order": {"asc"}}
 	for _, values := range []url.Values{nil, window} {
-		q, err := url.ParseQuery(recentLinkRatesQuery(r.Resource, values))
+		q, err := url.ParseQuery(panelConfig{}.recentLinkRatesQuery(r.Resource, values))
+		custom, _ := url.ParseQuery(panelConfig{LinkRateSamples: 150}.recentLinkRatesQuery(r.Resource, values))
+		if custom.Get("limit") != "150" {
+			t.Fatal(custom)
+		}
 		if err != nil || q.Get("limit") != "25" || q.Get("order") != "desc" || q.Get("resource") != r.Resource || q.Has("cursor") || q.Get("from") != values.Get("from") || q.Get("until") != values.Get("until") {
 			t.Fatalf("unexpected recent link query %v: %v", q, err)
 		}

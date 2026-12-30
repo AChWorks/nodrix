@@ -18,7 +18,7 @@ func TestPanelOperatingDefaults(t *testing.T) {
 	if c.formBytes() != 10<<20 || c.panelTimers.Effective() != (panelTimers{60000, 30000, 15000}) {
 		t.Fatal("unexpected form budget or polling cadence")
 	}
-	for _, setting := range []string{"form_bytes", "overview_refresh_ms", "connection_refresh_ms", "connection_timeout_ms"} {
+	for _, setting := range []string{"link_rate_samples", "form_bytes", "overview_refresh_ms", "connection_refresh_ms", "connection_timeout_ms"} {
 		bad := c
 		if err := decodeConfig(strings.NewReader(fmt.Sprintf(`{"%s":-1}`, setting)), &bad); err != nil {
 			t.Fatal(err)
@@ -78,7 +78,7 @@ func TestPanelBrowserOptionsCLI(t *testing.T) {
 	run := func(command string, args ...string) error {
 		return panelCommand(context.Background(), append([]string{command, "-config", path}, args...), strings.NewReader(""), io.Discard)
 	}
-	if err := run("init", "-state", filepath.Join(dir, "state"), "-catalog", filepath.Join(dir, "catalog"), "-listen", "127.0.0.1:0", "-form-bytes", "16000000", "-overview-refresh-ms", "126000", "-connection-refresh-ms", "24000", "-connection-timeout-ms", "4000"); err != nil {
+	if err := run("init", "-state", filepath.Join(dir, "state"), "-catalog", filepath.Join(dir, "catalog"), "-listen", "127.0.0.1:0", "-link-rate-samples", "105", "-form-bytes", "16000000", "-overview-refresh-ms", "126000", "-connection-refresh-ms", "24000", "-connection-timeout-ms", "4000"); err != nil {
 		t.Fatal(err)
 	}
 	if err := run("configure", "-form-bytes", "-1"); err == nil {
@@ -91,7 +91,7 @@ func TestPanelBrowserOptionsCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.FormBytes != 16000000 || c.panelTimers.Effective() != (panelTimers{60000, 24000, 8000}) {
+	if c.LinkRateSamples != 105 || c.FormBytes != 16000000 || c.panelTimers.Effective() != (panelTimers{60000, 24000, 8000}) {
 		t.Fatal("settings not retained or reset as selected")
 	}
 }

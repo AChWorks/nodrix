@@ -501,6 +501,13 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 		cmd.SysProcAttr.AmbientCaps = []uintptr{unix.CAP_NET_BIND_SERVICE}
 	}
 	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "HOME=" + account.HomeDir, "USER=" + account.Username, "LOGNAME=" + account.Username}
+	if action == "-controller-setup-panel-probe" && os.Getenv(setupReadinessEnv) != "" {
+		d, e := setupReadinessTimeout()
+		if e != nil {
+			return e
+		}
+		cmd.Env = append(cmd.Env, setupReadinessEnv+"="+d.String())
+	}
 	cmd.Stdin = bytes.NewReader(raw)
 	cmd.Stderr = prompts
 	output, err := cmd.Output()
@@ -515,9 +522,11 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 	return nil
 }
 
+const setupReadinessEnv = "NODRIX_SETUP_READINESS_TIMEOUT"
+
 // Reuse the native deployment readiness budget for both host launchers.
 func setupReadinessTimeout() (time.Duration, error) {
-	raw := os.Getenv("NODRIX_SETUP_READINESS_TIMEOUT")
+	raw := os.Getenv(setupReadinessEnv)
 	if raw == "" {
 		return 30 * time.Second, nil
 	}
@@ -924,9 +933,17 @@ func probeSetupPanel(ctx context.Context, p panelConfig) (string, error) {
 		host = "::1"
 	}
 	target := net.JoinHostPort(host, port)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	readiness, err := setupReadinessTimeout()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, readiness)
 	defer cancel()
-	dialer := net.Dialer{Timeout: 5 * time.Second}
+	attempt := 5 * time.Second
+	if os.Getenv(setupReadinessEnv) != "" {
+		attempt = readiness
+	}
+	dialer := net.Dialer{Timeout: attempt}
 	direct := p.Cert != "" || p.ACMEDomain != ""
 	origin, err := p.origin()
 	if err != nil {
@@ -971,9 +988,9 @@ func probeSetupPanel(ctx context.Context, p panelConfig) (string, error) {
 		return dialer.DialContext(ctx, network, target)
 	}}
 	defer tr.CloseIdleConnections()
-	timeout := 5 * time.Second
+	timeout := attempt
 	if p.ACMEDomain != "" {
-		timeout = 30 * time.Second
+		timeout = readiness
 	}
 	client := http.Client{Transport: tr, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	// Browsers omit an explicit default port in the Host header.

@@ -125,7 +125,7 @@ func (p *panel) fillConnectionTraffic(ctx context.Context, r *http.Request, s pa
 		v.Ops.ConnectionTrafficUnavailable = true
 		return
 	}
-	query := recentLinkRatesQuery(resource, nil)
+	query := p.cfg.recentLinkRatesQuery(resource, nil)
 	var rates controller.MonitoringRates
 	var err error
 	if v.Human {

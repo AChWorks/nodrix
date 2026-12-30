@@ -34,7 +34,8 @@ import (
 // mTLS and of the database being restored. A new destination provisions its
 // own human owner. The browser never receives this configuration or its hash.
 type panelConfig struct {
-	FormBytes int64 `json:"form_bytes,omitempty"`
+	LinkRateSamples int64 `json:"link_rate_samples,omitempty"`
+	FormBytes       int64 `json:"form_bytes,omitempty"`
 	panelTimers
 
 	AgentMirrorURL        string                       `json:"agent_mirror_url,omitempty"`
@@ -157,6 +158,9 @@ func (p panelConfig) formBytes() int64 {
 }
 
 func (p panelConfig) validate() error {
+	if p.LinkRateSamples < 0 || p.LinkRateSamples == math.MaxInt64 {
+		return panelError("link_rate_samples", "Select a receipt count with space for a lookahead row or the default.")
+	}
 	if p.FormBytes < 0 {
 		return panelError("form_bytes", "Select a positive form size in bytes or the default.")
 	}
@@ -406,6 +410,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	target := f.String("controller-config", "", "optional independently selected destination configuration")
 	ingress := f.String("trusted-ingress", "", "comma-separated trusted source CIDRs for a remote HTTPS ingress")
 	loginWorkers := f.Int("login-workers", 0, "concurrent password verifications (default 2; excess waits rather than denying a login)")
+	linkRateSamples := f.Int64("link-rate-samples", 0, "Recent link receipts for Overview and connection detail (default 25)")
 	formBytes := f.Int64("form-bytes", 0, "URL-encoded form body bytes (default 10 MiB)")
 	overviewRefresh := f.Int64("overview-refresh-ms", 0, "Overview refresh interval in milliseconds (default 60000)")
 	connectionRefresh := f.Int64("connection-refresh-ms", 0, "connection refresh interval in milliseconds (default 30000)")
@@ -444,6 +449,9 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		return out
 	}
 	applyBrowserOptions := func(p *panelConfig) {
+		if selected["link-rate-samples"] {
+			p.LinkRateSamples = *linkRateSamples
+		}
 		if selected["form-bytes"] {
 			p.FormBytes = *formBytes
 		}

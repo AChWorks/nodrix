@@ -337,7 +337,7 @@ func (p *panel) renderOverview(w http.ResponseWriter, r *http.Request, v panelPa
 	if selected {
 		v.Ops.OverviewLink = node + "/" + resource
 		v.Ops.Query.Node, v.Ops.Resource = node, resource
-		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, recentLinkRatesQuery(resource, times), "")
+		rates, e := p.backup.store.ReadMonitoringRates(ctx, node, p.cfg.recentLinkRatesQuery(resource, times), "")
 		if e != nil {
 			v.Ops.OverviewLinkUnavailable = true
 			f := monitoringReadFailure(w, e)
