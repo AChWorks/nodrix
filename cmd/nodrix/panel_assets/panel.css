@@ -382,6 +382,21 @@ details.record[open]:not([data-repeat-row]) { padding-block-end: var(--s3); }
 .technical-details { border-block-start: 1px solid var(--line); color: var(--muted); }
 .empty { padding: var(--s5) var(--s2); text-align: center; color: var(--muted); }
 .empty > .button { margin-block-start: var(--s3); }
+/* Keep machine references inspectable without crowding the outcome. */
+.resource-reference > summary {
+  display:flex; align-items:center; gap:var(--s1); padding-block:var(--s1);
+  color:var(--accent); font-size:var(--support-text); min-height:var(--compact-control-height);
+}
+.resource-reference > summary .panel-icon { flex:none; }
+.resource-reference .mono { min-width:0; overflow-wrap:anywhere; }
+.resource-reference > bdi { display:block; user-select:all; }
+
+@media (max-width: 800px), (pointer: coarse) {
+  main :is(td,.section-head,.context-actions,.ov-links,.ov-iran,.ov-legend,.fleet-summary) a:not(.button) {
+    display:inline-block; min-height:var(--compact-control-height); max-width:100%;
+    padding-block:var(--s2); overflow-wrap:anywhere;
+  }
+}
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-small); padding: 1px; }
 
 table { width: 100%; border-collapse: collapse; text-align: start; font-size: .9rem; }

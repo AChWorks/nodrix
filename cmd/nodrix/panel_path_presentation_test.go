@@ -58,7 +58,7 @@ func TestPathReviewAndChildReceipts(t *testing.T) {
 			if err := tpl.ExecuteTemplate(&b, "path_new", page); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{`<details open>`, "node-a / eth0", "stl:link #7 / selected-digest", "192.0.2.2:5201", `name="csrf" value="fixture-csrf"`, `name="prepared" value="prepared-exact"`, `name="signature" value="signed-exact"`} {
+			for _, want := range []string{`<details open>`, "node-a / eth0 → node-b</bdi>", "stl:link #7 / selected-digest", "192.0.2.2:5201", `name="csrf" value="fixture-csrf"`, `name="prepared" value="prepared-exact"`, `name="signature" value="signed-exact"`} {
 				if !strings.Contains(b.String(), want) {
 					t.Errorf("review missing %q", want)
 				}

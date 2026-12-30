@@ -40,7 +40,7 @@ var panelOperationMessages = map[string][2]string{
 	"ops_show_fields":                    {"Show operation fields", "نمایش فیلدهای عملیات"},
 	"ops_uncertain_next":                 {"Refresh and verify the current resource state before considering a retry.", "پیش از تصمیم برای تکرار، صفحه را تازه و وضعیت فعلی منبع را بررسی کنید."},
 	"ops_rejected_next":                  {"Check the receipt and resource settings before editing.", "پیش از ویرایش، رسید و تنظیمات منبع را بررسی کنید."},
-	"ops_progress_notice":                {"This job exposes its current state and retained receipt, not a complete stage history. When applicable, connection workflow stages are shown on the connection.", "این عملیات وضعیت فعلی و رسید ثبت‌شده را نشان می‌دهد، نه تاریخچه کامل مراحل. مراحل گردش کار اتصال، در صورت وجود، در صفحه اتصال نمایش داده می‌شوند."},
+	"ops_progress_notice":                {"This view shows the current status and the latest recorded result. For connection steps, open the connection.", "این صفحه وضعیت فعلی و آخرین نتیجهٔ ثبت‌شده را نشان می‌دهد. مراحل اتصال را در صفحهٔ همان اتصال ببینید."},
 	"ops_finished":                       {"Finished", "پایان"},
 	"ops_choose_task":                    {"Choose a task", "انتخاب کار"},
 	"ops_choose_task_help":               {"Use the relevant workflow or the advanced typed editor below. Opening a task does not submit an operation.", "گردش کار مربوط یا ویرایشگر ساخت‌یافته پیشرفته را انتخاب کنید. باز کردن کار عملیاتی ارسال نمی‌کند."},

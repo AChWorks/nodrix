@@ -121,7 +121,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	}
 	invalid := form("invalid account", "fixture-node-a", "", pass, false)
 	retry, _ := owner.post("/settings/users/preview", invalid, 422)
-	for _, want := range []string{`name="account" dir="ltr" value="invalid account"`, `name="grant_node" dir="ltr" value="fixture-node-a"`, panelText("en", "account_retry")} {
+	for _, want := range []string{`name="account" dir="ltr" value="invalid account"`, `name="grant_node" dir="ltr" value="fixture-node-a"`, panelText("en", "account_retry"), panelText("en", "account_invalid_id"), `aria-invalid="true"`, `aria-describedby="account-id-help"`} {
 		requirePanelText(t, retry, want)
 	}
 	for _, bad := range []string{pass, "$argon2id$", `name="prepared"`, `name="enabled" value="yes" checked`, panelText("en", "human_no_accounts")} {

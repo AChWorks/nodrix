@@ -23,7 +23,7 @@
 </tr></thead><tbody>
 {{range .jobs}}<tr data-operation-row>
 <td data-label="{{t $lang "action"}}">{{if or (not $.page.Human) ($.page.HumanView.Selected.Allows "job" .Node .Resource "")}}<a href="{{$base}}/{{.ID}}">{{t $lang .Action}}</a>{{else}}{{t $lang .Action}}{{end}}{{if not .CurrentWriter}}<small class="sub">{{t $lang "historical_writer"}}</small>{{end}}</td>
-<td data-label="{{t $lang "op_target"}}"><div><bdi>{{if not $.page.Human}}<a href="/nodes/{{.Node}}">{{.Node}}</a>{{else if $.page.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi><small class="sub"><bdi>{{.Resource}}</bdi></small></div></td>
+<td data-label="{{t $lang "op_target"}}"><div><bdi>{{if not $.page.Human}}<a href="/nodes/{{.Node}}">{{.Node}}</a>{{else if $.page.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi><div class="sub">{{template "resource_reference" (dict "lang" $lang "id" .Resource)}}</div></div></td>
 <td data-label="{{t $lang "op_stage"}}"><div>{{if eq .State "queued"}}{{t $lang "op_pending"}}{{else if eq .State "dispatched"}}{{t $lang "op_wait"}}{{else}}{{t $lang "op_result"}}{{end}}
 <small class="sub">{{t $lang "ops_recorded_observation"}} · {{if .Observed}}{{t $lang .Observed}}{{else}}{{t $lang "unknown"}}{{end}}</small></div></td>
 <td data-label="{{t $lang "state"}}"><span class="status s-{{.State}}">{{t $lang .State}}</span></td>
