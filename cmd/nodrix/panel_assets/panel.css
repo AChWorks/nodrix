@@ -1719,3 +1719,19 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
   .node-overview-metrics > .node-timing { flex-basis:100%; }
   .node-overview-metrics dd { min-width:0; margin:0; }
 }
+
+.automatic-checks { display:grid; gap:var(--row-gap); min-width:0; overflow-wrap:anywhere; scroll-margin-block-start:6rem; }
+.automatic-checks .section-head { margin:0; }
+.automatic-checks > .mt-links,.auto-region { font-size:var(--control-text); }
+.auto-regions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap:var(--s2); }
+.auto-region { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2) var(--s3); background:var(--sub); border-radius:var(--radius-small); padding:var(--s2) var(--s3); }
+.auto-region bdi { font-weight:650; }
+.automatic-checks [data-state=observed] { color:var(--success); }
+.automatic-checks [data-state=issue] { color:var(--danger); }
+.automatic-checks details { margin:0; }
+.automatic-checks details > summary { min-block-size:var(--compact-control-height); }
+.automatic-checks details > :not(summary) { margin-block-start:var(--s3); }
+.automatic-checks .fields { justify-items:start; }
+.automatic-checks form input[type=number] { width:10rem; }
+.automatic-checks form input[type=checkbox] { min-height:var(--check-size); width:var(--check-size); padding:0; }
+.automatic-checks form button.primary { color:var(--accent-ink); background:var(--accent); }

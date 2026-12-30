@@ -42,7 +42,7 @@ func (s *Store) fillExternal(ctx context.Context, tx pgx.Tx, at time.Time, polic
 		}
 		row := &rows[visible[ord-1]]
 		r.Kind, r.ID, r.Revision = row.Kind, row.ID, row.Revision
-		r.assess(at, policy.ReceiptMaxAge)
+		r.assessWithin(at, policy.ReceiptMaxAge, s.externalTimeout())
 		row.External = &r
 		if row.Health == nil {
 			row.Health = newConnectionHealth()
@@ -61,6 +61,20 @@ type externalSelection struct {
 
 func (s *Store) registerExternalAccess(reg accessRegistry) error {
 	return errors.Join(
+		addAccess(reg, "automatic_checks", "Read Controller-wide scheduled public checks, target inventory and regional observations. No submission.", "controller", false,
+			func(ctx context.Context, p accessPrincipal, _ accessEmpty) (AutomaticOverview, error) {
+				if err := p.require("automatic_checks", "*", "*", ""); err != nil {
+					return AutomaticOverview{}, err
+				}
+				return s.ReadAutomaticChecks(ctx)
+			}),
+		addAccess(reg, "automatic_checks_save", "Change the Controller-wide public checking policy. Enabling discloses present and future public targets to Check-Host. Use the current writer and revision.", "controller", true,
+			func(ctx context.Context, p accessPrincipal, v AutomaticChange) (AutomaticPolicy, error) {
+				if err := p.require("automatic_checks_save", "*", "*", ""); err != nil {
+					return AutomaticPolicy{}, err
+				}
+				return s.setAutomaticChecks(ctx, v, p.actor(), &p)
+			}),
 		addAccess(reg, "external_check", "Explicitly submit one public IP to Check-Host. Requires confirm_public, exact current path revision, writer_generation and fresh 32-hex request_id. Reuse the same request for replay. Use ping or tcp with port.", "external_check and connection_detail over every participant. Observations require external_health", true,
 			func(ctx context.Context, p accessPrincipal, v ExternalCheck) (ExternalReport, error) {
 				return s.runExternalCheck(ctx, v, p.actor(), &p)

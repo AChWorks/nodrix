@@ -12,7 +12,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 )
 
-// Compare two distinct networks per region when discovery permits.
+// Default distinct networks per region, subject to provider availability.
 const perRegion = 2
 
 type node struct {
@@ -59,7 +59,10 @@ func (n node) confirmed(raw jsontext.Value) bool {
 		strings.TrimSpace(fields[2]) == n.location.Group && fields[4] == "AS"+strconv.FormatUint(uint64(n.location.ASN), 10)
 }
 
-func choose(nodes map[string]jsontext.Value) []node {
+func choose(nodes map[string]jsontext.Value, limit int) []node {
+	if limit <= 0 {
+		limit = perRegion
+	}
 	var ir, other []node
 	outside := map[uint32]bool{}
 	for id, raw := range nodes {
@@ -95,7 +98,7 @@ func choose(nodes map[string]jsontext.Value) []node {
 				selected = append(selected, n)
 				seen[n.location.ASN] = true
 				count++
-				if count == perRegion {
+				if count == limit {
 					break
 				}
 			}

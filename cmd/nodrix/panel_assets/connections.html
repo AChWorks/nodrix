@@ -345,6 +345,7 @@
 {{define "external_checks"}}
 {{$p:=.page}}
 {{with .connection}}{{if and (not .Retired) (gt .Revision 0) (eq .Revision .CurrentRevision)}}
+{{template "automatic_checks" (dict "page" $p "connection" .)}}
 <section id="external-check" class="card external-check">
 <div data-connection-live="external-{{.Kind}}-{{.ID}}-{{.Revision}}">
 {{with .External}}{{template "external_report" (dict "lang" $p.Lang "report" .)}}{{end}}
@@ -400,4 +401,87 @@
 <p class="sub">{{t $lang "external_scope"}}</p>
 </div>
 {{end}}
+{{end}}
+
+{{define "automatic_counts"}}
+<div class="auto-region"><strong>{{t .lang .label}}</strong>
+{{with .counts}}
+{{if .Observed}}<span data-state="observed">{{t $.lang "auto_response"}} <bdi>{{.Observed}}</bdi></span>{{end}}
+{{if .Issue}}<span data-state="issue">{{t $.lang "path_result_issue"}} <bdi>{{.Issue}}</bdi></span>{{end}}
+{{if .Mixed}}<span>{{t $.lang "path_result_mixed"}} <bdi>{{.Mixed}}</bdi></span>{{end}}
+{{if .Unconfirmed}}<span>{{t $.lang "path_result_unconfirmed"}} <bdi>{{.Unconfirmed}}</bdi></span>{{end}}
+{{if .Missing}}<span>{{t $.lang "auto_missing"}} <bdi>{{.Missing}}</bdi></span>{{end}}
+{{end}}</div>
+{{end}}
+
+{{define "automatic_checks"}}
+{{$p:=.page}}{{$lang:=$p.Lang}}
+{{if not (or $p.Human $p.Offline)}}
+<section class="card automatic-checks" data-automatic-checks id="automatic-checks"{{with .connection}} data-connection-live="automatic-{{.Kind}}-{{.ID}}-{{.Revision}}"{{end}}>
+<div class="section-head">
+<h2>{{t $lang "auto_title"}}</h2>
+{{if .overview}}<a href="/monitoring?view=connections">{{t $lang "external_select"}}{{template "panel_icon" "chevron-right"}}</a>
+{{else}}<a href="/overview#automatic-checks">{{t $lang "auto_schedule"}}</a>{{end}}
+</div>
+{{with $p.Ops.Automatic}}
+<div class="mt-links">
+<span class="chip">{{if .Policy.Enabled}}{{t $lang "auto_enabled"}}{{else}}{{t $lang "paused"}}{{end}} · {{if .Minutes}}<bdi>{{.Minutes}}</bdi> {{t $lang "auto_min"}}{{else}}<bdi>{{.Policy.IntervalSeconds}}</bdi> {{t $lang "auto_sec"}}{{end}}</span>
+<span>{{t $lang "auto_targets"}} <strong>{{len .Targets}}</strong></span>
+<span class="sub">{{t $lang "auto_last"}} · {{if .Last.IsZero}}{{t $lang "path_result_unmeasured"}}{{else}}<bdi>{{date .Last}}</bdi>{{end}}</span>
+</div>
+{{if .Targets}}
+<div class="auto-regions">
+{{template "automatic_counts" (dict "label" "external_iran" "lang" $lang "counts" .Iran)}}
+{{template "automatic_counts" (dict "label" "external_other" "lang" $lang "counts" .Other)}}
+</div>
+<details data-automatic-targets>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_results"}}</summary>
+<p class="sub">{{t $lang "external_scope"}}</p>
+<div class="table-wrap"><table data-adaptive>
+<thead><tr>{{range connectionOptions "auto_target" "external_method" "external_iran" "external_other" "external_result" "auto_next"}}<th>{{t $lang .}}</th>{{end}}</tr></thead><tbody>
+{{range .Targets}}
+<tr>
+<td data-label="{{t $lang "auto_target"}}"><div>{{if .Node}}<bdi>{{.Node}}</bdi>{{else}}<bdi>{{.Service}} · {{.Endpoint}}</bdi>{{end}}<small class="sub"><bdi dir="ltr">{{externalTarget .Address .Port}}</bdi></small></div></td>
+<td data-label="{{t $lang "external_method"}}"><bdi>{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}}</bdi></td>
+<td data-label="{{t $lang "external_iran"}}">{{with .Report}}<span data-state="{{.Iran}}">{{t $lang (printf "path_result_%s" .Iran)}}</span>{{else}}{{t $lang "path_result_unmeasured"}}{{end}}</td>
+<td data-label="{{t $lang "external_other"}}">{{with .Report}}<span data-state="{{.Other}}">{{t $lang (printf "path_result_%s" .Other)}}</span>{{else}}{{t $lang "path_result_unmeasured"}}{{end}}</td>
+<td data-label="{{t $lang "external_result"}}">{{with .Pending}}<small class="sub">{{t $lang (printf "external_state_%s" .State)}} · <bdi>{{date .StartedAt}}</bdi></small>{{end}}{{with .Report}}<div>{{t $lang (printf "external_state_%s" .State)}}
+{{if not .CompletedAt.IsZero}}<small class="sub">{{t $lang (printf "cap_state_%s" .Freshness)}} · <bdi>{{date .CompletedAt}}</bdi></small>
+{{else if not .StartedAt.IsZero}}<small class="sub">{{t $lang "external_started"}} <bdi>{{date .StartedAt}}</bdi></small>{{end}}</div>{{else}}{{t $lang "path_result_unmeasured"}}{{end}}</td>
+<td data-label="{{t $lang "auto_next"}}">{{if not $p.Ops.Automatic.Policy.Enabled}}{{t $lang "paused"}}{{else if .NextAt.IsZero}}—{{else}}<bdi>{{date .NextAt}}</bdi>{{end}}</td>
+</tr>
+{{end}}
+</tbody></table></div>
+</details>
+{{else}}<p class="sub">{{t $lang "auto_empty"}}</p>{{end}}
+{{if $.overview}}
+<p class="sub">{{t $lang "auto_disclosure"}}</p>
+<details data-automatic-policy{{if $p.Error}} open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_schedule"}}</summary>
+<form class="fields" method="post" action="/overview/automatic-checks" autocomplete="off">
+{{template "automatic_revision" $p}}
+<input type="hidden" name="action" value="enable">
+<label>{{t $lang "auto_interval"}}<input name="interval_seconds" type="number" dir="ltr" required min="1" step="1" value="{{.Policy.IntervalSeconds}}"></label>
+<label class="check"><input type="checkbox" name="confirm_public" value="yes" required>{{t $lang "auto_confirm"}}</label>
+<button class="primary" type="submit">{{if .Policy.Enabled}}{{t $lang "save"}}{{else}}{{t $lang "auto_enable"}}{{end}}</button>
+</form>
+{{if .Policy.Enabled}}
+<form method="post" action="/overview/automatic-checks">
+{{template "automatic_revision" $p}}
+<input type="hidden" name="action" value="pause">
+<input type="hidden" name="interval_seconds" value="{{.Policy.IntervalSeconds}}">
+<button type="submit">{{template "panel_icon" "pause"}}{{t $lang "auto_pause"}}</button>
+</form>
+{{end}}
+</details>
+{{end}}
+{{else}}<p class="sub">{{t $lang "auto_unavailable"}}</p>{{end}}
+</section>
+{{end}}
+{{end}}
+
+{{define "automatic_revision"}}
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="revision" value="{{.Ops.Automatic.Policy.Revision}}">
+<input type="hidden" name="writer_generation" value="{{.Ops.Automatic.Policy.WriterGeneration}}">
 {{end}}

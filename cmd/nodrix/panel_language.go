@@ -173,6 +173,13 @@ func (p *panel) viewLanguage(w http.ResponseWriter, r *http.Request, s panelSess
 		}
 	}
 	if p.backup != nil && v.Ops != nil {
+		// Re-read the current policy instead of embedding fleet observations
+		// or a disclosure confirmation in the language-switch payload.
+		if v.Page == "overview" && v.Ops.Form["automatic_error"] != "" && p.backup.store != nil {
+			v.Error = panelText(v.Lang, v.Ops.Form["automatic_error"])
+			p.renderOverview(w, r, v, view.Status)
+			return
+		}
 		if v.Page == "path_new" && v.Ops.PathPrepared != nil {
 			p.pathScheduleSettings(&v)
 		}

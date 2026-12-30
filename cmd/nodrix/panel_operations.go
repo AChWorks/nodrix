@@ -22,6 +22,7 @@ import (
 )
 
 type panelOperations struct {
+	Automatic                                          *panelAutomaticChecks
 	PickerIntent                                       string
 	ManagementPaths                                    *panelManagementPaths
 	TelemetryConfiguration                             *panelTelemetryConfiguration
@@ -124,6 +125,7 @@ func (p *panel) operationalRoutes() {
 		handler ownerHandler
 	}{
 		{"GET /overview", p.operationalOverview},
+		{"POST /overview/automatic-checks", p.automaticPolicy},
 		{"GET /settings/management", p.managementInventory},
 		{"GET /nodes", p.operationalNodes},
 		{"GET /node-onboarding", p.onboardingAddPage},
@@ -303,6 +305,9 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 	if !ok {
 		return
 	}
+	p.renderOverview(w, r, v, http.StatusOK)
+}
+func (p *panel) renderOverview(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	x, err := p.backup.store.ReadMonitoringOverview(ctx)
@@ -342,7 +347,8 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 			v.Ops.MonitoringRates = &rates
 		}
 	}
-	p.render(w, r, v, 200)
+	p.readAutomaticChecks(ctx, &v)
+	p.render(w, r, v, status)
 }
 func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "nodes")

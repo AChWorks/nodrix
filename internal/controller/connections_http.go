@@ -46,6 +46,19 @@ func (s *Store) registerConnectionOperations(m *http.ServeMux, timeout time.Dura
 		}
 		return s.ListConnections(ctx, q)
 	})
+	handle("GET /v1/automatic-checks", func(ctx context.Context, r *http.Request, _ string) (any, error) {
+		if r.URL.RawQuery != "" {
+			return nil, ErrBrowseQuery
+		}
+		return s.ReadAutomaticChecks(ctx)
+	})
+	handle("POST /v1/automatic-checks", func(ctx context.Context, r *http.Request, actor string) (any, error) {
+		var v AutomaticChange
+		if err := localapi.Decode(r, &v); err != nil {
+			return nil, catalogInvalid("automatic_checks")
+		}
+		return s.SetAutomaticChecks(ctx, v, actor)
+	})
 	handle("POST /v1/connections/external-check", func(ctx context.Context, r *http.Request, actor string) (any, error) {
 		var v ExternalCheck
 		if err := localapi.Decode(r, &v); err != nil {

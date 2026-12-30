@@ -75,6 +75,11 @@ or independently verified downloads, use the
 
 ### 3. Open the dashboard
 
+**Public checks are enabled on new Controllers.** Check-Host can publish
+public node and service ingress IPs, TCP ports and results. Only register
+authorized targets. Pause or change the five-minute schedule in Overview
+before adding nodes or services. See [public checks](docs/OPERATIONS.md#public-connection-checks).
+
 The installer reports the dashboard address (normally `https://SERVER_IP:7788`), the public certificate and the protected initial owner password file. Use those values to establish certificate trust and sign in. Initial IP-based HTTPS uses a self-signed certificate unless you select another trusted configuration.
 
 Once signed in, explore the node inventory, connection views, settings and monitoring. See the [HTTPS and setup instructions](docs/OPERATIONS.md#fresh-controller-host-setup) for domain and certificate options.

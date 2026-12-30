@@ -243,6 +243,7 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 			})
 			if failure == nil {
 				ops.Connection, ops.AsOf = &detail, detail.Evidence.AsOf
+				p.readAutomaticChecks(ctx, &v)
 			}
 		} else if c.CanList {
 			var page controller.BrowsePage[controller.ConnectionSummary]

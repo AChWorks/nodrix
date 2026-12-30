@@ -3,6 +3,7 @@ package checkhost
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/netip"
@@ -203,7 +204,7 @@ func TestDecode(t *testing.T) {
 		{"ping", `[[["unknown",0.01]]]`, "unknown", "invalid_result"},
 		{"ping", `[]`, "unknown", "invalid_result"},
 	} {
-		outcome, reason, ms := decode(tc.method, target, jsontext.Value(tc.raw))
+		outcome, reason, ms := decode(tc.method, target, jsontext.Value(tc.raw), budget)
 		if outcome != tc.outcome || reason != tc.reason || (ms != nil) != (outcome == "observed") {
 			t.Errorf("%s %s: %s %s %v", tc.method, tc.raw, outcome, reason, ms)
 		}
@@ -237,4 +238,64 @@ func TestObserverErrorsAndProviderFailure(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProviderOptions(t *testing.T) {
+	var catalog struct {
+		Nodes map[string]jsontext.Value `json:"nodes"`
+	}
+	if err := json.Unmarshal([]byte(discovery), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[int]int{0: 4, 1: 2, 3: 4, 100: 4} {
+		if got := len(choose(catalog.Nodes, n)); got != want {
+			t.Errorf("observers per region %d got %d want %d", n, got, want)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		target := netip.MustParseAddr("1.1.1.1")
+		c := Client{ObserversPerRegion: 1, Timeout: 20 * time.Second, PollInterval: 12 * time.Second, transport: fixture(func(r *http.Request) *http.Response {
+			switch r.URL.Path {
+			case "/nodes/hosts":
+				return response(200, discovery)
+			case "/check-tcp":
+				if len(r.URL.Query()["node"]) != 2 {
+					t.Fatal("wrong observer count")
+				}
+				return response(200, accepted)
+			case "/check-result/abc123":
+				return response(200, `{"ir3.node.check-host.net":[{"address":"1.1.1.1","time":11}],"de1.node.check-host.net":[{"address":"1.1.1.1","time":11}]}`)
+			}
+			t.Fatal("unexpected request")
+			return nil
+		})}
+		start := time.Now()
+		got := c.Measure(t.Context(), "tcp", target, 443)
+		if time.Since(start) != 12*time.Second || len(got.Observations) != 2 || got.State != "complete" || got.Observations[0].Outcome != "observed" {
+			t.Fatalf("configured measurement: %+v", got)
+		}
+		c.ObserversPerRegion = 3
+		c.transport = fixture(func(r *http.Request) *http.Response {
+			switch r.URL.Path {
+			case "/nodes/hosts":
+				return response(200, discovery)
+			case "/check-tcp":
+				return response(200, accepted)
+			default:
+				return response(200, `{"ir3.node.check-host.net":[{"error":"Connection refused"}],"ir1.node.check-host.net":[{"error":"Connection refused"}],"ir4.node.check-host.net":[{"error":"Connection refused"}],"fr1.node.check-host.net":[{"error":"Connection refused"}]}`)
+			}
+		})
+		if got := c.Measure(t.Context(), "tcp", target, 443); got.State != "partial" || len(got.Observations) != 4 {
+			t.Fatalf("one region short: %+v", got)
+		}
+		c.ResponseBytes = 10
+		if c.Measure(t.Context(), "ping", target, 0).State != "unavailable" {
+			t.Fatal("ignored response envelope")
+		}
+		c.ResponseBytes = 0
+		c.Timeout = time.Second
+		if c.Measure(t.Context(), "tcp", target, 443).State != "timeout" {
+			t.Fatal("ignored timeout")
+		}
+	})
 }

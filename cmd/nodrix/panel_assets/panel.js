@@ -2386,6 +2386,17 @@ function bindOverview(root, signal) {
       const marker = next.querySelector("[data-retry]");
       for (let el = marker.nextElementSibling; el; el = el.nextElementSibling)
         incoming.append(document.importNode(el, true));
+      // Preserve the editor and its original revision as one unit. A refresh
+      // must not retarget a pending confirmation to a newer policy.
+      const editor = root.querySelector("[data-automatic-policy]");
+      const newEditor = incoming.querySelector("[data-automatic-policy]");
+      if (editor && [...editor.querySelectorAll("input")].some(field =>
+          field.type === "checkbox" ? field.checked : field.value !== field.defaultValue)) {
+        if (!newEditor) throw Error("schedule unavailable");
+        newEditor.replaceWith(editor.cloneNode(true));
+      } else if (editor?.open && newEditor) {
+        newEditor.open = true;
+      }
       const oldForm = root.querySelector("#overview-link-traffic form");
       const newForm = incoming.querySelector("#overview-link-traffic form");
       if (oldForm) {
@@ -2412,6 +2423,10 @@ function bindOverview(root, signal) {
         });
       }
       if (incoming.querySelector(".ov-extra")) incoming.querySelector(".ov-extra").open = root.querySelector(".ov-extra").open;
+      if (root.querySelector("[data-automatic-targets][open]")) {
+        const results = incoming.querySelector("[data-automatic-targets]");
+        if (results) results.open = true;
+      }
       const focusedAction = ["[data-clear]", "[data-exceptions]"].find(sel=>root.querySelector(sel+":focus"));
       const expanded = new Set([...root.querySelectorAll(".ov-board .sample-summary[open]")].map(d=>d.closest("tr").querySelector("a").href));
       for (const item of incoming.querySelectorAll(".ov-board .sample-summary"))
@@ -2499,6 +2514,10 @@ function bindConnectionUpdates(signal) {
         const fresh = next.get(el.dataset.connectionLive);
         if (!el.isEqualNode(fresh)) {
           const focused=el.contains(document.activeElement) ? document.activeElement.href : null;
+          if (el.querySelector("[data-automatic-targets][open]")) {
+            const results = fresh.querySelector("[data-automatic-targets]");
+            if (results) results.open = true;
+          }
           el.replaceChildren(...fresh.childNodes);
           if (focused) [...el.querySelectorAll("a")].find(a=>a.href===focused)?.focus({preventScroll:true});
         }
