@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math/big"
+	"reflect"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -52,6 +53,7 @@ type PathScheduleStatus struct {
 	EstimatedOfferedBytes string     `json:"estimated_offered_bytes,omitempty"`
 	ReservedOfferedBytes  string     `json:"reserved_offered_bytes,omitempty"`
 	nextCheckAfter        time.Duration
+	awaitingPeer          bool
 }
 
 func pathBudgetAllows(limit *uint64, used, next *big.Int) bool {
@@ -62,6 +64,55 @@ func pathBudgetAllows(limit *uint64, used, next *big.Int) bool {
 		return false
 	}
 	return new(big.Int).Add(used, next).Cmp(new(big.Int).SetUint64(*limit)) <= 0
+}
+
+// A recovered Agent may be the only witness to a two-way attempt.
+// The ordinary aggregate has already counted each visible direction.
+// Account for a missing direction only when the immutable run hash
+// proves its exact template. Never create jobs to fill history gaps.
+func (s *Store) completePathReservation(ctx context.Context, tx pgx.Tx, p PathSchedule, used *big.Int) (bool, error) {
+	if s.writerGeneration == "" {
+		return true, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT (array_agg(command->'path_workload'))[1] FROM jobs
+ WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->>'actor'=$1
+ AND coalesce(command->>'writer_generation','')<>$2
+ GROUP BY command->'path_workload'->>'run_id'
+ HAVING count(DISTINCT command->'path_workload'->'direction'->>'direction')=1`, p.actor(), s.writerGeneration)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var task protocol.PathTask
+		if err := rows.Scan(&task); err != nil {
+			return false, err
+		}
+		single := protocol.PathRun{ID: task.RunID, PlanID: task.PlanID, Revision: task.Revision, WindowSeconds: task.WindowSeconds, Directions: []protocol.PathDirection{task.Direction}}
+		if single.Fingerprint() == task.RunSHA256 {
+			continue
+		}
+		template := p.Run
+		template.ID = task.RunID
+		if len(template.Directions) != 2 || template.Fingerprint() != task.RunSHA256 {
+			return false, nil
+		}
+		found := false
+		for _, d := range template.Directions {
+			if d.Direction == task.Direction.Direction {
+				if !reflect.DeepEqual(d, task.Direction) {
+					return false, nil
+				}
+				found = true
+				continue
+			}
+			used.Add(used, d.OfferedBytes())
+		}
+		if !found {
+			return false, nil
+		}
+	}
+	return true, rows.Err()
 }
 
 // Reconstruct cadence and reservations from the canonical run membership,
@@ -151,6 +202,14 @@ func (s *Store) pathScheduleStatus(ctx context.Context, p PathSchedule, admit bo
 		used, ok := new(big.Int).SetString(reserved, 10)
 		if !ok || used.Sign() < 0 {
 			return out, errors.New("invalid retained offered-byte reservation")
+		}
+		if !unknown {
+			known, e := s.completePathReservation(ctx, tx, p, used)
+			if e != nil {
+				return out, e
+			}
+			unknown = !known
+			out.awaitingPeer = unknown
 		}
 		if unknown {
 			budgetState = "historical_budget_unknown"
@@ -251,7 +310,13 @@ func (s *Store) RunPathScheduleUntil(ctx, stop context.Context, p PathSchedule, 
 				if status.nextCheckAfter > 0 {
 					delay = status.nextCheckAfter
 				}
-			case "run_budget_unavailable", "total_budget_exhausted", "historical_budget_unknown":
+			case "historical_budget_unknown":
+				// A later peer may prove a missing direction.
+				if !status.awaitingPeer {
+					return
+				}
+
+			case "run_budget_unavailable", "total_budget_exhausted":
 				// Immutable reservations do not become available without an
 				// operator configuration change. The generation manager
 				// starts a fresh worker for that change.

@@ -265,10 +265,50 @@ func testRecoveredPathHistory(t *testing.T, ctx context.Context, s *Store, runFo
 	must(s.EnqueuePathRun(ctx, single, "fixture-owner"))
 	_, err = s.db.Exec(ctx, `DELETE FROM jobs WHERE command->'path_workload'->>'run_id' IN ('sender-only','three') AND command->'path_workload'->>'role'='receiver'`)
 	must(err)
-	s.writerGeneration = protocol.Digest([]byte("new writer"))
-	partial, dirs, err := s.PathRunResults(ctx, BrowseQuery{Source: "a", Direction: "a_to_b", Limit: 1})
+	// Only a listener for one direction survived. The saved hash still
+	// commits the exact two-direction reservation from before the loss.
+	both := runFor("both-old")
+	for i := range both.Directions {
+		both.Directions[i].Bitrate = &rate
+	}
+	limit := uint64(3000)
+	recurring := PathSchedule{ID: "split", Interval: time.Second, Run: both, TotalOfferedBytes: &limit}
+	recurring.Run.ID = ""
+	must(s.EnqueuePathRun(ctx, both, recurring.actor()))
+	_, err = s.db.Exec(ctx, `UPDATE jobs SET created_at=now()-interval '1 hour' WHERE command->>'actor'=$1`, recurring.actor())
 	must(err)
-	if len(partial.Items) != 1 || partial.Items[0].ID != single.ID || len(partial.Items[0].Matches) != 1 || len(dirs[single.ID]) != 1 || dirs[single.ID][0].State != "partial" || partial.NextCursor == "" {
+	_, err = s.db.Exec(ctx, `DELETE FROM jobs WHERE command->>'actor'=$1 AND (command->'path_workload'->>'role'='sender' OR command->'path_workload'->'direction'->>'direction'='b_to_a')`, recurring.actor())
+	must(err)
+	peer := s.pathCommands(both, recurring.actor())[2]
+	s.writerGeneration = protocol.Digest([]byte("new writer"))
+	_, err = s.db.Exec(ctx, "UPDATE controller_identity SET writer_generation=$1", s.writerGeneration)
+	must(err)
+	_, err = s.db.Exec(ctx, "UPDATE nodes SET writer_generation=$1", s.writerGeneration)
+	must(err)
+	check := func(want, used string) {
+		t.Helper()
+		v, e := s.TickPathSchedule(ctx, recurring)
+		must(e)
+		if v.State != want || v.ReservedOfferedBytes != used || v.AdmittedRunID != "" || v.awaitingPeer != (want == "historical_budget_unknown") {
+			t.Fatal("split run budget", v)
+		}
+	}
+	check("total_budget_exhausted", "2000")
+	recurring.Run.Revision++
+	check("historical_budget_unknown", "")
+	_, err = s.db.Exec(ctx, `INSERT INTO jobs(id,node,resource,command,fingerprint,state,created_at) VALUES ($1,$2,$3,$4,$5,'dispatched',now()-interval '1 hour')`, peer.ID, peer.Node, peer.Scope(), peer, peer.Fingerprint())
+	must(err)
+	check("total_budget_exhausted", "2000")
+	q := BrowseQuery{Source: "a", Direction: "a_to_b", Limit: 1}
+	first, err := s.ListPathRuns(ctx, q)
+	must(err)
+	if len(first.Items) != 1 || first.Items[0].ID != both.ID || first.NextCursor == "" {
+		t.Fatal("lost recovered run anchor", first)
+	}
+	q.Cursor = first.NextCursor
+	partial, dirs, err := s.PathRunResults(ctx, q)
+	must(err)
+	if len(partial.Items) != 1 || partial.Items[0].ID != single.ID || len(partial.Items[0].Matches) != 1 || len(dirs[single.ID]) != 1 || dirs[single.ID][0].State != "partial" {
 		t.Fatal("missing sender-only history", partial)
 	}
 	page, err := s.ListPathRuns(ctx, BrowseQuery{Search: "three", Direction: "b_to_a"})

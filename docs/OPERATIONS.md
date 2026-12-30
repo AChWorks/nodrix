@@ -5869,7 +5869,12 @@ Each admitted attempt consumes its reservation, including cancellation,
 failure and uncertain outcome. Previously unknown/default/unlimited
 rates cannot be counted as zero when adding a total budget. A stable
 schedule ID retains its reservation history; changing its interval or
-budget does not reset it. The actual receiver reports remain the
+budget does not reset it. During recovery, either role can prove a
+direction. If an entire direction is missing, an exact match between
+the retained run fingerprint and the selected template preserves the
+full reservation. Otherwise a selected lifetime budget remains unknown
+until a later handover supplies enough evidence. No synthetic jobs are
+created. The actual receiver reports remain the
 source for measured delivery.
 
 Local administration can configure the optional `path_schedules`
