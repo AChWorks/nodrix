@@ -127,6 +127,20 @@ func TestQualityComparisonSupplementalRTT(t *testing.T) {
 			t.Fatal(tc, rows)
 		}
 	}
+	reads := map[string]pathRankingRead{"one": fixture("one", 1000, 1448), "two": fixture("two", 2000, 1448), "missing": fixture("missing", 0, 1448), "other": fixture("other", 2500, 1300)}
+	for _, ids := range [][]string{{"missing", "other", "two", "one"}, {"one", "two", "other", "missing"}} {
+		r := QualityReport{Measurements: compareQualityRows(ids, reads, at.Add(-time.Minute), at, at, true), Weights: QualityWeights{Latency: 1}}
+		r.score()
+		for _, m := range r.Measurements {
+			if m.Direction != reads["one"].View.Directions[0].Direction {
+				continue
+			}
+			valid := m.RunID == "one" || m.RunID == "two"
+			if m.BestLatency != (m.RunID == "one") || (m.Score != nil) != valid || m.BestScore != m.BestLatency {
+				t.Fatal(m)
+			}
+		}
+	}
 }
 
 func TestQualityComparisonPermissionMatrix(t *testing.T) {

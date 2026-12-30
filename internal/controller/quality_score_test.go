@@ -18,7 +18,7 @@ func scoringFixture() QualityReport {
 		f := []float64{1, .5}[i]
 		speed, rtt := []float64{100, 200}[i], []float64{50, 100}[i]
 		r.Connections = append(r.Connections, QualityStability{Kind: "group", ID: id, Checks: []QualityCheck{{
-			Check: ConnectionCheck{Node: "src"}, Provider: "agent", AlternateSHA256: "same", HistoryAvailable: true, First: &at, Last: &end, MaxGap: time.Minute,
+			Check: ConnectionCheck{Node: "src", State: "delivery_reply"}, Provider: "agent", AlternateSHA256: "same", HistoryAvailable: true, First: &at, Last: &end, MaxGap: time.Minute,
 			SuccessFraction: &f, deps: []protocol.ProbeDependency{b, a},
 		}}})
 		r.Measurements = append(r.Measurements, QualityComparison{
@@ -47,6 +47,25 @@ func TestQualityWeighted(t *testing.T) {
 	}
 }
 
+func TestQualityScopeChangeKeepsHistory(t *testing.T) {
+	for _, reason := range []string{"contact_unverified", "configuration_unqualified", "dependency_changed", "stale", "paused"} {
+		r := scoringFixture()
+		c := &r.Connections[0].Checks[0]
+		c.Check = ConnectionCheck{Node: "src", State: "delivery_unknown", Reason: reason}
+		r.score()
+		for _, m := range r.Measurements {
+			if m.Score != nil || m.Stability != nil {
+				t.Fatal(reason, m)
+			}
+		}
+		for _, v := range r.Connections {
+			if x := v.Checks[0]; x.SuccessFraction == nil || x.BestStability || x.Group != 0 {
+				t.Fatal(reason, x)
+			}
+		}
+	}
+}
+
 func TestQualityNoSilentSubstitution(t *testing.T) {
 	for k, change := range map[string]func(*QualityReport){
 		"reverse":  func(r *QualityReport) { r.Measurements[0].Sender = "dest" },
@@ -70,6 +89,32 @@ func TestQualityNoSilentSubstitution(t *testing.T) {
 			if m.Score != nil || m.BestScore {
 				t.Fatal(k, m)
 			}
+		}
+	}
+}
+
+func TestQualityInitiator(t *testing.T) {
+	for _, role := range []string{"sender", "receiver"} {
+		r := scoringFixture()
+		for i := range r.Measurements {
+			m := &r.Measurements[i]
+			m.Service = &protocol.PathService{ConnectorRole: role, Entry: "192.0.2.1:9000"}
+			c := &r.Connections[i]
+			c.Checks[0].Check.Target = m.Service.Entry
+			reverse := c.Checks[0]
+			reverse.Check.Node = "dest"
+			fraction := 0.25
+			reverse.SuccessFraction = &fraction
+			c.Checks = append(c.Checks, reverse)
+		}
+		r.score()
+		first := r.Measurements[0]
+		want := 1.0
+		if role == "receiver" {
+			want = .25
+		}
+		if first.Sender != "src" || first.Stability == nil || *first.Stability != want || first.Score == nil {
+			t.Fatal(first)
 		}
 	}
 }

@@ -171,10 +171,10 @@ func TestQualityStabilityPostgres(t *testing.T) {
 		_, err = s.finishProbeHealth(ctx, policy, plan, member, at, nil)
 		must(err)
 	}
-	sel := ConnectionSelection{Kind: path.Kind, ID: path.ID}
+	sel := QualityConnection{Kind: path.Kind, ID: path.ID}
 	read := func(p *accessPrincipal, from, until time.Time) QualityStability {
 		t.Helper()
-		v, e := s.tunnelQuality(ctx, QualityQuery{From: from, Until: until, Connections: []ConnectionSelection{sel}}, p)
+		v, e := s.tunnelQuality(ctx, QualityQuery{From: from, Until: until, Connections: []QualityConnection{sel}}, p)
 		must(e)
 		return v.Connections[0]
 	}
@@ -194,7 +194,7 @@ func TestQualityStabilityPostgres(t *testing.T) {
 	var p accessPrincipal
 	allow := func(op string) { p.Grants = append(p.Grants, AccessGrant{Operation: op, Node: "*", Resource: "*"}) }
 	allow("tunnel_quality")
-	if _, err := s.tunnelQuality(ctx, QualityQuery{From: base, Until: end, Connections: []ConnectionSelection{sel}}, &p); !errors.Is(err, ErrDenied) {
+	if _, err := s.tunnelQuality(ctx, QualityQuery{From: base, Until: end, Connections: []QualityConnection{sel}}, &p); !errors.Is(err, ErrDenied) {
 		t.Fatal("missing connection grant", err)
 	}
 	allow("connection_detail")
@@ -215,7 +215,7 @@ func TestQualityStabilityPostgres(t *testing.T) {
 		t.Fatal("full grants", v)
 	}
 	// Compare the local CLI transport and the operation shared by API, MCP and scoped panel reads.
-	data, e := json.Marshal(QualityQuery{From: base, Until: end, Connections: []ConnectionSelection{sel}})
+	data, e := json.Marshal(QualityQuery{From: base, Until: end, Connections: []QualityConnection{sel}})
 	must(e)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/tunnel-quality", bytes.NewReader(data))
@@ -239,6 +239,12 @@ func TestQualityStabilityPostgres(t *testing.T) {
 			t.Fatal("operation parity")
 		}
 	}
+	exec("UPDATE nodes SET probe_catalog_at=clock_timestamp()-interval '1 day' WHERE id=$1", src)
+	expired := read(nil, base, end).Checks[0]
+	if expired.SuccessFraction == nil || *expired.SuccessFraction != .5 || checkSignal(expired.Check) != "unknown" {
+		t.Fatal("stale catalog must preserve just history", expired)
+	}
+	exec("UPDATE nodes SET probe_catalog_at=clock_timestamp() WHERE id=$1", src)
 	// A temporary return to a previous local definition must break
 	// continuity even if the receipt times would otherwise fit the gap.
 	exec("UPDATE telemetry_observations SET received_at=$1 WHERE sequence=1", base.Add(17*time.Second))

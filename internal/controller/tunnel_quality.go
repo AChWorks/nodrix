@@ -10,19 +10,24 @@ import (
 // The selected measurements and current connections are independent evidence.
 // Only the scoring step may join them, using exact directional dependencies.
 type QualityQuery struct {
-	From        time.Time             `json:"from"`
-	Until       time.Time             `json:"until"`
-	MaxGap      time.Duration         `json:"max_gap_ns,omitempty"`
-	Connections []ConnectionSelection `json:"connections,omitempty"`
-	RunIDs      []string              `json:"run_ids,omitempty"`
-	Comparable  bool                  `json:"comparable,omitempty"`
-	Weights     QualityWeights        `json:"weights,omitempty"`
+	From        time.Time           `json:"from"`
+	Until       time.Time           `json:"until"`
+	MaxGap      time.Duration       `json:"max_gap_ns,omitempty"`
+	Connections []QualityConnection `json:"connections,omitempty" jsonschema:"Current group or workflow connections for stability."`
+	RunIDs      []string            `json:"run_ids,omitempty"`
+	Comparable  bool                `json:"comparable,omitempty" jsonschema:"Set only for equivalent purposes and network conditions. Enables comparison without triggering tests."`
+	Weights     QualityWeights      `json:"weights,omitempty"`
+}
+
+type QualityConnection struct {
+	Kind string `json:"kind" jsonschema:"group or workflow"`
+	ID   string `json:"id"`
 }
 
 type QualityWeights struct {
-	Speed     float64 `json:"speed"`
-	Latency   float64 `json:"latency"`
-	Stability float64 `json:"stability"`
+	Speed     float64 `json:"speed,omitempty"`
+	Latency   float64 `json:"latency,omitempty"`
+	Stability float64 `json:"stability,omitempty"`
 }
 
 type QualityNode struct {
@@ -51,7 +56,7 @@ func (q QualityQuery) Validate() error {
 	seen := map[[2]string]bool{}
 	for _, c := range q.Connections {
 		k := [2]string{c.Kind, c.ID}
-		if !validConnectionKind(c.Kind) || !protocol.ValidID(c.ID) || seen[k] || c.Revision != 0 || c.Policy != nil {
+		if !validConnectionKind(c.Kind) || !protocol.ValidID(c.ID) || seen[k] {
 			return ErrBrowseQuery
 		}
 		seen[k] = true
@@ -93,7 +98,7 @@ func (s *Store) tunnelQuality(ctx context.Context, q QualityQuery, p *accessPrin
 	defer tx.Rollback(ctx)
 	r.AsOf = at.UTC()
 	for _, sel := range q.Connections {
-		c, err := s.qualityStability(ctx, tx, at, sel, q, p)
+		c, err := s.qualityStability(ctx, tx, at, ConnectionSelection{Kind: sel.Kind, ID: sel.ID}, q, p)
 		if err != nil {
 			return empty, err
 		}

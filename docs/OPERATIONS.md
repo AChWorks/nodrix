@@ -5659,7 +5659,8 @@ outside the historical window. A missing value stays unknown.
 - Set `comparable` only for equivalent purposes and external conditions.
   The report groups matched receiver workloads separately per direction.
   Best marks include ties. TCP RTT requires compatible single-stream sender
-  evidence. Packet loss and jitter belong to the measured UDP direction.
+  evidence. Compatible senders form RTT subgroups. A missing RTT does not
+  invalidate other senders. Packet loss and jitter belong to the measured UDP direction.
   Stability groups compare compatible checks on different connections with
   the same source and peer, matching cadence and covered windows.
 - Weights are optional nonnegative relative values. Zero omits a metric.
@@ -5669,7 +5670,9 @@ outside the historical window. A missing value stays unknown.
   success fraction. The weighted mean is expressed out of 100. See
   `score_state` if no score is available. A stability contribution requires
   a unique matching check with the same full versioned dependencies and
-  direction, and comparable coverage. A shared pair of nodes is insufficient.
+  initiator and peer, current scope and comparable coverage. A translated
+  service must also match its exact entry. Its initiator may be the payload
+  receiver. A shared pair of nodes is insufficient.
   This is advisory evidence. It cannot prove the actual kernel route.
 - Scoped access requires `tunnel_quality` and the corresponding
   `connection_detail` or `path_run` grants across the participants.

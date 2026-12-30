@@ -78,7 +78,7 @@ func qualityQuery(v url.Values) (*panelQuality, error) {
 	}
 	for _, s := range append(v["connection"], strings.Fields(v.Get("extra_connections"))...) {
 		kind, id, _ := strings.Cut(s, ":")
-		q.Connections = append(q.Connections, controller.ConnectionSelection{Kind: kind, ID: id})
+		q.Connections = append(q.Connections, controller.QualityConnection{Kind: kind, ID: id})
 	}
 	q.RunIDs = append(v["run"], strings.Fields(v.Get("extra_runs"))...)
 	if len(q.Connections)+len(q.RunIDs) > 0 || v.Has("report") {

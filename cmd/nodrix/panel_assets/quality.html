@@ -53,7 +53,7 @@
 <td data-label="{{t $l "qt_udp"}}"><bdi dir="ltr">{{qualityValue .LossPercent 1 "%"}} / {{qualityValue .JitterMS 1 " ms"}}</bdi></td>
 <td data-label="{{t $l "qt_stability"}}"><bdi dir="ltr">{{qualityValue .Stability 100 "%"}}</bdi></td>
 <td data-label="{{t $l "qt_score"}}"><bdi>{{qualityValue .Score 1 ""}}</bdi>{{if and .Group (not .Score)}}<small class="sub">{{t $l (printf "qt_%s" .ScoreState)}}</small>{{end}}{{if .BestScore}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
-<td data-label="{{t $l "qt_group"}}">{{if .Group}}{{.Group}}{{else}}{{t $l (printf "qt_%s" .State)}}{{end}}</td></tr>
+<td data-label="{{t $l "qt_group"}}">{{if .Group}}{{.Group}}{{if .LatencyGroup}}<small class="sub"><bdi>RTT · {{.LatencyGroup}}</bdi></small>{{end}}{{else}}{{t $l (printf "qt_%s" .State)}}{{end}}</td></tr>
 {{end}}</tbody></table></div></section>{{end}}
 {{range $c := .Connections}}
 <section class="card quality"><div class="section-head"><h2><a href="{{$base}}?view=connections&amp;kind={{.Kind}}&amp;id={{.ID}}"><bdi>{{if .Name}}{{.Name}}{{else}}{{.ID}}{{end}}</bdi></a></h2><small class="sub"><bdi>{{.Kind}} · {{.ID}} · r{{.Revision}}</bdi></small></div>

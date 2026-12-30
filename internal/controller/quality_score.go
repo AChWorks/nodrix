@@ -19,7 +19,15 @@ func (r *QualityReport) stabilityGroups() {
 	for _, c := range r.Connections {
 		for i := range c.Checks {
 			v := &c.Checks[i]
-			if v.Check.Reason == "dependency_changed" || !v.HistoryAvailable || v.SuccessFraction == nil || v.Unknown != 0 || v.Gaps != 0 || v.Discontinuities != 0 || v.AlternateSHA256 == "" || v.First == nil || v.Last == nil ||
+			// projectCheck admits these states only after current authority,
+			// exact dependency, definition and freshness checks. Keep all
+			// historical samples visible when the current scope no longer qualifies.
+			switch checkSignal(v.Check) {
+			case "observed", "issue", "unconfirmed":
+			default:
+				continue
+			}
+			if !v.HistoryAvailable || v.SuccessFraction == nil || v.Unknown != 0 || v.Gaps != 0 || v.Discontinuities != 0 || v.AlternateSHA256 == "" || v.First == nil || v.Last == nil ||
 				!v.Last.After(*v.First) || v.First.Sub(r.From) > v.MaxGap || r.Until.Sub(*v.Last) > v.MaxGap {
 				continue
 			}
@@ -103,15 +111,26 @@ func (r *QualityReport) score() {
 			}
 		}
 	}
-	groups := map[int][]*QualityComparison{}
+	groups := map[[2]int][]*QualityComparison{}
 	stability := map[*QualityComparison]int{}
 	for i := range r.Measurements {
 		m := &r.Measurements[i]
 		if m.Group == 0 {
 			continue
 		}
-		groups[m.Group] = append(groups[m.Group], m)
-		a := links[key{m.Sender, m.Receiver, dependencyKey(m.deps)}]
+		bucket := [2]int{m.Group, 0}
+		if r.Weights.Latency > 0 {
+			bucket[1] = m.LatencyGroup
+		}
+		groups[bucket] = append(groups[bucket], m)
+		source, peer := m.Sender, m.Receiver
+		if m.Service != nil && m.Service.ConnectorRole == "receiver" {
+			source, peer = peer, source
+		}
+		a := links[key{source, peer, dependencyKey(m.deps)}]
+		if m.Service != nil {
+			a = slices.DeleteFunc(slices.Clone(a), func(x match) bool { return x.check.Check.Target != m.Service.Entry })
+		}
 		if len(a) != 1 {
 			continue
 		}
@@ -139,8 +158,8 @@ func (w QualityWeights) apply(group []*QualityComparison, stability map[*Quality
 	}
 	var fastest, lowest float64
 	for _, m := range group {
-		if m.BestSpeed && m.GoodputBPS != nil {
-			fastest = *m.GoodputBPS
+		if m.GoodputBPS != nil {
+			fastest = max(fastest, *m.GoodputBPS)
 		}
 		if m.BestLatency && m.RTTMS != nil {
 			lowest = *m.RTTMS

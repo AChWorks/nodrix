@@ -15,6 +15,7 @@ import (
 // ReceivedAt is the later of the two Controller receipts. A sender TCP
 // mean is supplementary and never part of receiver ranking or health.
 type QualityComparison struct {
+	LatencyGroup     int      `json:"latency_group,omitempty"`
 	ScoreState       string   `json:"score_state"`
 	Score            *float64 `json:"score,omitempty"`
 	BestScore        bool     `json:"best_score,omitempty"`
@@ -211,11 +212,10 @@ func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, un
 	}
 
 	type group struct {
-		reference      *evidence.ReceiverMeasurement
-		members        []int
-		senderSettings string
-		fastest        float64
-		lowestRTT      uint64
+		reference *evidence.ReceiverMeasurement
+		members   []int
+		senders   map[string][]int
+		fastest   float64
 	}
 	groups := []*group{}
 	buckets := map[string]*group{}
@@ -237,7 +237,7 @@ func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, un
 		key := qualityBucket(v, m)
 		g := buckets[key]
 		if g == nil {
-			g = &group{reference: m, senderSettings: qualitySenderSettings(v, d), lowestRTT: d.SenderMeanRTTUS}
+			g = &group{reference: m, senders: map[string][]int{}}
 			buckets[key] = g
 			groups = append(groups, g)
 		} else {
@@ -246,15 +246,15 @@ func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, un
 				row.State = "single_sample"
 				continue
 			}
-			if g.senderSettings != "" && g.senderSettings != qualitySenderSettings(v, d) {
-				g.senderSettings = ""
-			}
+		}
+		if settings := qualitySenderSettings(v, d); settings != "" && row.RTTMS != nil {
+			g.senders[settings] = append(g.senders[settings], selected.index)
 		}
 		g.members = append(g.members, selected.index)
 		g.fastest = max(g.fastest, m.GoodputBPS)
-		g.lowestRTT = min(g.lowestRTT, d.SenderMeanRTTUS)
+
 	}
-	number := 0
+	number, latencyGroup := 0, 0
 	for _, g := range groups {
 		if len(g.members) < 2 {
 			rows[g.members[0]].State = "single_sample"
@@ -265,7 +265,29 @@ func compareQualityRows(ids []string, reads map[string]pathRankingRead, from, un
 			row := &rows[i]
 			row.Group = number
 			row.BestSpeed = *row.GoodputBPS == g.fastest
-			row.BestLatency = g.senderSettings != "" && row.RTTMS != nil && *row.RTTMS == float64(g.lowestRTT)/1000
+		}
+		// A missing TCP observation must not invalidate other comparable
+		// senders. Assign stable subgroups in selection order.
+		byIndex := map[int][]int{}
+		for _, indices := range g.senders {
+			if len(indices) > 1 {
+				byIndex[indices[0]] = indices
+			}
+		}
+		for _, i := range g.members {
+			indices := byIndex[i]
+			if len(indices) == 0 {
+				continue
+			}
+			latencyGroup++
+			low := *rows[i].RTTMS
+			for _, j := range indices {
+				low = min(low, *rows[j].RTTMS)
+			}
+			for _, j := range indices {
+				rows[j].LatencyGroup = latencyGroup
+				rows[j].BestLatency = *rows[j].RTTMS == low
+			}
 		}
 	}
 	return rows
