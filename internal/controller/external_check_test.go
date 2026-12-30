@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -109,6 +111,37 @@ func checkExternalAccess(t *testing.T, ctx context.Context, s *Store, endpoint s
 		_, e := s.SaveAccessClient(ctx, change, "fixture-owner")
 		must(e)
 		return tok
+	}
+	limited := makeClient("auto-limited", AccessGrant{"automatic_checks", "node-a", "*", ""}, AccessGrant{"automatic_checks_save", "node-a", "*", ""})
+	autoReader := makeClient("auto-reader", AccessGrant{"automatic_checks", "*", "*", ""})
+	call(limited, "automatic_checks", accessEmpty{}, 403)
+	var auto AutomaticOverview
+	must(json.Unmarshal(call(autoReader, "automatic_checks", accessEmpty{}, 200), &auto))
+	if !auto.Policy.Enabled || auto.Policy.IntervalSeconds != 300 {
+		t.Fatal("fresh automatic policy")
+	}
+	change := AutomaticChange{WriterGeneration: auto.Policy.WriterGeneration, ExpectedRevision: auto.Policy.Revision, IntervalSeconds: 123}
+	rotating := makeClient("auto-revoked", AccessGrant{"automatic_checks_save", "*", "*", ""})
+	principal, err := s.authenticateAccess(ctx, protocol.Digest([]byte(rotating)))
+	must(err)
+	_, err = s.RevokeAccessClient(ctx, AccessRevocation{ID: principal.ID, ExpectedRevision: principal.Revision, Revision: diagnostic.NewRequestID()}, "fixture-owner")
+	must(err)
+	if _, err = s.setAutomaticChecks(ctx, change, principal.actor(), &principal); !errors.Is(err, ErrDenied) {
+		t.Fatal("admitted stale access client", err)
+	}
+	call(limited, "automatic_checks_save", change, 403)
+	call(autoReader, "automatic_checks_save", change, 403)
+	call(owner, "automatic_checks_save", change, 200)
+	call(owner, "automatic_checks_save", change, 200)
+	change.Enabled = true
+	call(owner, "automatic_checks_save", change, 400)
+	change.ConfirmPublic = true
+	call(owner, "automatic_checks_save", change, 409)
+	change.ExpectedRevision++
+	call(owner, "automatic_checks_save", change, 200)
+	must(json.Unmarshal(call(autoReader, "automatic_checks", accessEmpty{}, 200), &auto))
+	if !auto.Policy.Enabled || auto.Policy.IntervalSeconds != 123 || observer.calls.Load() != 0 {
+		t.Fatal("policy save or read emitted public traffic")
 	}
 	partial := makeClient("public-partial", AccessGrant{"external_check", "node-a", "*", ""}, AccessGrant{"external_health", "node-a", "*", ""})
 	reader := makeClient("public-reader", AccessGrant{"external_health", "*", "*", ""})

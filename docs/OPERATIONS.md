@@ -4832,17 +4832,77 @@ historical admission status.
 
 ### Public connection checks
 
+#### Automatic checks
+
+New ordinary Controllers start with Check-Host enabled every 300 seconds.
+**The IP, TCP port if selected and results may become public.** Check
+authorization before enrolling agents or adding services. In Overview the
+Owner can pause, resume or change the interval in seconds. Pausing prevents
+new reservations. Work already admitted can finish. Restart preserves the
+schedule. A recovered writer starts paused and needs its own decision.
+Use a fresh Preview database. Existing Preview databases are never upgraded
+or discarded automatically.
+
+- Enrolled nodes contribute Ping candidates from recent, unambiguous Agent
+  network discovery. Controller access addresses and Spoof source material
+  are not inventory sources. Known managed overlay addresses/interfaces are
+  excluded. Discovery cannot establish ownership of a reported IP.
+- Active services contribute public numeric ingress addresses, including
+  those without bindings. TCP, HTTP and HTTPS use TCP with the listed port.
+  Other protocols use Ping only. No DNS expansion or UDP service verdict.
+  A service editor can change future public targets even without policy
+  permission. Delegate service editing and Agent enrollment accordingly.
+- The Controller runs independently of browsers. It spaces requests over
+  the interval, sharing one measurement per method, IP and port. Capacity,
+  provider failures and exponential backoff can delay a cycle. Negative
+  observer results alone do not trigger provider backoff. Only the latest
+  receipt and a pending attempt are needed for display. A sample becomes
+  stale after two intervals or the attempt budget, whichever is longer.
+- The Owner sees current targets in Overview and related entries on current
+  connection details. Inspect Iran and comparison locations separately.
+  A timeout is unconfirmed. Missing observations are not failures.
+  Refreshing or opening a page does not submit a check.
+
+Use `nodrix ops -socket "$CONTROLLER_SOCKET" automatic-checks` to read
+and `automatic-checks-save` with JSON on stdin to change the policy.
+Local GET/POST use `/v1/automatic-checks`. Delegated API and MCP operations
+`automatic_checks` and `automatic_checks_save` require explicit fleet scope
+(`*`). Copy `policy.writer_generation` and `policy.revision` into
+`writer_generation` and `expected_revision`. Supply `enabled`, positive
+whole `interval_seconds` and `confirm_public` (true when enabling).
+Refresh after a conflicting edit.
+
+Optional Controller JSON object `public_checks` tunes operational defaults.
+Use nonnegative, representable values. Omitted or zero selects the default.
+No API key is required. Allow Controller HTTPS to check-host.net.
+
+| Key | Default | Purpose |
+| --- | ---: | --- |
+| `node_source_age_seconds` | 900 | Maximum source age for node discovery |
+| `node_receipt_age_seconds` | 900 | Maximum receipt age for node discovery |
+| `observers_per_region` | 2 | Requested observers per region, subject to availability |
+| `concurrency` | 2 | Simultaneous automatic attempts |
+| `max_backoff_seconds` | 3600 | Backoff ceiling, never below normal spacing |
+| `timeout_ms` | 0 | Override both adapter (10 s) and attempt (15 s) budgets |
+| `poll_interval_ms` | 1000 | Provider result poll interval, keep below the adapter budget |
+| `response_bytes` | 1048576 | Maximum bytes per provider response |
+
+Set both discovery ages in line with Agent capability publication intervals.
+Provider options apply to manual and automatic requests. External limits
+and shorter caller deadlines still apply.
+
+#### One-time checks
+
 Open a current connection in Connections or Monitoring and expand the
 Check-Host form. Select a **public IP you are authorized to test**, then
 choose Ping or TCP with the intended port. Confirm disclosure before each
 new check. [Check-Host](https://check-host.net/about/api) may publish the
 target and results. The Controller sends the numeric address, optional TCP
 port and selected observer identifiers. No path names, private probe
-definitions, login material or URLs are sent. No public check runs on
-page load, refresh or restart.
+definitions, login material or URLs are sent. The manual operation is independent of the schedule.
 
 Check-Host discovers available locations at submission. The adapter
-selects up to two Iranian networks and two comparison networks with
+by default selects up to two Iranian networks and two comparison networks with
 distinct ASNs when available. Locations are provider-reported. An absent
 Iranian observation means no measurement there. Compare the same IP,
 method and port within the same run. Check the individual rows when a
@@ -4881,10 +4941,10 @@ before submission. A duplicate returns the receipt without repeating
 the external effect. Newer admissions take precedence even if an older
 measurement finishes later. After an interrupted request, inspect its
 receipt before deciding to submit a new ID. Provider IO is bounded by
-the request deadline and a ten-second adapter budget. The Controller
+the request deadline and the adapter budget (ten seconds by default). The Controller
 reserves a portion of the remaining time to persist partial results and
 return them before the response deadline. The Controller
-reports an unfinished reservation as interrupted after fifteen seconds.
+reports an unfinished reservation as interrupted after the attempt budget (fifteen seconds by default).
 An interrupted submission may already have reached the provider.
 
 Scoped initiation requires both `external_check` and `connection_detail`

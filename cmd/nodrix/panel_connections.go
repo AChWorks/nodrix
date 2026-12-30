@@ -218,6 +218,7 @@ func (p *panel) operationalConnectionDetail(w http.ResponseWriter, r *http.Reque
 	}
 	p.fillConnectionTraffic(ctx, r, s, &v)
 	p.fillConnectionCorrection(ctx, s, &v)
+	p.readAutomaticChecks(ctx, &v)
 	p.render(w, r, v, 200)
 }
 func newPanelConnectionDraft(values url.Values) *panelConnectionDraft {

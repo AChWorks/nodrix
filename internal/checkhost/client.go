@@ -1,4 +1,4 @@
-// Package checkhost translates on-demand public Check-Host observations.
+// Package checkhost translates public Check-Host observations.
 // It does not resolve targets, infer path health or expose provider reports.
 package checkhost
 
@@ -27,7 +27,11 @@ const (
 
 // Client's zero value uses the public HTTPS API. Only tests supply a transport.
 type Client struct {
-	transport http.RoundTripper
+	transport          http.RoundTripper
+	Timeout            time.Duration
+	PollInterval       time.Duration
+	ResponseBytes      int64
+	ObserversPerRegion int
 }
 
 func interrupted(ctx context.Context) string {
@@ -68,11 +72,15 @@ func (c Client) get(ctx context.Context, path string, out any) string {
 	default:
 		return "unavailable"
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	limit := c.ResponseBytes
+	if limit <= 0 {
+		limit = maxResponse
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if ctx.Err() != nil {
 		return interrupted(ctx)
 	}
-	if err != nil || len(body) > maxResponse || json.Unmarshal(body, out) != nil {
+	if err != nil || int64(len(body)) > limit || json.Unmarshal(body, out) != nil {
 		return "unavailable"
 	}
 	return ""
@@ -101,7 +109,13 @@ func (c Client) Measure(ctx context.Context, method string, address netip.Addr, 
 	default:
 		return result
 	}
-	ctx, cancel := context.WithTimeout(ctx, budget)
+	if c.Timeout <= 0 {
+		c.Timeout = budget
+	}
+	if c.PollInterval <= 0 {
+		c.PollInterval = time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 	var discovery struct {
 		Nodes map[string]jsontext.Value `json:"nodes"`
@@ -110,7 +124,10 @@ func (c Client) Measure(ctx context.Context, method string, address netip.Addr, 
 		result.State = state
 		return result
 	}
-	selected := choose(discovery.Nodes)
+	if c.ObserversPerRegion <= 0 {
+		c.ObserversPerRegion = perRegion
+	}
+	selected := choose(discovery.Nodes, c.ObserversPerRegion)
 	if len(selected) == 0 {
 		if discovery.Nodes != nil {
 			result.State = "inconclusive"
@@ -159,7 +176,7 @@ func (c Client) poll(ctx context.Context, id, method string, address netip.Addr,
 		select {
 		case <-ctx.Done():
 			return interrupted(ctx)
-		case <-time.After(time.Second):
+		case <-time.After(c.PollInterval):
 		}
 		var snapshot map[string]jsontext.Value
 		if state := c.get(ctx, "/check-result/"+id, &snapshot); state != "" {
@@ -168,7 +185,7 @@ func (c Client) poll(ctx context.Context, id, method string, address netip.Addr,
 		if snapshot == nil {
 			return "unavailable"
 		}
-		pending, known := false, 0
+		pending, iran, other := false, 0, 0
 		for i := range observations {
 			o := &observations[i]
 			if o.Reason == "no_result" {
@@ -177,19 +194,23 @@ func (c Client) poll(ctx context.Context, id, method string, address netip.Addr,
 					pending = true
 					continue
 				}
-				o.Outcome, o.Reason, o.LatencyMS = decode(method, address, raw)
+				o.Outcome, o.Reason, o.LatencyMS = decode(method, address, raw, c.Timeout)
 			}
 			if o.Outcome != "unknown" {
-				known++
+				if o.Location.Country == "ir" {
+					iran++
+				} else {
+					other++
+				}
 			}
 		}
 		if !pending {
-			switch known {
-			case 0:
+			switch {
+			case iran == 0 && other == 0:
 				// The provider returned a snapshot, but none of the observers
 				// obtained usable evidence about the endpoint.
 				return "inconclusive"
-			case 2 * perRegion:
+			case iran == c.ObserversPerRegion && other == c.ObserversPerRegion:
 				return "complete"
 			default:
 				return "partial"

@@ -64,11 +64,14 @@ func (v ExternalCheck) target() (netip.Addr, error) {
 // A fresh response only answers the selected method at the specified public
 // endpoint. Never merge a private check, a different port or an older run.
 func (r *ExternalReport) assess(at time.Time, age time.Duration) {
+	r.assessWithin(at, age, externalBudget)
+}
+func (r *ExternalReport) assessWithin(at time.Time, age, timeout time.Duration) {
 	r.Signal, r.Iran, r.Other = "unmeasured", "unmeasured", "unmeasured"
 	r.Freshness = "unknown"
 	if r.CompletedAt.IsZero() {
 		r.State = "running"
-		if at.Sub(r.StartedAt) > externalBudget {
+		if at.Sub(r.StartedAt) > timeout {
 			r.State = "interrupted"
 		}
 	} else if !r.CompletedAt.Before(r.StartedAt) && !at.Before(r.CompletedAt) {
@@ -131,14 +134,8 @@ func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor str
 			if p.requirePairs("external_check", "", scope) != nil || p.requirePairs("connection_detail", "", scope) != nil {
 				return accessDenied()
 			}
-			if p.human == nil {
-				current, e := scanAccess(tx.QueryRow(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE id=$2 AND human_account_id IS NULL FOR SHARE", s.writerGeneration, p.ID))
-				if e != nil && !errors.Is(e, pgx.ErrNoRows) {
-					return e
-				}
-				if current.State != "active" || current.Revision != p.Revision || current.authorityGeneration != p.AuthorityGeneration || current.digest != p.credentialDigest {
-					return accessDenied()
-				}
+			if e := s.checkPublicCaller(ctx, tx, p); e != nil {
+				return e
 			}
 		}
 		if d.Retired || d.CurrentRevision != v.Revision {
@@ -165,7 +162,7 @@ func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor str
 		}
 		out.Kind, out.ID, out.Revision, out.RequestID = v.Kind, v.ID, v.Revision, v.RequestID
 		out.Provider, out.Method, out.Address, out.Port = v.Provider, v.Method, v.Address, v.Port
-		out.assess(at, DefaultDiscoveryPolicy().ReceiptMaxAge)
+		out.assessWithin(at, DefaultDiscoveryPolicy().ReceiptMaxAge, s.externalTimeout())
 		return nil
 	})
 	if err != nil {
@@ -181,7 +178,7 @@ func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor str
 	}
 	// A pending observer must not consume the entire API / MCP write
 	// deadline. Leave time for the durable update and response serialization.
-	budget := externalBudget
+	budget := s.externalTimeout()
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining := time.Until(deadline)
 		budget = min(budget, remaining-min(remaining/5, 500*time.Millisecond))
@@ -201,7 +198,7 @@ func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor str
 		return ExternalReport{}, diagnostic.Wrap("external_check.complete", err)
 	}
 	out.ExternalMeasurement = result
-	out.assess(at, DefaultDiscoveryPolicy().ReceiptMaxAge)
+	out.assessWithin(at, DefaultDiscoveryPolicy().ReceiptMaxAge, s.externalTimeout())
 	return out.receipt(disclose), nil
 }
 
@@ -215,3 +212,19 @@ func (r ExternalReport) receipt(disclose bool) ExternalReport {
 
 // Validate checks the explicit submission before any provider or database IO.
 func (v ExternalCheck) Validate() error { _, err := v.target(); return err }
+
+// Revalidate machine credentials after the catalog lock is acquired. A
+// human-bound request is independently checked by catalogWrite at commit.
+func (s *Store) checkPublicCaller(ctx context.Context, tx pgx.Tx, p *accessPrincipal) error {
+	if p == nil || p.human != nil {
+		return nil
+	}
+	current, e := scanAccess(tx.QueryRow(ctx, "SELECT "+accessColumns+" FROM api_clients WHERE id=$2 AND human_account_id IS NULL FOR SHARE", s.writerGeneration, p.ID))
+	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		return e
+	}
+	if current.State != "active" || current.Revision != p.Revision || current.authorityGeneration != p.AuthorityGeneration || current.digest != p.credentialDigest {
+		return accessDenied()
+	}
+	return nil
+}

@@ -51,23 +51,24 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 }
 
 type controllerConfig struct {
-	ClientRenewal       *clientRenewalConfig `json:"client_renewal,omitempty"`
-	DSN                 string               `json:"dsn"`
-	Epoch               string               `json:"epoch"`
-	Socket              string               `json:"socket"`
-	Listen              string               `json:"listen"`
-	TLS                 tlsFiles             `json:"tls"`
-	LocalOwners         []uint32             `json:"local_owners"`
-	RequestBytes        int64                `json:"request_bytes"`
-	RequestTimeout      duration             `json:"request_timeout"`
-	TelemetryRetention  json.RawMessage      `json:"telemetry_retention,omitempty"`
-	BackupSchedules     json.RawMessage      `json:"backup_schedules,omitempty"`
-	PathSchedules       json.RawMessage      `json:"path_schedules,omitempty"`
-	ProbeHealthPolicies json.RawMessage      `json:"probe_health_policies,omitempty"`
-	Alerting            json.RawMessage      `json:"alerting,omitempty"`
-	BackupDeliveries    json.RawMessage      `json:"backup_deliveries,omitempty"`
-	BackupRetention     json.RawMessage      `json:"backup_retention,omitempty"`
-	RemoteAccess        *remoteAccessConfig  `json:"remote_access,omitempty"`
+	PublicChecks        *controller.PublicCheckOptions `json:"public_checks,omitempty"`
+	ClientRenewal       *clientRenewalConfig           `json:"client_renewal,omitempty"`
+	DSN                 string                         `json:"dsn"`
+	Epoch               string                         `json:"epoch"`
+	Socket              string                         `json:"socket"`
+	Listen              string                         `json:"listen"`
+	TLS                 tlsFiles                       `json:"tls"`
+	LocalOwners         []uint32                       `json:"local_owners"`
+	RequestBytes        int64                          `json:"request_bytes"`
+	RequestTimeout      duration                       `json:"request_timeout"`
+	TelemetryRetention  json.RawMessage                `json:"telemetry_retention,omitempty"`
+	BackupSchedules     json.RawMessage                `json:"backup_schedules,omitempty"`
+	PathSchedules       json.RawMessage                `json:"path_schedules,omitempty"`
+	ProbeHealthPolicies json.RawMessage                `json:"probe_health_policies,omitempty"`
+	Alerting            json.RawMessage                `json:"alerting,omitempty"`
+	BackupDeliveries    json.RawMessage                `json:"backup_deliveries,omitempty"`
+	BackupRetention     json.RawMessage                `json:"backup_retention,omitempty"`
+	RemoteAccess        *remoteAccessConfig            `json:"remote_access,omitempty"`
 }
 type nativeServiceConfig struct {
 	Binary           string                                    `json:"binary"`
@@ -355,7 +356,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	remote := &http.Server{Handler: bound(s.RemoteWithRenewal(time.Duration(c.RequestTimeout), runtime.clientIssuer()), c.RequestBytes), ReadHeaderTimeout: time.Duration(c.RequestTimeout), ReadTimeout: time.Duration(c.RequestTimeout), WriteTimeout: time.Duration(c.RequestTimeout)}
 	slog.Info("controller ready", "epoch", c.Epoch, "address", tcp.Addr().String(), "local_socket", c.Socket)
 	var workers []func(context.Context)
-	workers = append(workers, manager.run)
+	workers = append(workers, manager.run, s.RunAutomaticChecks)
 	var panelCreationOwner string
 	workers = append(workers, func(ctx context.Context) {
 		s.RunCreationPlans(ctx, owner, panelCreationOwner, time.Duration(c.RequestTimeout))

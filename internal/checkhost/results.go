@@ -4,20 +4,21 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/netip"
+	"time"
 )
 
-func decode(method string, address netip.Addr, raw jsontext.Value) (string, string, *float64) {
+func decode(method string, address netip.Addr, raw jsontext.Value, timeout time.Duration) (string, string, *float64) {
 	var rows []jsontext.Value
 	if json.Unmarshal(raw, &rows) != nil || len(rows) != 1 {
 		return "unknown", "invalid_result", nil
 	}
 	if method == "tcp" {
-		return tcp(address, rows[0])
+		return tcp(address, rows[0], timeout)
 	}
-	return ping(address, rows[0])
+	return ping(address, rows[0], timeout)
 }
 
-func tcp(address netip.Addr, raw jsontext.Value) (string, string, *float64) {
+func tcp(address netip.Addr, raw jsontext.Value, timeout time.Duration) (string, string, *float64) {
 	var reply struct {
 		Error   *string    `json:"error"`
 		Address netip.Addr `json:"address"`
@@ -39,7 +40,7 @@ func tcp(address netip.Addr, raw jsontext.Value) (string, string, *float64) {
 			return "unknown", "observer_error", nil
 		}
 	}
-	if reply.Address != address || reply.Time == nil || *reply.Time < 0 || *reply.Time > budget.Seconds() {
+	if reply.Address != address || reply.Time == nil || *reply.Time < 0 || *reply.Time > timeout.Seconds() {
 		return "unknown", "invalid_result", nil
 	}
 	ms := *reply.Time * 1000
@@ -49,7 +50,7 @@ func tcp(address netip.Addr, raw jsontext.Value) (string, string, *float64) {
 // Check-Host reports [status, seconds, optional IP] per attempt. Latency
 // is the mean of successful replies only. Missing replies alone cannot
 // distinguish ICMP policy from an unreachable endpoint or path.
-func ping(address netip.Addr, raw jsontext.Value) (string, string, *float64) {
+func ping(address netip.Addr, raw jsontext.Value, timeout time.Duration) (string, string, *float64) {
 	var attempts [][]jsontext.Value
 	if json.Unmarshal(raw, &attempts) != nil || len(attempts) == 0 {
 		return "unknown", "invalid_result", nil
@@ -64,7 +65,7 @@ func ping(address netip.Addr, raw jsontext.Value) (string, string, *float64) {
 		var elapsed float64
 		if len(attempt) < 2 || len(attempt) > 3 || json.Unmarshal(attempt[0], &status) != nil ||
 			attempt[1].Kind() != '0' || json.Unmarshal(attempt[1], &elapsed) != nil ||
-			elapsed < 0 || elapsed > budget.Seconds() {
+			elapsed < 0 || elapsed > timeout.Seconds() {
 			return "unknown", "invalid_result", nil
 		}
 		if len(attempt) == 3 {

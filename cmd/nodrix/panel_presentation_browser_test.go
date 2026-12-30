@@ -91,7 +91,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
 		}
 		v.Ops.MonitoringOverview.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: 6, Recent: 1, Unqualified: 5}, Preview: nodes}
+		v.Ops.Automatic = automaticFixture(at)
 	case "overview_empty":
+		v.Ops.Automatic = automaticSummary(controller.AutomaticOverview{Policy: controller.AutomaticPolicy{IntervalSeconds: 300}})
 		v.Page = "overview"
 		v.Ops.Overview.Nodes, v.Ops.Overview.Resources, v.Ops.Overview.Jobs = nil, nil, nil
 		v.Ops.Jobs = nil
@@ -526,6 +528,10 @@ func panelPresentationFixture(lang, page string) panelPage {
 			{CreationPairMember: controller.CreationPairMember{Selection: missing, Admission: "selected_record", RecordState: "unknown"}, RuntimeState: "unknown", PeerState: "unmeasured", PayloadState: "unmeasured"},
 		}}}
 		v.Ops.Connection.Evidence.Pair = &controller.CreationPair{NodeA: old.Node, NodeB: second.Node}
+		if page == "connection_detail" {
+			v.Ops.Automatic = automaticFixture(at)
+			v.Ops.Connection.CanExternalCheck = true
+		}
 		if page == "connection_detail_error" {
 			v.Error = "fixture connection failure"
 		}
