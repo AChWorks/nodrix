@@ -68,8 +68,8 @@ read_absolute_path() {
 }
 
 main() {
-    local version='v1.0.0-preview.4'
-    local digest='3f38e78d9283f8ae7c093967deb8746a2ddf28e8e727e646e7935c0b5a16b6b4'
+    local version='v1.0.0-preview.5'
+    local digest='276490ea08000dbb9ce7eef86516e219b1a4e9fe8dbdf310c2df118317ab47f3'
     local asset='install-controller-linux-amd64.sh'
     # This verified release supports native first-install domain ACME.
     # Keep capability selection bound to the exact published pin.
