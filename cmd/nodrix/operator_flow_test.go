@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,8 +20,11 @@ func TestOperatorInputKeepsContext(t *testing.T) {
 		{"1\n1\ncontroller\n\n\n\nmaybe\n/back\n0\n0\n", "Adopt an existing", "Version store"},
 		{"1\n21\nwrong\n0\n0\n0\n", "Select: ", "Recover existing Agent"},
 		{"1\n14\ncontroller\n\n\n\n\nbadport\n/back\n0\n0\n", "Management TLS listen", "Request bytes"},
+		{"1\n14\ncontroller\n\n\n\n\n127.0.0.1:99999\n/back\n0\n0\n", "Management TLS listen", "Request bytes"},
+		{"5\n1\n/archive.zip\n/controller.json\n\n/back\n0\n0\n", "plan: ", "config (optional): "},
 		{"1\n2\n/nonexistent-operator-test-plan\n/back\n0\n0\n", "Protected installation plan", "Installation & setup\n"},
 		{"4\nbad*\n/back\n0\n", "Exact installed systemd", "Native service logs\n"},
+		{"5\n7\n/controller\n/backup.zip\nbad\n/back\n0\n0\n", "history-scope (", "archive: "},
 		{"5\n2\n\n/back\n0\n0\n", "archive: ", "Apply\n"},
 		{"3\n1\n5\nnot valid\n/back\n0\n0\n0\n", "Node ID: ", "Guided node registration"},
 		{"3\n3\n1\n\n\nunknown\n/back\n0\n0\n0\n", "Job state (optional)", "Search (optional)"},
@@ -100,5 +104,46 @@ func TestOpsSafeArgumentDiagnostics(t *testing.T) {
 		if err == nil || out.Len() != 0 || logs.Len() != 0 || !strings.Contains(diagnostic.Describe(err).Cause, tc.want) || strings.Contains(diagnostic.Describe(err).Cause, "bad-private-value") {
 			t.Fatal(tc.arg, err, out.String(), logs.String())
 		}
+	}
+}
+
+func TestOperatorPrefixAndPortCorrection(t *testing.T) {
+	for _, key := range []string{"local", "peer"} {
+		var out bytes.Buffer
+		c := operatorConsole{ctx: context.Background(), in: bufio.NewReader(strings.NewReader("198.18.0.2\n198.18.0.2/30\n")), out: &out, lang: "en"}
+		got, err := c.field(consoleField{key, "CIDR", "", true}, "", "resource")
+		if err != nil || got != "198.18.0.2/30" || strings.Count(out.String(), "CIDR: ") != 2 {
+			t.Fatal(got, err, out.String())
+		}
+	}
+	if validListenAddress("127.0.0.1:99999") || !validListenAddress("[::1]:0") || !validListenAddress(":https") {
+		t.Fatal("unexpected TCP port handling")
+	}
+}
+
+func TestOperatorRetainsSelectedDocumentPath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/operation.json", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	var calls atomic.Int32
+	sock := operatorTestSocket(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); io.WriteString(w, "{}") })
+	c := operatorConsole{ctx: context.Background(), in: bufio.NewReader(strings.NewReader(dir + "/missing/../operation.json\n" + dir + "/operation.json\n/back\n")), out: &out, socket: sock, lang: "en"}
+	err := c.ops(consoleAction{action: "submit", body: true, confirm: true})
+	if !errors.Is(err, errConsoleBack) || calls.Load() != 0 || strings.Count(out.String(), "Protected typed JSON document path") != 2 || strings.Count(out.String(), "SHA256:") != 1 || strings.Contains(out.String(), "Choose yes or no.") {
+		t.Fatal(err, calls.Load(), out.String())
+	}
+}
+
+func TestOperatorRecoveryPlanInputs(t *testing.T) {
+	var out, prompts bytes.Buffer
+	err := runRecoveryCommand(context.Background(), nil, strings.NewReader("1\n/archive\n/config\n\n/back\n۰\n"), &out, &prompts)
+	if err != nil || out.Len() != 0 || strings.Count(prompts.String(), "plan: ") != 2 || strings.Count(prompts.String(), "archive: ") != 1 || strings.Contains(prompts.String(), "Unknown selection") {
+		t.Fatal(err, prompts.String())
+	}
+	err = runRecoveryCommand(context.Background(), []string{"plan", "-archive", "/missing", "-config", "/config"}, nil, &out, &prompts)
+	if err == nil || !strings.Contains(diagnostic.Describe(err).Cause, "-plan FILE") {
+		t.Fatal(err)
 	}
 }

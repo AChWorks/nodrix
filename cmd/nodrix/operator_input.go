@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -33,7 +32,7 @@ func (c *operatorConsole) identifier(en, fa, def string) (string, error) {
 }
 
 func (c *operatorConsole) endpoint(en, fa, def string) (string, error) {
-	return c.checked(en, fa, def, true, func(s string) bool { _, _, err := net.SplitHostPort(s); return err == nil }, "Use host:port, for example 127.0.0.1:7443.", "آدرس و پورت را به شکل 127.0.0.1:7443 وارد کنید.")
+	return c.checked(en, fa, def, true, validListenAddress, "Use host:port, for example 127.0.0.1:7443.", "آدرس و پورت را به شکل 127.0.0.1:7443 وارد کنید.")
 }
 
 func (c *operatorConsole) field(f consoleField, def, action string) (string, error) {
@@ -51,7 +50,11 @@ func (c *operatorConsole) field(f consoleField, def, action string) (string, err
 			options := strings.Join(states, ", ")
 			return c.checked(f.en, f.fa, def, false, func(v string) bool { return slices.Contains(states, v) }, "Leave empty or choose "+options, "خالی بگذارید یا انتخاب کنید "+options)
 		}
-	case "ip", "underlay_local", "underlay_peer", "peer", "source", "destination":
+	case "local", "peer":
+		if action == "resource" {
+			return c.checked(f.en, f.fa, def, f.required, func(v string) bool { p, err := netip.ParsePrefix(v); return err == nil && p.Addr().Is4() }, "Enter an IPv4 prefix such as 192.0.2.1/30.", "آدرس IPv4 با پیشوند مانند 192.0.2.1/30 وارد کنید.")
+		}
+	case "ip", "underlay_local", "underlay_peer", "source", "destination":
 		if action == "resource" {
 			return c.checked(f.en, f.fa, def, f.required, func(v string) bool { ip, err := netip.ParseAddr(v); return err == nil && ip.Is4() }, "Enter an IPv4 address such as 192.0.2.1.", "یک آدرس IPv4 مانند 192.0.2.1 وارد کنید.")
 		}

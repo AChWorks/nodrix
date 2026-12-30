@@ -436,7 +436,7 @@ func (c *operatorConsole) ops(a consoleAction) error {
 	var raw []byte
 	if a.body {
 		for {
-			path, err := c.absPath("Protected typed JSON document path", "مسیر سند JSON ساخت‌یافته و محافظت‌شده", "")
+			path, err := c.checked("Protected typed JSON document path", "مسیر سند JSON ساخت‌یافته و محافظت‌شده", "", true, filepath.IsAbs, "Use an absolute local path.", "مسیر محلی مطلق را وارد کنید.")
 			if err != nil {
 				return err
 			}

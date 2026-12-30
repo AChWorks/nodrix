@@ -71,7 +71,7 @@ func TestRecoveryOperatorOfflineAndMenu(t *testing.T) {
 	// The interactive flow delegates to the same command and returns to
 	// the menu after an error. Canceling apply makes no record.
 	var result, prompts bytes.Buffer
-	input := "invalid\n1\n" + archive + "\n\n\n\n2\n" + archive + "\n\n" + filepath.Join(dir, "unused") + "\nno\n0\n"
+	input := "invalid\n1\n" + archive + "\n\n2\n" + archive + "\n/controller.json\n" + filepath.Join(dir, "unused") + "\nno\n0\n"
 	if err := runRecoveryCommand(ctx, nil, strings.NewReader(input), &result, &prompts); err != nil ||
 		!strings.Contains(prompts.String(), "Canceled; no effect.") || !strings.Contains(result.String(), "source_inspected") {
 		t.Fatal("interactive plan/cancel flow", err)

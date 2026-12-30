@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"github.com/AChWorks/nodrix/internal/agent"
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -123,6 +122,9 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 			SHA256 string `json:"sha256"`
 		}{"reassembled_verified", result.Bytes, result.SHA256})
 	case "plan":
+		if *configPath != "" && *plan == "" {
+			return operatorError("plan", "select -plan FILE with -config, or omit -config for source inspection")
+		}
 		var uid *uint32
 		if *daemon != "" {
 			n, err := strconv.ParseUint(*daemon, 10, 32)
@@ -204,14 +206,12 @@ type recoveryMenuAction struct {
 // selections, fields and effect-confirmation semantics.
 func (a recoveryMenuAction) optionalField(field string) bool {
 	switch field {
-	case "agent-config", "replacement", "previous", "writer-generation", "controller-client-ca", "registration", "history-scope", "references":
+	case "agent-config", "replacement", "previous", "writer-generation", "controller-client-ca", "registration", "references":
 		return true
 	case "client-cert":
 		return !a.confirm
 	case "config":
 		return a.args[0] == "plan" || a.args[0] == "status"
-	case "plan":
-		return a.args[0] == "plan"
 	}
 	return false
 }
@@ -233,86 +233,59 @@ func recoveryMenuActions() []recoveryMenuAction {
 // Interactive mode is a thin consumer of the same non-interactive
 // operations. It does not have another execution path or store secrets.
 func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) error {
-	reader := bufio.NewReader(in)
-	ask := func(label string) (string, error) {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		if _, err := fmt.Fprint(prompts, label+": "); err != nil {
-			return "", err
-		}
-		// A terminal or open pipe can block in ReadString after a signal.
-		// Only one prompt read is ever outstanding. On cancellation the
-		// CLI exits, releasing its input; no further prompt or operation
-		// can use that reader. The buffered result also lets a completing
-		// read return without a waiting receiver.
-		type inputResult struct {
-			line string
-			err  error
-		}
-		result := make(chan inputResult, 1)
-		go func() {
-			line, err := reader.ReadString('\n')
-			result <- inputResult{line, err}
-		}()
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case input := <-result:
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			return strings.TrimSpace(input.line), input.err
-		}
-	}
+	c := operatorConsole{ctx: ctx, in: bufio.NewReader(in), out: prompts, lang: "en"}
+	ask := func(label string) (string, error) { return c.ask(label, label, "") }
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		fmt.Fprint(prompts, "\nNODRIX Recovery\n1. Plan  2. Apply  3. Status  4. Prepare node\n5. Admit node  6. Resume  7. Backup Controller  8. Backup node  9. Node artifact status  0. Exit\n")
 		choice, err := ask("Select")
-		if errors.Is(err, io.EOF) {
+		if errors.Is(err, io.EOF) || errors.Is(err, errConsoleBack) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if choice == "0" {
+		actions := recoveryMenuActions()
+		n, e := consoleNumber(choice)
+		if e == nil && n == 0 {
 			return nil
 		}
-		actions := recoveryMenuActions()
-		n, e := strconv.Atoi(choice)
 		if e != nil || n < 1 || n > len(actions) {
 			fmt.Fprintln(prompts, "Unknown selection; choose an action.")
 			continue
 		}
 		selected := actions[n-1]
-		args, fields := selected.args, selected.fields
-		for _, field := range fields {
-			value, err := ask(field)
-			if err != nil {
-				return err
-			}
-			if value != "" {
-				args = append(args, "-"+field, value)
-			}
+		args, err := c.recoveryFields(selected)
+		if errors.Is(err, errConsoleBack) {
+			continue
+		}
+		if err != nil {
+			return err
 		}
 		if selected.confirm {
-			answer, err := ask("Confirm selected operation, applicable dependencies, isolation and recovery choices (yes/no)")
+			confirmed, err := c.yesNo("Confirm selected operation, applicable dependencies, isolation and recovery choices", "")
+			if errors.Is(err, errConsoleBack) {
+				continue
+			}
 			if err != nil {
 				return err
 			}
-			if answer != "yes" {
+			if !confirmed {
 				fmt.Fprintln(prompts, "Canceled; no effect.")
 				continue
 			}
 			args = append(args, "-confirm")
 			if selected.args[0] == "resume" {
-				answer, err := ask("If native completion is uncertain, have you independently verified termination and actual restored data (yes/no)")
+				reconciled, err := c.yesNo("If native completion is uncertain, have you independently verified termination and actual restored data", "")
+				if errors.Is(err, errConsoleBack) {
+					continue
+				}
 				if err != nil {
 					return err
 				}
-				if answer == "yes" {
+				if reconciled {
 					args = append(args, "-accept-reconciled")
 				}
 			}
@@ -320,7 +293,7 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := runRecoveryCommand(ctx, args, in, out, prompts); err != nil {
+		if err := runRecoveryCommand(ctx, args, c.in, out, prompts); err != nil {
 			fmt.Fprintln(prompts, diagnostic.Describe(err).String())
 		}
 	}

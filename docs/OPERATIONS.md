@@ -352,6 +352,13 @@ offer a summary in full-screen mode for recognized responses. At the
 details prompt, `/json` displays the full response without a second request.
 Line mode and `nodrix ops` retain the detailed output.
 
+In guided STL setup, enter plain IPv4 addresses for the underlay and
+IPv4 prefixes for both tunnel endpoints, for example `198.18.0.1/30`
+and `198.18.0.2/30`. In both recovery menus, leave the Controller config
+empty to inspect a source archive. Selecting a destination config requires
+a new plan file. The CLI equivalent uses `recovery plan -archive ZIP`
+with both `-config CONTROLLER -plan FILE` for a destination.
+
 Long numbered menus adapt to the terminal height.
 Use `/next` and `/prev` when the page indicator appears, or enter the
 original option number from any page. Line mode prints the entire menu.
