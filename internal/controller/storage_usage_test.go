@@ -6,11 +6,31 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// Keep the explicit allowlist in sync in ordinary CI. The native test
+// below checks the installed schema and rejects unrelated relations.
+func TestControllerStorageOwnedTables(t *testing.T) {
+	var want, got []string
+	tables := regexp.MustCompile(`(?im)^\s*CREATE\s+TABLE\s+(?:public\.)?(\w+)\s*\(`)
+	for _, match := range tables.FindAllStringSubmatch(schema, -1) {
+		want = append(want, match[1])
+	}
+	for _, relation := range controllerStorageRelations() {
+		got = append(got, relation.Table)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("storage tables %v differ from owned schema %v", got, want)
+	}
+}
 
 func TestControllerStorageCategoryPartial(t *testing.T) {
 	relations := controllerStorageRelations()

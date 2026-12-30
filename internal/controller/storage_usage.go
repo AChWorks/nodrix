@@ -49,6 +49,7 @@ func controllerStorageRelations() []ControllerRelationStorage {
 	return []ControllerRelationStorage{
 		{Table: "controller_identity", Category: storageOperational},
 		{Table: "nodes", Category: storageOperational},
+		{Table: "node_credentials", Category: storageOperational},
 		{Table: "node_metadata", Category: storageOperational},
 		{Table: "services", Category: storageOperational},
 		{Table: "service_revisions", Category: storageOperational},
@@ -76,6 +77,11 @@ func controllerStorageRelations() []ControllerRelationStorage {
 		{Table: "incident_transitions", Category: storageHistory},
 		{Table: "alert_deliveries", Category: storageOperational},
 		{Table: "alert_delivery_attempts", Category: storageHistory},
+		// Manual request receipts and the scheduler's policy and latest
+		// endpoint state are operational, including pending reservations.
+		{Table: "external_checks", Category: storageOperational},
+		{Table: "automatic_policy", Category: storageOperational},
+		{Table: "automatic_checks", Category: storageOperational},
 	}
 }
 
