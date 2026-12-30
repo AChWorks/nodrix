@@ -92,14 +92,14 @@ The ordinary generated Agent profile prepares the selected supported engine on f
 
 ### 5. Verify a path between two nodes
 
-After both Agents show recent contact, open **Connections → New connection**.
+After both Agents show recent contact, open **Connectivity → Connections → New connection**.
 Choose the nodes and engine, review the listener and destination, then confirm.
 Test a service you control from the intended client side through the new
 listener. Verify that the service returns the expected response.
 
 - For local engine status on Preview 5, open **Monitoring → Nodes**, select a node name and open **Collection settings**. Set **Collection mode** and the relevant source (**STL links**, **Backhaul runtime** or **FRP runtime**) to **Enabled**. Review and apply on both nodes. Each Agent briefly restarts. Wait for fresh samples.
-- For ongoing delivery checks, open the connection and choose **Set up monitoring**. Select a source that reaches the listener through the intended path. For HTTP, use a known endpoint and expected status.
-- Check **Overview** for the latest response and **Monitoring → Quality** for history. A high sample success rate can hide interruptions while the measuring Agent was offline.
+- For ongoing delivery checks, open the connection and choose **Set up monitoring**. Select a source that reaches the listener through the intended path. For **Overview → Delivery**, choose an application check such as HTTP with a known endpoint and expected status. The default TCP check only verifies the endpoint.
+- Use **Monitoring → Quality** for check history. A high sample success rate can hide interruptions while the measuring Agent was offline.
 
 ## Preview limitations
 
