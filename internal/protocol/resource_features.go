@@ -13,7 +13,7 @@ const ResourceFeatureSTLPairingWriterRecovery = "stl_pairing_writer_recovery_v1"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLSpoof, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -41,7 +41,7 @@ func (r Resource) RequiredResourceFeature() string {
 	}
 	if r.Engine == "stl" && r.Link != nil {
 		if r.Link.IsCarrier() {
-			return ResourceFeatureSTLCarrier
+			return STLResourceFeature(r.Link.Backend)
 		}
 		if r.Link.IsIPsec() {
 			return ResourceFeatureSTLProtected
@@ -65,6 +65,8 @@ func STLResourceFeature(backend string) string {
 		return ResourceFeatureSTLPlain
 	case STLModeIPsecESP, STLModeIPsecNATT:
 		return ResourceFeatureSTLProtected
+	case STLModeSpoof:
+		return ResourceFeatureSTLSpoof
 	case STLModeWSS, STLModeQUIC, STLModeMASQUE:
 		return ResourceFeatureSTLCarrier
 	case STLModeWireGuard:
@@ -181,6 +183,9 @@ func (c Command) ResourceFeatureSupported(features []string) bool {
 	}
 	// Carrier extends the same unpublished protected wire/storage family,
 	// but advertises a distinct mode codec for mixed development peers.
+	if base == ResourceFeatureSTLSpoof && !slices.Contains(features, ResourceFeatureSTLCarrier) {
+		return false
+	}
 	if c.Version == CommandSTLProtectedVersion && !slices.Contains(features, ResourceFeatureSTLProtected) {
 		return false
 	}
@@ -232,6 +237,13 @@ func (l Link) STLNativeMode() (backend, encapsulation string) {
 		return l.Backend, "udp"
 	case STLModeMASQUE:
 		return l.Backend, "tls"
+	case STLModeSpoof:
+		if l.Carrier != nil && l.Carrier.Spoof != nil {
+			switch l.Carrier.Spoof.OuterProtocol {
+			case "", "udp", "auto":
+				return l.Backend, "udp"
+			}
+		}
 	}
 	return l.Backend, "native"
 }

@@ -59,7 +59,7 @@ func stlStatusAttachment(status stlResult) (string, int) {
 		}
 	case "wireguard":
 		name, index = status.WireGuard.Interface, status.WireGuard.IfIndex
-	case protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE:
+	case protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE, protocol.STLModeSpoof:
 		if status.LocalActivation != nil {
 			name, index = status.Link.ThroughputInterface, status.LocalActivation.IfIndex
 		}

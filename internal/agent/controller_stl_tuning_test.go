@@ -36,7 +36,15 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 		v = ipsecFixtureResource(v)
 		feature = protocol.ResourceFeatureSTLProtected
 		prefix = "protected-"
-		if kind[0] == "carrier" {
+		if kind[0] == "spoof" {
+			v.Link.Backend = protocol.STLModeSpoof
+			v.Link.IPsec, v.Link.Native = nil, nil
+			v.Link.Local, v.Link.Peer = "10.0.4.1/32", "10.0.4.2/32"
+			v.Link.Carrier = &protocol.STLCarrierLink{ProviderIncarnation: "i1:11111111111111111111111111111111", Interface: "stl-fixture", Spoof: &protocol.STLSpoofConfig{
+				Role: "creator", OuterProtocol: "udp", ListenPort: 44001, PeerPort: 44002, LocalPublicKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE", PrivateMTU: protocol.STLMTUPolicy{Mode: "auto"},
+			}}
+			feature, prefix = protocol.ResourceFeatureSTLSpoof, "spoof-"
+		} else if kind[0] == "carrier" {
 			v.Link.Backend = protocol.STLModeMASQUE
 			v.Link.IPsec = nil
 			v.Link.Local, v.Link.Peer = "10.0.4.1/32", "10.0.4.2/32"
@@ -90,7 +98,11 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 		cycle(enqueue(cmd("tuning-create", "ensure", v, 0)))
 	}
 	x, r := inspect("tuning-select")
-	tune, err := protocol.STLTuningFromInspection(x, r, "tuning-mtu", protocol.STLTuning{MTU: &protocol.STLMTUPolicy{Mode: "manual", Bytes: 1360}})
+	request := protocol.STLTuning{MTU: &protocol.STLMTUPolicy{Mode: "manual", Bytes: 1360}}
+	if feature == protocol.ResourceFeatureSTLSpoof {
+		request = protocol.STLTuning{TXQueue: &protocol.STLTXQueuePolicy{Managed: true, Packets: 150}}
+	}
+	tune, err := protocol.STLTuningFromInspection(x, r, "tuning-active", request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +202,9 @@ func testSTLTuningNegotiation(t *testing.T, ctx context.Context, s *controller.S
 	if err != nil || !ok || d["present"] != true || d["desired_lifecycle"] != protocol.InstanceStopped || !reflect.DeepEqual(d["spec"], v) {
 		t.Fatal("tuned desired intent lost", out, err)
 	}
-	if isProtected && kind[0] == "carrier" {
+	if feature == protocol.ResourceFeatureSTLSpoof {
+		t.Log("STL_SPOOF_POSTGRES_MTLS_PASS")
+	} else if isProtected && kind[0] == "carrier" {
 		t.Log("STL_CARRIER_POSTGRES_MTLS_PASS")
 	} else if isProtected {
 		t.Log("STL_IPSEC_POSTGRES_MTLS_PASS")

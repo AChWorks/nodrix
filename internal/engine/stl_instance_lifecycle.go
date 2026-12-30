@@ -58,8 +58,16 @@ func stlResourceWitness(v protocol.Resource, i stlSavedIntent, status stlResult)
 }
 func stlLifecycleWitness(v protocol.Resource, i stlSavedIntent, status stlResult) bool {
 	a := status.LocalActivation
-	return stlResourceWitness(v, i, status) && a != nil &&
-		((a.State == "up" || a.State == "down") && a.IfIndex > 0 || a.State == "absent" && a.IfIndex == 0)
+	if !stlResourceWitness(v, i, status) || a == nil {
+		return false
+	}
+	if v.Link != nil && v.Link.Backend == protocol.STLModeSpoof {
+		// The provider can witness only the verified running TUN or its
+		// complete absence. A paused helper never retains a down interface.
+		return providerAdvertises(i.Link.LocalActivationSupported) && providerAdvertises(status.Link.LocalActivationSupported) &&
+			(a.State == "up" && a.IfIndex > 0 && status.Verified || a.State == "absent" && a.IfIndex == 0 && !status.Verified)
+	}
+	return (a.State == "up" || a.State == "down") && a.IfIndex > 0 || a.State == "absent" && a.IfIndex == 0
 }
 
 // Bind the selected native observation, not only the saved-intent
@@ -90,6 +98,11 @@ func (s STL) observeInstance(ctx context.Context, v protocol.Resource) (Instance
 		return InstanceObservation{}, nil, ErrForeign
 	}
 	status, statusErr := s.call(ctx, nil, "link", "status", v.Instance)
+	return observedSTLInstance(v, i, status, statusErr)
+}
+
+// The caller has already matched the exact committed resource.
+func observedSTLInstance(v protocol.Resource, i stlSavedIntent, status stlResult, statusErr error) (InstanceObservation, *STLSavedPrecondition, error) {
 	if !stlLifecycleWitness(v, i, status) {
 		return InstanceObservation{}, nil, errors.Join(errors.New("exact STL activation observation unavailable"), statusErr)
 	}

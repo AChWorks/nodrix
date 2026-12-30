@@ -119,7 +119,7 @@ func selectedResourceKernel(rows []kernelLink, id, selected string) (*kernelLink
 		possibleCarrier := selected != "" && (k.Name == selected ||
 			strings.HasPrefix(k.Alias, alias+":") ||
 			strings.HasPrefix(k.Alias, "stl:quic:"+id+":tx:") ||
-			k.Alias == "stl:masque:"+id)
+			k.Alias == "stl:masque:"+id || k.Alias == "stl:spoof:"+id)
 		if k.Alias != alias && !possibleCarrier {
 			continue
 		}

@@ -57,7 +57,7 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		actions = "create, preview, import, resume, recover-handoff, intent, observe, retire, takeover, adopt, release"
 	}
 	if mode == "carrier" {
-		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release, retire; WSS: replacement-plan, supersede, reconcile-original/vacant/repair-vacant/removed/cold-boot, arm-cold-boot; QUIC: reconcile-original/cold-boot; MASQUE: reconcile; Spoof: observe/status/retire"
+		actions = "create, preview, import, resume, observe, status, resource, takeover, adopt, release, retire; WSS: replacement-plan, supersede, reconcile-original/vacant/repair-vacant/removed/cold-boot, arm-cold-boot; QUIC: reconcile-original/cold-boot; MASQUE: reconcile; Spoof: observe/status/resource/takeover/adopt/release/retire"
 		f.StringVar(&carrier, "mode", "", "native carrier: wss, quic, masque, spoof")
 		f.StringVar(&local.CertificateFile, "certificate-file", "", "MASQUE local listener certificate path")
 		f.StringVar(&local.PrivateKeyFile, "private-key-file", "", "MASQUE local listener private key path")
@@ -101,8 +101,12 @@ func runProtectedSTLLocal(ctx context.Context, mode string, args []string, out, 
 		if carrier != "wss" && carrier != "quic" && carrier != "masque" && carrier != "spoof" {
 			return protectedSTLLocalError(mode, "select a native carrier: wss, quic, masque, spoof")
 		}
-		if carrier == "spoof" && *action != "observe" && *action != "status" && *action != "retire" {
-			return protectedSTLLocalError(mode, "Spoof uses its distinct native Setup Code workflow; observation and receipt-bound retirement are available here")
+		if carrier == protocol.STLModeSpoof {
+			switch *action {
+			case "observe", "status", "resource", "adopt", "takeover", "release", "retire":
+			default:
+				return protectedSTLLocalError(mode, "Spoof uses its distinct protected Setup Code workflow")
+			}
 		}
 		if carrier == "masque" && (*action == "create" || *action == "import") {
 			used["certificate-file"], used["private-key-file"], used["web-origin"] = true, true, true

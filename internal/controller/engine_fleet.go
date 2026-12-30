@@ -119,6 +119,10 @@ func monitoringInstanceRecordedModeRole(r protocol.Resource) (string, string) {
 			if c.QUIC != nil {
 				role = c.QUIC.Role
 			}
+		case protocol.STLModeSpoof:
+			if c.Spoof != nil {
+				role = c.Spoof.Role
+			}
 		case protocol.STLModeMASQUE:
 			if c.MASQUE != nil {
 				role = c.MASQUE.Role

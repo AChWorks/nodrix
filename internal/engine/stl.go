@@ -370,7 +370,7 @@ func preflightSTLRoutes(raw []byte, v protocol.Resource, name string) error {
 		if err := json.Unmarshal(item, &row); err != nil {
 			return errors.New("unreadable STL dependent route inventory")
 		}
-		if row.Protocol == "2" && row.Dst != "" || nativeMASQUEPeerRoute(item, row, v, name) {
+		if row.Protocol == "2" && row.Dst != "" || nativeTUNPeerRoute(item, row, v, name) {
 			continue
 		}
 		return fmt.Errorf("STL link still has non-kernel or unknown route %q; reconcile dependent routes before removal", row.Dst)
@@ -378,12 +378,12 @@ func preflightSTLRoutes(raw []byte, v protocol.Resource, name string) error {
 	return nil
 }
 
-// MASQUE installs its own direct peer /32 route (ip route add, protocol
+// MASQUE and Spoof install a direct peer /32 route (ip route add, protocol
 // boot), unlike an address-derived kernel route. Preserve the dependency
 // preflight for every other route, including different tables or metrics.
 // The selected native remove still owns the actual effect and its guards.
-func nativeMASQUEPeerRoute(raw json.RawMessage, row routeRow, v protocol.Resource, name string) bool {
-	if v.Link == nil || v.Link.Backend != protocol.STLModeMASQUE || v.Link.Carrier == nil ||
+func nativeTUNPeerRoute(raw json.RawMessage, row routeRow, v protocol.Resource, name string) bool {
+	if v.Link == nil || (v.Link.Backend != protocol.STLModeMASQUE && v.Link.Backend != protocol.STLModeSpoof) || v.Link.Carrier == nil ||
 		name == "" || name != v.Link.Carrier.Interface ||
 		row.Protocol != "3" || row.Type != "1" ||
 		row.Scope != "253" || row.Metric != 0 {

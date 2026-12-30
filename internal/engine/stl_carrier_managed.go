@@ -25,6 +25,10 @@ func carrierResource(i stlSavedIntent) (protocol.Resource, error) {
 	if !l.IsCarrier() {
 		return protocol.Resource{}, ErrForeign
 	}
+	if s.Spoof != nil {
+		spoof := *s.Spoof
+		c.Spoof = &spoof
+	}
 	b, e := l.STLNativeMode()
 	if b != s.Backend || e != s.Encapsulation {
 		return protocol.Resource{}, ErrForeign
@@ -34,10 +38,11 @@ func carrierResource(i stlSavedIntent) (protocol.Resource, error) {
 		m := s.MASQUE.STLMASQUEConfig
 		c.MASQUE = &m
 	}
-	if l.Backend == protocol.STLModeMASQUE && s.WireGuard != nil {
+	usesWG := l.Backend == protocol.STLModeWSS || l.Backend == protocol.STLModeQUIC
+	if !usesWG && s.WireGuard != nil || l.Backend == protocol.STLModeSpoof && (s.GRE != nil || s.IPIP != nil) {
 		return protocol.Resource{}, ErrForeign
 	}
-	if l.Backend != protocol.STLModeMASQUE {
+	if usesWG {
 		var err error
 		l.WireGuard, err = savedWireGuardLink(s)
 		if err != nil {
@@ -72,6 +77,14 @@ func exactCarrierIntent(v protocol.Resource, i stlSavedIntent) bool {
 		return false
 	}
 	x, y := *v.Link, *actual.Link
+	// STL pins the creator's first authenticated recipient after provisioning.
+	// The pin is provider-owned only when absent from the original selection.
+	// A supplied pin, local key, incarnation and every other field stay exact.
+	// The freshly read saved revision still fences every subsequent effect.
+	if x.Backend == protocol.STLModeSpoof && x.Carrier.Spoof.Role == "creator" &&
+		x.Carrier.Spoof.PeerPublicKey == "" && y.Backend == protocol.STLModeSpoof {
+		y.Carrier.Spoof.PeerPublicKey = ""
+	}
 	// Explicit tuning remains exact; omitted policies retain the same
 	// provider-owned semantics as ordinary native STL management.
 	x.Native, y.Native = nil, nil
@@ -150,6 +163,18 @@ func carrierClaims(l *protocol.Link) []string {
 		} else {
 			add("udp", loopback, c.ForwardUDPPort)
 		}
+	case protocol.STLModeSpoof:
+		// Only the UDP-capable receive profiles reserve public UDP endpoints.
+		// Native protocol identifiers do not denote TCP/UDP listen sockets.
+		if _, encap := l.STLNativeMode(); encap == "udp" {
+			bindings, err := l.Carrier.Spoof.ReceiveBindings(l.UnderlayLocal)
+			if err != nil {
+				return nil
+			}
+			for _, bind := range bindings {
+				add("udp", bind.Addr(), bind.Port())
+			}
+		}
 	case protocol.STLModeMASQUE:
 		c := l.Carrier.MASQUE
 		if c.Role == "listen" {
@@ -170,7 +195,7 @@ func carrierAllowsDestination(i stlSavedIntent, destination string) bool {
 	if i.Link.WireGuard != nil {
 		return wireGuardAllowsDestination(i.Link.WireGuard.ExpectedAllowedIPs, destination)
 	}
-	// Current MASQUE native capsule contract forwards only the selected
+	// MASQUE and Spoof TUNs forward only the selected
 	// private IPv4 host pair. Do not promise general routed prefixes.
 	peer, e := netip.ParsePrefix(i.Link.Peer)
 	dst, f := netip.ParseAddr(destination)
@@ -178,7 +203,7 @@ func carrierAllowsDestination(i stlSavedIntent, destination string) bool {
 }
 
 func (s STL) resolveCarrierAttachment(ctx context.Context, id, destination string, status stlResult) (string, error) {
-	i, err := s.savedIntent(ctx, id)
+	i, err := s.routeReadback().intent(ctx, id)
 	if err != nil {
 		return "", err
 	}
