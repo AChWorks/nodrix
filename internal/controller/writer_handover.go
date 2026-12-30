@@ -70,7 +70,7 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 			return out, writerConflict("handover_registration", "explicit registration and selected client identity differ")
 		}
 	}
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginPathWrite(ctx, true)
 	if err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.begin", err)
 	}
@@ -84,9 +84,6 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	}
 	if current != s.writerGeneration {
 		return out, writerConflict("handover_generation", "selected Store is no longer the current writer")
-	}
-	if err := lockPathHistory(ctx, tx, true); err != nil {
-		return out, diagnostic.Wrap("recovery.writer.handover.path_lock", err)
 	}
 	// Serialize registration, revocation and handover of this exact node.
 	var enrolled, revoked bool

@@ -28,7 +28,7 @@ func (s *Store) pathCommands(run protocol.PathRun, actor string) []protocol.Comm
 // Atomic admission of all node-scoped children. A run ID is immutable
 // across retries and recovery; no partial pair can be admitted by replay.
 func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor string) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginPathWrite(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -46,19 +46,25 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 // Serialize them before taking node locks. Normal submissions share the
 // gate and still serialize only by run ID. One gate per database keeps
 // recovery lock usage independent of the length of the saved history.
-func lockPathHistory(ctx context.Context, tx pgx.Tx, handover bool) error {
+// A waiter must observe the last commit after acquiring the lock,
+// even if the server default would pin a snapshot before the wait.
+func (s *Store) beginPathWrite(ctx context.Context, handover bool) (pgx.Tx, error) {
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, err
+	}
 	query := "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))"
 	if handover {
 		query = "SELECT pg_advisory_xact_lock(hashtextextended($1,0))"
 	}
-	_, err := tx.Exec(ctx, query, "nodrix:path-history")
-	return err
+	if _, err = tx.Exec(ctx, query, "nodrix:path-history"); err != nil {
+		tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
 }
 
 func lockPathRun(ctx context.Context, tx pgx.Tx, id string) error {
-	if err := lockPathHistory(ctx, tx, false); err != nil {
-		return err
-	}
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:path-run:"+id)
 	return err
 }

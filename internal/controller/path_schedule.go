@@ -86,12 +86,13 @@ func (s *Store) pathScheduleStatus(ctx context.Context, p PathSchedule, admit bo
 		out.State = "paused"
 		return out, nil
 	}
-	opts := pgx.TxOptions{}
-	if !admit {
-		opts.IsoLevel = pgx.RepeatableRead
-		opts.AccessMode = pgx.ReadOnly
+	var tx pgx.Tx
+	if admit {
+		// Membership must be stable from the budget read through enqueue.
+		tx, err = s.beginPathWrite(ctx, false)
+	} else {
+		tx, err = s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	}
-	tx, err := s.db.BeginTx(ctx, opts)
 	if err != nil {
 		return out, err
 	}
@@ -137,12 +138,14 @@ func (s *Store) pathScheduleStatus(ctx context.Context, p PathSchedule, admit bo
 	if p.TotalOfferedBytes != nil && (!admit || !pending) {
 		var reserved string
 		var unknown bool
-		if err = tx.QueryRow(ctx, `SELECT coalesce(sum(ceil(((command->'path_workload'->'direction'->>'bitrate')::numeric
- * (command->'path_workload'->'direction'->>'duration_seconds')::numeric
- * (command->'path_workload'->'direction'->>'streams')::numeric)/8)),0)::text,
- coalesce(bool_or(coalesce((command->'path_workload'->'direction'->>'bitrate')::numeric,0)<=0),false)
+		if err = tx.QueryRow(ctx, `WITH directions AS (
+ SELECT DISTINCT command->'path_workload'->>'run_id', command->'path_workload'->'direction'->>'direction',
+ (command->'path_workload'->'direction'->>'bitrate')::numeric AS rate,
+ (command->'path_workload'->'direction'->>'duration_seconds')::numeric AS duration,
+ (command->'path_workload'->'direction'->>'streams')::numeric AS streams
  FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->>'actor'=$1
- AND command->'path_workload'->>'role'='sender'`, p.actor()).Scan(&reserved, &unknown); err != nil {
+ ) SELECT coalesce(sum(ceil(rate*duration*streams/8)),0)::text,
+ coalesce(bool_or(coalesce(rate,0)<=0),false) FROM directions`, p.actor()).Scan(&reserved, &unknown); err != nil {
 			return out, err
 		}
 		used, ok := new(big.Int).SetString(reserved, 10)
