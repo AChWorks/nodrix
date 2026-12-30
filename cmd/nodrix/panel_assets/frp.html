@@ -1,10 +1,31 @@
+{{define "frp_options"}}
+<details><summary>{{template "panel_icon" "chevron-right"}}{{t .lang (printf "frp_%s_options" .scope)}}</summary>
+<p class="sub">{{t .lang "frp_options_hint"}}</p>
+{{if and .pair (eq .scope "server")}}<p class="sub" data-frp-when="frp_client_protocol:kcp,quic">{{t .lang "frp_udp_pair_hint"}}</p>{{end}}
+{{if eq .scope "client"}}<p class="sub" data-frp-when="frp_client_protocol:quic">{{t .lang "frp_quic_source_hint"}}</p>
+<p class="sub" data-frp-when="frp_client_protocol:wss">{{t .lang "frp_wss_hint"}}</p>{{end}}
+<div class="two-col">
+{{range frpOptionFields .scope}}
+{{$value := ""}}{{if $.values}}{{$value = $.values.Get .Key}}{{else if $.row}}{{$value = or (index $.row .Key) ""}}{{end}}
+{{$listener := and $.pair .ListenerTransport}}
+<label {{with .When $.pair}}{{if $listener}}data-operation-when="{{.}}"{{else}}data-frp-when="{{.}}"{{end}}{{end}}>{{t $.lang .Key}}
+{{if .Choices}}<span class="select-control"><select name="{{.Key}}" dir="ltr">
+<option value="">{{t $.lang "frp_login_default"}}</option>
+{{$known := false}}{{range .Choices}}<option value="{{.}}" {{if eq . $value}}{{$known = true}}selected{{end}}>{{.}}</option>{{end}}
+{{if and $value (not $known)}}<option selected value="{{$value}}">{{$value}}</option>{{end}}
+</select>{{template "panel_icon" "chevron-down"}}</span>
+{{else}}<input name="{{.Key}}" dir="ltr" value="{{$value}}">{{end}}</label>
+{{end}}
+</div></details>
+{{end}}
 {{define "frp_check"}}<label class="check"><input type="checkbox" name="{{.key}}" value="yes" {{if eq (index .page.Ops.Form .key) "yes"}}checked{{end}}>{{t .page.Lang .key}}</label>{{end}}
 {{define "frp_proxy_row"}}<fieldset data-repeat-row><legend>{{t .lang "frp_proxy"}}</legend><div class="two-col">
 <label>{{t .lang "frp_proxy_name"}}<input name="frp_proxy_name" dir="ltr" value="{{index .row "frp_proxy_name"}}"></label>
-<label>{{t .lang "transport"}}<span class="select-control"><select name="frp_proxy_protocol"><option value="tcp" {{if ne (index .row "frp_proxy_protocol") "udp"}}selected{{end}}>TCP</option><option value="udp" {{if eq (index .row "frp_proxy_protocol") "udp"}}selected{{end}}>UDP</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<label>{{t .lang "service_protocol"}}<span class="select-control"><select name="frp_proxy_protocol"><option value="tcp" {{if ne (index .row "frp_proxy_protocol") "udp"}}selected{{end}}>TCP</option><option value="udp" {{if eq (index .row "frp_proxy_protocol") "udp"}}selected{{end}}>UDP</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <label>{{t .lang "frp_proxy_backend"}}<input name="frp_proxy_backend" dir="ltr" value="{{index .row "frp_proxy_backend"}}"></label>
 <div class="field"><label>{{t .lang "frp_proxy_port"}}<input name="frp_proxy_port" dir="ltr" inputmode="numeric" value="{{index .row "frp_proxy_port"}}" placeholder="0"></label><small class="field-help" data-field-help>{{t .lang "frp_dynamic_port_help"}}</small></div>
-</div><button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "remove"}}</button></fieldset>{{end}}
+</div>{{template "frp_options" (dict "scope" "proxy" "pair" false "lang" .lang "row" .row)}}
+<button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "remove"}}</button></fieldset>{{end}}
 {{define "frp_port_row"}}<fieldset data-repeat-row><legend>{{t .lang "frp_port_range"}}</legend><div class="two-col">
 <label>{{t .lang "frp_port_start"}}<input name="frp_port_start" dir="ltr" inputmode="numeric" value="{{index .row "frp_port_start"}}"></label>
 <label>{{t .lang "frp_port_end"}}<input name="frp_port_end" dir="ltr" inputmode="numeric" value="{{index .row "frp_port_end"}}"></label>
@@ -19,6 +40,7 @@
 {{template "ops_field" (dict "page" . "key" "frp_proxy_bind")}}
 {{template "frp_check" (dict "page" . "key" "frp_force_tls")}}
 </div>
+{{template "frp_options" (dict "scope" "server" "pair" false "lang" .Lang "values" (operationFormValues .Ops.Form))}}
 <fieldset><legend>{{t .Lang "frp_port_ranges"}}</legend><p class="sub">{{t .Lang "frp_ranges_help"}}</p><div data-repeat-list>
 {{range .Ops.FRPPortRows}}{{template "frp_port_row" (dict "lang" $.Lang "row" .)}}{{else}}{{template "frp_port_row" (dict "lang" .Lang "row" (dict))}}{{end}}</div>
 <template data-repeat-template>{{template "frp_port_row" (dict "lang" .Lang "row" (dict))}}</template>
@@ -36,7 +58,8 @@
 {{template "ops_field" (dict "page" . "key" "frp_server_name")}}
 {{template "frp_check" (dict "page" . "key" "frp_system_ca")}}
 <label>{{t .Lang "frp_login_fail_exit"}}<span class="select-control"><select name="frp_login_fail_exit"><option value="">{{t .Lang "frp_login_default"}}</option><option value="yes" {{if eq (index .Ops.Form "frp_login_fail_exit") "yes"}}selected{{end}}>{{t .Lang "frp_login_exit"}}</option><option value="no" {{if eq (index .Ops.Form "frp_login_fail_exit") "no"}}selected{{end}}>{{t .Lang "frp_login_retry"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
-</div><fieldset><legend>{{t .Lang "frp_proxies"}}</legend><input type="hidden" name="frp_proxies_empty" value="{{index .Ops.Form "frp_proxies_empty"}}"><div data-repeat-list>
+</div>{{template "frp_options" (dict "scope" "client" "pair" false "lang" .Lang "values" (operationFormValues .Ops.Form))}}
+<fieldset><legend>{{t .Lang "frp_proxies"}}</legend><input type="hidden" name="frp_proxies_empty" value="{{index .Ops.Form "frp_proxies_empty"}}"><div data-repeat-list>
 {{range .Ops.FRPProxyRows}}{{template "frp_proxy_row" (dict "lang" $.Lang "row" .)}}{{else}}{{template "frp_proxy_row" (dict "lang" .Lang "row" (dict))}}{{end}}</div>
 <template data-repeat-template>{{template "frp_proxy_row" (dict "lang" .Lang "row" (dict))}}</template><button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t .Lang "frp_add_proxy"}}</button></fieldset></fieldset>
 {{if not .Ops.NativeEdit}}<fieldset><legend>{{t .Lang "frp_tls_material"}}</legend><div class="two-col">

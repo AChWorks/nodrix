@@ -53,7 +53,11 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	actor := creationPanelActor(owner)
 	s.creationCleanupAuthority.Store(&creationCleanupAuthority{panelOwner: owner})
 	endpoint := func(node, id string, port int) PairEndpoint {
-		return PairEndpoint{Node: node, Resource: protocol.Resource{Engine: "frp", Instance: id, FRP: &protocol.FRP{Credential: "fixture", Server: &protocol.FRPServer{Control: fmt.Sprintf("127.0.0.1:%d", port)}}}}
+		var options protocol.FRPServerOptions
+		if id == "direct-a" {
+			options.KCPBindPort = 24004
+		}
+		return PairEndpoint{Node: node, Resource: protocol.Resource{Engine: "frp", Instance: id, FRP: &protocol.FRP{Credential: "fixture", Server: &protocol.FRPServer{Options: options, Control: fmt.Sprintf("127.0.0.1:%d", port)}}}}
 	}
 	poll := func(node string, features []string) []protocol.Command {
 		t.Helper()
@@ -101,6 +105,20 @@ func TestConnectionDeletePostgres(t *testing.T) {
 		}
 		must(s.AcceptReceipt(ctx, c.Node, r))
 	}
+	// Successful creation queues its own read-only checks. Settle them
+	// before exercising distinct deletion inspections and retry identities.
+	finishCreation := func(workflow string, a, b protocol.Command) {
+		t.Helper()
+		accept(a, "verified", "present")
+		accept(b, "verified", "present")
+		for _, origin := range []protocol.Command{a, b} {
+			check := next(origin.Node, "inspect")
+			if check.ID != "check-"+protocol.Digest([]byte(workflow+"|"+origin.ID+"|"+origin.WriterGeneration)) {
+				t.Fatal("expected automatic creation check", check.ID)
+			}
+			inspect(check, origin, protocol.InstanceActive, protocol.InstanceActive)
+		}
+	}
 	create := func(id string, ports int) ConnectionRetirementSelection {
 		t.Helper()
 		r, e := s.PreviewPanelCreationPair(ctx, PairCreationDraft{WorkflowID: id, Pair: pair, Transfer: []PairEndpoint{endpoint(pair.NodeA, id+"-a", ports), endpoint(pair.NodeB, id+"-b", ports+1)}}, owner)
@@ -146,6 +164,9 @@ func TestConnectionDeletePostgres(t *testing.T) {
 		t.Fatal(v.Progress)
 	}
 	assertWorkflowProjectionParity(t, ctx, s, pair.NodeA, "frp:direct-a")
+	if c := poll(pair.NodeA, []string{protocol.ResourceFeatureFRP, protocol.ResourceFeatureInstanceLifecycle}); len(c) != 0 {
+		t.Fatal("old agent admitted options", c)
+	}
 	a, b := next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
 	accept(a, "verified", "present")
 	accept(b, "verified", "present")
@@ -193,8 +214,7 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	// A new connection can have shared use admitted after confirmation.
 	sel = create("shared", 24011)
 	a, b = next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
-	accept(a, "verified", "present")
-	accept(b, "verified", "present")
+	finishCreation(sel.WorkflowID, a, b)
 	r = review(sel)
 	confirm(r)
 	// A current connection association admitted after inspection wins.
@@ -249,8 +269,7 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	// permission to repeat the peer's removal.
 	sel = create("retry", 24031)
 	a, b = next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
-	accept(a, "verified", "present")
-	accept(b, "verified", "present")
+	finishCreation(sel.WorkflowID, a, b)
 	initial := review(sel)
 	confirm(initial)
 	ia = next(pair.NodeA, "inspect")
@@ -408,8 +427,7 @@ func TestConnectionDeletePostgres(t *testing.T) {
 	// preserves the shared member rather than silently deleting it.
 	sel = create("retry-shared", 24051)
 	a, b = next(pair.NodeA, "ensure"), next(pair.NodeB, "ensure")
-	accept(a, "verified", "present")
-	accept(b, "verified", "present")
+	finishCreation(sel.WorkflowID, a, b)
 	confirm(review(sel))
 	ia = next(pair.NodeA, "inspect")
 	accept(ia, "rejected", "")

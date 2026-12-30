@@ -49,8 +49,8 @@ func TestPairAutomaticMaterialSelection(t *testing.T) {
 		}
 	}
 	frp := PairCreationDraft{WorkflowID: "frp-material", Pair: pair, Transfer: []PairEndpoint{
-		{Node: "a", Resource: protocol.Resource{Engine: "frp", Instance: "native", FRP: &protocol.FRP{Server: &protocol.FRPServer{Control: "192.0.2.1:17000", Registration: &protocol.FRPRegistrationConfig{Bind: "127.0.0.1:17001"}}}}},
-		{Node: "b", Resource: protocol.Resource{Engine: "frp", Instance: "native", FRP: &protocol.FRP{Client: &protocol.FRPClient{Server: "example.test:17000", Proxies: []protocol.FRPProxy{}}}}},
+		{Node: "a", Resource: protocol.Resource{Engine: "frp", Instance: "native", FRP: &protocol.FRP{Server: &protocol.FRPServer{Control: "192.0.2.1:17000", Options: protocol.FRPServerOptions{QUICBindPort: 17002}, Registration: &protocol.FRPRegistrationConfig{Bind: "127.0.0.1:17001"}}}}},
+		{Node: "b", Resource: protocol.Resource{Engine: "frp", Instance: "native", FRP: &protocol.FRP{Client: &protocol.FRPClient{Server: "example.test:17002", Options: protocol.FRPClientOptions{Protocol: "quic"}, Proxies: []protocol.FRPProxy{}}}}},
 	}}
 	plan, err := frp.submission()
 	if err != nil {
@@ -60,6 +60,12 @@ func TestPairAutomaticMaterialSelection(t *testing.T) {
 		t.Fatal("FRP native server must precede ordinary client")
 	}
 	server, client := plan.Stages[0].Commands[0], plan.Stages[1].Commands[0]
+	for _, c := range []protocol.Command{server, client} {
+		c.Version = c.WireVersion()
+		if c.Version != protocol.CommandFRPOptionsVersion || c.ResourceFeatureSupported([]string{protocol.ResourceFeatureFRP, protocol.ResourceFeatureFRPRegistration, protocol.ResourceFeatureCreationMaterial}) || !c.ResourceFeatureSupported(protocol.ResourceFeatures()) {
+			t.Fatal("incompatible material dispatch")
+		}
+	}
 	if server.CreationMaterial == nil || client.CreationMaterial == nil || !server.CreationMaterial.Registration || client.CreationMaterial.Registration || server.Resource.FRP.Credential != client.Resource.FRP.Credential {
 		t.Fatal("incorrect split-stage FRP material")
 	}

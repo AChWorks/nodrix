@@ -250,6 +250,54 @@ func (c *operatorConsole) guidedResource() error {
 	return c.dispatch(consoleAction{action: "preview", prepare: true}, args, raw)
 }
 
+func (c *operatorConsole) guidedFRPOptions(v url.Values, scope string, pair bool) error {
+	group := "frp_" + scope + "_options"
+	advanced, err := c.choice(panelText("en", group)+"?", panelText("fa", group)+"؟", []string{"yes", "no"}, "no")
+	if err != nil || advanced == "no" {
+		return err
+	}
+	c.line(panelText("en", "frp_options_hint"), panelText("fa", "frp_options_hint"))
+	if pair && scope == "server" && (v.Get("frp_client_protocol") == "quic" || v.Get("frp_client_protocol") == "kcp") {
+		c.line(panelText("en", "frp_udp_pair_hint"), panelText("fa", "frp_udp_pair_hint"))
+	}
+	for _, option := range frpOptionFields(scope) {
+		current := v.Get(option.Key)
+		if key, values, ok := strings.Cut(option.When(pair), ":"); ok && current == "" {
+			selected := v.Get(key)
+			if !(values == "*" && selected != "") && !slices.Contains(strings.Split(values, ","), selected) {
+				continue
+			}
+		}
+		en, fa := panelText("en", option.Key), panelText("fa", option.Key)
+		var answer string
+		if choices := option.Choices(); len(choices) > 0 {
+			if current == "" {
+				current = "default"
+			}
+			answer, err = c.choice(en, fa, append([]string{"default", "/clear"}, choices...), current)
+			if answer == "default" {
+				answer = ""
+			}
+		} else {
+			answer, err = c.ask(en, fa, current)
+		}
+		if err != nil {
+			return err
+		}
+		if answer == "/clear" {
+			answer = ""
+		}
+		v.Set(option.Key, answer)
+		if option.Key == "frp_client_protocol" && answer == "wss" {
+			c.line(panelText("en", "frp_wss_hint"), panelText("fa", "frp_wss_hint"))
+		}
+		if option.Key == "frp_client_protocol" && answer == "quic" {
+			c.line(panelText("en", "frp_quic_source_hint"), panelText("fa", "frp_quic_source_hint"))
+		}
+	}
+	return nil
+}
+
 func (c *operatorConsole) frpForm(v url.Values) error {
 	role, err := c.choice("FRP endpoint role", "نقش Endpoint در FRP", []string{"server", "client"}, "")
 	if err != nil {
@@ -307,6 +355,9 @@ func (c *operatorConsole) frpForm(v url.Values) error {
 			if e = c.formFields(row, consoleField{"frp_proxy_name", "Proxy name", "نام پروکسی", true}, consoleField{"frp_proxy_protocol", "Protocol tcp/udp", "پروتکل tcp/udp", true}, consoleField{"frp_proxy_backend", "Backend host:port", "آدرس و پورت Backend", true}, consoleField{"frp_proxy_port", "Remote port (0 for selected dynamic allocation)", "پورت مقصد (0 برای تخصیص پویا)", true}); e != nil {
 				return e
 			}
+			if e = c.guidedFRPOptions(row, "proxy", false); e != nil {
+				return e
+			}
 			for _, k := range frpProxyFields {
 				v.Add(k, row.Get(k))
 			}
@@ -314,6 +365,9 @@ func (c *operatorConsole) frpForm(v url.Values) error {
 		if len(v["frp_proxy_name"]) == 0 {
 			v.Set("frp_proxies_empty", "yes")
 		}
+	}
+	if err = c.guidedFRPOptions(v, role, false); err != nil {
+		return err
 	}
 	return c.formFields(v, consoleField{"frp_certificate", "Local certificate reference (optional)", "مرجع گواهی محلی (اختیاری)", false}, consoleField{"frp_key", "Local key reference (optional)", "مرجع کلید محلی (اختیاری)", false}, consoleField{"frp_trusted_ca", "Local CA reference (optional)", "مرجع CA محلی (اختیاری)", false})
 }

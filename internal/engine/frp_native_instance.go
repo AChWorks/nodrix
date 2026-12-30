@@ -20,15 +20,16 @@ import (
 // proxy admission or ownership, associate proxies with managed services,
 // or impose a new registration policy.
 type frpNativeInstance struct {
-	identity                                                                 nativeInstanceIdentity
-	layout                                                                   nativeFileLayout
-	config                                                                   []byte
-	refs                                                                     map[string]string
-	service                                                                  nativeUnit
-	role, dir, unit, credentials, certificates, ss, control, controlEndpoint string
-	registrationEndpoint, registrationClaim                                  string
-	interval                                                                 time.Duration
-	reservations                                                             []string
+	identity                                       nativeInstanceIdentity
+	layout                                         nativeFileLayout
+	config                                         []byte
+	refs                                           map[string]string
+	service                                        nativeUnit
+	role, dir, unit, credentials, certificates, ss string
+	controls                                       []frpControlBind
+	registrationEndpoint, registrationClaim        string
+	interval                                       time.Duration
+	reservations                                   []string
 }
 
 // The adapter selects a role-specific pinned artifact/template and
@@ -62,18 +63,17 @@ func newFRPNativeInstance(key, spec, root, credentials, certificates, ss string,
 		credentials: credentials, certificates: certificates, ss: ss, interval: interval,
 	}
 	if role == "server" {
-		// Only the configured control socket is required for local server
-		// activation. Proxy listeners are independently registered by clients.
-		endpoint := net.JoinHostPort(d.Server.BindAddr, strconv.Itoa(int(d.Server.BindPort)))
+		// Proxy listeners are independently registered by clients.
 		i.reservations = frpReservationClaims(*d.Server)
-		i.controlEndpoint = endpoint
-		i.control = bindClaim("tcp", endpoint)
+		i.controls = d.Server.controlBinds()
+		for _, control := range i.controls {
+			if control.claim() == "" {
+				return frpNativeInstance{}, errors.New("FRP native server control bind is invalid")
+			}
+		}
 		if w := d.Server.WebServer; w != nil {
 			i.registrationEndpoint = net.JoinHostPort(w.Addr, strconv.Itoa(int(w.Port)))
 			i.registrationClaim = bindClaim("tcp", i.registrationEndpoint)
-		}
-		if i.control == "" {
-			return frpNativeInstance{}, errors.New("FRP native server control bind is invalid")
 		}
 	}
 	return i, nil
@@ -87,11 +87,6 @@ type frpLocalState struct {
 	reading              FRPRuntimeReading
 	registrationListener ListenerEvidence
 	registrationStart    string
-}
-
-func frpControlReady(raw, claim string, pid int) (bool, string) {
-	r := readFRPSockets(raw, claim, pid, nil, false)
-	return frpSocketReadiness(r)
 }
 
 func (i frpNativeInstance) inspect(ctx context.Context) (Observation, frpLocalState, error) {
@@ -185,7 +180,7 @@ func (i frpNativeInstance) readback(ctx context.Context, advisory bool) (Observa
 		if err != nil {
 			return fail("listener_inventory_unavailable", errors.New("FRP local socket inventory unavailable"))
 		}
-		reading := readFRPSockets(string(raw), i.control, s.pid, i.reservations, advisory, i.registrationClaim)
+		reading := readFRPSockets(string(raw), i.controls, s.pid, i.reservations, advisory, i.registrationClaim)
 		if i.registrationClaim != "" && advisory {
 			s.registrationListener = ListenerEvidence{State: "absent"}
 			readOwnedListeners(string(raw), map[string]*ListenerEvidence{i.registrationClaim: &s.registrationListener}, s.pid)
@@ -263,8 +258,10 @@ func (i frpNativeInstance) ensureWithProof(ctx context.Context, proof *InstanceO
 	if i.role == "server" {
 		// Preserve the configured bind spelling; the canonical claim may
 		// normalize an IPv4 wildcard to IPv6 for overlap comparison.
-		if err := probeExclusiveBind(ctx, "tcp", i.controlEndpoint); err != nil {
-			return NoEffect(fmt.Errorf("FRP control bind unavailable: %w", err))
+		for _, control := range i.controls {
+			if err := probeExclusiveBind(ctx, control.network, control.endpoint); err != nil {
+				return NoEffect(fmt.Errorf("FRP %s control bind unavailable: %w", control.transport, err))
+			}
 		}
 		if i.registrationEndpoint != "" {
 			if err := probeExclusiveBind(ctx, "tcp", i.registrationEndpoint); err != nil {

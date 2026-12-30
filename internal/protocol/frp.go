@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 )
@@ -32,6 +33,7 @@ type FRPPortRange struct {
 }
 
 type FRPServer struct {
+	Options      FRPServerOptions       `json:"options,omitzero"`
 	Control      string                 `json:"control"`
 	ProxyBind    string                 `json:"proxy_bind,omitempty"`
 	AllowPorts   []FRPPortRange         `json:"allow_ports,omitempty"`
@@ -64,22 +66,24 @@ func (f FRP) UsesRegistrationOptions() bool {
 }
 
 type FRPClient struct {
-	Server        string      `json:"server"`
-	Source        string      `json:"source,omitempty"`
-	TLS           FRPMaterial `json:"tls"`
-	EnableTLS     bool        `json:"enable_tls"`
-	ServerName    string      `json:"server_name,omitempty"`
-	UseSystemCA   bool        `json:"use_system_ca,omitempty"`
-	LoginFailExit *bool       `json:"login_fail_exit,omitempty"`
-	Proxies       []FRPProxy  `json:"proxies"`
-	ClientID      string      `json:"client_id,omitempty"`
-	User          string      `json:"user,omitempty"`
+	Options       FRPClientOptions `json:"options,omitzero"`
+	Server        string           `json:"server"`
+	Source        string           `json:"source,omitempty"`
+	TLS           FRPMaterial      `json:"tls"`
+	EnableTLS     bool             `json:"enable_tls"`
+	ServerName    string           `json:"server_name,omitempty"`
+	UseSystemCA   bool             `json:"use_system_ca,omitempty"`
+	LoginFailExit *bool            `json:"login_fail_exit,omitempty"`
+	Proxies       []FRPProxy       `json:"proxies"`
+	ClientID      string           `json:"client_id,omitempty"`
+	User          string           `json:"user,omitempty"`
 }
 
 type FRPProxy struct {
-	Name     string `json:"name"`
-	Protocol string `json:"protocol"`
-	Backend  string `json:"backend"`
+	Options  FRPProxyOptions `json:"options,omitzero"`
+	Name     string          `json:"name"`
+	Protocol string          `json:"protocol"`
+	Backend  string          `json:"backend"`
 	// Zero requests native dynamic remote port assignment.
 	RemotePort uint16 `json:"remote_port"`
 }
@@ -104,6 +108,9 @@ func (f FRP) Validate() error {
 		return errors.New("exactly one FRP endpoint role required")
 	}
 	if s := f.Server; s != nil {
+		if s.Options.KCPBindPort != 0 && s.Options.KCPBindPort == s.Options.QUICBindPort {
+			return errors.New("FRP KCP and QUIC require distinct UDP listener ports")
+		}
 		if _, err := ParseBindEndpoint(s.Control); err != nil {
 			return errors.New("FRP server requires numeric local control bind")
 		}
@@ -123,6 +130,9 @@ func (f FRP) Validate() error {
 		return s.TLS.validate()
 	}
 	c := f.Client
+	if !slices.Contains(NativeFRPTransports(), c.EffectiveProtocol()) || !slices.Contains([]string{"", "v1", "v2"}, c.Options.WireProtocol) {
+		return errors.New("invalid FRP control transport or wire protocol")
+	}
 	if !dialEndpoint(c.Server) {
 		return errors.New("FRP client requires a valid remote control endpoint")
 	}
@@ -149,6 +159,11 @@ func (f FRP) Validate() error {
 		names[p.Name] = true
 		if p.Protocol != "tcp" && p.Protocol != "udp" {
 			return errors.New("FRP proxy mode not implemented")
+		}
+		o := p.Options
+		if !slices.Contains([]string{"", "client", "server"}, o.BandwidthLimitMode) || !slices.Contains([]string{"", "v1", "v2"}, o.ProxyProtocolVersion) ||
+			!slices.Contains([]string{"", "tcp", "http"}, o.HealthCheckType) || !utf8.ValidString(o.HealthCheckPath) || !utf8.ValidString(o.BandwidthLimit) {
+			return errors.New("invalid FRP proxy transport or health check options")
 		}
 		if !dialEndpoint(p.Backend) {
 			return errors.New("invalid FRP proxy backend endpoint")

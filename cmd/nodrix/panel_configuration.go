@@ -86,10 +86,7 @@ func readNativeConfigurationTarget(from protocol.Resource, v url.Values) (protoc
 		fillFRPOperationForm(o, *from.FRP)
 		// Reuse the complete FRP field codec. Material and role are
 		// retained from the inspection, not a browser-supplied reference.
-		f := make(url.Values)
-		for k, vs := range v {
-			f[k] = append([]string(nil), vs...)
-		}
+		f := retainFRPOptions(o, v)
 		for _, k := range []string{"frp_certificate", "frp_key", "frp_trusted_ca", "frp_registration_credential"} {
 			f.Set(k, o.Form[k])
 		}
@@ -132,9 +129,11 @@ func configurationEditableFields(r protocol.Resource) (fields, rows []string) {
 	} else if f := r.FRP; f != nil {
 		if f.Server != nil {
 			fields = []string{"frp_control", "frp_proxy_bind", "frp_force_tls", "frp_registration_bind"}
+			fields = append(fields, frpServerOptionKeys...)
 			rows = frpPortFields
 		} else if f.Client != nil {
 			fields = []string{"frp_server", "frp_source", "frp_enable_tls", "frp_server_name", "frp_system_ca", "frp_login_fail_exit", "frp_client_id", "frp_user", "frp_proxies_empty"}
+			fields = append(fields, frpClientOptionKeys...)
 			rows = frpProxyFields
 		}
 	}
@@ -161,6 +160,7 @@ func fillSubmittedConfiguration(o *panelOperations, j controller.Job, values url
 		}
 		return
 	}
+	values = retainFRPOptions(o, values)
 	for _, key := range keys {
 		o.Form[key] = values.Get(key)
 	}

@@ -13,7 +13,7 @@ const ResourceFeatureSTLPairingWriterRecovery = "stl_pairing_writer_recovery_v1"
 // The codec features are independent of installed adapter readiness or
 // authorization. Advertise only understood shapes; echo the intersection.
 func ResourceFeatures() []string {
-	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLSpoof, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
+	return []string{ResourceFeatureGREFou, ResourceFeatureFRP, ResourceFeatureFRPOptions, ResourceFeatureSTLWireGuard, ResourceFeatureEngineMigration, ResourceFeatureFRPRegistration, ResourceFeatureInstanceLifecycle, ResourceFeatureBackhaulTransports, ResourceFeatureCertificateApplication, ResourceFeatureSTLPlain, ResourceFeatureSTLTuning, ResourceFeatureSTLProtected, ResourceFeatureSTLCarrier, ResourceFeatureSTLSpoof, ResourceFeatureSTLQuickPairing, ResourceFeatureSTLCarrierPairing, ResourceFeatureSTLCarrierCertificate, ResourceFeatureSTLPairingWriterRecovery, ResourceFeatureNativeConfiguration, ResourceFeatureCreationCleanup, ResourceFeatureEnsureContinuity, ResourceFeatureCreationMaterial, ResourceFeatureManagedRelay}
 }
 
 func SharedResourceFeatures(peer []string) []string {
@@ -117,7 +117,21 @@ const CommandFRPRegistrationVersion = 2
 // its mapping/options fields silently dropped, even during lifecycle actions.
 const CommandNativeBackhaulVersion = 4
 
+// Protect both the current intent and a replacement, even when an
+// older decoder would otherwise recognize the surrounding operation.
+const CommandFRPOptionsVersion = 14
+const ResourceFeatureFRPOptions = "frp_options_v1"
+
+func (c Command) usesFRPOptions() bool {
+	target := c.ConfigurationTarget()
+	return c.Resource.FRP != nil && c.Resource.FRP.UsesTransportOptions() ||
+		target != nil && target.FRP != nil && target.FRP.UsesTransportOptions()
+}
+
 func (c Command) WireVersion() int {
+	if c.usesFRPOptions() {
+		return CommandFRPOptionsVersion
+	}
 	if c.Resource.Engine == "relay" {
 		return CommandManagedRelayVersion
 	}
@@ -158,6 +172,9 @@ func (c Command) WireVersion() int {
 }
 
 func (c Command) ResourceFeatureSupported(features []string) bool {
+	if c.usesFRPOptions() && !slices.Contains(features, ResourceFeatureFRPOptions) {
+		return false
+	}
 	f := c.RequiredResourceFeature()
 	base := c.Resource.RequiredResourceFeature()
 	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()

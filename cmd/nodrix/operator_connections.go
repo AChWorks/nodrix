@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -228,7 +229,14 @@ func (c *operatorConsole) connectionRows(v url.Values, keys []string) error {
 		if err := c.connectionFields(row, keys...); err != nil {
 			return err
 		}
-		if err := c.appendConnectionRow(v, row, keys); err != nil {
+		columns := keys
+		if slices.Equal(keys, connectionProxyBase) {
+			if err := c.guidedFRPOptions(row, "proxy", true); err != nil {
+				return err
+			}
+			columns = slices.Concat(keys, frpProxyOptionKeys)
+		}
+		if err := c.appendConnectionRow(v, row, columns); err != nil {
 			return err
 		}
 	}
@@ -338,6 +346,13 @@ func (c *operatorConsole) guidedConnection() error {
 			return e
 		}
 		v.Set("server_side", side)
+		if transfer == "frp" {
+			for _, role := range []string{"client", "server"} {
+				if err = c.guidedFRPOptions(v, role, true); err != nil {
+					return err
+				}
+			}
+		}
 		c.suggestConnection(v, false)
 		if err = c.connectionFields(v, "server_host", "control_port"); err != nil {
 			return err
@@ -390,7 +405,7 @@ func (c *operatorConsole) guidedConnection() error {
 				}
 			}
 		} else {
-			if err = c.connectionRows(v, []string{"proxy_name", "proxy_protocol", "proxy_backend", "proxy_port"}); err != nil {
+			if err = c.connectionRows(v, connectionProxyBase); err != nil {
 				return err
 			}
 			tls, e := c.choice("Advanced FRP / TLS settings?", "تنظیمات پیشرفته FRP/TLS؟", []string{"yes", "no"}, "no")

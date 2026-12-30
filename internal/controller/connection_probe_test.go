@@ -6,10 +6,11 @@ import (
 )
 
 func TestConnectionProbeTargets(t *testing.T) {
+	disabled := false
 	p := ConnectionProbePlan{Nodes: []string{"a", "b"}, Dependencies: []protocol.ProbeDependency{{Node: "a"}, {Node: "b"}, {Node: "a"}}}
 	p.targets([]protocol.Resource{
 		{FRP: &protocol.FRP{Server: &protocol.FRPServer{Control: "10.2.3.4:7000"}}},
-		{FRP: &protocol.FRP{Client: &protocol.FRPClient{Proxies: []protocol.FRPProxy{{Protocol: "udp", RemotePort: 6200}, {Protocol: "tcp"}}}}},
+		{FRP: &protocol.FRP{Client: &protocol.FRPClient{Proxies: []protocol.FRPProxy{{Protocol: "tcp", RemotePort: 6300, Options: protocol.FRPProxyOptions{Enabled: &disabled}}, {Protocol: "udp", RemotePort: 6200}, {Protocol: "tcp"}}}}},
 		{Link: &protocol.Link{Peer: "10.2.3.5/31"}},
 	})
 	if len(p.Targets) != 3 || p.Targets[0].Node != "a" || p.Targets[0].Method != "udp_echo" || p.Targets[0].Port != 6200 || p.Targets[0].Address != "10.2.3.4" || p.Targets[1].Port != 0 || p.Targets[2].Address != "10.2.3.5" || p.Targets[2].Method != "icmp" {

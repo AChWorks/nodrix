@@ -82,7 +82,7 @@ func AssessFRPProxyRegistration(s ManagedFRPEvidence, server, client RuntimeExpe
 	c := intent.FRP.Client
 	var selected *protocol.FRPProxy
 	for i := range c.Proxies {
-		if c.Proxies[i].Name == proxyName {
+		if c.Proxies[i].Name == proxyName && c.Proxies[i].IsEnabled() {
 			selected = &c.Proxies[i]
 			break
 		}

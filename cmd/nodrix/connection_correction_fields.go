@@ -106,6 +106,12 @@ func visitCorrectionFields(r *protocol.Resource, field func(key, label string, i
 		if s := f.Server; s != nil {
 			field("frp_control", "frp_control", 0, &s.Control)
 			field("frp_proxy_bind", "frp_proxy_bind", 0, &s.ProxyBind)
+			if s.Options.KCPBindPort != 0 {
+				port("frp_server_kcp_bind_port", "frp_server_kcp_bind_port", 0, &s.Options.KCPBindPort)
+			}
+			if s.Options.QUICBindPort != 0 {
+				port("frp_server_quic_bind_port", "frp_server_quic_bind_port", 0, &s.Options.QUICBindPort)
+			}
 			if s.Registration != nil {
 				field("frp_registration_bind", "frp_registration_bind", 0, &s.Registration.Bind)
 			}

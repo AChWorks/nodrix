@@ -223,10 +223,16 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 		}
 	case r.FRP != nil:
 		f := r.FRP
+		reviewOptions := func(opts frpOptions) {
+			for _, o := range opts {
+				add(o.Key, o.value())
+			}
+		}
 		if s := f.Server; s != nil {
 			v.Entry = true
 			localized("role", panelText(lang, "backhaul_server"))
 			add("frp_control", s.Control)
+			reviewOptions(frpServerOptions(&s.Options))
 			add("frp_proxy_bind", s.ProxyBind)
 			boolean("frp_force_tls", s.ForceTLS)
 			for _, pr := range s.AllowPorts {
@@ -236,18 +242,27 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 		if cl := f.Client; cl != nil {
 			localized("role", panelText(lang, "backhaul_client"))
 			add("frp_server", cl.Server)
+			reviewOptions(frpClientOptions(&cl.Options))
+			if cl.EffectiveProtocol() == "wss" {
+				localized("frp_client_protocol", panelText(lang, "frp_wss_hint"))
+			}
+			if cl.EffectiveProtocol() == "quic" && cl.Source != "" {
+				localized("frp_source", panelText(lang, "frp_quic_source_hint"))
+			}
 			add("frp_source", cl.Source)
 			boolean("frp_enable_tls", cl.EnableTLS)
 			v.Destination = true
-			first := len(v.Fields)
 			for _, p := range cl.Proxies {
 				remote := fmt.Sprint(p.RemotePort)
 				if p.RemotePort == 0 {
 					remote = panelText(lang, "connection_review_dynamic_port")
 				}
 				add("frp_proxy", fmt.Sprintf("%s (%s): %s → %s", p.Name, strings.ToUpper(p.Protocol), remote, p.Backend))
+				if p.IsEnabled() {
+					v.Routes = append(v.Routes, v.Fields[len(v.Fields)-1])
+				}
+				reviewOptions(frpProxyOptions(&p.Options))
 			}
-			v.Routes = v.Fields[first:]
 		}
 	}
 	return v

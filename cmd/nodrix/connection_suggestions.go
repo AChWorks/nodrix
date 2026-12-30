@@ -19,7 +19,8 @@ func connectionSuggestionSelection(v url.Values) controller.ConnectionSuggestion
 		UnderlayA: v.Get("underlay_a"), UnderlayB: v.Get("underlay_b"), PrefixA: v.Get("prefix_a"), PrefixB: v.Get("prefix_b"),
 		UDPPortA: v.Get("udp_port_a"), UDPPortB: v.Get("udp_port_b"), CarrierPort: v.Get("carrier_port"),
 		CarrierForwardUDPPort: v.Get("carrier_forward_udp_port"), ControlPort: v.Get("control_port"),
-		ServerHost: v.Get("server_host"), ControlBind: v.Get("control_bind"), ControlDial: v.Get("control_dial"),
+		FRPProtocol: v.Get("frp_client_protocol"),
+		ServerHost:  v.Get("server_host"), ControlBind: v.Get("control_bind"), ControlDial: v.Get("control_dial"),
 	}
 }
 

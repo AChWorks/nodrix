@@ -217,8 +217,8 @@ func creationPairOperationID(workflow, phase, node, key string) string {
 // Job and dependency gate is sufficient; no network probe, extra grant,
 // forced retry setting or dependency for standalone/external clients.
 // Explicit retry clients keep their independently supervised admission.
-// Match the selected role pair and control port (bind and advertised dial
-// addresses can legitimately differ, including DNS/wildcard/NAT).
+// Match the selected instance and listener type. NAT or a WSS frontend
+// can translate both the address and the port before traffic reaches frps.
 func orderPairedFRPClients(stage CreationPlannedStage) []CreationPlannedStage {
 	front := CreationPlannedStage{ID: stage.ID, Dependencies: append([]InspectSelection{}, stage.Dependencies...), Commands: []protocol.Command{}}
 	later := CreationPlannedStage{ID: stage.ID + "-frp-client", Dependencies: append([]InspectSelection{}, stage.Dependencies...), Commands: []protocol.Command{}}
@@ -228,14 +228,12 @@ func orderPairedFRPClients(stage CreationPlannedStage) []CreationPlannedStage {
 		if c.Resource.FRP != nil && c.Resource.FRP.Client != nil {
 			client := c.Resource.FRP.Client
 			if client.LoginFailExit == nil || *client.LoginFailExit {
-				_, port := protocol.SplitFRPEndpoint(client.Server)
 				for i := range stage.Commands {
 					s := &stage.Commands[i]
 					if s.Node == c.Node || s.Resource.Instance != c.Resource.Instance || s.Resource.FRP == nil || s.Resource.FRP.Server == nil {
 						continue
 					}
-					_, serverPort := protocol.SplitFRPEndpoint(s.Resource.FRP.Server.Control)
-					if port == serverPort {
+					if s.Resource.FRP.Server.ControlPort(client.EffectiveProtocol()) != 0 {
 						peer = s
 						break
 					}

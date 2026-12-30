@@ -26,6 +26,7 @@ type ConnectionSuggestionSelection struct {
 	Connectivity          string       `json:"connectivity"`
 	Mode                  string       `json:"mode"`
 	Transfer              string       `json:"transfer"`
+	FRPProtocol           string       `json:"frp_client_protocol,omitempty"`
 	ServerSide            string       `json:"server_side,omitempty"`
 	UnderlayA             string       `json:"underlay_a,omitempty"`
 	UnderlayB             string       `json:"underlay_b,omitempty"`
@@ -449,7 +450,13 @@ func proposeConnection(v ConnectionSuggestionSelection, nodes [2]connectionPlann
 		return out
 	}
 	if v.Transfer == "frp" {
-		next("control_port", v.ControlPort, "tcp")
+		// The paired form proposes the same port for the TCP control and the
+		// selected UDP listener. Explicit bind/dial overrides remain authoritative.
+		if v.FRPProtocol == "quic" || v.FRPProtocol == "kcp" {
+			next("control_port", v.ControlPort, "tcp", "udp")
+		} else {
+			next("control_port", v.ControlPort, "tcp")
+		}
 	} else if mode, ok := strings.CutPrefix(v.Transfer, "backhaul:"); ok {
 		if p, valid := protocol.BackhaulProfile(mode); valid {
 			if p.TunnelUDP {

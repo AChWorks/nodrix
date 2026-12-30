@@ -145,7 +145,9 @@ func (s *Store) ReadFRPRegistrationIntent(ctx context.Context, sel InspectSelect
 	out.FRPRegistrationEnd = end
 	if spec.FRP.Client != nil {
 		for _, p := range spec.FRP.Client.Proxies {
-			out.ProxyNames = append(out.ProxyNames, p.Name)
+			if p.IsEnabled() {
+				out.ProxyNames = append(out.ProxyNames, p.Name)
+			}
 		}
 	}
 	return out, nil
