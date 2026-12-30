@@ -34,6 +34,7 @@ type MonitoringOverview struct {
 // recorded lifecycle evidence used for totals, with independent observations.
 type OverviewConnectionTile struct {
 	Kind, ID, Name, State, Path, Engine string
+	NativeEvidence                      []ConnectionListMember
 	Traffic                             []ConnectionListTraffic
 	Delivery                            string
 	Samples                             []DeliverySamples
@@ -209,12 +210,16 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 	}
 	// Owner-only snapshot. Keep endpoint directions separate; summing
 	// members would double-count bytes traversing both peers.
+	if err := s.fillConnectionListEvidence(ctx, tx, out.AsOf, preview, members[:len(tiles)], nil); err != nil {
+		return err
+	}
 	rates := preview
 	if err := s.fillOptionalConnectionListTraffic(ctx, tx, rates, members[:len(tiles)], nil); err != nil {
 		return err
 	}
 	for i := range rates {
 		tiles[i].Traffic = rates[i].Traffic
+		tiles[i].NativeEvidence = rates[i].NativeEvidence
 	}
 	if len(tiles) > 0 {
 		if err := s.overviewDelivery(ctx, tx, out.AsOf, preview, members[:len(tiles)], tiles); err != nil {

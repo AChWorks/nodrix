@@ -130,6 +130,10 @@ func qualifyControllerOnboardingDefaults(t *testing.T, binary string, id artifac
 			if template.ControllerURL != p.ControllerURL || template.Epoch != runtime.config.Epoch || template.Journal != "/var/lib/nodrix-agent/journal.db" || template.Socket != "/run/nodrix-agent/api.sock" || template.JoinFile != "" || template.TLS.Key != "" || template.TLS.Cert != "" || !template.ManagedEngineProvisioning || template.Certificates != "/var/lib/nodrix-agent/certificates" {
 				t.Fatal("wrong default Agent template")
 			}
+			telemetry, err := parseTelemetry(template.Telemetry)
+			if err != nil || telemetry == nil || telemetry.STLLinks == nil || !*telemetry.STLLinks || !telemetry.BackhaulRuntime || !telemetry.FRPRuntime || telemetry.Reachability != nil {
+				t.Fatal("generated profile missing passive engine checks or unexpectedly schedules probes", err)
+			}
 			for _, line := range []string{"User=root\n", "Group=0\n", "StateDirectory=nodrix-agent\n", " -config " + native.DefaultAgentIdentityDirectory + "/agent.json\n"} {
 				if !strings.Contains(string(resolved.Unit), line) {
 					t.Fatalf("missing native binding: %s", line)

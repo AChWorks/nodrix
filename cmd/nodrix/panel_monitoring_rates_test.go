@@ -131,6 +131,28 @@ func TestOverviewTrafficSummary(t *testing.T) {
 	}
 }
 
+func TestOverviewSeparatesObservedFailureFromRecordedLifecycle(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "overview")
+		v.Ops.MonitoringOverview.ConnectionPreview = []controller.OverviewConnectionTile{
+			{State: "running", Delivery: "issue", NativeEvidence: []controller.ConnectionListMember{{State: "local_not_ready"}}},
+		}
+		var out bytes.Buffer
+		if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{panelText(lang, "ov_issues"), panelText(lang, "ov_recorded"), panelText(lang, "net_failed"), panelText(lang, "ov_on"), `data-local-ready="false"`} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("missing %q", want)
+			}
+		}
+	}
+}
+
 func TestOverviewSummaryPresentation(t *testing.T) {
 	tpl, err := newPanelTemplate()
 	if err != nil {

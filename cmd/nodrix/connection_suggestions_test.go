@@ -27,8 +27,11 @@ func TestOrdinaryConnectionPlanningDefaults(t *testing.T) {
 		t.Fatal("fresh discovery unavailable", err)
 	}
 	interval, err := tc.CapabilityInterval()
-	if err != nil || interval <= 0 || interval >= controller.DefaultDiscoveryPolicy().SourceMaxAge || tc.STLLinks == nil || *tc.STLLinks || tc.NodeResources == nil || len(tc.NodeResources.FilesystemPaths) != 1 || tc.NodeResources.FilesystemPaths[0] != "/" || tc.Reachability != nil {
+	if err != nil || interval <= 0 || interval >= controller.DefaultDiscoveryPolicy().SourceMaxAge || tc.NodeResources == nil || len(tc.NodeResources.FilesystemPaths) != 1 || tc.NodeResources.FilesystemPaths[0] != "/" || tc.Reachability != nil {
 		t.Fatal("unrelated telemetry enabled or stale discovery cadence")
+	}
+	if tc.STLLinks == nil || !*tc.STLLinks || !tc.BackhaulRuntime || !tc.FRPRuntime || tc.RouteSelection || time.Duration(tc.SampleDelay) != 30*time.Second || len(tc.SourceIssues) != 0 {
+		t.Fatalf("fresh passive monitoring defaults missing or invalid: %+v", tc)
 	}
 	if _, ok := ordinaryAgentRuntimeDefaults(ordinaryRequestBytes, ordinaryRequestTimeout, false)["telemetry"]; ok {
 		t.Fatal("custom/retained configuration rewritten")

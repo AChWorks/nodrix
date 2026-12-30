@@ -7,6 +7,37 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 )
 
+func TestLocalRuntimeReasonUsesNodeStatusBeforeSampleOrder(t *testing.T) {
+	for _, tc := range []struct {
+		enrolled, revoked, sample bool
+		want                      string
+	}{
+		{true, true, true, "node_revoked"},
+		{false, true, false, "node_revoked"},
+		{false, false, true, "node_not_enrolled"},
+		{false, false, false, "node_not_enrolled"},
+		{true, false, false, "no_retained_observation"},
+		{true, false, true, "receipt_freshness_unqualified"},
+	} {
+		v := RuntimeSelection{RetainedSelection: RetainedSelection{NodeEnrolled: tc.enrolled, NodeRevoked: tc.revoked, State: "no_retained", Reason: "no_retained_observation"}}
+		if tc.sample {
+			v.State, v.Reason = "unique_retained", "only_retained_observation"
+			v.Candidate = &RuntimeObservationHealth{}
+			v.Candidate.Receipt.State = "stale"
+			if tc.revoked {
+				ordered := v
+				ordered.Reason, ordered.RetainedCount = "serial_acquisition_order", 2
+				if state, reason := selectedLocalRuntime(ordered); state != "unknown" || reason != "node_revoked" {
+					t.Fatalf("ordering superseded revocation: %s / %s", state, reason)
+				}
+			}
+		}
+		if state, reason := selectedLocalRuntime(v); state != "unknown" || reason != tc.want {
+			t.Errorf("%+v: got %s / %s", tc, state, reason)
+		}
+	}
+}
+
 func TestConnectionListExactRecord(t *testing.T) {
 	present := true
 	sel := InspectSelection{Node: "node", Resource: "frp:one", Source: "central", OperationID: "job", Fence: 3, Epoch: "epoch", WriterGeneration: "writer"}

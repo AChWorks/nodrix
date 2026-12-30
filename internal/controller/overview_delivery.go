@@ -135,6 +135,26 @@ func (r QualityReport) LatestFor(kind, id string) []QualityComparison {
 	return out
 }
 
+func (tile OverviewConnectionTile) LocalReady() bool {
+	return len(tile.NativeEvidence) > 0 && !slices.ContainsFunc(tile.NativeEvidence, func(m ConnectionListMember) bool {
+		return m.State != "local_ready"
+	})
+}
+
+// Count affected preview paths once, including a mixed result only if
+// an application check actually observed a problem.
+func (o MonitoringOverview) DeliveryIssues() int {
+	n := 0
+	for _, tile := range o.ConnectionPreview {
+		if tile.Delivery == "issue" || slices.ContainsFunc(tile.Samples, func(s DeliverySamples) bool {
+			return checkSignal(s.Check) == "issue"
+		}) {
+			n++
+		}
+	}
+	return n
+}
+
 func (o MonitoringOverview) Responding() int {
 	n := 0
 	for _, tile := range o.ConnectionPreview {

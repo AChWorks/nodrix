@@ -54,6 +54,7 @@
 <div class="context-actions"><a href="/connectivity/connections?state=active">{{t $.Lang "connections"}} <bdi>{{countTotal .Connections}}</bdi></a><a href="/monitoring?view=services">{{t $.Lang "services"}} <bdi>{{countTotal .Services}}</bdi></a><a href="/operations">{{template "panel_icon" "operations"}}{{t $.Lang "operations"}}</a></div></section>
 <section class="card ov-board">
 <div class="section-head"><h2>{{t $.Lang "qt_overview"}}</h2>
+{{with .DeliveryIssues}}<span class="pulse-state" data-signal="issue">{{t $.Lang "ov_issues"}} <bdi>{{.}}</bdi></span>{{end}}
 {{if .ConnectionPreview}}<span class="pulse-state" data-signal="{{if eq .Responding (len .ConnectionPreview)}}observed{{else}}unconfirmed{{end}}">{{t $.Lang "qt_responding"}} <bdi dir="ltr">{{.Responding}} / {{len .ConnectionPreview}}</bdi></span>{{end}}<a class="pulse-link" href="/monitoring?view=quality">{{t $.Lang "qt_title"}} {{template "panel_icon" "chevron-right"}}</a></div>
 <div class="ov-tools" hidden><div class="ov-switch">
 <button type="button" data-view="connections">{{t $.Lang "ov_tunnels"}}</button>
@@ -71,7 +72,7 @@
 {{if .ConnectionPreview}}<div class="table-wrap"><table><thead><tr>
 <th>{{t $.Lang "ov_tunnel"}}</th><th>{{t $.Lang "ov_delivery"}}</th><th>{{t $.Lang "qt_stability"}}</th><th>{{t $.Lang "qt_measured"}}</th>{{if $traffic}}<th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th>{{end}}<th>{{t $.Lang "ov_evidence"}}</th>
 </tr></thead><tbody>{{range .ConnectionPreview}}
-<tr data-state="{{.State}}" data-delivery="{{.Delivery}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
+<tr data-state="{{.State}}" data-delivery="{{.Delivery}}" data-local-ready="{{.LocalReady}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
 <td><span class="pulse-state" data-signal="{{.Delivery}}">{{t $.Lang (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span></td>
 <td><a class="pulse-history" href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}" title="{{t $.Lang "qt_detail"}} · {{or .Name .ID}}">{{range .Samples}}
 <span class="pulse-strip" dir="ltr" title="{{.Check.ID}} · {{t $.Lang "qt_samples"}}">{{range .Outcomes}}<i data-outcome="{{.}}" aria-hidden="true"></i>{{end}}</span>
@@ -79,7 +80,7 @@
 {{else}}{{t $.Lang "qt_detail"}}{{end}}</a></td>
 <td><div class="pulse-pair">{{template "pulse_speed" (dict "lang" $.Lang "base" "/monitoring" "rows" .Latest)}}</div></td>
 {{if $traffic}}<td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Ingress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td><td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Egress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td>{{end}}
-<td><a data-recorded href="{{connectionLink false .Kind .ID}}">{{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></td></tr>{{end}}
+<td>{{template "connection_local_checks" (dict "lang" $.Lang "evidence" .NativeEvidence)}}<small class="pulse-meta"><a data-recorded href="{{connectionLink false .Kind .ID}}">{{t $.Lang "ov_recorded"}} · {{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></small></td></tr>{{end}}
 </tbody></table></div><div class="pulse-key"><span>{{t $.Lang "qt_samples"}}</span><span class="pulse-state" data-signal="observed">{{t $.Lang "qt_pass"}}</span><span class="pulse-state" data-signal="issue">{{t $.Lang "path_result_issue"}}</span><span class="pulse-state" data-signal="unconfirmed">{{t $.Lang "path_result_unconfirmed"}}</span><span class="pulse-state">{{t $.Lang "unknown"}}</span></div>
 <small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
 <div data-board="fleet" data-overview-capacity>

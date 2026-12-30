@@ -106,6 +106,7 @@
 {{if not $.Ops.MonitoringCatalog}}{{if .CurrentNodes}}<div class="pulse-capacity">
 {{range .CurrentNodes}}<span><bdi>{{.Node}}</bdi> <bdi dir="ltr">CPU {{qualityValue .CPU 100 "%"}} · RAM {{qualityValue .RAM 100 "%"}}</bdi></span>{{end}}
 </div>{{end}}{{end}}
+{{if .Connections}}<p class="pulse-meta">{{t $l "qt_sample_scope"}}</p>{{end}}
 <div class="pulse-list">
 {{range .Connections}}{{$c:=.}}
 <article class="pulse-row">
@@ -118,7 +119,7 @@
 <bdi dir="ltr">{{.Check.Node}} → {{.Check.Target}}</bdi></div>
 {{if not .Check.ObservedAt.IsZero}}<small class="pulse-meta">{{t $l "qt_time"}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi></small>{{end}}
 {{if .HistoryAvailable}}
-{{if .SuccessFraction}}<div class="pulse-percent"><meter min="0" max="1" value="{{.SuccessFraction}}" aria-label="{{t $l "qt_attempts"}}"></meter><strong dir="ltr">{{qualityValue .SuccessFraction 100 "%"}}</strong></div>
+{{if .SuccessFraction}}<div class="pulse-percent"><span>{{t $l "qt_success"}}</span><meter min="0" max="1" value="{{.SuccessFraction}}" aria-label="{{t $l "qt_attempts"}}"></meter><strong dir="ltr">{{qualityValue .SuccessFraction 100 "%"}}</strong></div>
 <small>{{t $l "qt_pass"}} <bdi>{{.Success}}</bdi> · {{t $l "qt_misses"}} <bdi dir="ltr">{{.Failed}} / {{.Unanswered}}</bdi></small>
 {{else if not .Hours}}<small class="pulse-meta">{{t $l "qt_no_samples"}}</small>{{end}}
 {{if or .Unknown .Gaps .Discontinuities}}<small class="pulse-meta">{{t $l "qt_missing"}} <bdi dir="ltr">{{.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></small>{{end}}

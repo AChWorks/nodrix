@@ -13,6 +13,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func TestOverviewObservedIssues(t *testing.T) {
+	issue := DeliverySamples{Check: ConnectionCheck{State: "delivery_issue"}}
+	stale := DeliverySamples{Check: ConnectionCheck{State: "delivery_stale"}}
+	ready := ConnectionListMember{State: "local_ready"}
+	o := MonitoringOverview{ConnectionPreview: []OverviewConnectionTile{
+		{Delivery: "mixed", Samples: []DeliverySamples{issue, issue, stale}},
+		{Delivery: "mixed", Samples: []DeliverySamples{stale, {}}, NativeEvidence: []ConnectionListMember{ready, {State: "unknown"}}},
+		{Delivery: "issue", NativeEvidence: []ConnectionListMember{ready, ready}},
+	}}
+	if o.DeliveryIssues() != 2 || o.ConnectionPreview[0].LocalReady() || o.ConnectionPreview[1].LocalReady() || !o.ConnectionPreview[2].LocalReady() {
+		t.Fatal("lost independent application and member evidence")
+	}
+}
+
 // This fixture uses a dedicated empty socket database, never an existing
 // node-fleet fixture. Catalog parity does not imply live connection health.
 func TestOverviewConnectionCountsPostgres(t *testing.T) {

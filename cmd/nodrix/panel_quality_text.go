@@ -1,6 +1,7 @@
 package main
 
 var panelQualityMessages = map[string][2]string{
+	"qt_sample_scope": {"Sample success is the share of successful checks. Unanswered attempts count against it. Gaps in monitoring leave uptime unknown.", "تلاش‌های بی‌پاسخ درصد موفقیت را کاهش می‌دهند. در فاصله‌هایی که پایش قطع بوده، دسترس‌پذیری نامشخص است."},
 	"qt_search":       {"Search and filter", "جست‌وجو و فیلتر"},
 	"qt_responding":   {"Responding in preview", "پاسخ‌گو در پیش‌نمایش"},
 	"qt_active":       {"Active incidents", "رخدادهای فعال"},
