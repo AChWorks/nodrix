@@ -101,7 +101,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                             geometry.push({issue:"underlined link", label:link.textContent.trim()});
                     }
                     for (const choice of document.querySelectorAll("a.method-choice")) {
-                        if (visible(choice) && getComputedStyle(choice).display !== "grid")
+                        if (visible(choice) && (getComputedStyle(choice).display !== "grid" || Math.abs(choice.offsetWidth - choice.parentElement.querySelector("h2").offsetWidth) > 1))
                             geometry.push({issue:"installation choice alignment"});
                     }
                     const contentFlow = [];

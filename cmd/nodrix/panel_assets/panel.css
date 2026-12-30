@@ -502,7 +502,7 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
    a direct CTA and a wrapped action group. Hidden elements are not spacers.
    Metrics, summary cards, form grids and action rows own independent gaps. */
 /* Standalone links and diagnostic values follow the same rhythm as help text. */
-.card > :where(p,form,h2,h3) + :where(a[href]:not(.button),strong) {
+.card > :where(p,form,h2,h3) + :where(a[href]:not(.button,.method-choice),strong) {
   display:block;
   inline-size:fit-content;
   max-inline-size:100%;
