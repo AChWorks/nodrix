@@ -63,3 +63,29 @@ func TestPanelQuality(t *testing.T) {
 		}
 	}
 }
+
+func TestPanelQualityMissingHistory(t *testing.T) {
+	tpl, e := newPanelTemplate()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, state := range []string{"unknown", "empty", "denied"} {
+			v := panelPresentationFixture(lang, "monitoring_quality")
+			c := controller.QualityCheck{HistoryAvailable: state != "denied"}
+			if state == "unknown" {
+				c.Hours = []controller.MonitoringHour{{Probe: &controller.HourProbe{Unknown: 1}}}
+				c.Unknown = 1
+			}
+			v.Ops.Quality.Report.Connections[0].Checks = []controller.QualityCheck{c}
+			var b bytes.Buffer
+			if e := tpl.ExecuteTemplate(&b, "pulse_report", v); e != nil {
+				t.Fatal(e)
+			}
+			got := b.String()
+			if strings.Contains(got, "<meter") || strings.Contains(got, panelText(lang, "qt_no_samples")) != (state == "empty") || strings.Contains(got, panelText(lang, "qt_hidden")) != (state == "denied") || strings.Contains(got, "1 / 0 / 0") != (state == "unknown") {
+				t.Fatal(lang, state)
+			}
+		}
+	}
+}

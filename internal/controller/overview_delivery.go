@@ -26,12 +26,12 @@ func (s *Store) overviewDelivery(ctx context.Context, tx pgx.Tx, at time.Time, r
 	var batch pgx.Batch
 	configs := make([][]*protocol.ProbeConfiguration, len(rows))
 	err := s.projectConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), rows, groups, nil, false, func(i int, c ConnectionCheck, config *protocol.ProbeConfiguration) {
+		sel := &r.Connections[i]
+		sel.Checks = append(sel.Checks, newQualityCheck(c, config, 0))
 		if c.Layer != "application" {
 			return
 		}
 		configs[i] = append(configs[i], config)
-		sel := &r.Connections[i]
-		sel.Checks = append(sel.Checks, newQualityCheck(c, config, 0))
 		tiles[i].Samples = append(tiles[i].Samples, DeliverySamples{Check: c})
 	})
 	if err != nil {
@@ -49,24 +49,26 @@ WHERE node=$1 AND epoch=$2 AND resource=$3 AND received_at<=$4
 ORDER BY received_at DESC,stream DESC,sequence DESC LIMIT 12`, v.Check.Node, s.epoch, protocol.TelemetryProbePrefix+v.Check.ID, at)
 		}
 	}
-	if batch.Len() == 0 {
+	if !slices.ContainsFunc(r.Connections, func(c QualityStability) bool { return len(c.Checks) > 0 }) {
 		return nil
 	}
-	result := tx.SendBatch(ctx, &batch)
-	defer result.Close()
-	for i := range tiles {
-		for j := range tiles[i].Samples {
-			history, e := result.Query()
-			if e != nil {
-				return e
-			}
-			if e = readDeliverySamples(history, s.epoch, &tiles[i].Samples[j], configs[i][j]); e != nil {
-				return e
+	if batch.Len() > 0 {
+		result := tx.SendBatch(ctx, &batch)
+		defer result.Close()
+		for i := range tiles {
+			for j := range tiles[i].Samples {
+				history, e := result.Query()
+				if e != nil {
+					return e
+				}
+				if e = readDeliverySamples(history, s.epoch, &tiles[i].Samples[j], configs[i][j]); e != nil {
+					return e
+				}
 			}
 		}
-	}
-	if err = result.Close(); err != nil {
-		return err
+		if err = result.Close(); err != nil {
+			return err
+		}
 	}
 	page, err := s.listPathRunsFrom(ctx, tx, at, BrowseQuery{Limit: s.operatingDefaults().JobPreview})
 	if err != nil {

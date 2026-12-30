@@ -18,7 +18,7 @@ func scoringFixture() QualityReport {
 		f := []float64{1, .5}[i]
 		speed, rtt := []float64{100, 200}[i], []float64{50, 100}[i]
 		r.Connections = append(r.Connections, QualityStability{Kind: "group", ID: id, Checks: []QualityCheck{{
-			Check: ConnectionCheck{Node: "src", State: "delivery_reply"}, Provider: "agent", AlternateSHA256: "same", HistoryAvailable: true, First: &at, Last: &end, MaxGap: time.Minute,
+			Check: ConnectionCheck{Kind: "http", Layer: "application", Node: "src", State: "delivery_reply"}, Provider: "agent", AlternateSHA256: "same", HistoryAvailable: true, First: &at, Last: &end, MaxGap: time.Minute,
 			SuccessFraction: &f, deps: []protocol.ProbeDependency{b, a},
 		}}})
 		r.Measurements = append(r.Measurements, QualityComparison{
@@ -157,5 +157,23 @@ func TestQualityLatestDirections(t *testing.T) {
 	got := r.LatestFor("workflow", "one")
 	if len(got) != 2 || got[0].RunID != "new" || got[1].RunID != "reverse" || len(r.LatestFor("group", "one")) != 0 {
 		t.Fatal(got)
+	}
+}
+
+func TestQualityTCPServiceAssociation(t *testing.T) {
+	for _, kind := range []string{"http", "https", "tcp", "tls", "dns", "udp_echo", "icmp"} {
+		r := scoringFixture()
+		m := &r.Measurements[0]
+		m.Service = &protocol.PathService{ConnectorRole: "sender", Entry: "10.0.0.1:8888"}
+		c := &r.Connections[0].Checks[0].Check
+		c.Kind, c.Target = kind, m.Service.Entry
+		if kind == "tcp" || kind == "tls" {
+			c.Layer = "endpoint"
+		}
+		r.score()
+		want := kind == "http" || kind == "https" || kind == "tcp" || kind == "tls"
+		if (m.ConnectionID != "") != want || (!want && m.Stability != nil) {
+			t.Fatal(kind, m)
+		}
 	}
 }

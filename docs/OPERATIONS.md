@@ -5674,7 +5674,7 @@ outside the historical window. A missing value stays unknown.
   The report groups matched receiver workloads separately per direction.
   For translated TCP, different ingress ports on the same host can share
   a group only when both runs uniquely match selected, current application
-  checks at their own entries, with equivalent observation contracts and
+  HTTP or HTTPS checks at their own entries, with equivalent observation contracts and
   exact dependency revisions per path. Initiator, peer, role, endpoint
   addresses, backend listener and workload must agree. An unranked valid
   measurement can still identify its connection. Best marks refer to
@@ -5692,7 +5692,10 @@ outside the historical window. A missing value stays unknown.
   a unique matching check with the same full versioned dependencies and
   initiator and peer, current scope and comparable coverage. A translated
   service must also match its exact entry. Its initiator may be the payload
-  receiver. A shared pair of nodes is insufficient.
+  receiver. Prefer a unique HTTP or HTTPS check over an endpoint check.
+  A unique TCP or TLS endpoint alone can identify an exact entry but cannot
+  qualify alternate ports. UDP and DNS checks do not identify TCP services.
+  A shared pair of nodes is insufficient.
   This is advisory evidence. It cannot prove the actual kernel route.
 - Scoped access requires `tunnel_quality` and the corresponding
   `connection_detail` or `path_run` grants across the participants.

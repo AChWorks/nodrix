@@ -118,17 +118,41 @@ func (links qualityLinks) unique(m *QualityComparison) qualityMatch {
 	if m.Service != nil && m.Service.ConnectorRole == "receiver" {
 		source, peer = peer, source
 	}
-	var found qualityMatch
-	for _, v := range links[qualityKey{source, peer, dependencyKey(m.deps)}] {
-		if m.Service != nil && v.check.Check.Target != m.Service.Entry {
+	matches := links[qualityKey{source, peer, dependencyKey(m.deps)}]
+	if m.Service == nil {
+		if len(matches) == 1 {
+			return matches[0]
+		}
+		return qualityMatch{}
+	}
+	// PathService connects over TCP. A UDP or DNS observation on the
+	// same port is not evidence about this entry. Prefer application
+	// evidence, falling back to a TCP endpoint only for exact attribution.
+	var application, endpoint qualityMatch
+	var endpointCount int
+	for _, v := range matches {
+		c := v.check.Check
+		if c.Target != m.Service.Entry {
 			continue
 		}
-		if found.check != nil {
-			return qualityMatch{}
+		switch {
+		case c.Layer == "application" && (c.Kind == "http" || c.Kind == "https"):
+			if application.check != nil {
+				return qualityMatch{}
+			}
+			application = v
+		case c.Layer == "endpoint" && (c.Kind == "tcp" || c.Kind == "tls"):
+			endpointCount++
+			endpoint = v
 		}
-		found = v
 	}
-	return found
+	if application.check != nil {
+		return application
+	}
+	if endpointCount == 1 {
+		return endpoint
+	}
+	return qualityMatch{}
 }
 
 // Join only an unambiguous, versioned dependency set with the same
