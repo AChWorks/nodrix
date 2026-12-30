@@ -347,6 +347,9 @@ func TestRestoredManagementCapture(t *testing.T) {
 			stopInstance()
 		}
 	}
+	if writer && !postSnapshotLifecycle {
+		captureWriterPathHistory(t, ctx, dir, s, j)
+	}
 	// Saved telemetry evidence is independent of the management journal.
 	// Node A has an exact pending publication already accepted at the
 	// snapshot; node B has a fully ACKed publication.
@@ -444,6 +447,7 @@ func TestRestoredManagementCapture(t *testing.T) {
 	}
 	if writer {
 		if postSnapshotLifecycle {
+			captureWriterPathHistory(t, ctx, dir, s, j)
 			if nativeBackhaul {
 				createInstance()
 			}

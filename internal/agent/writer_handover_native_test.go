@@ -197,6 +197,7 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	selection := controller.WriterHandoverSelection{CertificateSHA256: protocol.Digest(certA.Raw)}
 	v, v2 := recoveryResources()
 	testContradictoryWriterJournal(t, ctx, dir, conn, s, h, selection)
+	testWriterPathConflicts(t, ctx, conn, s, h, selection)
 	// Real contradictory fence on the disposable restored target: the
 	// earlier history imports must roll back with the failed admission.
 	if _, err := conn.Exec(ctx, "UPDATE resource_authority SET fence=99 WHERE node='node-a' AND resource=$1", v.Key()); err != nil {
@@ -217,8 +218,12 @@ func testRestoredWriterHandover(t *testing.T, ctx context.Context, dir, archive,
 	}
 	preImport := databaseContent(t, ctx, conn)
 	admitted, err := s.AdmitWriterHandover(ctx, h, selection)
-	if err != nil || admitted.State != "admitted" || !admitted.Enrolled || admitted.RetiredUnresolvedJobs != 1 {
+	if err != nil || admitted.State != "admitted" || !admitted.Enrolled || admitted.RetiredUnresolvedJobs != 2 {
 		t.Fatal("admission", admitted, err)
+	}
+	interrupted, err := s.PathRun(ctx, "writer-service")
+	if err != nil || interrupted.State != "partial" || interrupted.CanCancel || len(interrupted.Directions) != 2 || interrupted.Directions[0].State != "partial" {
+		t.Fatal("retired interrupted workload reported as active", interrupted.Directions, err)
 	}
 	postImport := databaseContent(t, ctx, conn)
 	if err := conn.QueryRow(ctx, "SELECT schema_version FROM controller_identity WHERE singleton").Scan(&boundVersion); err != nil || boundVersion != wantBound {
@@ -473,6 +478,9 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 	}
 	t.Logf("INSTANCE_LIFECYCLE_WRITER_HANDOVER_PASS source_schema=%d bound_schema=%d exact_history=true no_replay=true new_writer_mtls=true synthetic_native_effects=true", original.Intent.Source.Snapshot.SchemaVersion, boundVersion)
 
+	if _, _, err := s.PathRunResults(ctx, controller.BrowseQuery{}); err != nil {
+		t.Fatal("history unavailable before peer admission", err)
+	}
 	// Later independent node admission and explicit enrollment for an
 	// absent historical node must use the same existing protocol.
 	b := makeHandover("node-b")
@@ -495,6 +503,8 @@ ON r.node=l.node AND r.operation_id=l.id WHERE l.node=$1 AND l.id=$2`, release.N
 	if err := bSync.session(ctx); err != nil {
 		t.Fatal("late node HTTPS session", err)
 	}
+
+	testRestoredWriterPaths(t, ctx, s, generation)
 
 	orphan := makeHandover("node-orphan")
 	orphanSelection := controller.WriterHandoverSelection{CertificateSHA256: protocol.Digest(certOrphan.Raw)}

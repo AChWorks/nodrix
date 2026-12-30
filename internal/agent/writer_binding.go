@@ -29,7 +29,11 @@ func writerBindingConflict(detail string) error {
 	return diagnostic.Known("agent.writer_binding", "conflict", errors.New(detail))
 }
 
-func readWriterBinding(ctx context.Context, tx *sql.Tx, version int) (out WriterBinding, err error) {
+func readWriterBinding(ctx context.Context, tx *sql.Tx, version int) (WriterBinding, error) {
+	return readWriterBindingHistory(ctx, tx, version, nil)
+}
+
+func readWriterBindingHistory(ctx context.Context, tx *sql.Tx, version int, retired map[string]bool) (out WriterBinding, err error) {
 	if !journalSchemaBound(version) {
 		// An unbound journal must never silently discard a writer binding.
 		var exists bool
@@ -53,6 +57,9 @@ func readWriterBinding(ctx context.Context, tx *sql.Tx, version int) (out Writer
 		}
 		if !protocol.ValidDigest(v.Generation) || v.Predecessor != out.Generation || v.Generation == v.Predecessor {
 			return WriterBinding{}, writerBindingConflict("saved writer binding history is inconsistent")
+		}
+		if retired != nil {
+			retired[v.Predecessor] = true
 		}
 		out = v
 	}

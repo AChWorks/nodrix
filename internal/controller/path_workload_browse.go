@@ -141,7 +141,7 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
  AND ($9='' OR k.command->'path_workload'->'direction'->>'direction'=$9)
  AND ($10='' OR k.command->'path_workload'->'direction'->>'protocol'=$10)) matched ON matched.commands IS NOT NULL
  WHERE j.command->>'action' IN ('path_measure','path_service_measure') AND j.command->'path_workload'->>'role'='receiver'
- AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.seq<j.seq)
+ AND NOT EXISTS (SELECT 1 FROM jobs k WHERE k.command->>'action' IN ('path_measure','path_service_measure') AND k.command->'path_workload'->>'run_id'=j.command->'path_workload'->>'run_id' AND k.command->'path_workload'->>'role'='receiver' AND k.seq<j.seq)
  AND ($1=0 OR j.seq<$1)
  AND ($3='' OR strpos(lower(j.command->'path_workload'->>'run_id'),lower($3))>0 OR strpos(lower(j.command->'path_workload'->>'plan_id'),lower($3))>0)
  AND ($11::timestamptz IS NULL OR j.created_at >= $11)

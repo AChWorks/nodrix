@@ -31,14 +31,13 @@ func StageWriterHandover(ctx context.Context, directory, destination string, exp
 			projectionErr = diagnostic.Known("agent.writer_handover.binding", "conflict", errors.New("selected handover journal has no durable writer binding"))
 			return
 		}
-		var ops []recovery.SavedWriterOperation
-		evidence, e := readOfflineManagement(ctx, path, expected.Node, expected.Epoch, component.SchemaVersion, func(v recovery.SavedWriterOperation) { ops = append(ops, v) })
+		evidence, e := readOfflineManagement(ctx, path, expected.Node, expected.Epoch, component.SchemaVersion, &out)
 		if e != nil {
 			projectionErr = e
 			return
 		}
 		out.Generation, out.PreviousGeneration = evidence.WriterGeneration, evidence.PreviousWriterGeneration
-		out.Resources, out.Operations = evidence.Resources, ops
+		out.Resources = evidence.Resources
 	})
 	if err != nil {
 		return recovery.WriterHandover{}, err
