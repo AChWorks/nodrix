@@ -31,6 +31,7 @@ type operatorConsole struct {
 	lang, role, socket string
 	full, color        bool
 	lastLocalResponse  string
+	requireNewline     bool // Standalone guided recovery must never accept an incomplete answer.
 	localRoles         operatorLocalRoles
 }
 
@@ -136,11 +137,16 @@ func (c *operatorConsole) ask(en, fa, fallback string) (string, error) {
 	if err := c.ctx.Err(); err != nil {
 		return "", err
 	}
-	fmt.Fprint(c.out, c.tr(en, fa))
+	prompt := c.tr(en, fa)
 	if fallback != "" {
-		fmt.Fprintf(c.out, " [%s]", strconv.Quote(fallback))
+		prompt += " [" + strconv.Quote(fallback) + "]"
 	}
-	fmt.Fprint(c.out, ": ")
+	prompt += ": "
+	if n, err := io.WriteString(c.out, prompt); err != nil {
+		return "", err
+	} else if n != len(prompt) {
+		return "", io.ErrShortWrite
+	}
 	type result struct {
 		value string
 		err   error
@@ -148,7 +154,7 @@ func (c *operatorConsole) ask(en, fa, fallback string) (string, error) {
 	ch := make(chan result, 1)
 	go func() {
 		v, err := c.in.ReadString('\n')
-		if errors.Is(err, io.EOF) && len(v) != 0 {
+		if errors.Is(err, io.EOF) && len(v) != 0 && !c.requireNewline {
 			err = nil
 		}
 		ch <- result{strings.TrimSpace(v), err}

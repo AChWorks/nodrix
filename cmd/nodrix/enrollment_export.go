@@ -16,7 +16,7 @@ import (
 // preparation as SSH and offline installation. It does not need a plan,
 // release artifact, running daemon, Controller connection or new identity.
 func runEnrollmentCommand(ctx context.Context, args []string, out, help io.Writer) error {
-	if len(args) == 0 || args[0] == "-help" || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 || helpArgument(args[0]) {
 		_, err := io.WriteString(help, "nodrix enrollment export -help | enrollment request -help | enrollment finish -help | enrollment manage-prepare -help | enrollment manage-apply -help | enrollment credential -help\n")
 		return err
 	}

@@ -105,6 +105,10 @@ for args in [[], ["setup"], ["panel"], ["panel", "check"], ["recovery"],
     assert result.returncode == 0 and (result.stdout or result.stderr), args
     if args == ["install"]:
         assert b"Usage of install:" in result.stdout
+for group in [("enrollment",), ("recovery", "node", "management-paths"), ("recovery", "node", "telemetry")]:
+    for flag in ("-h", "-help", "--help"):
+        result = cli(*group, flag)
+        assert result.returncode == 0 and (result.stdout or result.stderr).endswith(b"\n"), (group, flag)
 assert cli("--version").stdout.startswith(b"NODRIX ")
 wrong = cli("unexpected-command")
 assert wrong.returncode != 0 and b"nodrix -help" in wrong.stderr

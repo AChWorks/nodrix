@@ -147,3 +147,31 @@ func TestOperatorRecoveryPlanInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type failedRecoveryPrompt struct{ err error }
+
+func (w failedRecoveryPrompt) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("Confirm selected operation")) {
+		return 0, w.err
+	}
+	return len(p), nil
+}
+
+func TestOperatorRecoveryStopsOnUnwrittenPrompt(t *testing.T) {
+	failure := errors.New("lost terminal")
+	var out bytes.Buffer
+	err := runRecoveryCommand(context.Background(), nil, strings.NewReader("2\n/archive\n/controller\n/plan\nyes\n0\n"), &out, failedRecoveryPrompt{failure})
+	if !errors.Is(err, failure) || out.Len() != 0 {
+		t.Fatal(err, out.String())
+	}
+}
+
+func TestOperatorRecoveryStopsOnPartialConfirmation(t *testing.T) {
+	for _, input := range []string{"2\n/archive\n/controller\n/plan\nyes", "6\n/plan\n/controller\nyes\nyes"} {
+		var out, prompts bytes.Buffer
+		err := runRecoveryCommand(context.Background(), nil, strings.NewReader(input), &out, &prompts)
+		if !errors.Is(err, io.EOF) || out.Len() != 0 || strings.Count(prompts.String(), "NODRIX Recovery") != 1 {
+			t.Fatal(err, out.String(), prompts.String())
+		}
+	}
+}

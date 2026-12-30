@@ -49,7 +49,7 @@ func activateLocalTelemetryConfiguration(ctx context.Context, s managementPathsA
 }
 
 func runLocalTelemetryConfiguration(ctx context.Context, args []string, out, prompts io.Writer) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	if len(args) == 0 || helpArgument(args[0]) {
 		_, err := io.WriteString(prompts, "telemetry show | set -selection FILE | inherit | activate; optional -config PATH\n")
 		return err
 	}

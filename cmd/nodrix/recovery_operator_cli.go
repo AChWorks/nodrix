@@ -233,14 +233,31 @@ func recoveryMenuActions() []recoveryMenuAction {
 // Interactive mode is a thin consumer of the same non-interactive
 // operations. It does not have another execution path or store secrets.
 func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) error {
-	c := operatorConsole{ctx: ctx, in: bufio.NewReader(in), out: prompts, lang: "en"}
-	ask := func(label string) (string, error) { return c.ask(label, label, "") }
+	c := operatorConsole{ctx: ctx, in: bufio.NewReader(in), out: prompts, lang: "en", requireNewline: true}
+	// Keep the standalone recovery contract: only an explicit, complete
+	// lowercase yes can confirm either step.
+	confirm := func(label string) (bool, error) {
+		for {
+			answer, err := c.ask(label+" (yes/no)", "", "no")
+			if err != nil {
+				return false, err
+			}
+			switch answer {
+			case "yes":
+				return true, ctx.Err()
+			case "no":
+				return false, nil
+			default:
+				fmt.Fprintln(prompts, "Choose yes or no.")
+			}
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		fmt.Fprint(prompts, "\nNODRIX Recovery\n1. Plan  2. Apply  3. Status  4. Prepare node\n5. Admit node  6. Resume  7. Backup Controller  8. Backup node  9. Node artifact status  0. Exit\n")
-		choice, err := ask("Select")
+		choice, err := c.ask("Select", "", "")
 		if errors.Is(err, io.EOF) || errors.Is(err, errConsoleBack) {
 			return nil
 		}
@@ -265,7 +282,7 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 			return err
 		}
 		if selected.confirm {
-			confirmed, err := c.yesNo("Confirm selected operation, applicable dependencies, isolation and recovery choices", "")
+			confirmed, err := confirm("Confirm selected operation, applicable dependencies, isolation and recovery choices")
 			if errors.Is(err, errConsoleBack) {
 				continue
 			}
@@ -278,7 +295,7 @@ func guidedRecovery(ctx context.Context, in io.Reader, out, prompts io.Writer) e
 			}
 			args = append(args, "-confirm")
 			if selected.args[0] == "resume" {
-				reconciled, err := c.yesNo("If native completion is uncertain, have you independently verified termination and actual restored data", "")
+				reconciled, err := confirm("If native completion is uncertain, have you independently verified termination and actual restored data")
 				if errors.Is(err, errConsoleBack) {
 					continue
 				}

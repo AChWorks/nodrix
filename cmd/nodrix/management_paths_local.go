@@ -201,8 +201,8 @@ func saveLocalManagementPathsLocked(ctx context.Context, path string, c agentCon
 }
 
 func runLocalManagementPaths(ctx context.Context, args []string, out, help io.Writer) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "-help" || args[0] == "--help" {
-		_, err := io.WriteString(help, "management-paths show | set -primary HOST:PORT [-alternate HOST:PORT ...] | inherit | activate; optional -config PATH (set -primary '' for direct)\\n")
+	if len(args) == 0 || helpArgument(args[0]) {
+		_, err := io.WriteString(help, "management-paths show | set -primary HOST:PORT [-alternate HOST:PORT ...] | inherit | activate; optional -config PATH (set -primary '' for direct)\n")
 		return err
 	}
 	action := args[0]
