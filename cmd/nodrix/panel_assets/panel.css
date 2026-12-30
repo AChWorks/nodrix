@@ -392,9 +392,15 @@ details.record[open]:not([data-repeat-row]) { padding-block-end: var(--s3); }
 .resource-reference > bdi { display:block; user-select:all; }
 
 @media (max-width: 800px), (pointer: coarse) {
-  main :is(td,.section-head,.context-actions,.ov-links,.ov-iran,.ov-legend,.fleet-summary) a:not(.button) {
-    display:inline-block; min-height:var(--compact-control-height); max-width:100%;
-    padding-block:var(--s2); overflow-wrap:anywhere;
+  /* Standalone navigation and filters, including short labels such as All.
+     Leave ordinary inline prose and the compact fleet grid alone. */
+  main a.back-link { min-block-size:var(--compact-control-height); min-inline-size:var(--compact-control-height); }
+  main :is(td,dd,.section-head,.context-actions,.ov-links,.ov-iran,.ov-legend,.fleet-summary,
+           .overview-count,.op-counts,[data-node-summary],.bk-metrics,.path-meta) a:not(.button),
+  main .card > a:not(.button) {
+    min-inline-size:var(--compact-control-height); min-block-size:var(--compact-control-height);
+    max-inline-size:100%; overflow-wrap:anywhere;
+    display:inline-block; padding-block:var(--s2);
   }
 }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-small); padding: 1px; }

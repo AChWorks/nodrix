@@ -87,6 +87,15 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                                 geometry.push({issue:"chart legend",i});
                         });
                     }
+                    if (innerWidth <= 800) {
+                        const actions = document.querySelectorAll("main a.back-link,main .summary-card .section-head a,main [data-node-summary] a,main .op-counts a");
+                        for (const link of actions) {
+                            if (!visible(link)) continue;
+                            const r = link.getBoundingClientRect();
+                            if (Math.min(r.width, r.height) < size("--compact-control-height") - 1)
+                                geometry.push({issue:"compact action target", label:link.textContent.trim(), width:r.width, height:r.height});
+                        }
+                    }
                     const contentFlow = [];
                     for (const parent of document.querySelectorAll("main .card:not(.metric,.summary-card),main .record:not([data-repeat-row],.section-head),main details[open]")) {
                         if (!visible(parent)) continue;
