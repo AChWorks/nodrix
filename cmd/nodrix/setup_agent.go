@@ -119,6 +119,13 @@ func runSelectedAgentSetup(ctx context.Context, s agentSetupSelection, version, 
 	if err := s.validate(); err != nil {
 		return err
 	}
+	// Validate before writing identity material or contacting a Controller.
+	// Request-only flows do not install or wait for a service.
+	if s.PrepareProfile == "" && s.Mode != "external-issuer" {
+		if _, err := setupReadinessTimeout(); err != nil {
+			return err
+		}
+	}
 	configPath := s.Config
 	tr := agentSetupText(lang)
 	var err error

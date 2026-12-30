@@ -53,6 +53,14 @@ func TestStandaloneLocalAgentSetup(t *testing.T) {
 	if _, e := selectAgentSetup(ctx, agentSetupSelection{Config: s.Config}, io.Discard, "en", false); e == nil {
 		t.Fatal("missing config silently selected noninteractively")
 	}
+	t.Setenv(setupReadinessEnv, "invalid")
+	if e := runSelectedAgentSetup(ctx, s, "fixture", filepath.Join(root, "binary"), id, true, "en", io.Discard, io.Discard, install); e == nil || installCount != 0 {
+		t.Fatal("invalid readiness allowed installation", e)
+	}
+	if _, e := os.Stat(filepath.Dir(s.Config)); !os.IsNotExist(e) {
+		t.Fatal("invalid readiness published identity state")
+	}
+	t.Setenv(setupReadinessEnv, "")
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	if e := runSelectedAgentSetup(canceled, s, "fixture", filepath.Join(root, "binary"), id, true, "en", io.Discard, io.Discard, install); !errors.Is(e, context.Canceled) {
