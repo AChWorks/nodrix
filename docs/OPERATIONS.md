@@ -38,13 +38,13 @@ Overview counts non-retired connections by group/workflow namespace, current log
 STL/Backhaul/FRP authority keys by current-fence presence, absence or
 unqualified state. Shared membership does not multiply an instance count.
 Operation counts describe retained jobs, not data-plane health. Its bounded
-capacity preview of up to 64 nodes uses the same snapshot and evidence
+capacity preview (64 nodes by default) uses the same snapshot and evidence
 projection as Monitoring, with links to the full paginated views. No
 fleet-wide utilization or live availability is inferred. Select a retained STL
 resource on Overview to display its exact qualified ingress/egress history
-chart for the newest 25 receipts in the selected window, with an
+chart for the newest receipts in the selected window (25 by default), with an
 independent evaluation time and a link to full history. Connection detail
-uses the newest 25 receipts and qualifies the selected native revision.
+uses the same receipt count and qualifies the selected native revision.
 
 The preview limits apply to what you see. Even with no chart selected,
 Overview can read the full retained link history for eligible STL members
@@ -55,12 +55,57 @@ database load before increasing refresh frequency.
 
 With no STL choices, the summary shows unavailable memory as a fraction of total memory on nodes
 with recent usable samples. The node list also shows retained disk usage.
-Search and status filters apply to the displayed preview (up to 64
+Search and status filters apply to the displayed preview (by default up to 64
 connections or 64 nodes). Follow the catalog links for the
 full inventory. With JavaScript enabled, Overview requests a fresh snapshot
-every minute while visible and idle. Use Pause or Refresh to control reads.
+every minute by default while visible and idle. Use Pause or Refresh to control reads.
 A failed read keeps the previous snapshot and displays a warning. Without
 JavaScript both lists remain available together.
+
+#### Operational defaults
+
+These are optional deployment settings. Preserve approved installation
+configuration identities when changing the service configuration. Restart
+the affected service with its validated settings. Omitted numeric keys or
+zero keep the defaults. Retain separate request, role and history policies.
+
+- For native `nodrix setup controller` and `nodrix setup agent`, set
+  `NODRIX_SETUP_READINESS_TIMEOUT=90s` in the setup process to override
+  each readiness wait. Omit for 30 seconds and the existing five-second
+  local connection budget. An explicit duration also applies to the local
+  dashboard probe. Keep the same value on a retry of the same plan.
+- In Controller JSON, optional object `operating` accepts the keys below.
+  Previews select rows. Counts and cursor traversal still cover the full
+  authorized scope. Larger windows and previews can increase read cost.
+
+| Controller key | Default | Applies to |
+| --- | ---: | --- |
+| `node_preview` | 64 | Node and capacity preview |
+| `connection_preview` | 64 | Connection tiles |
+| `link_preview` | 8 | STL preview |
+| `job_preview` | 8 | Recent jobs |
+| `finding_preview` | 8 | Recorded active findings |
+| `interface_window_seconds` | 86400 | Interface interval lookback within retained observations, independent of chart choices and freshness |
+| `backhaul_certificate_seconds` | 31536000 | New automatically generated WSS/WSSMUX server certificates only. Replays keep the original pair |
+
+In panel JSON use the following top-level fields, or pass the matching
+hyphenated flag to `nodrix panel init` or `nodrix panel configure`, e.g.
+`-overview-refresh-ms 90000`. These control browser reads independently
+of the Controller's public check scheduler.
+
+| Panel key | Default | Applies to |
+| --- | ---: | --- |
+| `overview_refresh_ms` | 60000 | Overview polling |
+| `connection_refresh_ms` | 30000 | Connection polling |
+| `connection_timeout_ms` | 15000 | Connection refresh deadline |
+| `link_rate_samples` | 25 | Recent STL receipts in Overview and connection detail |
+| `form_bytes` | 10485760 | URL-encoded requests including login. Oversize returns HTTP 413. Keep enough room for login and CSRF data. Multipart transfers keep their own handling |
+
+Browser delays must fit signed 32-bit milliseconds. Counts must leave
+room for any required SQL lookahead row. Durations must fit Go time.Duration.
+A reverse proxy can impose its own smaller request limit.
+
+#### Fleet monitoring
 
 Monitoring opens a searchable, group-filtered and paginated fleet view
 with independent authenticated contact and observation freshness.
@@ -4799,11 +4844,11 @@ Checks outside that scope are omitted from both the rows and the summary.
 The two optional times on detail also require matching `history` access.
 No additional write or probe permissions follow from connection access.
 
-For an observed response or issue, detail looks back over up to 64 recent
-retained observations per check. Within the current source series and
+For an observed response or issue, detail reads retained observations
+for each authorized check. Within the current source series and
 definition, `last_failure_at` is the most recent observed issue. On a
 successful check, `recovered_at` is the first observed success after that
-issue in the window. These source times describe samples. An absent time
+issue. These source times describe samples. An absent time
 can reflect incomplete history, ambiguous order or permissions. Use
 Reachability history for a longer investigation. The read changes neither
 retention nor incident state.
@@ -4818,7 +4863,7 @@ receipt, configuration and exact native authority checks still apply.
 Choose the interval with allowance for sample delay, publication and queue
 latency. The collector can launch one due probe after a managed observation
 without waiting for a full resource traversal, using the existing scheduler
-and parallelism. The visible panel refreshes evidence every 30 seconds
+and parallelism. The visible panel refreshes evidence every 30 seconds by default
 without starting a test. Without JavaScript reload the page for a new snapshot.
 
 The runtime never automatically compensates or retries rejected native

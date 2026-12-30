@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -120,6 +119,13 @@ func runSelectedAgentSetup(ctx context.Context, s agentSetupSelection, version, 
 	if err := s.validate(); err != nil {
 		return err
 	}
+	// Validate before writing identity material or contacting a Controller.
+	// Request-only flows do not install or wait for a service.
+	if s.PrepareProfile == "" && s.Mode != "external-issuer" {
+		if _, err := setupReadinessTimeout(); err != nil {
+			return err
+		}
+	}
 	configPath := s.Config
 	tr := agentSetupText(lang)
 	var err error
@@ -226,6 +232,10 @@ func runSelectedAgentSetup(ctx context.Context, s agentSetupSelection, version, 
 // Changing the selected configuration or artifact is not an implicit update.
 func agentHostPlan(config, executable, unitSource string, raw []byte, id artifact.Identity) (localLifecyclePlan, agentHostResult, []byte, error) {
 	result := agentHostResult{State: "not_prepared"}
+	readiness, err := setupReadinessTimeout()
+	if err != nil {
+		return localLifecyclePlan{}, result, nil, err
+	}
 	var c agentConfig
 	if err := decodeConfig(bytes.NewReader(raw), &c); err != nil {
 		return localLifecyclePlan{}, result, nil, diagnostic.Wrap("deployment.agent_setup.configuration", err)
@@ -260,7 +270,7 @@ func agentHostPlan(config, executable, unitSource string, raw []byte, id artifac
 		Activation: &localDeploymentPlan{
 			Operation:   operation,
 			Binding:     deployment.SystemdBinding{Role: deployment.AgentRole, Unit: filepath.Base(fragment.Path), Config: config, UID: 0, GID: 0},
-			Preparation: deployment.ApplicationPreparation{ReadinessTimeout: 30 * time.Second},
+			Preparation: deployment.ApplicationPreparation{ReadinessTimeout: readiness},
 		},
 	}, result, unit, nil
 }

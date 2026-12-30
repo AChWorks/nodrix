@@ -163,6 +163,15 @@ func TestNodeInventorySharesQualifiedRates(t *testing.T) {
 			t.Fatalf("missing rate or lost observed zero: %+v", r)
 		}
 	}
+	for _, window := range []time.Duration{0, 48 * time.Hour} {
+		v := &NodeIntervalRates{At: head.ReceivedAt.Add(25 * time.Hour), window: window, History: make(map[int64]OverviewMinute)}
+		if _, err := fleetCPUProjection(t.Context(), src, head, v); err != nil {
+			t.Fatal(err)
+		}
+		if (v.Down != nil) != (window > 0) || (len(v.History) == 1) != (window > 0) {
+			t.Fatal("window ignored", window)
+		}
+	}
 	if inventory.History != nil || len(chart.History) != 1 || *chart.Down != *inventory.Down {
 		t.Fatal("inventory and chart projection differ")
 	}

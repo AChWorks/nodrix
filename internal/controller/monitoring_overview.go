@@ -52,7 +52,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	// Web renders the recent operations and its own contact and lifecycle
 	// counts. Keep the full aggregate queries on the operations API only.
 	out.Epoch, out.AsOf = s.epoch, at
-	out.RecentJobs, _, err = s.readOperationalJobs(ctx, tx, BrowseQuery{}, 0, 8)
+	out.RecentJobs, _, err = s.readOperationalJobs(ctx, tx, BrowseQuery{}, 0, s.operatingDefaults().JobPreview)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
@@ -90,7 +90,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 		return MonitoringOverview{}, diagnostic.Known("monitoring.overview.incidents", "integrity", errors.New("invalid incident checkpoint identity"))
 	}
 	// These are last recorded evaluations, not a live outage verdict.
-	rows, err = tx.Query(ctx, "SELECT "+incidentDomainFields+incidentDomainJoin+" WHERE "+incidentActivePredicate+" ORDER BY d.policy_id,d.revision,d.domain_key LIMIT 8")
+	rows, err = tx.Query(ctx, "SELECT "+incidentDomainFields+incidentDomainJoin+" WHERE "+incidentActivePredicate+" ORDER BY d.policy_id,d.revision,d.domain_key LIMIT $1", s.operatingDefaults().FindingPreview)
 	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
 	}
@@ -155,11 +155,11 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.Links, err = s.listResourcesFrom(ctx, tx, at, BrowseQuery{Limit: 8, Engine: "stl"}, false)
+	out.Links, err = s.listResourcesFrom(ctx, tx, at, BrowseQuery{Limit: s.operatingDefaults().LinkPreview, Engine: "stl"}, false)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.Fleet, err = s.readMonitoringFleetFrom(ctx, tx, at, BrowseQuery{Limit: 64}, nil)
+	out.Fleet, err = s.readMonitoringFleetFrom(ctx, tx, at, BrowseQuery{Limit: s.operatingDefaults().NodePreview}, nil)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
@@ -182,7 +182,7 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 		if !c.Retired {
 			kinds[c.Kind]++
 			members = append(members, selected)
-			if len(tiles) < 64 {
+			if int64(len(tiles)) < s.operatingDefaults().ConnectionPreview {
 				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name, Path: strings.Join(c.Nodes, " ↔ "), Engine: strings.Join(c.Engines, " + ")})
 			}
 			if c.Progress != nil {

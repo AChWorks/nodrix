@@ -170,6 +170,7 @@ func TestPanelSessionAndOfflineImport(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	c := panelTestConfig(t, root)
+	c.FormBytes = 512 // multipart archives must still stream past the ordinary form budget
 	p := openPanelTestClient(t, ctx, c, nil, "")
 	p.get("/backups", 303)
 	_, _ = p.post("/restore/import", url.Values{"paths": {"/not-a-real-path"}}, 401)

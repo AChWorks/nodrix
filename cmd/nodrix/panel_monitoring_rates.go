@@ -14,8 +14,12 @@ import (
 
 // Overview and connection detail show the newest receipt page. Scope the
 // window before limiting, leaving the public history default unchanged.
-func recentLinkRatesQuery(resource string, window url.Values) string {
-	q := url.Values{"resource": {resource}, "limit": {"25"}, "order": {"desc"}}
+func (p panelConfig) recentLinkRatesQuery(resource string, window url.Values) string {
+	n := p.LinkRateSamples
+	if n == 0 {
+		n = 25
+	}
+	q := url.Values{"resource": {resource}, "limit": {fmt.Sprint(n)}, "order": {"desc"}}
 	monitoringTimeValues(q, window)
 	return q.Encode()
 }

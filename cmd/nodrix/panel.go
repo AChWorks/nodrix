@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -73,6 +74,8 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	Timers panelTimers
+
 	EntryRow                                               missingBackhaulEntry
 	SessionDuration, SessionInput                          string
 	TelemetryRetention                                     *panelTelemetryRetentionView
@@ -453,7 +456,7 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("GET /{$}", p.home)
 	p.mux.HandleFunc("GET /login", p.loginPage)
 	p.mux.HandleFunc("POST /login", p.login)
-	p.mux.HandleFunc("POST /logout", p.withSession(p.logout))
+	p.mux.HandleFunc("POST /logout", p.withSession(p.withPanelForm(p.logout)))
 	p.mux.HandleFunc("GET /assets/login.css", p.asset("login.css", "text/css; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/login.js", p.asset("login.js", "text/javascript; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
@@ -597,6 +600,7 @@ func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, stat
 	if v.RequestID == "" {
 		v.RequestID = w.Header().Get(diagnostic.RequestIDHeader)
 	}
+	v.Timers = p.cfg.panelTimers
 	p.prepareLanguageView(r, &v, status)
 	v.ReadNavigation = r.Method == http.MethodGet && status == http.StatusOK && v.CSRF != ""
 	var rendered bytes.Buffer
@@ -710,11 +714,10 @@ func (p *panel) session(r *http.Request) (panelSession, bool) {
 	return p.resumeLogin(r, c.Value, k)
 }
 func (p *panel) login(w http.ResponseWriter, r *http.Request) {
-	v := p.page(r, panelSession{}, "login")
-	if err := r.ParseForm(); err != nil {
-		p.fail(w, r, v, "login", err)
+	if !p.readPanelForm(w, r, panelSession{}, "login") {
 		return
 	}
+	v := p.page(r, panelSession{}, "login")
 	// Evaluate the password even for an incorrect username. The stored
 	// hash comes only from the protected local installation configuration.
 	// Queue expensive password checks within an operator-configurable
@@ -765,6 +768,7 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 type ownerHandler func(http.ResponseWriter, *http.Request, panelSession)
 
 func (p *panel) withOwner(h ownerHandler) http.HandlerFunc {
+	h = p.withPanelForm(h)
 	return p.withSession(func(w http.ResponseWriter, r *http.Request, s panelSession) {
 		if s.Human != nil {
 			http.Error(w, panelText(panelLang(r), "human_owner_required"), http.StatusForbidden)
@@ -788,6 +792,42 @@ func (p *panel) withSession(h ownerHandler) http.HandlerFunc {
 		h(w, r, s)
 	}
 }
+
+// Parse after the route's session and role checks.
+func (p *panel) withPanelForm(h ownerHandler) ownerHandler {
+	return func(w http.ResponseWriter, r *http.Request, s panelSession) {
+		// Only ordinary URL-encoded forms use this budget. Leave multipart
+		// restore and offline uploads on their streaming readers.
+		if r.Method == http.MethodPost {
+			media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if media == "application/x-www-form-urlencoded" && !p.readPanelForm(w, r, s, "failed") {
+				return
+			}
+		}
+		h(w, r, s)
+	}
+}
+
+// ParseForm caches the result for the action-specific CSRF check. Always
+// stop on a read error, even if a valid token appears before the limit.
+func (p *panel) readPanelForm(w http.ResponseWriter, r *http.Request, s panelSession, page string) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, p.cfg.formBytes())
+	if err := r.ParseForm(); err != nil {
+		v := p.page(r, s, page)
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			v.Error = fmt.Sprintf(panelText(v.Lang, "form_too_large"), limit.Limit)
+			p.render(w, r, v, http.StatusRequestEntityTooLarge)
+		} else if v.Page == "login" {
+			p.fail(w, r, v, "login", err)
+		} else {
+			http.Error(w, "Invalid form.", http.StatusBadRequest)
+		}
+		return false
+	}
+	return true
+}
+
 func panelCSRF(w http.ResponseWriter, r *http.Request, s panelSession, value string) bool {
 	if s.CSRF == "" || subtle.ConstantTimeCompare([]byte(s.CSRF), []byte(value)) != 1 {
 		http.Error(w, "Invalid or expired action confirmation. Reload the page.", http.StatusForbidden)

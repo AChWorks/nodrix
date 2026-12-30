@@ -1,13 +1,15 @@
 package controller
 
 import (
+	"cmp"
 	"context"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/evidence"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Layers describe only the visible checks. A socket, a peer session and
@@ -67,9 +69,12 @@ func canReadCheckHistory(p *accessPrincipal, v ConfiguredProbeHealth, c Connecti
 }
 
 type checkHistory struct {
-	row, index int
-	head       *evidence.ProbeEvidence
-	samples    []checkSample
+	row, index       int
+	head             *evidence.ProbeEvidence
+	ties             []checkSample
+	previous         checkSample
+	success, failure time.Time
+	invalid          bool
 }
 type checkSample struct {
 	sequence uint64
@@ -77,51 +82,46 @@ type checkSample struct {
 	signal   string
 }
 
-// Bound the detail read independently of retention. Source sequence, never
-// receipt order or wall time, orders events within the selected series.
+// Stream only authorized probe scopes through the resource/time index.
+// A long run of successes must not hide the last retained failure.
 func (s *Store) fillCheckHistory(ctx context.Context, tx pgx.Tx, rows []ConnectionSummary, history []checkHistory) error {
 	if len(history) == 0 {
 		return nil
 	}
-	var nodes, resources []string
+	var batch pgx.Batch
 	for _, h := range history {
-		nodes = append(nodes, h.head.Node)
-		resources = append(resources, h.head.Resource)
+		batch.Queue(`SELECT stream,sequence,received_at,payload_sha256,payload FROM telemetry_observations
+ WHERE node=$1 AND epoch=$2 AND resource=$3 ORDER BY observed_at DESC`, h.head.Node, s.epoch, h.head.Resource)
 	}
-	result, err := tx.Query(ctx, `SELECT k.ord,o.stream,o.sequence,o.received_at,o.payload_sha256,o.payload
- FROM unnest($1::text[],$2::text[]) WITH ORDINALITY k(node,resource,ord)
- CROSS JOIN LATERAL (
- SELECT stream,sequence,received_at,payload_sha256,payload FROM telemetry_observations
- WHERE node=k.node AND epoch=$3 AND resource=k.resource ORDER BY observed_at DESC LIMIT 64
- ) o`, nodes, resources, s.epoch)
-	if err != nil {
-		return err
-	}
-	defer result.Close()
-	for result.Next() {
-		var ord int
+	results := tx.SendBatch(ctx, &batch)
+	defer results.Close()
+	for _, h := range history {
+		result, err := results.Query()
+		if err != nil {
+			return err
+		}
 		var ref CounterObservationRef
-		var raw []byte
-		if err = result.Scan(&ord, &ref.Stream, &ref.Sequence, &ref.ReceivedAt, &ref.PayloadSHA256, &raw); err != nil {
+		var raw pgtype.DriverBytes
+		_, err = pgx.ForEachRow(result, []any{&ref.Stream, &ref.Sequence, &ref.ReceivedAt, &ref.PayloadSHA256, &raw}, func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			obs, e := evidence.DecodeRetainedObservation[evidence.ProbeEvidence](h.head.Node, s.epoch, h.head.Resource, ref, raw)
+			if e != nil {
+				return e
+			}
+			if _, e = evidence.TelemetrySampleIdentity(obs); e != nil {
+				return e
+			}
+			h.add(obs)
+			return nil
+		})
+		if err != nil {
 			return err
 		}
-		h := &history[ord-1]
-		if _, err = evidence.DecodeRetainedIdentity(h.head.Node, s.epoch, h.head.Resource, ref, raw); err != nil {
-			return err
-		}
-		obs, e := evidence.DecodeProbeEvidence(raw)
-		if e != nil {
-			return e
-		}
-		h.add(obs)
-	}
-	if err = result.Err(); err != nil {
-		return err
-	}
-	for _, h := range history {
 		h.project(&rows[h.row].Checks[h.index])
 	}
-	return ctx.Err()
+	return results.Close()
 }
 
 func (h *checkHistory) add(o evidence.ProbeEvidence) {
@@ -133,37 +133,55 @@ func (h *checkHistory) add(o evidence.ProbeEvidence) {
 	if o.SpecSHA256 == a.SpecSHA256 && o.ConfigurationOrigin == a.ConfigurationOrigin && o.ConfigurationRevision == a.ConfigurationRevision {
 		signal, _ = classifyProbeOutcome(o)
 	}
-	h.samples = append(h.samples, checkSample{o.RuntimeOrder.Sequence, o.ObservedAt, signal})
+	if len(h.ties) > 0 && h.ties[0].observed.UnixMicro() != o.ObservedAt.UnixMicro() {
+		h.flush()
+	}
+	h.ties = append(h.ties, checkSample{o.RuntimeOrder.Sequence, o.ObservedAt, signal})
 }
 
-func (h checkHistory) project(c *ConnectionCheck) {
-	samples := h.samples
-	sort.Slice(samples, func(i, j int) bool { return samples[i].sequence > samples[j].sequence })
-	if len(samples) == 0 || samples[0].sequence != h.head.RuntimeOrder.Sequence {
-		return
-	}
-	var success, failure *time.Time
-	for i, v := range samples {
-		if i > 0 && (samples[i-1].sequence == v.sequence || samples[i-1].observed.Before(v.observed)) {
-			return
+// PostgreSQL timestamps have microsecond precision. Within each tie,
+// restore descending acquisition order and verify the exact source times.
+// Across groups the same series must agree with the index order. Never
+// infer a recovery from receipt order, duplicate positions or a clock jump.
+func (h *checkHistory) flush() {
+	slices.SortFunc(h.ties, func(a, b checkSample) int { return cmp.Compare(b.sequence, a.sequence) })
+	for _, v := range h.ties {
+		prev := h.previous
+		if prev.sequence == 0 {
+			if v.sequence != h.head.RuntimeOrder.Sequence {
+				h.invalid = true
+			}
+		} else if v.sequence >= prev.sequence || v.observed.After(prev.observed) {
+			h.invalid = true
 		}
-		if v.signal == "changed" {
-			break
+		if prev.signal == "changed" {
+			// Ignore the earlier definition, but reject positions crossing
+			// back into the current suffix after a source clock regression.
+			continue
 		}
-		if failure != nil {
+		h.previous = v
+		if !h.failure.IsZero() {
 			continue
 		}
 		switch v.signal {
 		case "response_observed":
-			success = &samples[i].observed
+			h.success = v.observed
 		case "response_issue_observed":
-			failure = &samples[i].observed
+			h.failure = v.observed
 		}
 	}
-	if failure != nil {
-		c.LastFailureAt = failure
-		if checkSignal(*c) == "observed" {
-			c.RecoveredAt = success
-		}
+	h.ties = h.ties[:0]
+}
+
+func (h *checkHistory) project(c *ConnectionCheck) {
+	h.flush()
+	if h.invalid || h.failure.IsZero() {
+		return
+	}
+	failure := h.failure
+	c.LastFailureAt = &failure
+	if checkSignal(*c) == "observed" && !h.success.IsZero() {
+		success := h.success
+		c.RecoveredAt = &success
 	}
 }

@@ -139,7 +139,7 @@ func loadCreationMaterial(ctx context.Context, tx pgx.Tx, c protocol.Command) (p
 	return bundle, c.ValidateMaterialBundle(bundle)
 }
 
-func retainCreationMaterial(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
+func (s *Store) retainCreationMaterial(ctx context.Context, tx pgx.Tx, c protocol.Command) error {
 	refs, err := c.CreationMaterial.References(c.Resource, c.Node)
 	if err != nil {
 		return err
@@ -186,7 +186,7 @@ func retainCreationMaterial(ctx context.Context, tx pgx.Tx, c protocol.Command) 
 			return errors.New("incomplete retained generated certificate pair")
 		}
 		if !exists["certificate"] {
-			cert, key, e := certificates.SelfSigned([]string{c.CreationMaterial.CertificateName}, 365*24*time.Hour, time.Now())
+			cert, key, e := certificates.SelfSigned([]string{c.CreationMaterial.CertificateName}, time.Duration(s.operatingDefaults().BackhaulCertificateSeconds)*time.Second, time.Now())
 			if e != nil {
 				return e
 			}
