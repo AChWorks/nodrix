@@ -397,6 +397,7 @@ details.record[open]:not([data-repeat-row]) { padding-block-end: var(--s3); }
   main a.back-link { min-block-size:var(--compact-control-height); min-inline-size:var(--compact-control-height); }
   main :is(td,dd,.section-head,.context-actions,.ov-links,.ov-iran,.ov-legend,.fleet-summary,
            .overview-count,.op-counts,[data-node-summary],.bk-metrics,.path-meta) a:not(.button),
+  main a.context-link, main p > a[href^="/operations/"],
   main .card > a:not(.button) {
     min-inline-size:var(--compact-control-height); min-block-size:var(--compact-control-height);
     max-inline-size:100%; overflow-wrap:anywhere;
