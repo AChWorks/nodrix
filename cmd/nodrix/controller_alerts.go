@@ -23,25 +23,28 @@ type configuredAlerts struct {
 	channels []configuredAlertChannel
 }
 
+type alertChannelWire struct {
+	ID           string                          `json:"id"`
+	Interval     string                          `json:"interval"`
+	RetryInitial string                          `json:"retry_initial"`
+	RetryMaximum string                          `json:"retry_maximum"`
+	Paused       bool                            `json:"paused,omitempty"`
+	Telegram     *controller.TelegramAlertConfig `json:"telegram,omitempty"`
+	SMTP         *controller.SMTPAlertConfig     `json:"smtp,omitempty"`
+}
+type alertConfigWire struct {
+	Enabled    bool                      `json:"enabled"`
+	Activation string                    `json:"activation"`
+	Routes     []controller.AlertRoute   `json:"routes"`
+	Silences   []controller.AlertSilence `json:"silences,omitempty"`
+	Channels   []alertChannelWire        `json:"channels"`
+}
+
 func parseAlertConfiguration(raw json.RawMessage) (*configuredAlerts, error) {
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	var c struct {
-		Enabled    bool                      `json:"enabled"`
-		Activation string                    `json:"activation"`
-		Routes     []controller.AlertRoute   `json:"routes"`
-		Silences   []controller.AlertSilence `json:"silences,omitempty"`
-		Channels   []struct {
-			ID           string                          `json:"id"`
-			Interval     string                          `json:"interval"`
-			RetryInitial string                          `json:"retry_initial"`
-			RetryMaximum string                          `json:"retry_maximum"`
-			Paused       bool                            `json:"paused,omitempty"`
-			Telegram     *controller.TelegramAlertConfig `json:"telegram,omitempty"`
-			SMTP         *controller.SMTPAlertConfig     `json:"smtp,omitempty"`
-		} `json:"channels"`
-	}
+	var c alertConfigWire
 	bad := errors.New("invalid alerting section; select explicit activation, channel, routing, cadence and retry settings")
 	if err := decodeConfig(bytes.NewReader(raw), &c); err != nil {
 		return nil, bad
@@ -74,27 +77,31 @@ func parseAlertConfiguration(raw json.RawMessage) (*configuredAlerts, error) {
 }
 func (m *backupManager) alertConfiguration(ctx context.Context) (controller.AlertConfigurationReport, error) {
 	g, applying, uncertain := m.generationState()
+	return g.alertReport(applying, uncertain), ctx.Err()
+}
+func (g backupGeneration) alertReport(applying, uncertain bool) controller.AlertConfigurationReport {
 	out := controller.AlertConfigurationReport{Applying: applying, Uncertain: uncertain, Channels: []controller.AlertConfiguredChannel{}}
-	if err := ctx.Err(); err != nil {
-		return out, err
-	}
+
 	if g.alerts == nil {
 		for _, v := range g.failures {
 			if len(v) >= 10 && v[:10] == "alerting: " {
 				out.Invalid = true
 			}
 		}
-		return out, nil
+		return out
 	}
 	out.Configured, out.Enabled, out.Routing = true, g.alerts.enabled, g.alerts.routing
 	for _, c := range g.alerts.channels {
 		out.Channels = append(out.Channels, controller.AlertConfiguredChannel{Destination: c.channel.Destination(), Paused: c.paused, Interval: c.interval, Backoff: c.backoff})
 	}
-	return out, nil
+	return out
 }
 func (m *backupManager) testAlert(ctx context.Context, q controller.AlertTestRequest) (controller.AlertDelivery, error) {
 	g, _ := m.snapshot()
-	admitted, done, err := m.admit(ctx, g.revision)
+	return m.testAlertAt(ctx, g.revision, q)
+}
+func (m *backupManager) testAlertAt(ctx context.Context, revision string, q controller.AlertTestRequest) (controller.AlertDelivery, error) {
+	admitted, done, err := m.admit(ctx, revision)
 	if err != nil {
 		return controller.AlertDelivery{}, diagnostic.Known("alert.test.generation", "conflict", controller.ErrConflict)
 	}

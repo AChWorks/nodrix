@@ -11,11 +11,7 @@
 <label>{{t .Lang "path_filter_destination"}}<input name="destination" value="{{.Ops.Query.Destination}}" list="path-filter-nodes" dir="ltr"></label>
 <label>{{t .Lang "path_directions"}}<span class="select-control"><select name="direction"><option value="">{{t .Lang "all_resources"}}</option><option value="a_to_b" {{if eq .Ops.Query.Direction "a_to_b"}}selected{{end}}>{{t .Lang "a_to_b"}}</option><option value="b_to_a" {{if eq .Ops.Query.Direction "b_to_a"}}selected{{end}}>{{t .Lang "b_to_a"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <label>{{t .Lang "path_filter_workload"}}<span class="select-control"><select name="workload"><option value="">{{t .Lang "all_resources"}}</option><option value="tcp" {{if eq .Ops.Query.Workload "tcp"}}selected{{end}}>TCP</option><option value="udp" {{if eq .Ops.Query.Workload "udp"}}selected{{end}}>UDP</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
-{{template "history_select" (dict "Lang" .Lang "custom" (or .Ops.Query.Since .Ops.Query.Until))}}
-<fieldset class="date-fields test-window" data-auth-when="history_window:date"><div class="two-col">
-<label>{{t .Lang "path_filter_since"}}<input name="since" {{with historyFilterDate .Ops.Query.Since}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
-<label>{{t .Lang "path_filter_until"}}<input name="until" {{with historyFilterDate .Ops.Query.Until}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
-</div></fieldset>
+{{template "creation_window" (dict "lang" .Lang "query" .Ops.Query)}}
 {{end}}
 {{define "path_named_directions"}}<section class="card"><h2>{{t .lang "path_directions"}}</h2><p class="sub"><bdi>{{.run.ID}}</bdi></p>{{range .run.Directions}}<p>{{t $.lang .Direction}}: <bdi>{{pathNodeName $.names .Sender.Node}} → {{pathNodeName $.names .Receiver.Node}}</bdi></p>{{end}}</section>{{end}}
 {{define "path_field"}}<label>{{t .page.Lang .label}}<input dir="ltr" name="{{.name}}" value="{{index .page.Ops.Form .name}}" {{if .required}}required{{end}}></label>{{end}}

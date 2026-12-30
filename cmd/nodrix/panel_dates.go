@@ -106,9 +106,9 @@ func applyHistoryWindow(q url.Values) error {
 	}
 }
 
-// Network Tests filters creation time. Keep the exact native since/until
+// Network Tests and Operations filter creation time. Keep the exact native since/until
 // pair for paging and the scoped catalog, just as for Monitoring receipts.
-func applyPathWindow(v url.Values) error {
+func applyCreationWindow(v url.Values) error {
 	if v.Has("from") || len(v["since"]) > 1 {
 		return controller.ErrBrowseQuery
 	}

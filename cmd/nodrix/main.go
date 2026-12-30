@@ -343,6 +343,7 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	defer runtime.store.Close()
 	c, t, s := runtime.config, runtime.tls, runtime.store
 	manager := newBackupManager(runtime, path)
+	manager.panelPath = panelPath
 	owner := ownerFunc(c.LocalOwners)
 	admin, l, e := localapi.Listen(c.Socket, bound(s.LocalWithOwnerCreation(time.Duration(c.RequestTimeout), owner, controller.AlertLocalOperations{Configuration: manager.alertConfiguration, Test: manager.testAlert}), c.RequestBytes), owner)
 	if e != nil {
@@ -403,10 +404,12 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	if c.RemoteAccess != nil && c.RemoteAccess.Enabled {
 		selected, err := openRemoteAccess(*c.RemoteAccess, s, time.Duration(c.RequestTimeout), c.RequestBytes, func() []string { return manager.catalogPaths(accessDefaultCatalog) })
 		if err != nil {
-			slog.Error("optional delegated HTTPS access unavailable", diagnostic.Describe(err).Attrs()...)
+			d := diagnostic.Describe(err)
+			manager.observeMachineListener(machineListenerObservation{Stage: d.Stage, Class: d.Class})
+			slog.Error("optional delegated HTTPS access unavailable", d.Attrs()...)
 		} else {
 			defer selected.listener.Close()
-			workers = append(workers, func(ctx context.Context) { serveRemoteAccess(ctx, selected) })
+			workers = append(workers, func(ctx context.Context) { manager.serveRemoteAccess(ctx, selected) })
 		}
 	}
 	var worker func(context.Context)

@@ -1262,6 +1262,30 @@ func TestNodeFleetPostgres(t *testing.T) {
 		t.Fatalf("filter or missing sample lost: %+v", filtered.Summary)
 	}
 
+	t.Run("operation log filters", func(t *testing.T) {
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		_, err = tx.Exec(ctx, `CREATE TEMP TABLE jobs AS SELECT * FROM public.jobs WITH NO DATA;
+            INSERT INTO jobs(seq,id,node,resource,command,state,created_at) SELECT i,'example-'||i,
+             CASE WHEN i=5 THEN 'other' ELSE 'visible' END,'frp:test','{"action":"inspect"}',
+             CASE i WHEN 2 THEN 'rejected' WHEN 4 THEN 'verified' ELSE 'uncertain' END,
+             timestamptz '2026-01-01T00:00:00Z' + i*interval '1 hour' FROM generate_series(1,6) AS i`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := BrowseQuery{State: "attention", Since: "2026-01-01T02:00:00Z", Until: "2026-01-01T07:00:00+01:00", accessScope: []accessPair{{"visible", "*"}}}
+		items, pos, err := s.readOperationalJobs(ctx, tx, q, 0, 1)
+		if err != nil || pos != 3 || len(items) != 1 || items[0].ID != "example-3" || items[0].NextAction != "verify_current_state" {
+			t.Fatalf("first page %+v %d %v", items, pos, err)
+		}
+		items, pos, err = s.readOperationalJobs(ctx, tx, q, pos, 1)
+		if err != nil || pos != 0 || len(items) != 1 || items[0].ID != "example-2" || items[0].NextAction != "review_receipt" {
+			t.Fatalf("second page %+v %d %v", items, pos, err)
+		}
+	})
 	t.Log("MONITORING_OPERATIONS_POSTGRES_PASS: exact native FRP readiness and Backhaul component failure, native-only pagination, current record precedence, native cursor isolation, independent authorization, fleet contact aggregate and scoped filters")
 	t.Log("NODE_FLEET_POSTGRES_PASS: batched exact catalog, distinct peers, shared membership, current-fence precedence, scoped counts/addresses/capacity/history and live grant change")
 }

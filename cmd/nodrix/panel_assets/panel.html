@@ -32,7 +32,7 @@
 {{if not .Offline}}<span class="nav-caption nav-group">{{t .Lang "ui_administration"}}</span>{{end}}
 <a href="{{if .Offline}}/restore{{else}}/backups{{end}}" {{if or (eq .Page "backups") (eq .Page "backup") (eq .Page "schedules") (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}}aria-current="page"{{end}}>{{template "panel_icon" "backup"}}{{t .Lang "backup_recovery"}}</a>
 <a href="/storage" {{if eq .Page "storage"}}aria-current="page"{{end}}>{{template "panel_icon" "storage"}}{{t .Lang "storage"}}</a>
-<a href="/settings" {{if or (eq .Page "settings") (eq .Page "settings_management") (eq .Page "settings_access") (eq .Page "human_settings")}}aria-current="page"{{end}}>{{template "panel_icon" "settings"}}{{t .Lang "settings"}}</a>
+<a href="/settings" {{if or (eq .Page "settings") (eq .Page "settings_management") (eq .Page "settings_access") (eq .Page "settings_alerts") (eq .Page "settings_updates") (eq .Page "human_settings")}}aria-current="page"{{end}}>{{template "panel_icon" "settings"}}{{t .Lang "settings"}}</a>
 {{end}}</nav><div class="owner-label"><span class="avatar" aria-hidden="true">{{template "panel_icon" "account"}}</span><span><small>{{if .Human}}{{t .Lang "human_account"}}{{else}}{{t .Lang "owner"}}{{end}}</small><bdi>{{.Owner}}</bdi></span></div>
 </aside>{{end}}
 <main id="main" data-panel-navigation{{with .Timers.Effective}} data-overview-refresh-ms="{{.OverviewRefreshMS}}" data-connection-refresh-ms="{{.ConnectionRefreshMS}}" data-connection-timeout-ms="{{.ConnectionTimeoutMS}}"{{end}} class="{{if or (eq .Page "node_add") (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline") (eq .Page "register") (eq .Page "connection_new") (eq .Page "operation_new") (eq .Page "service_edit") (eq .Page "probe_definition_form") (eq .Page "path_new")}}focused-page{{end}}">
@@ -42,6 +42,8 @@
 {{if .Applying}}<div class="alert" role="status">{{if .Uncertain}}{{t .Lang "guidance_config_uncertain"}}{{else}}{{t .Lang "applying"}}{{end}}</div>{{end}}
 {{if .HumanView}}{{if or (eq .Page "monitoring") (eq .Page "diagnosis") (eq .Page "probe_detail") (eq .Page "operation_new") (eq .Page "native_configuration_draft")}}{{template "operational" .}}{{else if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail")}}{{template "connections" .}}{{else if eq .Page "services"}}{{template "service_list" .}}{{else if eq .Page "service_edit"}}{{template "service_edit" .}}{{else}}{{template "human_access" .}}{{end}}
 {{else if .Onboarding}}{{template "node_onboarding" .}}
+{{else if eq .Page "settings_updates"}}{{template "daily_updates" .}}
+{{else if eq .Page "settings_alerts"}}{{template "daily_alerts" .}}
 {{else if eq .Page "settings_management"}}{{template "management_inventory" .}}
 {{else if .Ops}}{{template "operational" .}}
 {{else if .Access}}{{template "access_management" .}}
@@ -95,6 +97,6 @@
 {{define "backup_storage_reading"}}<div class="storage-reading">{{if and .partial (eq .files 0)}}{{t .lang "unknown"}}{{else}}<bdi>{{bytes .value}}</bdi>{{if ge .value 1000}}<small class="sub"><bdi>{{.value}} B</bdi></small>{{end}}{{if gt .files 0}}{{template "storage_meter" .}}{{end}}{{end}}</div>{{end}}
 
 
-{{define "settings_tabs"}}{{if and (not .Human) (not .Offline)}}<nav class="tabs" data-settings-navigation aria-label="{{t .Lang "settings"}}"><a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{t .Lang "ui_settings_general"}}</a><a href="/settings/management"{{if eq .Page "settings_management"}} aria-current="page"{{end}}>{{t .Lang "management"}}</a><a href="/settings/users"{{if eq .Page "human_settings"}} aria-current="page"{{end}}>{{t .Lang "human_users"}}</a><a href="/settings/access"{{if eq .Page "settings_access"}} aria-current="page"{{end}}>{{t .Lang "settings_access"}}</a></nav>{{end}}{{end}}
+{{define "settings_tabs"}}{{if and (not .Human) (not .Offline)}}<nav class="tabs" data-settings-navigation aria-label="{{t .Lang "settings"}}"><a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{t .Lang "ui_settings_general"}}</a><a href="/settings/updates"{{if eq .Page "settings_updates"}} aria-current="page"{{end}}>{{t .Lang "settings_updates"}}</a><a href="/settings/alerts"{{if eq .Page "settings_alerts"}} aria-current="page"{{end}}>{{t .Lang "settings_alerts"}}</a><a href="/settings/management"{{if eq .Page "settings_management"}} aria-current="page"{{end}}>{{t .Lang "management"}}</a><a href="/settings/users"{{if eq .Page "human_settings"}} aria-current="page"{{end}}>{{t .Lang "human_users"}}</a><a href="/settings/access"{{if eq .Page "settings_access"}} aria-current="page"{{end}}>{{t .Lang "settings_access"}}</a></nav>{{end}}{{end}}
 
 {{define "catalog_search"}}<span class="catalog-search"><input type="search" name="q" value="{{.}}" dir="auto">{{template "panel_icon" "search"}}</span>{{end}}

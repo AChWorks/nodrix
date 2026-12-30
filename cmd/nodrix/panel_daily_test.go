@@ -1,0 +1,85 @@
+package main
+
+import (
+	"bytes"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+)
+
+func TestDailyStatusAndGuidance(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &backupManager{path: "/private/config.json", panelPath: "/private/panel.json"}
+	p := &panel{backup: m}
+	if p.machineStatus().State != "access_disabled" {
+		t.Fatal("nil listener")
+	}
+	m.current.config.RemoteAccess = &remoteAccessConfig{Enabled: true, Listen: "127.0.0.1:0", Key: "/SECRET/key", Cert: "/SECRET/cert"}
+	if p.machineStatus().State != "daily_listener_unknown" {
+		t.Fatal("assuming ready without evidence")
+	}
+	for _, test := range []struct {
+		obs         machineListenerObservation
+		key, detail string
+	}{
+		{machineListenerObservation{Bound: "127.0.0.1:9651"}, "daily_listener_bound", "127.0.0.1:9651"},
+		{machineListenerObservation{Stage: "access.tls", Class: "configuration"}, "daily_listener_failed", "access.tls"},
+	} {
+		m.observeMachineListener(test.obs)
+		v := p.dailySettings(t.Context())
+		if v.Machine.State != test.key {
+			t.Fatal("listener state", v.Machine)
+		}
+		for _, lang := range []string{"en", "fa"} {
+			for _, page := range []panelPage{
+				{Lang: lang, Page: "settings", Daily: v, CSRF: "fixture"},
+				{Lang: lang, Page: "settings_access", Access: &panelAccessView{Machine: v.Machine}, CSRF: "fixture"},
+			} {
+				var b bytes.Buffer
+				if err := tpl.ExecuteTemplate(&b, "panel.html", page); err != nil {
+					t.Fatal(err)
+				}
+				s := b.String()
+				if strings.Contains(s, "SECRET") || !strings.Contains(s, panelText(lang, test.key)) || !strings.Contains(s, "sudoedit --") {
+					t.Fatalf("status / private files %s %s", lang, page.Page)
+				}
+				if page.Access != nil && (!strings.Contains(s, test.detail) || !strings.Contains(s, "/mcp") || !strings.Contains(s, "/v1/api/jobs")) {
+					t.Fatal("missing connection details")
+				}
+			}
+		}
+	}
+	if configEditCommand("file") != "" || configEditCommand("/file\n") != "" || configEditCommand("/test'a") != "sudoedit -- '/test'\\''a'" {
+		t.Error("invalid local guidance")
+	}
+	if (&panel{}).dailySettings(t.Context()) != nil {
+		t.Error("offline task links")
+	}
+}
+
+func TestDailyLogFilters(t *testing.T) {
+	for _, path := range []string{"/human/jobs", "/operations"} {
+		r := httptest.NewRequest("GET", path+"?node=alpha&q=one&state=attention&history_window=date&since=2026-12-01T12:00&until=2026-12-02T12:00", nil)
+		q, err := opQuery(r, "jobs")
+		if err != nil || q.Since != "2026-12-01T12:00:00Z" || q.Until != "2026-12-02T12:00:00Z" || q.State != "attention" || humanBrowseInput(q)["since"] != q.Since {
+			t.Fatal(q, err)
+		}
+		next, err := opQuery(httptest.NewRequest("GET", path+nextBrowse(q, "next"), nil), "jobs")
+		if err != nil || next.Since != q.Since || next.Until != q.Until || next.State != q.State || next.Cursor != "next" {
+			t.Fatal(next, err)
+		}
+	}
+	for _, query := range []string{"state=attention&since=bad", "until=2026-12-01T12:00:00Z&since=2026-12-02T12:00:00Z", "history_window=date&since=a&since=b"} {
+		if _, err := opQuery(httptest.NewRequest("GET", "/operations?"+query, nil), "jobs"); err == nil {
+			t.Errorf("accepted %s", query)
+		}
+	}
+	if _, err := controller.ParseBrowseQuery("connections", "since=2026-12-01T00:00:00Z"); err == nil {
+		t.Error("unrelated query extended")
+	}
+}

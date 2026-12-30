@@ -23,6 +23,29 @@ type ConnectionProbeTarget struct {
 	Port, EndPort         uint16
 }
 
+// ProbeTargets projects planned listeners for the optional setup step.
+// Actual bindings always come from a fresh, verified ConnectionProbePlan.
+func (r CreationOwnerReview) ProbeTargets() []ConnectionProbeTarget {
+	var p ConnectionProbePlan
+	var records []protocol.Resource
+	for _, stage := range r.Plan.Stages {
+		for _, cmd := range stage.Commands {
+			if cmd.Action == "ensure" {
+				p.Dependencies = append(p.Dependencies, protocol.ProbeDependency{Node: cmd.Node})
+				records = append(records, cmd.Resource)
+			}
+		}
+	}
+	p.targets(records)
+	return p.Targets
+}
+
+// Match the exact suggestion, independent of the verified member order.
+func (t ConnectionProbeTarget) Key() string {
+	raw, _ := json.Marshal(t)
+	return protocol.Digest(raw)
+}
+
 func (p *ConnectionProbePlan) Independent(node string) bool {
 	return !connectionCheckOrigin(node, p.Dependencies)
 }

@@ -179,7 +179,7 @@ var panelMessages = map[string][2]string{
 	"access_listener":          {"Machine HTTPS listener", "درگاه HTTPS ماشینی"},
 	"access_configured":        {"Configured address:", "نشانی تنظیم‌شده:"},
 	"access_disabled":          {"Not enabled in Controller configuration.", "در تنظیمات کنترلر فعال نشده است."},
-	"access_listener_help":     {"Configuration is not a readiness check. Select the HTTPS endpoint and certificate locally; verify the actual ready address.", "تنظیمات به معنی آماده‌بودن سرویس نیست. نشانی HTTPS و گواهی را محلی انتخاب و نشانی واقعی آماده‌به‌کار را بررسی کنید."},
+	"access_listener_help":     {"A listening address alone cannot verify client reachability, trust or grants.", "نشانی فعال به‌تنهایی اتصال کلاینت، اعتبار گواهی یا مجوزها را تأیید نمی‌کند."},
 	"access_action":            {"Change", "تغییر"},
 	"access_issue":             {"Issue new credential", "صدور Credential جدید"},
 	"access_rotate":            {"Rotate credential and review grants", "چرخش Credential و بررسی مجوزها"},
@@ -247,7 +247,7 @@ var panelMessages = map[string][2]string{
 	"access_op_creation_pair_preview": {"Review connection creation", "بررسی ایجاد اتصال"},
 	"access_op_operation_preview":     {"Review native operation", "بررسی عملیات بومی"},
 	"access_op_operation_submit":      {"Submit native operation", "ارسال عملیات بومی"},
-	"settings_sections_help":          {"Review the browser endpoint and manage sign-in sessions.", "نشانی پنل را بررسی و نشست‌های ورود را مدیریت کنید."},
+	"settings_sections_help":          {"Review service status, access and sign-in sessions.", "وضعیت سرویس‌ها، دسترسی‌ها و نشست‌های ورود را بررسی کنید."},
 	"settings_collection":             {"Node collection", "گردآوری نود"},
 
 	"access_add_grant":           {"Add grant", "افزودن مجوز"},
@@ -518,6 +518,9 @@ var panelMessages = map[string][2]string{
 // on the same catalog list so newly added groups cannot shadow old text.
 var panelMessageCatalogs = []map[string][2]string{
 	panelMessages,
+	panelDailyMessages,
+	panelUpdateMessages,
+	panelAlertMessages,
 	panelEvidenceMessages,
 	panelOperationMessages,
 	panelRecoveryMessages,

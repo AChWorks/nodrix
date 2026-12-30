@@ -19,7 +19,7 @@ func TestMonitorReviewBinding(t *testing.T) {
 	if a == operationSignature("key", "cmd") || a == monitorSignature("key", "group", "other", "cmd") || a == monitorSignature("key", "workflow", "snapshot", "cmd") {
 		t.Fatal("connection review was interchangeable")
 	}
-	if monitorNext("workflow", "a", "") != connectionURL("workflow", "a") {
+	if monitorNext("workflow", "a", nil) != connectionURL("workflow", "a") {
 		t.Fatal("opt out")
 	}
 }
@@ -208,5 +208,138 @@ func TestMonitorLanguage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMonitorSetupAfterCreation(t *testing.T) {
+	plan := controller.ConnectionProbePlan{
+		Kind: "workflow", ID: "path-a", Nodes: []string{"a", "b"},
+		Targets: []controller.ConnectionProbeTarget{
+			{Node: "a", Method: "icmp", Address: "10.0.0.2"},
+			{Node: "b", Method: "udp_echo", Address: "192.0.2.5", Port: 53},
+			{Node: "b", Method: "tcp", Address: "192.0.2.7", Port: 8105},
+		},
+	}
+	for _, tc := range []struct {
+		method             string
+		target             int
+		kind, port, status string
+	}{
+		{"auto", 0, "icmp", "", ""},
+		{"icmp", 0, "icmp", "", ""},
+		{"udp_echo", 1, "udp_echo", "53", ""},
+		{"dns", 1, "dns", "53", ""},
+		{"tcp", 2, "tcp", "8105", ""},
+		{"tls", 2, "tls", "8105", ""},
+		{"http", 2, "http", "8105", "204"},
+		{"https", 2, "https", "8105", "204"},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			post := url.Values{"monitor_method": {tc.method}, "monitor_origin": {"a"}, "monitor_status": {"204"}, "prepared": {"private"}, "probe_http_path": {"/private"}, "target": {"0"}}
+			next := monitorNext(plan.Kind, plan.ID, post)
+			if strings.Contains(next, "private") {
+				t.Fatal("unexpected submission in URL")
+			}
+			u, err := url.Parse(next)
+			if err != nil || u.Path != probeDefinitionsPath+"/new" {
+				t.Fatal(next, err)
+			}
+			q := u.Query()
+			m := &panelMonitorSetup{ConnectionProbePlan: plan, Method: q.Get("method")}
+			m.selectTarget(q)
+			if m.Target != tc.target || m.SetupURL(-1) != next {
+				t.Fatal(m.Target, next, m.SetupURL(-1))
+			}
+			o := &panelOperations{Monitor: m, DraftID: "123456789012", Form: map[string]string{}}
+			p := &panel{}
+			p.monitorForm(o)
+			f := o.Form
+			if f["node"] != "a" || f["probe_kind"] != tc.kind || f["probe_port"] != tc.port || f["probe_expected_status"] != tc.status || f["probe_address"] != plan.Targets[tc.target].Address || o.Prepared != nil {
+				t.Fatal(f)
+			}
+			if tc.method == "dns" && f["probe_dns_query"] != "A" {
+				t.Fatal(f)
+			}
+		})
+	}
+}
+
+func TestMonitorSetupHintsAreOptional(t *testing.T) {
+	m := &panelMonitorSetup{Method: "https"}
+	m.Nodes = []string{"a", "b"}
+	m.Targets = []controller.ConnectionProbeTarget{{Node: "b", Method: "udp_echo", Address: "192.0.2.1", Port: 53}}
+	m.selectTarget(url.Values{"monitor_origin": {"gone"}})
+	o := &panelOperations{Monitor: m, DraftID: "123456789012", Form: map[string]string{}}
+	p := &panel{}
+	p.monitorForm(o)
+	if m.Target != -1 || o.Form["node"] != "b" || o.Form["probe_address"] != "" || o.Form["probe_port"] != "" {
+		t.Fatal(m, o.Form)
+	}
+	m.selectTarget(url.Values{"target": {"0"}})
+	p.monitorForm(o)
+	if m.Target != 0 || o.Form["probe_port"] != "53" {
+		t.Fatal(m, o.Form)
+	}
+	o.ProbeEditing = true
+	o.Form["probe_address"] = "192.0.2.100"
+	p.monitorForm(o)
+	if o.Form["probe_address"] != "192.0.2.100" {
+		t.Fatal("edit overwritten")
+	}
+}
+
+func TestMonitorPlannedListener(t *testing.T) {
+	pair := &controller.CreationPair{NodeA: "a", NodeB: "b"}
+	review := controller.CreationOwnerReview{Plan: controller.CreationPlanRecord{Pair: pair, Stages: []controller.CreationPlannedStage{{Commands: []protocol.Command{
+		{Node: "b", Action: "ensure", Resource: protocol.Resource{Backhaul: &protocol.Backhaul{Role: "server", Entry: "127.0.0.1:9300", Transport: "tcp"}}},
+	}}}}}
+	targets := review.ProbeTargets()
+	if len(targets) != 1 || targets[0].Port != 9300 {
+		t.Fatal(targets)
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		var b strings.Builder
+		if err := tpl.ExecuteTemplate(&b, "monitor_pick", map[string]any{"lang": lang, "pair": pair, "targets": targets, "hint": "tcp"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, expect := range []string{panelText(lang, "monitor_service"), panelText(lang, "monitor_basic"), "monitor_origin", "monitor_status", "127.0.0.1", targets[0].Key()} {
+			if !strings.Contains(b.String(), expect) {
+				t.Fatal(expect, b.String())
+			}
+		}
+	}
+	form := url.Values{"monitor_method": {"http"}, "monitor_origin": {"a"}, "monitor_listener": {targets[0].Key()}, "monitor_status": {"204"}}
+	next := monitorNext("workflow", "path", form)
+	u, err := url.Parse(next)
+	if err != nil || strings.Contains(next, "127.0.0.1") {
+		t.Fatal(next, err)
+	}
+	plan := controller.ConnectionProbePlan{Kind: "workflow", ID: "path", Nodes: []string{"a", "b"}, Pending: true}
+	m := &panelMonitorSetup{ConnectionProbePlan: plan, Method: "http"}
+	m.selectTarget(u.Query())
+	if m.SetupURL(-1) != next || m.current(m.Snapshot) {
+		t.Fatal("pending setup changed intent")
+	}
+	m.Pending = false
+	m.Targets = append([]controller.ConnectionProbeTarget{{Node: "a", Method: "tcp", Port: 80}}, targets...)
+	m.selectTarget(u.Query())
+	o := &panelOperations{Monitor: m, DraftID: "123456789012", Form: map[string]string{}}
+	p := &panel{}
+	p.monitorForm(o)
+	if m.Target != 1 || o.Form["probe_port"] != "9300" || o.Form["probe_address"] != "" {
+		t.Fatal("wrong listener or remote loopback suggested", m, o.Form)
+	}
+	m.Targets = m.Targets[:1]
+	m.selectTarget(u.Query())
+	if m.Target != -1 {
+		t.Fatal("stale listener silently switched")
+	}
+	var out strings.Builder
+	if err := tpl.ExecuteTemplate(&out, "monitor_setup", panelPage{Lang: "fa", Ops: o}); err != nil || !strings.Contains(out.String(), panelText("fa", "monitor_manual")) {
+		t.Fatal(err, out.String())
 	}
 }

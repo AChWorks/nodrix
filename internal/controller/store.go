@@ -995,27 +995,41 @@ func (s *Store) Authority(ctx context.Context, node, resource string) (map[strin
 		if len(v.data) == 0 {
 			continue
 		}
-		var snapshot struct {
-			Fence            int64             `json:"fence"`
-			Spec             protocol.Resource `json:"spec"`
-			Present          bool              `json:"present"`
-			Operation        string            `json:"operation_id"`
-			ProbeRevision    string            `json:"probe_revision"`
-			DesiredLifecycle string            `json:"desired_lifecycle"`
-			NativeLifecycle  string            `json:"native_lifecycle"`
-		}
-		if e = json.Unmarshal(v.data, &snapshot); e != nil {
-			return nil, diagnostic.Wrap("authority.decode_state", e)
-		}
-		state := map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
-		if snapshot.ProbeRevision != "" {
-			state["probe_revision"] = snapshot.ProbeRevision
-		}
-		if snapshot.DesiredLifecycle != "" {
-			state["desired_lifecycle"], state["native_lifecycle"] = snapshot.DesiredLifecycle, snapshot.NativeLifecycle
+		state, err := authoritySnapshot(v.data, fence)
+		if err != nil {
+			return nil, err
 		}
 		out[v.key] = state
 	}
 	return out, nil
 }
+func authoritySnapshot(data []byte, fence int64) (map[string]any, error) {
+	var snapshot struct {
+		Fence            int64             `json:"fence"`
+		Spec             protocol.Resource `json:"spec"`
+		Present          bool              `json:"present"`
+		Operation        string            `json:"operation_id"`
+		ProbeRevision    string            `json:"probe_revision"`
+		DesiredLifecycle string            `json:"desired_lifecycle"`
+		NativeLifecycle  string            `json:"native_lifecycle"`
+	}
+	if e := json.Unmarshal(data, &snapshot); e != nil {
+		return nil, diagnostic.Wrap("authority.decode_state", e)
+	}
+	// Use the typed encoding used for exact connection dependencies, never
+	// the storage representation or a client re-serialization of the spec.
+	raw, err := json.Marshal(snapshot.Spec)
+	if err != nil {
+		return nil, diagnostic.Wrap("authority.encode_spec", err)
+	}
+	state := map[string]any{"fence": snapshot.Fence, "spec": snapshot.Spec, "spec_sha256": protocol.Digest(raw), "present": snapshot.Present, "operation_id": snapshot.Operation, "current_fence": snapshot.Fence == fence}
+	if snapshot.ProbeRevision != "" {
+		state["probe_revision"] = snapshot.ProbeRevision
+	}
+	if snapshot.DesiredLifecycle != "" {
+		state["desired_lifecycle"], state["native_lifecycle"] = snapshot.DesiredLifecycle, snapshot.NativeLifecycle
+	}
+	return state, nil
+}
+
 func (s *Store) String() string { return fmt.Sprintf("controller %s", s.epoch) }

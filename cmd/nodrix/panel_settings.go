@@ -171,6 +171,9 @@ type backupManager struct {
 	ready          chan struct{}
 	ctx            context.Context
 	workers        backupWorkers
+
+	machineListener machineListenerObservation
+	panelPath       string
 }
 
 func newBackupManager(r *controllerRuntime, path string) *backupManager {

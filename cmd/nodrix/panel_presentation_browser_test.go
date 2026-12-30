@@ -546,7 +546,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		}
 	case "settings_access":
 		v.Ops = nil
-		v.Access = &panelAccessView{Enabled: true, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active", Grants: []controller.AccessGrant{{Operation: "nodes", Node: "fixture-node", Resource: "*"}}}}}
+		v.Access = &panelAccessView{Machine: panelMachineStatus{State: "daily_listener_unknown"}, ListObserved: true, Draft: &panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{}}}, Operations: []string{"nodes", "recovery_backup"}, Clients: []controller.AccessClient{{ID: "fixture-automation", State: "active", Grants: []controller.AccessGrant{{Operation: "nodes", Node: "fixture-node", Resource: "*"}}}}}
 	case "human_nodes", "human_node", "human_node_limited", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users":
 		v.Human = page != "owner_users"
 		if page == "owner_users" {

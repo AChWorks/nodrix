@@ -72,6 +72,7 @@ type OperationSummary struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
 	Observed      string     `json:"observed,omitempty"`
+	NextAction    string     `json:"next_action,omitempty"`
 }
 type OperationalCount struct {
 	State string `json:"state"`
@@ -120,7 +121,7 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	case "resources":
 		names = append(names, "node", "engine")
 	case "jobs":
-		names = append(names, "node", "state")
+		names = append(names, "node", "state", "since", "until")
 	default:
 		return BrowseQuery{}, ErrBrowseQuery
 	}
@@ -189,7 +190,7 @@ func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int6
 	// Reuse the same caller-selected pagination semantics as history.
 	parsed, err := ParseBrowseQuery(kind, q.Values().Encode())
 	if err != nil || q.Limit < 0 || (parsed.Node != "" && !protocol.ValidID(parsed.Node)) || (parsed.Group != "" && !protocol.ValidID(parsed.Group)) || (parsed.Engine != "" && !protocol.ValidID(parsed.Engine)) ||
-		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
+		(parsed.State != "" && (kind == "connections" && !slices.Contains([]string{"active", "retired", "all"}, parsed.State) || kind != "connections" && !(kind == "jobs" && parsed.State == "attention") && !slices.Contains([]string{"queued", "dispatched", "verified", "rejected", "uncertain"}, parsed.State))) {
 		return browsePosition{}, 0, ErrBrowseQuery
 	}
 	p := browsePosition{Kind: kind, Epoch: s.epoch, Writer: s.writerGeneration, Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, AccessBinding: q.accessBinding, Dependency: parsed.Dependency, Contact: parsed.Contact, Role: parsed.Role, NativeOnly: q.nativeOnly, Source: parsed.Source, Destination: parsed.Destination, Direction: parsed.Direction, Workload: parsed.Workload, Since: parsed.Since, Until: parsed.Until}
@@ -453,10 +454,12 @@ func (s *Store) readOperationalJobs(ctx context.Context, tx pgx.Tx, q BrowseQuer
 	out := []OperationSummary{}
 	rows, err := tx.Query(ctx, `SELECT seq,id,node,resource,command->>'action',state,
         coalesce(command->>'writer_generation','')=$1,created_at,finished_at,coalesce(receipt->>'observed','')
-        FROM jobs WHERE ($2=0 OR seq<$2) AND ($3='' OR node=$3) AND ($4='' OR state=$4)
+        FROM jobs WHERE ($2=0 OR seq<$2) AND ($3='' OR node=$3) AND ($4='' OR state=$4 OR ($4='attention' AND state IN ('uncertain','rejected')))
+        AND ($8::text='' OR created_at >= NULLIF($8::text,'')::timestamptz)
+        AND ($9::text='' OR created_at < NULLIF($9::text,'')::timestamptz)
         AND ($5='' OR strpos(lower(id),lower($5))>0 OR strpos(lower(resource),lower($5))>0)
         AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=jobs.node) AND (g.resource='*' OR g.resource=jobs.resource)))
- ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1, accessSQLScope(q.accessScope))
+ ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1, accessSQLScope(q.accessScope), q.Since, q.Until)
 	if err != nil {
 		return out, 0, diagnostic.Wrap("operations.jobs.query", err)
 	}
@@ -480,6 +483,13 @@ func readOperationalJobRows(rows pgx.Rows, limit int64) ([]OperationSummary, int
 			break
 		}
 		last = seq
+		// Match the panel guidance without disclosing a scoped receipt or command.
+		switch j.State {
+		case "uncertain":
+			j.NextAction = "verify_current_state"
+		case "rejected":
+			j.NextAction = "review_receipt"
+		}
 		out = append(out, j)
 	}
 	rows.Close()

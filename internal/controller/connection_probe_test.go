@@ -1,8 +1,10 @@
 package controller
 
 import (
-	"github.com/AChWorks/nodrix/internal/protocol"
+	"encoding/json"
 	"testing"
+
+	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
 func TestConnectionProbeTargets(t *testing.T) {
@@ -42,5 +44,18 @@ func TestFRPSharedProbe(t *testing.T) {
 	})
 	if len(p.Targets) != 1 || p.Targets[0].Port != 7000 || p.Targets[0].Method != "tcp" {
 		t.Fatal(p.Targets)
+	}
+}
+
+func TestConnectionProbeAuthorityDigest(t *testing.T) {
+	data := []byte(`{"fence":2,"present":true,"operation_id":"test","spec":{"instance":"test", "engine":"stl","link":{"peer":"10.0.0.2/31"}}}`)
+	snapshot, err := authoritySnapshot(data, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := snapshot["spec"].(protocol.Resource)
+	raw, err := json.Marshal(spec)
+	if err != nil || snapshot["spec_sha256"] != protocol.Digest(raw) || spec.Link == nil || spec.Link.Peer != "10.0.0.2/31" || snapshot["current_fence"] != true {
+		t.Fatal(snapshot, err)
 	}
 }

@@ -11,6 +11,7 @@ func TestMonitoringOperationsRequests(t *testing.T) {
 		options      opsOptions
 		method, path string
 	}{
+		{"jobs", opsOptions{state: "attention", from: "2026-12-30T01:00:00Z", until: "2026-12-30T02:00:00Z"}, http.MethodGet, "/v1/jobs?since=2026-12-30T01%3A00%3A00Z&state=attention&until=2026-12-30T02%3A00%3A00Z"},
 		{"tunnel-quality", opsOptions{}, http.MethodPost, "/v1/tunnel-quality"},
 		{"probe-health", opsOptions{node: "node-a", id: "probe-a", sourceAge: "30s"}, http.MethodGet, "/v1/nodes/node-a/probes/probe-a/health?source_age=30s"},
 		{"incidents", opsOptions{node: "node-a", policyID: "policy-a", limit: 2, cursor: "next"}, http.MethodGet, "/v1/monitoring/incidents?cursor=next&limit=2&node=node-a&policy=policy-a"},

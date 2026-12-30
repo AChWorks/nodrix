@@ -228,6 +228,10 @@ func (o opsOptions) request(action string) (string, string, error) {
 		add("node", o.node)
 		add("engine", o.engine)
 	case "jobs", "connections":
+		if action == "jobs" {
+			add("since", o.from)
+			add("until", o.until)
+		}
 		list()
 		add("node", o.node)
 		add("state", o.state)
@@ -316,7 +320,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.replacement, "replacement", "", "optional proposed host or IP")
 	f.StringVar(&o.resource, "resource", "", "exact resource key")
 	f.StringVar(&o.engine, "engine", "", "native engine")
-	f.StringVar(&o.state, "state", "", "job state or connection filter (active/retired/all)")
+	f.StringVar(&o.state, "state", "", "job state (attention for uncertain/rejected) or connection filter (active/retired/all)")
 	f.StringVar(&o.search, "q", "", "identity search")
 	f.StringVar(&o.group, "group", "", "node group ID")
 	f.StringVar(&o.serviceRevision, "service-revision", "", "exact historical service revision")

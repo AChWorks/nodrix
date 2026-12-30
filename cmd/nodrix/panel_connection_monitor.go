@@ -54,20 +54,48 @@ func monitorHint(v url.Values) string {
 	return "auto"
 }
 
-func monitorNext(kind, id, method string) string {
+func monitorNext(kind, id string, form url.Values) string {
+	method := form.Get("monitor_method")
 	if method != "auto" && !slices.Contains(monitorMethods, method) {
 		return connectionURL(kind, id)
 	}
-	return probeDefinitionsPath + "/new?" + url.Values{"connection": {id}, "association": {kind}, "method": {method}}.Encode()
+	m := panelMonitorSetup{
+		ConnectionProbePlan: controller.ConnectionProbePlan{Kind: kind, ID: id},
+		Method:              method, Origin: form.Get("monitor_origin"),
+		Status: form.Get("monitor_status"), Listener: form.Get("monitor_listener"),
+	}
+	return m.SetupURL(-1)
+}
+
+// Carry only setup hints through the wait for verified endpoints. Never copy
+// the connection POST, host, path or any prepared command into a URL.
+func (m *panelMonitorSetup) SetupURL(target int) string {
+	q := url.Values{"connection": {m.ID}, "association": {m.Kind}, "method": {m.Method}}
+	if protocol.ValidID(m.Origin) {
+		q.Set("monitor_origin", m.Origin)
+	}
+	if m.Method == "http" || m.Method == "https" {
+		if n, err := strconv.Atoi(m.Status); err == nil && n >= 100 && n <= 599 {
+			q.Set("monitor_status", strconv.Itoa(n))
+		}
+	}
+	if target < 0 && protocol.ValidDigest(m.Listener) {
+		q.Set("monitor_listener", m.Listener)
+	}
+	if target >= 0 {
+		q.Set("target", strconv.Itoa(target))
+	}
+	return probeDefinitionsPath + "/new?" + q.Encode()
 }
 
 type panelMonitorSetup struct {
 	controller.ConnectionProbePlan
-	Method   string
-	Target   int
-	Snapshot string
-	Back     string
-	ErrorKey string
+	Method                   string
+	Origin, Status, Listener string
+	Target                   int
+	Snapshot                 string
+	Back                     string
+	ErrorKey                 string
 }
 
 // Use the existing conditional form display when the operator changes origin.
@@ -79,6 +107,38 @@ func (m *panelMonitorSetup) IndependentNodes() string {
 		}
 	}
 	return strings.Join(nodes, ",")
+}
+
+// Explicit choices win. Otherwise a web check needs a TCP listener and
+// DNS starts with UDP. Never suggest a link peer as a service listener.
+func (m *panelMonitorSetup) selectTarget(q url.Values) {
+	if node := q.Get("monitor_origin"); slices.Contains(m.Nodes, node) {
+		m.Origin = node
+	}
+	if m.Method == "http" || m.Method == "https" {
+		m.Status = q.Get("monitor_status")
+	}
+	if i, err := strconv.Atoi(q.Get("target")); err == nil && i >= 0 && i < len(m.Targets) {
+		m.Target = i
+		return
+	}
+	if key := q.Get("monitor_listener"); protocol.ValidDigest(key) {
+		m.Listener = key
+		m.Target = slices.IndexFunc(m.Targets, func(t controller.ConnectionProbeTarget) bool { return t.Key() == key })
+		return
+	}
+	want := m.Method
+	switch want {
+	case "auto":
+		return
+	case "http", "https", "tls":
+		want = "tcp"
+	case "dns":
+		want = "udp_echo"
+	}
+	m.Target = slices.IndexFunc(m.Targets, func(t controller.ConnectionProbeTarget) bool {
+		return t.Method == want
+	})
 }
 
 func (m *panelMonitorSetup) current(snapshot string) bool {
@@ -100,31 +160,36 @@ func (p *panel) loadMonitor(ctx context.Context, o *panelOperations, q url.Value
 		setup.Method = "auto"
 	}
 	o.Monitor = setup
-	if plan.Pending || len(plan.Targets) == 0 {
-		return nil
-	}
-	i, _ := strconv.Atoi(q.Get("target"))
-	if i < 0 || i >= len(plan.Targets) {
-		i = 0
-	}
-	setup.Target = i
+	setup.selectTarget(q)
 	return nil
 }
 
-func (p *panel) monitorForm(o *panelOperations, q url.Values) {
+func (p *panel) monitorForm(o *panelOperations) {
 	m := o.Monitor
 	if m.Pending || len(m.Targets) == 0 || o.ProbeEditing {
 		return
 	}
-	target := m.Targets[m.Target]
-	method := q.Get("method")
-	if !slices.Contains(monitorMethods, method) {
+	target := controller.ConnectionProbeTarget{Node: m.Targets[0].Node, Method: "tcp"}
+	if m.Target >= 0 {
+		target = m.Targets[m.Target]
+	}
+	method := m.Method
+	if method == "auto" {
 		method = target.Method
 	}
 	f := o.Form
 	f["instance"] = "check-" + o.DraftID[:12]
 	f["node"] = target.Node
+	if m.Origin != "" {
+		f["node"] = m.Origin
+	}
+	f["probe_expected_status"] = m.Status
 	f["probe_kind"] = method
+	// A loopback listener on a different member would check the observer
+	// itself. Leave the address editable instead of guessing a public IP.
+	if addr, err := protocol.ParseProbeAddress(target.Address); err == nil && addr.IsLoopback() && f["node"] != target.Node {
+		target.Address = ""
+	}
 	f["probe_address"] = target.Address
 	if target.Port != 0 && method != "icmp" {
 		f["probe_port"] = strconv.Itoa(int(target.Port))
@@ -166,6 +231,9 @@ func (p *panel) monitorCommand(ctx context.Context, o *panelOperations, form url
 		return empty, controller.ErrConflict
 	}
 	method := f.Get("probe_kind")
+	if slices.Contains(monitorMethods, method) {
+		m.Method, m.Origin, m.Status = method, f.Get("node"), f.Get("probe_expected_status")
+	}
 	f.Set("probe_layer", monitorLayer(method))
 	if method == "icmp" {
 		f.Del("probe_port")
@@ -296,7 +364,8 @@ func (p *panel) monitorConfirm(w http.ResponseWriter, r *http.Request, s panelSe
 		row := controller.ProbeDefinitionRow{Node: c.Node, ID: c.Resource.Instance, Fence: c.Fence}
 		fillProbeDefinitionForm(o, row, *c.Resource.Probe)
 		o.Form["previous_revision"] = c.PreviousProbeRevision
-		m.Method = c.Resource.Probe.Spec.Kind
+		m.Method, m.Origin, m.Status = c.Resource.Probe.Spec.Kind, c.Node, o.Form["probe_expected_status"]
+		m.Target = -1
 		for i, t := range m.Targets {
 			if t.Node == c.Node && t.Address == c.Resource.Probe.Spec.Address && t.Port == c.Resource.Probe.Spec.Port {
 				m.Target = i

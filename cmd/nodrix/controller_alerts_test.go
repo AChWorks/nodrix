@@ -214,5 +214,6 @@ func TestConfiguredAlertOwnerWorkflow(t *testing.T) {
 	if ctx.Err() != nil || calls.Load() != 2 {
 		t.Fatal("enabled generation did not dispatch exactly once", ctx.Err(), calls.Load())
 	}
+	dailyAlertPanelFixture(t, ctx, m, dailyAlertProbeFixture(t, ctx, m), &calls)
 	t.Log("ALERT_CONFIGURED_OWNER_PASS disabled/paused, exact selected test, stable replay, redacted discovery, enabled generation and actual loopback worker delivery")
 }
