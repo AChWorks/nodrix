@@ -421,7 +421,7 @@ func proposeConnection(v ConnectionSuggestionSelection, nodes [2]connectionPlann
 	if v.Connectivity == "new" {
 		backend, encap := (protocol.Link{Backend: v.Mode}).STLNativeMode()
 		switch v.Mode {
-		case protocol.STLModeWireGuard:
+		case protocol.STLModeWireGuard, protocol.STLModeSpoof:
 			next("udp_port_a", v.UDPPortA, "udp")
 			next("udp_port_b", v.UDPPortB, "udp")
 		case protocol.STLModeWSS, protocol.STLModeQUIC, protocol.STLModeMASQUE:
@@ -531,7 +531,7 @@ func suggestPrivatePair(seed string, blocked []netip.Prefix, link protocol.Link)
 		mask := 30
 		if link.IsIPsec() {
 			mask = 31
-		} else if link.Backend == protocol.STLModeMASQUE {
+		} else if link.Backend == protocol.STLModeMASQUE || link.Backend == protocol.STLModeSpoof {
 			mask = 32
 		}
 		prefix := func(x uint64) string {

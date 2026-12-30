@@ -21,7 +21,7 @@ func (s HandoffSelection) Validate() error {
 		return errors.New("select exact distinct endpoints, transfer and native Link identity")
 	}
 	switch s.Mode {
-	case "wireguard", "ipsec", "wss", "quic", "masque":
+	case "wireguard", "ipsec", "wss", "quic", "masque", STLModeSpoof:
 		return nil
 	default:
 		return errors.New("select supported native protected handoff family")

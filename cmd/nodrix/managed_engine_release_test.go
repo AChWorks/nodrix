@@ -204,6 +204,7 @@ func TestManagedSTLReleasedFreshCarrierPreparation(t *testing.T) {
 	}{
 		{"v0.1.41", "37e206c020c4f71c8940db536758367809d1bc9fa4c665feaa714a9fdcf9ae45", "08be597ceab81ef76306a9fb1bd59745f18d3feaf59e050bdc07ba74e40d3172", 7177446, engine.STLPreparationLegacy},
 		{"v0.1.43", "b8f769fcb951da8c168b629b3713242598911bf3031c7afe86bc5ca501a31bce", "edc165780cee44f95e254e2a7bbb2223ba2c83e5c231ac37f369b5414cb94fd0", 7406229, engine.STLPreparationPackages},
+		{"v0.1.47", "276402dfb5ea07f6a14269bd52181e8eb98e3c189a89256bb66b373cce0bc7e9", "cca286b6c5df369d0485634b87de698a8407ef9a5258e05926f82a7b6dabae17", 7560149, engine.STLPreparationRuntime},
 		{"v0.1.45", "870ffbcf40217ea4994c919d2ecb1545e908c22e54dc27df961b29247b6fdb91", "248b32c021398e2a50db8343864b5c7ce9d8e824960180c85049248fa6cbc5a5", 7492031, engine.STLPreparationRuntime},
 	} {
 		t.Run(tc.version, func(t *testing.T) {

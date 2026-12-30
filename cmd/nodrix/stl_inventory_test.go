@@ -19,6 +19,9 @@ func TestSTLProviderInventory(t *testing.T) {
 		got = append(got, b+"/"+e)
 	}
 	for _, mode := range connectionSTLModes() {
+		if mode == protocol.STLModeSpoof {
+			continue
+		}
 		record(protocol.Link{Backend: mode})
 	}
 	for _, outer := range []string{"udp", "icmp"} {
@@ -29,7 +32,7 @@ func TestSTLProviderInventory(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
-	if managedSTLBackends(protocol.STLModeSpoof, engine.STLPreparationPackages) != "spoof" || connectionQuickMode(protocol.STLModeSpoof) {
+	if managedSTLBackends(protocol.STLModeSpoof, engine.STLPreparationPackages) != "spoof" || !connectionQuickMode(protocol.STLModeSpoof) || !slices.Contains(connectionSTLModes(), protocol.STLModeSpoof) {
 		t.Fatal("provider selection or pairing mismatch")
 	}
 }

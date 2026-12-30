@@ -17,6 +17,7 @@ import (
 // STLProviderMode is the advertised public contract for a native mode.
 // Optional observations distinguish missing metadata from an explicit false.
 type STLProviderMode struct {
+	SetupReviewVersion            int      `json:"setup_review_version,omitempty"`
 	Backend                       string   `json:"backend"`
 	Encapsulation                 string   `json:"encapsulation"`
 	Implementation                string   `json:"implementation"`

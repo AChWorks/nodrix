@@ -140,7 +140,7 @@ func (p STLQuickPairing) Validate() error {
 			}
 			return nil
 		}
-	case "wss", "quic", "masque":
+	case "wss", "quic", "masque", STLModeSpoof:
 		if p.Carrier != nil && p.WireGuard == nil && p.IPsec == nil && p.Carrier.LinkID == p.Handoff.LinkID && p.Carrier.Mode() == p.Handoff.Mode {
 			return p.Carrier.Validate()
 		}
@@ -179,6 +179,10 @@ func (p STLQuickPairing) MatchesPair(sender, recipient Resource) bool {
 	if p.Carrier != nil {
 		if !p.Carrier.matchesResource(recipient, true) {
 			return false
+		}
+		if p.Carrier.Spoof != nil {
+			a, b := sender.Link.Carrier.Spoof, recipient.Link.Carrier.Spoof
+			return b.PeerPublicKey == a.LocalPublicKey && (a.PeerPublicKey == "" || a.PeerPublicKey == b.LocalPublicKey)
 		}
 		if a, b := sender.Link.WireGuard, recipient.Link.WireGuard; a != nil && b != nil {
 			return a.LocalPublicKey == b.PeerPublicKey && a.PeerPublicKey == b.LocalPublicKey

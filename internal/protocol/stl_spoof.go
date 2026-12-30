@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -99,4 +100,63 @@ func (l Link) validateSpoof() error {
 	}
 	_, err := s.ReceiveBindings(l.UnderlayLocal)
 	return err
+}
+
+// STLSpoofCreate contains only public endpoint choices. The provider
+// owns local Source inventory and generates the protected original.
+type STLSpoofCreate struct {
+	ListenPort      uint16 `json:"listen_port"`
+	PeerPort        uint16 `json:"peer_port"`
+	OuterProtocol   string `json:"outer_protocol,omitempty"`
+	LocalAlternates string `json:"local_alternates,omitempty"`
+	PeerAlternates  string `json:"peer_alternates,omitempty"`
+}
+
+func (s STLSpoofCreate) EffectiveOuter() string {
+	if s.OuterProtocol == "" {
+		return "auto"
+	}
+	return s.OuterProtocol
+}
+func (c STLCarrierCreate) spoofReservation(recipient bool) *STLSpoofConfig {
+	s := c.Spoof
+	v := &STLSpoofConfig{Role: "creator", OuterProtocol: s.EffectiveOuter(), ListenPort: s.ListenPort, PeerPort: s.PeerPort, LocalAlternates: s.LocalAlternates, PeerAlternates: s.PeerAlternates}
+	if recipient {
+		v.Role = "recipient"
+		v.ListenPort, v.PeerPort = v.PeerPort, v.ListenPort
+		v.LocalAlternates, v.PeerAlternates = v.PeerAlternates, v.LocalAlternates
+	}
+	return v
+}
+func STLSpoofOuterProtocols() []string {
+	return []string{"auto", "udp", "icmp", "tcp", "gre", "ipip", "proto58", "proto58-echo", "l2tpv3"}
+}
+func (c STLCarrierCreate) validateSpoofCreate() error {
+	if !slices.Contains(STLSpoofOuterProtocols(), c.Spoof.EffectiveOuter()) {
+		return errors.New("invalid STL Spoof outer protocol")
+	}
+	if c.WireGuard != nil || c.PeerForwardUDPPort != 0 || c.ListenerCertificateGeneration != "" || c.CertificateValidityDays != 0 ||
+		!strings.HasSuffix(c.Local, "/32") || !strings.HasSuffix(c.Peer, "/32") {
+		return errors.New("select Spoof private IPv4 host routes and public endpoints")
+	}
+	for _, raw := range []string{c.Local, c.Peer} {
+		prefix, err := netip.ParsePrefix(raw)
+		ip := prefix.Addr()
+		if err != nil || !ip.Is4() || ip.IsUnspecified() || ip.IsLoopback() || ip.IsMulticast() || ip.String() == c.UnderlayLocal || ip.String() == c.UnderlayPeer {
+			return errors.New("select private IPv4 hosts distinct from the real endpoints")
+		}
+	}
+	if _, err := spoofEndpoints(c.UnderlayLocal, c.Spoof.ListenPort, c.Spoof.LocalAlternates); err != nil {
+		return err
+	}
+	if _, err := spoofEndpoints(c.UnderlayPeer, c.Spoof.PeerPort, c.Spoof.PeerAlternates); err != nil {
+		return err
+	}
+	if c.MTU != nil {
+		if c.MTU.Mode != "auto" && (c.MTU.Mode != "manual" || c.MTU.Bytes < 576 || c.MTU.Bytes > 65431) {
+			return errors.New("invalid private Spoof MTU policy")
+		}
+		return c.MTU.Validate()
+	}
+	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/engine"
@@ -70,6 +71,15 @@ func quickFixtureResult(p protocol.STLQuickPairing, node string) protocol.Resour
 	}
 	if v.Link.Carrier != nil {
 		v.Link.Carrier.ProviderIncarnation, v.Link.Carrier.Interface = token, "stl-test"
+		if s := v.Link.Carrier.Spoof; s != nil {
+			key := func(b byte) string { return base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
+			s.LocalPublicKey = key(1)
+			if recipient {
+				s.LocalPublicKey, s.PeerPublicKey = key(2), key(1)
+			}
+			s.BindIPv4, s.BindPort = v.Link.UnderlayLocal, s.ListenPort
+			s.PrivateMTU = protocol.STLMTUPolicy{Mode: "auto"}
+		}
 	}
 	return v
 }
@@ -133,11 +143,14 @@ func quickPairFixtureSelection(mode, id string) protocol.STLQuickPairing {
 			c.WSS = &protocol.STLWSSConfig{Role: "listen", TCPPort: 1443, TLSServerName: "fixture.example", PublicTLS: &f}
 		case "quic":
 			c.QUIC = &protocol.STLQUICConfig{Role: "dial", UDPPort: 1444, ForwardUDPPort: 51823, TLSServerName: "fixture.example", PublicHTTP3: &f}
+		case "spoof":
+			c.Local, c.Peer = "10.1.0.1/32", "10.1.0.2/32"
+			c.Spoof = &protocol.STLSpoofCreate{ListenPort: 54100, PeerPort: 54101}
 		case "masque":
 			c.MASQUE = &protocol.STLMASQUEConfig{Role: "listen", TCPPort: 1445, TLSServerName: "fixture.example", PublicTLS: &f}
 			c.Local, c.Peer = "10.1.0.1/32", "10.1.0.2/32"
 		}
-		if mode != "masque" {
+		if mode != "masque" && mode != "spoof" {
 			c.WireGuard = &protocol.STLCarrierWireGuardCreate{ListenPort: 51820, PeerPort: 51821}
 			if mode == "wss" {
 				c.PeerForwardUDPPort = 51822
@@ -157,7 +170,7 @@ func quickPairFixtureCommand(p protocol.STLQuickPairing, node, id string) protoc
 
 func TestQuickPairingJournal(t *testing.T) {
 	ctx := context.Background()
-	for _, mode := range []string{"wireguard", "ipsec", "wss", "quic", "masque"} {
+	for _, mode := range []string{"wireguard", "ipsec", "wss", "quic", "masque", "spoof"} {
 		t.Run(mode, func(t *testing.T) {
 			p := quickPairFixtureSelection(mode, "lnk_1234567890abcdef1234567890abcdef")
 			original := fixtureHandoff(t, mode, p.Handoff.LinkID)
@@ -551,5 +564,80 @@ func TestQuickPairingUncertainOriginalCompatibility(t *testing.T) {
 			}
 			t.Log("QUICK_PAIRING_UNCERTAIN_COMPATIBILITY_PASS", name)
 		})
+	}
+}
+
+func (a *quickPairFixture) ReconcileSpoofSender(_ context.Context, p protocol.STLQuickPairing, original []byte, _ *protocol.Resource, explicit bool) (protocol.Resource, error) {
+	a.recoveries++
+	v, ok := a.native[p.Handoff.Resource()]
+	if !ok || !explicit || !bytes.Equal(original, a.original) {
+		return protocol.Resource{}, errors.New("unconfirmed")
+	}
+	return v, nil
+}
+func (a *quickPairFixture) ReconcileSpoofRecipient(context.Context, protocol.STLQuickPairing, protocol.Resource, []byte, bool) (protocol.Resource, error) {
+	return protocol.Resource{}, errors.New("unexpected recipient recovery")
+}
+func TestSpoofJournalLostResult(t *testing.T) {
+	ctx := t.Context()
+	p := quickPairFixtureSelection("spoof", "lnk_1234567890abcdef1234567890abcdef")
+	a := &quickPairFixture{native: map[string]protocol.Resource{}, original: fixtureHandoff(t, p.Handoff.Mode, p.Handoff.LinkID), fault: "lost-result"}
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "a", "epoch-a", engine.Registry{"stl": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	c := quickPairFixtureCommand(p, "a", "creator")
+	if !c.ResourceFeatureSupported(protocol.ResourceFeatures()) || c.ResourceFeatureSupported(slices.DeleteFunc(protocol.ResourceFeatures(), func(x string) bool { return x == protocol.ResourceFeatureSTLSpoofSetup })) {
+		t.Fatal("provider negotiation")
+	}
+	run := func(c protocol.Command, want string) {
+		t.Helper()
+		r, err := j.Execute(ctx, c, "remote", nil)
+		if err != nil || r.State != want || r.ValidateFor(c, "remote") != nil {
+			t.Fatal(r.State, err)
+		}
+	}
+	run(c, "uncertain")
+	run(c, "uncertain")
+	path, err := j.generatedHandoffDestination(ctx, p.Handoff)
+	if err != nil || os.Rename(path, path+".saved") != nil {
+		t.Fatal("cannot exercise missing original")
+	}
+	missing := c
+	missing.ID, missing.Action = "missing", "reconcile"
+	r, err := j.Execute(ctx, missing, "remote", nil)
+	if err != nil || r.State != "rejected" || bytes.Contains([]byte(r.Detail), []byte(filepath.Dir(path))) || a.creates != 1 || a.recoveries != 0 {
+		t.Fatal("unsafe missing original recovery", r.State, err)
+	}
+	if err = os.Rename(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
+	reconcile := c
+	reconcile.ID, reconcile.Action = "recover", "reconcile"
+	run(reconcile, "verified")
+	run(c, "verified")
+	if a.creates != 1 || a.recoveries != 1 {
+		t.Fatal("unexpected repeated effect", a.creates, a.recoveries)
+	}
+}
+
+func TestSpoofJournalPreflightReleasesClaims(t *testing.T) {
+	ctx := t.Context()
+	p := quickPairFixtureSelection("spoof", "lnk_1234567890abcdef1234567890abcdef")
+	a := &quickPairFixture{native: map[string]protocol.Resource{}, fault: "no-effect"}
+	j, err := Open(ctx, filepath.Join(t.TempDir(), "journal.db"), "a", "epoch-a", engine.Registry{"stl": a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	c := quickPairFixtureCommand(p, "a", "creator")
+	r, err := j.Execute(ctx, c, "remote", nil)
+	if err != nil || r.State != "rejected" || a.creates != 1 {
+		t.Fatal("preflight", err, r.State)
+	}
+	var claims int
+	if err = j.db.QueryRowContext(ctx, "SELECT count(*) FROM claims WHERE resource=?", c.Resource.Key()).Scan(&claims); err != nil || claims != 0 {
+		t.Fatal("reservation retained", err)
 	}
 }

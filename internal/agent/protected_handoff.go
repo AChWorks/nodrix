@@ -361,6 +361,9 @@ func (j *Journal) stageGeneratedHandoffResult(ctx context.Context, c protocol.Co
 
 func (j *Journal) stageHandoffSource(ctx context.Context, record localHandoffSource, pair *protocol.STLQuickPairing) (LocalHandoffStatus, error) {
 	v, generated, result := record.HandoffSourceSelection, record.Generated, record.Result
+	if v.Mode == protocol.STLModeSpoof && (!generated || result == nil || pair == nil) {
+		return LocalHandoffStatus{}, errors.New("select a verified native Setup Code creator")
+	}
 	if v.HandoffSelection.Validate() != nil || v.Sender != j.node || (generated && v.Path != "") || (!generated && !filepath.IsAbs(v.Path)) || !record.resultBindingValid() {
 		return LocalHandoffStatus{}, errors.New("select exact sender and original private handoff")
 	}

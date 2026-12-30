@@ -187,6 +187,9 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 					}
 				}
 				add("spoof_outer_protocol", k.Spoof.OuterProtocol)
+				port("spoof_peer_port", k.Spoof.PeerPort)
+				add("spoof_local_alternates", k.Spoof.LocalAlternates)
+				add("spoof_peer_alternates", k.Spoof.PeerAlternates)
 			case k.MASQUE != nil:
 				add("connection_review_carrier_role", k.MASQUE.Role)
 				port("connection_review_tcp_port", k.MASQUE.TCPPort)

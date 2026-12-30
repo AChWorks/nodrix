@@ -145,11 +145,16 @@ func TestManagedEngineSourceSelection(t *testing.T) {
 	} {
 		src, ok := previousManagedSTLSource("linux", tc.arch, tc.digest)
 		current, err := initialManagedEngineSource("stl", "linux", tc.arch)
-		if !ok || src.Release.Version != "v0.1.43" || src.Release.Identity.Bytes != tc.size || current.Release.Version != "v0.1.45" || err != nil {
+		if !ok || src.Release.Version != "v0.1.43" || src.Release.Identity.Bytes != tc.size || current.Release.Version != "v0.1.47" || err != nil {
 			t.Fatal("fresh or retained Core source changed", tc.arch, src, current, err)
 		}
 		if _, ok := previousManagedSTLSource("linux", tc.arch, protocol.Digest([]byte("other"))); ok {
 			t.Fatal("unrelated Core selected a legacy source")
+		}
+	}
+	for arch, digest := range map[string]string{"amd64": "248b32c021398e2a50db8343864b5c7ce9d8e824960180c85049248fa6cbc5a5", "arm64": "b4fc45f830ec3598bcc2453818e5bd8f13ca4156ad057d7ca02de0da6f0830a1"} {
+		if retained, ok := previousManagedSTLSource("linux", arch, digest); !ok || retained.Release.Version != "v0.1.45" {
+			t.Fatal("retained installer", arch)
 		}
 	}
 	if _, err := initialManagedEngineSource("stl", "linux", "other"); err == nil {
