@@ -268,6 +268,8 @@ func testRecoveredPathHistory(t *testing.T, ctx context.Context, s *Store, runFo
 	// Only a listener for one direction survived. The saved hash still
 	// commits the exact two-direction reservation from before the loss.
 	both := runFor("both-old")
+	// Empty optional lists normalize to absent on the wire.
+	both.Directions[0].Sender.Dependencies = []protocol.ProbeDependency{}
 	for i := range both.Directions {
 		both.Directions[i].Bitrate = &rate
 	}
@@ -291,6 +293,15 @@ func testRecoveredPathHistory(t *testing.T, ctx context.Context, s *Store, runFo
 		must(e)
 		if v.State != want || v.ReservedOfferedBytes != used || v.AdmittedRunID != "" || v.awaitingPeer != (want == "historical_budget_unknown") {
 			t.Fatal("split run budget", v)
+		}
+		if want == "total_budget_exhausted" {
+			limit = 5000
+			view, err := s.ReadPathScheduleStatus(ctx, recurring)
+			must(err)
+			if view.State != "due" || view.ReservedOfferedBytes != used {
+				t.Fatal("sufficient budget suppressed", view)
+			}
+			limit = 3000
 		}
 	}
 	check("total_budget_exhausted", "2000")
@@ -316,6 +327,12 @@ func testRecoveredPathHistory(t *testing.T, ctx context.Context, s *Store, runFo
 	must(err)
 	if len(page.Items) != 1 || len(page.Items[0].Matches) != 1 || page.Items[0].Matches[0] != wantMatch {
 		t.Fatal("missing sender-only reverse direction", page)
+	}
+	limit = 5000
+	result, err := s.TickPathSchedule(ctx, recurring)
+	must(err)
+	if result.State != "admitted" || result.ReservedOfferedBytes != "4000" || result.AdmittedRunID == "" {
+		t.Fatal("valid repeat blocked", result)
 	}
 }
 

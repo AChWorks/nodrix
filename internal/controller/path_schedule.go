@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math/big"
-	"reflect"
+	"slices"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -97,20 +97,18 @@ func (s *Store) completePathReservation(ctx context.Context, tx pgx.Tx, p PathSc
 		if len(template.Directions) != 2 || template.Fingerprint() != task.RunSHA256 {
 			return false, nil
 		}
-		found := false
-		for _, d := range template.Directions {
-			if d.Direction == task.Direction.Direction {
-				if !reflect.DeepEqual(d, task.Direction) {
-					return false, nil
-				}
-				found = true
-				continue
-			}
-			used.Add(used, d.OfferedBytes())
-		}
-		if !found {
+		// Compare with the same wire representation as the saved run.
+		// For example, absent and empty dependencies have one encoding.
+		template.Directions = slices.Clone(template.Directions)
+		index := slices.IndexFunc(template.Directions, func(d protocol.PathDirection) bool { return d.Direction == task.Direction.Direction })
+		if index < 0 {
 			return false, nil
 		}
+		template.Directions[index] = task.Direction
+		if template.Fingerprint() != task.RunSHA256 {
+			return false, nil
+		}
+		used.Add(used, template.Directions[1-index].OfferedBytes())
 	}
 	return true, rows.Err()
 }
