@@ -401,6 +401,12 @@ details.record[open]:not([data-repeat-row]) { padding-block-end: var(--s3); }
 .resource-reference .mono { min-width:0; overflow-wrap:anywhere; }
 .resource-reference > bdi { display:block; user-select:all; }
 
+/* Give a row link its own target above the adjacent ID disclosure. */
+:where(main td > a[href]:has(+ details)) {
+  display:inline-block; max-inline-size:100%; min-inline-size:24px; min-block-size:24px;
+  padding-block:2px;
+}
+
 @media (max-width: 800px), (pointer: coarse) {
   /* Standalone navigation and filters, including short labels such as All.
      Leave ordinary inline prose and the compact fleet grid alone. */
