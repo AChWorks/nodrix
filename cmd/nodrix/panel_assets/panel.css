@@ -1766,3 +1766,83 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 }
 .quality td bdi { white-space:normal }
 .quality meter { accent-color:var(--accent); max-width:100% }
+
+/* The status and evidence stay visible without opening the configuration. */
+.pulse-summary,.pulse-filter,.pulse-key,.pulse-history,.pulse-rate,.pulse-name { overflow-wrap:anywhere; min-inline-size:0 }
+.pulse-meta,.pulse-name,.pulse-rate small,.pulse-history small { display:block; font-size:var(--support-text); line-height:1.55 }
+.pulse-meta,.pulse-rate small,.pulse-history small,.pulse-caption,.pulse-key { color:var(--muted); font-weight:400 }
+.pulse-caption,.pulse-identity,.pulse-key,.pulse-incidents,.pulse-link,.pulse-state { display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap }
+.pulse-caption,.pulse-key { font-size:var(--support-text); gap:var(--s2) var(--s4) }
+.pulse-state { display:inline-flex; font-weight:600; color:var(--muted); gap:6px }
+.pulse-state:before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; background:currentColor; flex-shrink:0 }
+.pulse-state[data-signal=observed] {color:var(--success)}
+.pulse-state:is([data-signal=issue],[data-signal=mixed]) {color:var(--danger)}
+.pulse-state:is([data-signal=unconfirmed],[data-signal=stale]) {color:var(--warning)}
+.pulse-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2.2fr) minmax(0,1.35fr); gap:var(--s4); align-items:start; font-variant-numeric:tabular-nums; padding-block:var(--s4); border-block-start:1px solid var(--line) }
+.pulse-row > * { min-width:0 }
+.pulse-row h3 { margin:0 0 var(--s2); font-size:1rem }
+.pulse-row:last-child { padding-block-end:0 }
+.pulse-percent { display:flex; align-items:center; gap:var(--s3); margin-block:var(--s1); max-width:23rem }
+.pulse-percent meter { min-width:0; height:15px; flex:1; accent-color:var(--success); background:none; border:0 }
+.pulse-percent meter::-webkit-meter-bar { background:var(--line); border:0 }
+.pulse-percent meter::-webkit-meter-optimum-value { background:var(--success) }
+.pulse-percent meter::-moz-meter-bar { background:var(--success) }
+.pulse-checks > div + div { border-block-start:1px solid var(--line); margin-block-start:var(--s3); padding-block-start:var(--s3) }
+.pulse-rate,.pulse-history { display:block; font-variant-numeric:tabular-nums; padding-block:var(--s1); line-height:1.45 }
+.pulse-rate + .pulse-rate { border-block-start:1px solid var(--line); margin-block-start:var(--s1) }
+.pulse-rate > bdi { font-size:0.94rem; font-weight:650; color:var(--ink) }
+.pulse-rate:hover > bdi { color:var(--accent) }
+.pulse-rates { border-inline-start:1px solid var(--line); padding-inline-start:var(--s4) }
+.pulse-strip { display:flex; align-items:center; gap:3px; margin-block:var(--s1); min-width:96px; max-width:164px }
+.pulse-strip i { display:block; background:var(--control-line); flex:0 1 10px; height:18px; border-radius:3px }
+.pulse-strip [data-outcome=response_observed] { background:var(--success) }
+.pulse-strip [data-outcome=response_issue_observed] { background:var(--danger); height:12px }
+.pulse-strip [data-outcome=response_unconfirmed] { background:var(--warning); height:8px }
+[data-network-overview] .ov-board > .section-head { padding:var(--s4) var(--s4) 0; margin:0 }
+[data-network-overview] .pulse-key { padding:var(--s3) var(--s4) var(--s1); border-block-start:1px solid var(--line) }
+[data-network-overview] [data-board] > .pulse-meta { padding:0 var(--s4) var(--s3) }
+[data-network-overview] .overview-signal { padding:0 }
+[data-network-overview] .ov-board table { width:100% }
+[data-network-overview] .ov-board .pulse-rate small { white-space:normal }
+.pulse-filter > summary { color:var(--accent); font-weight:600; min-height:36px }
+.pulse-filter[open] > summary { margin-block-end:var(--s3) }
+.pulse-identity > bdi { font-size:var(--support-text); color:var(--muted) }
+@media(max-width:900px){
+ .pulse-row { grid-template-columns: minmax(0,1fr) minmax(0,1.8fr) }
+ .pulse-rates { grid-column:1/-1; display:flex; gap:var(--s3); flex-wrap:wrap; border:0; padding:0 }
+ .pulse-rates > .pulse-meta { flex:1 0 100% }
+ .pulse-rates .pulse-rate { flex:1 1 8rem; border:0; margin:0 }
+}
+@media(max-width:600px){
+ .pulse-row { grid-template-columns:minmax(0,1fr); gap:var(--s2) }
+ .pulse-row > div:first-child .pulse-meta { display:inline; margin-inline-start:var(--s2) }
+ .pulse-row h3 { display:inline; margin-inline-end:var(--s2) }
+ .pulse-rates { gap:var(--s1) var(--s2) }
+ .pulse-caption { line-height:1.6 }
+ [data-network-overview] .overview-signal .context-actions { margin:0; gap:var(--s2) }
+ .pulse-summary .section-head { gap:var(--s2) }
+}
+
+.pulse-alerts,.pulse-capacity { display:flex; align-items:center; gap:var(--s2) var(--s4); flex-wrap:wrap; overflow-wrap:anywhere }
+.pulse-capacity span { display:flex; flex-wrap:wrap; gap:var(--s2); padding:var(--s2) var(--s3); background:var(--sub); border-radius:8px; font-size:var(--support-text); font-variant-numeric:tabular-nums }
+.pulse-search > summary { padding:var(--s2) var(--s4); color:var(--accent); font-size:var(--support-text); font-weight:600 }
+@media(min-width:761px) {
+ .pulse-search[open] > summary { display:none }
+ .pulse-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(10rem,1fr)); gap:var(--s2) }
+ .pulse-pair .pulse-rate { margin:0; border:0 }
+}
+@media(max-width:760px) {
+ [data-network-overview] .ov-board > .section-head { padding:var(--s2) var(--s3); margin:0 }
+ .pulse-search:not([open]) { border-block-end:1px solid var(--line) }
+ .ov-board [data-board=connections].ov-labelled td:first-child .pulse-meta { margin:0 }
+}
+
+.ov-board .section-head > .pulse-state { font-size:var(--support-text); margin-inline-end:auto }
+.ov-board .section-head { flex-wrap:wrap; gap:var(--s2) }
+@media(min-width:1280px){
+ .ov-board .pulse-pair { grid-template-columns:repeat(2,minmax(10rem,1fr)); column-gap:var(--s4) }
+}
+@media(max-width:760px){
+ .ov-board .section-head > .pulse-state { order:1; flex-basis:100% }
+ .ov-board .pulse-history small bdi[dir=ltr] { display:inline-block }
+}

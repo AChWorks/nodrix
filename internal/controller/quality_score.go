@@ -91,52 +91,75 @@ func dependencyKey(deps []protocol.ProbeDependency) string {
 	return protocol.Digest([]byte(strings.Join(keys, "")))
 }
 
-// Join only an unambiguous, versioned dependency set with the same
-// initiator and peer. Neither matching IPs nor the plan name imply a route.
-func (r *QualityReport) score() {
-	r.stabilityGroups()
-	type match struct {
-		sel   *QualityStability
-		check *QualityCheck
-	}
-	type key struct{ source, peer, digest string }
-	links := map[key][]match{}
-	for i := range r.Connections {
-		c := &r.Connections[i]
+type qualityMatch struct {
+	sel   *QualityStability
+	check *QualityCheck
+}
+type qualityKey struct{ source, peer, digest string }
+type qualityLinks map[qualityKey][]qualityMatch
+
+func indexQuality(connections []QualityStability) qualityLinks {
+	links := qualityLinks{}
+	for i := range connections {
+		c := &connections[i]
 		for j := range c.Checks {
 			v := &c.Checks[j]
 			if peer := qualityPeer(v.deps, v.Check.Node); peer != "" {
-				k := key{v.Check.Node, peer, dependencyKey(v.deps)}
-				links[k] = append(links[k], match{c, v})
+				k := qualityKey{v.Check.Node, peer, dependencyKey(v.deps)}
+				links[k] = append(links[k], qualityMatch{c, v})
 			}
 		}
 	}
+	return links
+}
+
+func (links qualityLinks) unique(m *QualityComparison) qualityMatch {
+	source, peer := m.Sender, m.Receiver
+	if m.Service != nil && m.Service.ConnectorRole == "receiver" {
+		source, peer = peer, source
+	}
+	var found qualityMatch
+	for _, v := range links[qualityKey{source, peer, dependencyKey(m.deps)}] {
+		if m.Service != nil && v.check.Check.Target != m.Service.Entry {
+			continue
+		}
+		if found.check != nil {
+			return qualityMatch{}
+		}
+		found = v
+	}
+	return found
+}
+
+// Join only an unambiguous, versioned dependency set with the same
+// initiator and peer. Neither matching IPs nor the plan name imply a route.
+func (r *QualityReport) score() {
+	if r.Comparable {
+		r.stabilityGroups()
+	}
+	links := indexQuality(r.Connections)
 	groups := map[[2]int][]*QualityComparison{}
 	stability := map[*QualityComparison]int{}
 	for i := range r.Measurements {
 		m := &r.Measurements[i]
-		if m.Group == 0 {
+		// A single verified run can identify its connection without
+		// authorizing a comparison. Keep invalid captures out of the join.
+		if m.Group == 0 && (m.GoodputBPS == nil || (m.State != "single_sample" && m.State != "comparison_context_unasserted")) {
 			continue
 		}
-		bucket := [2]int{m.Group, 0}
-		if r.Weights.Latency > 0 {
-			bucket[1] = m.LatencyGroup
+		if m.Group != 0 {
+			bucket := [2]int{m.Group, 0}
+			if r.Weights.Latency > 0 {
+				bucket[1] = m.LatencyGroup
+			}
+			groups[bucket] = append(groups[bucket], m)
 		}
-		groups[bucket] = append(groups[bucket], m)
-		source, peer := m.Sender, m.Receiver
-		if m.Service != nil && m.Service.ConnectorRole == "receiver" {
-			source, peer = peer, source
-		}
-		a := links[key{source, peer, dependencyKey(m.deps)}]
-		if m.Service != nil {
-			a = slices.DeleteFunc(slices.Clone(a), func(x match) bool { return x.check.Check.Target != m.Service.Entry })
-		}
-		if len(a) != 1 {
+		v := links.unique(m)
+		if v.check == nil {
 			continue
 		}
-		v := a[0]
 		m.ConnectionKind, m.ConnectionID = v.sel.Kind, v.sel.ID
-		if v.check.Group != 0 && m.ReceivedAt != nil && withinCoverage(*m.ReceivedAt, v.check) {
+		if m.Group != 0 && v.check.Group != 0 && m.ReceivedAt != nil && withinCoverage(*m.ReceivedAt, v.check) {
 			m.Stability = v.check.SuccessFraction
 			stability[m] = v.check.Group
 		}

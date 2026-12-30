@@ -79,7 +79,7 @@ func (s *Store) qualityStability(ctx context.Context, tx pgx.Tx, at time.Time, s
 	out := QualityStability{Kind: d.Kind, ID: d.ID, Name: d.Name, Revision: d.Revision, AsOf: at.UTC(), Nodes: d.Nodes, Engines: d.Engines, Checks: []QualityCheck{},
 		IncidentsAvailable: principal == nil || principal.allows("incidents", "*", "*", "") && principal.allows("incident_transitions", "*", "*", "")}
 	var specs []string
-	err = s.projectConnectionChecks(ctx, tx, at, policy, []ConnectionSummary{d.ConnectionSummary}, [][]CreationPairMember{members}, principal, false, func(check ConnectionCheck, c *protocol.ProbeConfiguration) {
+	err = s.projectConnectionChecks(ctx, tx, at, policy, []ConnectionSummary{d.ConnectionSummary}, [][]CreationPairMember{members}, principal, false, func(_ int, check ConnectionCheck, c *protocol.ProbeConfiguration) {
 		v := newQualityCheck(check, c, maxGap)
 		v.HistoryAvailable = principal == nil || principal.probeSpec("history", check.Node, c.Effective.Spec) == nil
 		out.Checks = append(out.Checks, v)
@@ -217,3 +217,6 @@ func (v *QualityCheck) summarizeHours() {
 		v.SuccessFraction = &f
 	}
 }
+
+// Signal reuses the same qualified state as connection details.
+func (c QualityCheck) Signal() string { return checkSignal(c.Check) }

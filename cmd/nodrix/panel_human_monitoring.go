@@ -46,6 +46,7 @@ func (p *panel) humanMonitoring(w http.ResponseWriter, r *http.Request, s panelS
 				return
 			}
 		}
+		p.loadFleetQuality(w, ctx, &v, s)
 		p.render(w, r, v, http.StatusOK)
 		return
 	}

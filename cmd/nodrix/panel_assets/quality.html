@@ -1,7 +1,9 @@
 {{define "quality"}}
 {{$l := .Lang}}{{$x := .Ops.Quality}}{{$base := monitoringBase .Human}}
+{{template "pulse_report" .}}
 <section class="card quality">
 <div class="section-head"><h2>{{t $l "qt_heading"}}</h2>{{if not .Human}}<a class="button" href="/connectivity/path-qualification">{{t $l "path_qualification"}}</a>{{else if .HumanView.CanMonitorPaths}}<a class="button" href="{{$base}}?view=paths">{{t $l "mt_measurements"}}</a>{{end}}</div>
+<details class="pulse-filter" {{if not $x.Report}}open{{end}}><summary>{{t $l "qt_settings"}}</summary>
 <p class="sub">{{t $l "qt_hint"}}</p>
 <form method="get" action="{{$base}}" class="quality-form">
 <input type="hidden" name="view" value="quality">
@@ -36,7 +38,7 @@
 <label>{{t $l "qt_stability"}}<input type="number" step="any" min="0" dir="ltr" name="stability" value="{{$x.Query.Weights.Stability}}"></label>
 <label>{{t $l "qt_gap"}}<input name="gap" dir="ltr" placeholder="30s" value="{{$x.Gap}}"></label></div></details>
 <div class="context-actions"><button class="primary" name="report" value="1">{{t $l "qt_show"}}</button><a class="button" href="{{$base}}?view=quality">{{t $l "mt_filters"}}</a></div>
-</form></section>
+</form></details></section>
 {{with $x.Report}}
 <section class="card quality"><h2>{{t $l "qt_window"}}</h2>
 <p><bdi dir="ltr">{{date .From}} → {{date .Until}}</bdi></p>
@@ -46,8 +48,8 @@
 <section class="card quality"><h2>{{t $l "qt_runs"}}</h2><p class="sub">{{t $l "qt_direction"}}</p>
 <div class="table-wrap"><table><thead><tr><th>{{t $l "qt_run"}}</th><th>{{t $l "qt_speed"}}</th><th>{{t $l "qt_latency"}}</th><th>{{t $l "qt_udp"}}</th><th>{{t $l "qt_stability"}}</th><th>{{t $l "qt_score"}}</th><th>{{t $l "qt_group"}}</th></tr></thead><tbody>
 {{range .Measurements}}
-<tr><td data-label="{{t $l "qt_run"}}"><a href="{{$base}}?view=paths&amp;id={{.RunID}}"><bdi dir="ltr">{{if .Sender}}{{.Sender}} → {{.Receiver}}{{else}}{{.RunID}}{{end}}</bdi></a>
-<details><summary><bdi>{{.Protocol}}</bdi> · {{t $l "details"}}</summary><small class="sub"><bdi>{{.RunID}}</bdi>{{if .Sender}}<br><bdi dir="ltr">{{.Source}} → {{.Destination}} · {{.Port}}</bdi><br><bdi dir="ltr">{{.DurationSeconds}} s × {{.Streams}}</bdi>{{end}}{{if .ReceivedAt}}<br><bdi>{{date .ReceivedAt}}</bdi>{{end}}{{if .ConnectionID}}<br><bdi>{{.ConnectionKind}}:{{.ConnectionID}}</bdi>{{end}}</small></details></td>
+<tr><td data-label="{{t $l "qt_run"}}">{{with $x.PathName .}}<strong class="pulse-name"><bdi>{{.}}</bdi></strong>{{end}}<a href="{{$base}}?view=paths&amp;id={{.RunID}}"><bdi dir="ltr">{{if .Sender}}{{.Sender}} → {{.Receiver}}{{else}}{{.RunID}}{{end}}</bdi></a>
+<details><summary><bdi>{{.Protocol}}</bdi> · {{t $l "details"}}</summary><small class="sub"><bdi>{{.RunID}}</bdi>{{with .Service}}<br><bdi dir="ltr">{{.Entry}}</bdi>{{end}}{{if .Sender}}<br><bdi dir="ltr">{{.Source}} → {{.Destination}} · {{.Port}}</bdi><br><bdi dir="ltr">{{.DurationSeconds}} s × {{.Streams}}</bdi>{{end}}{{if .ReceivedAt}}<br><bdi>{{date .ReceivedAt}}</bdi>{{end}}{{if .ConnectionID}}<br><bdi>{{.ConnectionKind}}:{{.ConnectionID}}</bdi>{{end}}</small></details></td>
 <td data-label="{{t $l "qt_speed"}}"><bdi dir="ltr">{{qualityValue .GoodputBPS 0.000001 " Mbps"}}</bdi>{{if .BestSpeed}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
 <td data-label="{{t $l "qt_latency"}}"><bdi dir="ltr">{{qualityValue .RTTMS 1 " ms"}}</bdi>{{if .BestLatency}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
 <td data-label="{{t $l "qt_udp"}}"><bdi dir="ltr">{{qualityValue .LossPercent 1 "%"}} / {{qualityValue .JitterMS 1 " ms"}}</bdi></td>
@@ -71,7 +73,7 @@
 {{if .Hours}}<details class="record"><summary>{{t $l "qt_trend"}} · {{t $l "qt_pass"}} {{.Success}}</summary>
 <p class="sub"><bdi dir="ltr">{{date .First}} → {{date .Last}}</bdi> · {{t $l "qt_cadence"}} <bdi dir="ltr">{{.Interval}} / {{.MaxGap}}</bdi></p>
 <div class="table-wrap"><table><thead><tr><th>UTC</th><th>{{t $l "qt_success"}}</th><th>{{t $l "qt_pass"}}</th><th>{{t $l "qt_misses"}}</th><th>{{t $l "qt_missing"}}</th></tr></thead>
-<tbody>{{range .Hours}}<tr><td data-label="UTC"><bdi>{{date .Hour}}</bdi></td><td data-label="{{t $l "qt_success"}}">{{if .Probe.SuccessFraction}}<meter min="0" max="1" value="{{.Probe.SuccessFraction}}" aria-label="{{t $l "qt_success"}}"></meter> {{end}}<bdi>{{qualityValue .Probe.SuccessFraction 100 "%"}}</bdi></td><td data-label="{{t $l "qt_pass"}}">{{.Probe.Success}}</td><td data-label="{{t $l "qt_misses"}}"><bdi dir="ltr">{{.Probe.Failed}} / {{.Probe.Unanswered}}</bdi></td><td data-label="{{t $l "qt_missing"}}"><bdi dir="ltr">{{.Probe.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></td></tr>{{end}}</tbody></table></div></details>
+<tbody>{{range .Hours}}<tr><td data-label="UTC"><bdi>{{date .Hour}}</bdi></td><td data-label="{{t $l "qt_success"}}">{{if .Probe.SuccessFraction}}<meter min="0" max="1" value="{{.Probe.SuccessFraction}}" aria-label="{{t $l "qt_attempts"}}"></meter> {{end}}<bdi>{{qualityValue .Probe.SuccessFraction 100 "%"}}</bdi></td><td data-label="{{t $l "qt_pass"}}">{{.Probe.Success}}</td><td data-label="{{t $l "qt_misses"}}"><bdi dir="ltr">{{.Probe.Failed}} / {{.Probe.Unanswered}}</bdi></td><td data-label="{{t $l "qt_missing"}}"><bdi dir="ltr">{{.Probe.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></td></tr>{{end}}</tbody></table></div></details>
 {{else}}<p class="sub">{{t $l "qt_no_samples"}}</p>{{end}}
 {{if not $c.IncidentsAvailable}}<p class="sub">{{t $l "qt_hidden"}}</p>{{else if .Incidents}}
 <h3>{{t $l "monitoring_incidents"}}</h3><div class="table-wrap"><table><thead><tr><th>{{t $l "state"}}</th><th>{{t $l "qt_start"}}</th><th>{{t $l "qt_end"}}</th><th>{{t $l "qt_span"}}</th></tr></thead>
@@ -81,4 +83,52 @@
 {{else}}<p class="sub">{{t $l "qt_no_checks"}}</p>{{end}}
 </section>{{end}}
 {{end}}
+{{end}}
+
+{{define "pulse_speed"}}
+{{$l:=.lang}}{{$base:=.base}}
+{{range .rows}}<a class="pulse-rate" href="{{$base}}?view=paths&amp;id={{.RunID}}">
+<bdi dir="ltr">{{qualityValue .GoodputBPS 0.000001 " Mbps"}}</bdi>
+<small><bdi dir="ltr">{{.Sender}} → {{.Receiver}}</bdi> · <bdi>{{.Protocol}}</bdi></small>
+{{with .ReceivedAt}}<small><bdi dir="ltr">{{date .}}</bdi></small>{{end}}</a>
+{{else}}<span class="sub">{{t $l "qt_empty_speed"}}</span>{{end}}
+{{end}}
+
+{{define "pulse_report"}}
+{{$x:=.Ops.Quality}}{{$l:=.Lang}}{{$base:=monitoringBase .Human}}
+{{if $x.Unavailable}}<p class="card" role="status">{{t $l "qt_title"}} · {{t $l "read_unavailable"}}</p>{{end}}
+{{with $x.Report}}{{$report:=.}}
+{{if .Connections}}
+<section class="card pulse-summary">
+<div class="section-head"><h2>{{t $l "qt_overview"}}</h2>
+{{if not $.Ops.MonitoringCatalog}}<a class="pulse-link" href="{{$base}}?view=quality&amp;history_window=past_hour">{{t $l "qt_detail"}} {{template "panel_icon" "chevron-right"}}</a>{{end}}</div>
+<div class="pulse-caption"><bdi dir="ltr">{{date .From}} → {{date .Until}}</bdi>{{if or $x.MoreConnections $x.MoreRuns}}<span>{{t $l "qt_more_scope"}}</span>{{end}}</div>
+{{if not $.Ops.MonitoringCatalog}}{{if .CurrentNodes}}<div class="pulse-capacity">
+{{range .CurrentNodes}}<span><bdi>{{.Node}}</bdi> <bdi dir="ltr">CPU {{qualityValue .CPU 100 "%"}} · RAM {{qualityValue .RAM 100 "%"}}</bdi></span>{{end}}
+</div>{{end}}{{end}}
+<div class="pulse-list">
+{{range .Connections}}{{$c:=.}}
+<article class="pulse-row">
+<div><h3><a href="{{$base}}?view=connections&amp;kind={{.Kind}}&amp;id={{.ID}}"><bdi>{{or .Name .ID}}</bdi></a></h3>
+{{range .Engines}}<span class="chip">{{nativeEngineLabel .}}</span>{{end}}
+{{range .Nodes}}<small class="pulse-meta"><bdi>{{.}}</bdi></small>{{end}}</div>
+<div class="pulse-checks">
+{{range .Checks}}
+<div><div class="pulse-identity"><span class="pulse-state" data-signal="{{.Signal}}">{{t $l (printf "path_result_%s" .Signal)}}</span>
+<bdi dir="ltr">{{.Check.Node}} → {{.Check.Target}}</bdi></div>
+{{if not .Check.ObservedAt.IsZero}}<small class="pulse-meta">{{t $l "qt_time"}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi></small>{{end}}
+{{if .HistoryAvailable}}
+{{if .SuccessFraction}}<div class="pulse-percent"><meter min="0" max="1" value="{{.SuccessFraction}}" aria-label="{{t $l "qt_attempts"}}"></meter><strong dir="ltr">{{qualityValue .SuccessFraction 100 "%"}}</strong></div>
+<small>{{t $l "qt_pass"}} <bdi>{{.Success}}</bdi> · {{t $l "qt_misses"}} <bdi dir="ltr">{{.Failed}} / {{.Unanswered}}</bdi></small>
+{{else}}<small class="pulse-meta">{{t $l "qt_no_samples"}}</small>{{end}}
+{{if or .Unknown .Gaps .Discontinuities}}<small class="pulse-meta">{{t $l "qt_missing"}} <bdi dir="ltr">{{.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></small>{{end}}
+{{if and $c.IncidentsAvailable (not .PolicyCount)}}<small class="pulse-meta">{{t $l "qt_no_policy"}}</small>{{end}}
+{{if and $c.IncidentsAvailable .PolicyCount}}<div class="pulse-incidents"><a href="{{$base}}?view=incidents">{{t $l "qt_incidents"}} · {{len .Incidents}}</a>
+{{range .Incidents}}<span class="status"><bdi>{{t $l (printf "qt_%s" .State)}}</bdi> · <bdi dir="ltr">{{date .OpenedAt}}</bdi></span>{{end}}</div>{{end}}
+{{else}}<small class="pulse-meta">{{t $l "qt_hidden"}}</small>{{end}}</div>
+{{else}}<span class="sub">{{t $l "qt_no_checks"}}</span>{{end}}
+</div>
+<div class="pulse-rates"><small class="pulse-meta">{{t $l "qt_measured"}}</small>{{template "pulse_speed" (dict "lang" $l "base" $base "rows" ($report.LatestFor .Kind .ID))}}</div>
+</article>{{end}}
+</div></section>{{end}}{{end}}
 {{end}}

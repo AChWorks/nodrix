@@ -118,3 +118,44 @@ func TestQualityInitiator(t *testing.T) {
 		}
 	}
 }
+
+func TestQualitySingleServiceAssociation(t *testing.T) {
+	for _, state := range []string{"single_sample", "comparison_context_unasserted"} {
+		r := scoringFixture()
+		r.Comparable = state == "single_sample"
+		r.Measurements = r.Measurements[:1]
+		m := &r.Measurements[0]
+		m.State, m.Group, m.BestSpeed = state, 0, false
+		m.Sender, m.Receiver = m.Receiver, m.Sender
+		m.Service = &protocol.PathService{ConnectorRole: "receiver", Entry: "192.0.2.1:7655"}
+		r.Connections[0].Checks[0].Check.Target = m.Service.Entry
+		r.score()
+		if m.ConnectionID != "one" || m.Score != nil || m.Stability != nil || m.Group != 0 || m.BestScore || (!r.Comparable && r.Connections[0].Checks[0].Group != 0) {
+			t.Fatal(state, m)
+		}
+		m.ConnectionID, m.ConnectionKind = "", ""
+		m.Service.Entry = "192.0.2.1:7831"
+		r.score()
+		if m.ConnectionID != "" {
+			t.Fatal("wrong entry", m)
+		}
+	}
+}
+
+func TestQualityLatestDirections(t *testing.T) {
+	at := time.Now()
+	old := at.Add(-time.Minute)
+	rate := 100.0
+	m := QualityComparison{ConnectionID: "one", ConnectionKind: "workflow", Sender: "a", Receiver: "b", Protocol: "tcp", GoodputBPS: &rate, ReceivedAt: &old, RunID: "old"}
+	r := QualityReport{Measurements: []QualityComparison{m}}
+	m.RunID, m.ReceivedAt = "new", &at
+	r.Measurements = append(r.Measurements, m)
+	m.RunID, m.Sender, m.Receiver = "reverse", "b", "a"
+	r.Measurements = append(r.Measurements, m)
+	m.RunID, m.ConnectionID = "other", "two"
+	r.Measurements = append(r.Measurements, m)
+	got := r.LatestFor("workflow", "one")
+	if len(got) != 2 || got[0].RunID != "new" || got[1].RunID != "reverse" || len(r.LatestFor("group", "one")) != 0 {
+		t.Fatal(got)
+	}
+}

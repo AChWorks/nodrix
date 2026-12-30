@@ -5618,8 +5618,22 @@ selection or failover follows from this result.
 
 ### Tunnel quality and stability reports
 
-In **Monitoring → Quality**, select one or more connections, saved Network
-Tests or both. Each current connection also links to its report. Pick a
+**Overview** separates the recorded engine state from current application
+delivery. Each history strip shows up to 12 retained attempts in receipt
+order under the same check definition. The most recent matching receiver
+speed in the configured recent job preview appears separately per protocol
+and direction. Missing matches are unknown. Check the measurement timestamp
+before treating any past speed as representative.
+
+The unfiltered **Monitoring** fleet shows active incidents and a one-hour
+path preview alongside node resources. **Monitoring → Quality** opens with
+a 24-hour report. Automatic selection uses the first page of active
+connections and recent test creations within the window, subject to list
+and unrestricted detail/report grants for that selection. The displayed
+window applies to retained measurements. Current check status and node
+capacity are separate. Previews do not assert comparable conditions.
+
+Expand the filters to choose connections, saved Network Tests or both. Each current connection also links to its report. Pick a
 preset or a custom UTC window. Use **Show report** for a read-only snapshot.
 A saved report URL retains selections and optional weights. Relative windows
 move on reload. The usual Network Tests review and scheduling flow controls
@@ -5658,7 +5672,13 @@ outside the historical window. A missing value stays unknown.
   event does not acquire an invented recovery. Do not sum across checks.
 - Set `comparable` only for equivalent purposes and external conditions.
   The report groups matched receiver workloads separately per direction.
-  Best marks include ties. TCP RTT requires compatible single-stream sender
+  For translated TCP, different ingress ports on the same host can share
+  a group only when both runs uniquely match selected, current application
+  checks at their own entries, with equivalent observation contracts and
+  exact dependency revisions per path. Initiator, peer, role, endpoint
+  addresses, backend listener and workload must agree. An unranked valid
+  measurement can still identify its connection. Best marks refer to
+  individual runs within the group and include ties. TCP RTT requires compatible single-stream sender
   evidence. Compatible senders form RTT subgroups. A missing RTT does not
   invalidate other senders. Packet loss and jitter belong to the measured UDP direction.
   Stability groups compare compatible checks on different connections with

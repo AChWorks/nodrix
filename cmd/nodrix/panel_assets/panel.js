@@ -2297,12 +2297,16 @@ function bindOverview(root, signal) {
   let current = "connections", paused = false, loading = false;
   const setupChart = bindRateChart(root, signal);
   const exceptions = new Set();
+  let searchOpen = !matchMedia("(max-width: 760px)").matches;
   const filters = new Map();
   const setup = () => {
     setupChart();
     const tools = root.querySelector(".ov-tools");
     if (!tools) return;
     tools.hidden = false;
+    const drawer = tools.querySelector(".pulse-search");
+    drawer.open = searchOpen;
+    drawer.ontoggle = () => { if (drawer.isConnected) searchOpen = drawer.open; };
     const except = tools.querySelector("[data-exceptions]");
     except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
     tools.querySelector("[data-clear]").onclick = () => {
@@ -2320,7 +2324,7 @@ function bindOverview(root, signal) {
       for (const row of rows) {
         row.hidden = !row.textContent.toLowerCase().includes(text) ||
           Boolean(states.value && status(row) !== states.value) ||
-          (exceptions.has(current) && ["running","recent"].includes(row.dataset.state));
+          (exceptions.has(current) && (current==="fleet" ? row.dataset.state==="recent" : row.dataset.state==="running" && row.dataset.delivery==="observed"));
       }
       except.setAttribute("aria-pressed",String(exceptions.has(current)));
       tools.querySelector("output").textContent = rows.filter(row=>!row.hidden).length+" / "+rows.length;
@@ -2341,7 +2345,7 @@ function bindOverview(root, signal) {
           board.classList.add("ov-labelled");
         }
       }
-      tools.querySelector(".ov-controls").hidden = !rows.length;
+      drawer.hidden = !rows.length;
       const [text, state] = filters.get(view) || ["", ""];
       search.value = text;
       states.length = 1;
@@ -2430,7 +2434,7 @@ function bindOverview(root, signal) {
         const results = incoming.querySelector("[data-automatic-targets]");
         if (results) results.open = true;
       }
-      const focusedAction = ["[data-clear]", "[data-exceptions]"].find(sel=>root.querySelector(sel+":focus"));
+      const focusedAction = ["[data-clear]", "[data-exceptions]", ".pulse-search summary"].find(sel=>root.querySelector(sel+":focus"));
       const expanded = new Set([...root.querySelectorAll(".ov-board .sample-summary[open]")].map(d=>d.closest("tr").querySelector("a").href));
       for (const item of incoming.querySelectorAll(".ov-board .sample-summary"))
         item.open = expanded.has(item.closest("tr").querySelector("a").href);

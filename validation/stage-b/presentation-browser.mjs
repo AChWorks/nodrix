@@ -217,8 +217,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if (lang==="en") await checkOverviewDensity(page, base);
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
-        // The overview prioritizes the observed chart and contact evidence, not
-        // a made-up fleet aggregate. The compact capacity table follows.
+        // Findings and path evidence lead, with the full contact and traffic
+        // cards below the switchable path and capacity table.
         await page.setViewportSize({width:1440,height:900});
         const tiles=page.locator("[data-overview-connections] [data-lifecycle]");
         if (await tiles.count()!==2 || await tiles.first().getAttribute("href")!=="/connectivity/connections/group/fixture" ||
@@ -231,13 +231,14 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             const capacity = document.querySelector("[data-overview-node-capacity]");
             const rect = el => el.getBoundingClientRect();
             return {weighted: rect(chart).width > rect(contact).width && Math.abs(rect(chart).top-rect(contact).top) < 2,
-                capacityBelow: rect(capacity).top >= Math.max(rect(chart).bottom,rect(contact).bottom),
+                boardFirst: rect(document.querySelector("[data-overview-findings]")).bottom <= rect(capacity).top &&
+                    rect(capacity).bottom <= Math.min(rect(chart).top,rect(contact).top),
                 chartValues: !!document.querySelector("#overview-link-traffic .chart-values summary"),
                 navGroups: document.querySelectorAll("#navigation .nav-group").length,
                 memoryMeters:capacity.querySelectorAll("td:nth-child(5) meter").length,
                 diskMeters:capacity.querySelectorAll("td:nth-child(6) meter").length};
         });
-        if (!overview.weighted || !overview.capacityBelow || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1 || overview.diskMeters!==1)
+        if (!overview.weighted || !overview.boardFirst || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1 || overview.diskMeters!==1)
             failures.push({lang,issue:"overview evidence hierarchy",overview});
         await page.locator(".chart-values summary").click();
         if (!await page.locator(".chart-values tbody tr").first().isVisible())

@@ -16,6 +16,8 @@ type qualityOption struct {
 	Checked           bool
 }
 type panelQuality struct {
+	Automatic                 bool
+	Unavailable               bool
 	Query                     controller.QualityQuery
 	Window, From, Until, Gap  string
 	ConnectionPage, RunPage   controller.BrowseQuery
@@ -86,6 +88,7 @@ func qualityQuery(v url.Values) (*panelQuality, error) {
 			return x, err
 		}
 	}
+	x.Automatic = len(q.Connections)+len(q.RunIDs) == 0 && !v.Has("more_connections") && !v.Has("more_runs") && !v.Has("report") && !q.Comparable && q.Weights == (controller.QualityWeights{})
 	conn, runs := url.Values{"state": {"active"}}, url.Values{}
 	if a := v.Get("more_connections"); a != "" {
 		conn.Set("cursor", a)
@@ -125,6 +128,12 @@ func (p *panel) loadQuality(w http.ResponseWriter, ctx context.Context, s panelS
 	}
 	store := p.backup.store
 	var ids []string
+	// Selection is a convenience, never a grant. Exact invocations still
+	// go through the same authenticated operation as explicit reports.
+	auto := x.Automatic
+	full := func(op string) bool { return !v.Human || v.HumanView.Selected.Allows(op, "*", "*", "") }
+	autoConnections := auto && full("tunnel_quality") && full("connection_detail")
+	autoRuns := auto && full("tunnel_quality") && full("path_run")
 	for _, c := range x.Query.Connections {
 		ids = append(ids, c.Kind+":"+c.ID)
 	}
@@ -138,6 +147,10 @@ func (p *panel) loadQuality(w http.ResponseWriter, ctx context.Context, s panelS
 		}
 		x.MoreConnections = page.NextCursor
 		for _, c := range page.Items {
+			if autoConnections && !c.Retired {
+				ids = append(ids, c.Kind+":"+c.ID)
+				x.Query.Connections = append(x.Query.Connections, controller.QualityConnection{Kind: c.Kind, ID: c.ID})
+			}
 			title := c.Name
 			if title == "" {
 				title = c.ID
@@ -154,6 +167,9 @@ func (p *panel) loadQuality(w http.ResponseWriter, ctx context.Context, s panelS
 		}
 		x.MoreRuns = page.NextCursor
 		for _, m := range page.Items {
+			if autoRuns && m.CreatedAt.Before(x.Query.Until) && !m.CreatedAt.Before(x.Query.From) {
+				x.Query.RunIDs = append(x.Query.RunIDs, m.ID)
+			}
 			x.Runs = append(x.Runs, qualityOption{ID: m.ID, Title: m.Sender + " → " + m.Receiver, Detail: m.CreatedAt.UTC().Format("2006-01-02 15:04 UTC") + " · " + m.ID})
 		}
 	}
@@ -174,4 +190,52 @@ func qualityValue(v *float64, scale float64, unit string) string {
 		return "—"
 	}
 	return strconv.FormatFloat(*v*scale, 'f', 2, 64) + unit
+}
+
+// A preview is optional on the fleet page. Its failure must neither
+// replace the working fleet nor look like a healthy empty inventory.
+func (p *panel) loadFleetQuality(w http.ResponseWriter, ctx context.Context, v *panelPage, s panelSession) {
+	if v.Ops.Query.Search != "" || v.Ops.Query.Group != "" || v.Ops.Query.Contact != "" || v.Ops.Query.Cursor != "" {
+		return
+	}
+	// A separate page keeps the incident cursor and read time independent
+	// of the node fleet. Never display an unavailable count as zero.
+	if !v.Human || v.HumanView.CanMonitorIncidents {
+		if active, err := monitoringIncidentQuery(url.Values{"state": {"active"}}); err == nil {
+			preview := *v
+			preview.Ops = &panelOperations{MonitoringIncidents: active}
+			p.loadMonitoringIncidents(w, ctx, s, &preview)
+			v.Ops.MonitoringIncidents = active
+		}
+	}
+	if v.Human && !v.HumanView.CanQuality {
+		return
+	}
+	q, err := qualityQuery(url.Values{"history_window": {"past_hour"}})
+	if err != nil {
+		return
+	}
+	v.Ops.Quality = q
+	at := v.Ops.AsOf
+	if f := p.loadQuality(w, ctx, s, v); f != nil {
+		q.Unavailable = true
+	}
+	v.Ops.AsOf = at
+}
+
+func (x *panelQuality) PathName(m controller.QualityComparison) string {
+	if x.Report != nil && m.ConnectionID != "" {
+		for _, c := range x.Report.Connections {
+			if c.Kind == m.ConnectionKind && c.ID == m.ConnectionID {
+				if c.Name != "" {
+					return c.Name
+				}
+				return c.ID
+			}
+		}
+	}
+	if m.Service != nil {
+		return m.Service.Entry
+	}
+	return ""
 }

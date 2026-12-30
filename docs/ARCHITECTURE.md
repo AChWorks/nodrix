@@ -659,7 +659,11 @@ an observation time. Expose the sample window and contributing population.
 The first contact tiles are bounded independently of totals. The Owner-only
 connection preview links up to 64 active catalog entries using the same member
 selection and generation-qualified receipts as the full lifecycle counts.
-A recorded running state does not establish peer health or payload delivery. A new filtered
+A recorded running state does not establish peer health or payload delivery.
+Project application signals from configured checks in the same snapshot.
+Sample strips are recent attempts, not continuous coverage. Join directional
+measurements through the shared [Quality contract](OPERATIONS.md#tunnel-quality-and-stability-reports).
+A new filtered
 read incurs work proportional to the matching population. Obtain any missing aggregate from the owning read model, carrying
 the eligible count, observed count, units and as-of time. Show incomplete
 coverage if no qualified aggregate exists. Keep node, connection, tunnel

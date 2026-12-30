@@ -1,6 +1,21 @@
 package main
 
 var panelQualityMessages = map[string][2]string{
+	"qt_search":       {"Search and filter", "جست‌وجو و فیلتر"},
+	"qt_responding":   {"Responding in preview", "پاسخ‌گو در پیش‌نمایش"},
+	"qt_active":       {"Active incidents", "رخدادهای فعال"},
+	"qt_attempts":     {"Successful attempts", "تلاش‌های موفق"},
+	"qt_overview":     {"Path health", "وضعیت مسیرها"},
+	"qt_samples":      {"Last 12 attempts per check · oldest first", "۱۲ تلاش آخر هر بررسی، از قدیمی به جدید"},
+	"qt_settings":     {"Choose paths, tests and period", "انتخاب مسیر، آزمون و بازه"},
+	"qt_more_scope":   {"Preview of the current page. More choices in the filters.", "پیش‌نمایش صفحهٔ فعلی. انتخاب‌های بیشتر در فیلترها در دسترس است."},
+	"qt_time":         {"Last sample", "آخرین نمونه"},
+	"qt_incidents":    {"Incidents in period", "رخدادها در این بازه"},
+	"qt_measured":     {"Latest receiver speed", "آخرین سرعت دریافتی"},
+	"qt_empty_speed":  {"No matched test", "بدون آزمون منطبق"},
+	"qt_detail":       {"View report", "مشاهدهٔ گزارش"},
+	"qt_recent_scope": {"Speeds reflect the latest matched tests per direction.", "آخرین نتیجهٔ منطبق هر جهت در آزمون‌های اخیر."},
+
 	"qt_title":                          {"Quality", "کیفیت"},
 	"qt_heading":                        {"Compare tunnel quality", "مقایسهٔ کیفیت تونل‌ها"},
 	"qt_hint":                           {"Choose connections for stability or retained tests for speed and latency. Viewing a report generates no test traffic.", "برای پایداری، اتصال و برای سرعت و تأخیر، آزمون ثبت‌شده را انتخاب کنید. نمایش گزارش ترافیک آزمایشی تولید نمی‌کند."},

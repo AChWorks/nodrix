@@ -83,7 +83,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			OperationalOverview: *v.Ops.Overview,
 			Connections:         []controller.OperationalCount{{State: "group", Count: 1}, {State: "workflow", Count: 1}},
 			ConnectionLifecycle: []controller.OperationalCount{{State: "running", Count: 1}, {State: "unknown", Count: 1}},
-			ConnectionPreview:   []controller.OverviewConnectionTile{{Kind: "group", ID: "fixture", Name: "Group", State: "running"}, {Kind: "workflow", ID: "draft", Name: "Workflow", State: "unknown"}},
+			ConnectionPreview:   []controller.OverviewConnectionTile{{Kind: "group", ID: "fixture", Name: "Group", State: "running", Delivery: "issue", Samples: []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "web"}, Outcomes: []string{"response_observed", "response_issue_observed"}, Successful: 1}}}, {Kind: "workflow", ID: "draft", Name: "Workflow", State: "unknown", Delivery: "unmeasured"}},
 			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
 			Contacts:            []controller.OperationalCount{{State: "recent", Count: 3}, {State: "unknown", Count: 1}, {State: "stale", Count: 2}},
 			IncidentDomains:     2,
