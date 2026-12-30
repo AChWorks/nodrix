@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 	"github.com/AChWorks/nodrix/internal/deployment"
@@ -14,6 +15,7 @@ import (
 )
 
 func TestAgentHostPlan(t *testing.T) {
+	t.Setenv("NODRIX_SETUP_READINESS_TIMEOUT", "")
 	config := filepath.Join(native.DefaultAgentIdentityDirectory, nodeIdentityConfig)
 	raw := []byte(`{"node":"agent-test","epoch":"controller-test","journal":"/var/lib/nodrix-agent/journal.db","socket":"/run/nodrix-agent/api.sock","request_bytes":1048576,"effect_timeout":"60s"}`)
 	id := bundleIdentity([]byte("selected release"))
@@ -21,6 +23,21 @@ func TestAgentHostPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if p.Activation.Preparation.ReadinessTimeout != 30*time.Second {
+		t.Fatal("readiness default")
+	}
+	t.Setenv("NODRIX_SETUP_READINESS_TIMEOUT", "75s")
+	tuned, _, _, e := agentHostPlan(config, "/tmp/source-a", "/tmp/unit-a", raw, id)
+	if e != nil || tuned.Activation.Preparation.ReadinessTimeout != 75*time.Second {
+		t.Fatal("custom readiness", e)
+	}
+	for _, invalid := range []string{"never", "-30s", "0s"} {
+		t.Setenv("NODRIX_SETUP_READINESS_TIMEOUT", invalid)
+		if _, e = setupReadinessTimeout(); e == nil {
+			t.Fatal(invalid)
+		}
+	}
+	t.Setenv("NODRIX_SETUP_READINESS_TIMEOUT", "")
 	want, err := native.DefaultAgentBootstrapTemplate()
 	if err != nil || !bytes.Equal(unit, want) {
 		t.Fatal("local and SSH bootstrap default unit diverged")

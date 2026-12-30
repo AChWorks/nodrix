@@ -27,6 +27,7 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
+	operating                OperatingOptions
 	publicObserver           externalObserver
 	publicOptions            PublicCheckOptions
 	db                       *pgxpool.Pool
@@ -489,7 +490,7 @@ func (s *Store) enqueueCommandsTx(ctx context.Context, tx pgx.Tx, commands []pro
 	}
 	for _, item := range items {
 		if item.command.CreationMaterial != nil {
-			if err = retainCreationMaterial(ctx, tx, item.command); err != nil {
+			if err = s.retainCreationMaterial(ctx, tx, item.command); err != nil {
 				return err
 			}
 		}

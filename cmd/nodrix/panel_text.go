@@ -91,7 +91,7 @@ var panelMessages = map[string][2]string{
 
 	"ov_filter":   {"All states", "همهٔ وضعیت‌ها"},
 	"ov_empty":    {"No matches", "نتیجه‌ای پیدا نشد"},
-	"ov_snapshot": {"Recorded status, up to 64 connections", "وضعیت ثبت‌شدهٔ حداکثر ۶۴ اتصال"},
+	"ov_snapshot": {"Recorded connection status", "وضعیت ثبت‌شدهٔ اتصال‌ها"},
 
 	"ov_name":                   {"Name", "نام"},
 	"ov_running":                {"Running at last check", "اجرای تأییدشده"},

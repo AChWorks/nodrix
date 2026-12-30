@@ -53,17 +53,17 @@ func TestMonitoringFleetSummary(t *testing.T) {
 	stale := sample(30, 30)
 	stale.Receipt.State = "stale"
 	s.include([]protocol.NodeInventory{{Node: "missing"}, {Node: "revoked", Revoked: true}, {Node: "stale"}, {Node: "restricted"}},
-		map[string]*NodeFleetResources{"missing": {}, "revoked": sample(11, 11), "foreign": sample(25, 25), "stale": stale}, false)
+		map[string]*NodeFleetResources{"missing": {}, "revoked": sample(11, 11), "foreign": sample(25, 25), "stale": stale}, 0)
 	if s.MemoryFraction() != nil || s.Total != 3 || s.Stale != 1 || s.OutsideScope != 1 || s.Unqualified != 1 || len(s.Preview) != 0 {
 		t.Fatal(s)
 	}
-	s.include([]protocol.NodeInventory{{Node: "zero"}}, map[string]*NodeFleetResources{"zero": sample(0, 100)}, false)
+	s.include([]protocol.NodeInventory{{Node: "zero"}}, map[string]*NodeFleetResources{"zero": sample(0, 100)}, 0)
 	if s.MemoryFraction() == nil || *s.MemoryFraction() != 0 || s.MemoryNodes != 1 {
 		t.Fatal(s)
 	}
 	r := sample(100, 300)
 	r.ObservedAt = at.Add(time.Second)
-	s.include([]protocol.NodeInventory{{Node: "full"}, {Node: "no-gauge"}}, map[string]*NodeFleetResources{"full": r, "no-gauge": sample(0, 0)}, false)
+	s.include([]protocol.NodeInventory{{Node: "full"}, {Node: "no-gauge"}}, map[string]*NodeFleetResources{"full": r, "no-gauge": sample(0, 0)}, 0)
 	if *s.MemoryFraction() != 0.25 || s.MemoryNodes != 2 || s.Recent != 3 || s.Total != 6 || s.OldestMemory != at || s.LatestMemory != r.ObservedAt {
 		t.Fatal(s)
 	}

@@ -78,12 +78,12 @@ func (m MonitoringFleetSummary) MemoryFraction() *float64 {
 	return &v
 }
 
-func (m *MonitoringFleetSummary) include(nodes []protocol.NodeInventory, resources map[string]*NodeFleetResources, preview bool) {
+func (m *MonitoringFleetSummary) include(nodes []protocol.NodeInventory, resources map[string]*NodeFleetResources, preview int64) {
 	for _, n := range nodes {
 		if n.Revoked {
 			continue
 		}
-		if preview && len(m.Preview) < 64 {
+		if int64(len(m.Preview)) < preview {
 			m.Preview = append(m.Preview, n)
 		}
 		r := resources[n.Node]
@@ -178,8 +178,12 @@ func (s *Store) readMonitoringFleetFrom(ctx context.Context, tx pgx.Tx, at time.
 	// Reuse the first page when possible. A later page starts a new snapshot:
 	// replay only the query, never trust a client-supplied cursor as a total.
 	// Retain the authorized search, group, contact and capability scopes.
+	var preview int64
+	if principal == nil {
+		preview = s.operatingDefaults().NodePreview
+	}
 	if q.Cursor == "" {
-		out.Summary.include(out.Nodes.Items, out.Resources, principal == nil)
+		out.Summary.include(out.Nodes.Items, out.Resources, preview)
 		if out.Nodes.NextCursor == "" {
 			return out, nil
 		}
@@ -203,7 +207,7 @@ func (s *Store) readMonitoringFleetFrom(ctx context.Context, tx pgx.Tx, at time.
 		if e != nil {
 			return MonitoringFleetPage{}, e
 		}
-		out.Summary.include(page.Items, gauges, principal == nil)
+		out.Summary.include(page.Items, gauges, preview)
 		if page.NextCursor == "" {
 			break
 		}

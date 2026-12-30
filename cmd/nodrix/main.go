@@ -51,6 +51,7 @@ func (d *duration) UnmarshalJSON(b []byte) error {
 }
 
 type controllerConfig struct {
+	Operating           *controller.OperatingOptions   `json:"operating,omitempty"`
 	PublicChecks        *controller.PublicCheckOptions `json:"public_checks,omitempty"`
 	ClientRenewal       *clientRenewalConfig           `json:"client_renewal,omitempty"`
 	DSN                 string                         `json:"dsn"`

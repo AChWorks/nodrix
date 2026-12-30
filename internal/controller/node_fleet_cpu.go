@@ -166,7 +166,7 @@ func (s *Store) readFleetIntervals(ctx context.Context, tx pgx.Tx, at time.Time,
 		}
 		cpu := entries[node].CPU
 		if cpu.Fresh() {
-			cpu.rates = &NodeIntervalRates{At: at}
+			cpu.rates = &NodeIntervalRates{At: at, window: time.Duration(s.operatingDefaults().InterfaceWindowSeconds) * time.Second}
 			if traffic != nil {
 				cpu.rates.History = make(map[int64]OverviewMinute)
 				if fleet != nil && fleet.trends != nil {

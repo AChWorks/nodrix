@@ -60,6 +60,11 @@ func decodeControllerRuntimeConfig(raw []byte) (controllerConfig, error) {
 	if err := decodeConfig(bytes.NewReader(raw), &c); err != nil {
 		return controllerConfig{}, err
 	}
+	if c.Operating != nil {
+		if err := c.Operating.Validate(); err != nil {
+			return controllerConfig{}, err
+		}
+	}
 	if c.PublicChecks != nil {
 		if err := c.PublicChecks.Validate(); err != nil {
 			return controllerConfig{}, err
@@ -152,6 +157,9 @@ func openControllerRuntime(ctx context.Context, path string) (*controllerRuntime
 	store, err := controller.OpenWithWriterKey(ctx, loaded.config.DSN, loaded.config.Epoch, protocol.WriterKey(leaf))
 	if err != nil {
 		return nil, err
+	}
+	if loaded.config.Operating != nil {
+		store.ConfigureOperatingOptions(*loaded.config.Operating)
 	}
 	if loaded.config.PublicChecks != nil {
 		store.ConfigurePublicChecks(*loaded.config.PublicChecks)

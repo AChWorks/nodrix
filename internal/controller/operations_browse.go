@@ -532,7 +532,7 @@ func (s *Store) readOperationalOverviewFrom(ctx context.Context, tx pgx.Tx, at t
 			return out, diagnostic.Wrap("operations.overview.iterate", err)
 		}
 	}
-	out.RecentJobs, _, err = s.readOperationalJobs(ctx, tx, BrowseQuery{}, 0, 8)
+	out.RecentJobs, _, err = s.readOperationalJobs(ctx, tx, BrowseQuery{}, 0, s.operatingDefaults().JobPreview)
 	return out, err
 }
 

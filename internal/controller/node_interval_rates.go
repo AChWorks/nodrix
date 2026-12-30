@@ -10,6 +10,7 @@ import (
 // These are local interface counters, never proof of tunnel delivery.
 type NodeIntervalRates struct {
 	trend         fleetTrend
+	window        time.Duration
 	At            time.Time
 	CPU, Down, Up *float64
 	History       map[int64]OverviewMinute
@@ -38,13 +39,17 @@ func sumInterfaces(rows []evidence.NodeInterfaceRates) (float64, float64, bool) 
 }
 func (r *NodeIntervalRates) collect(src evidence.RetainedSnapshot[evidence.NodeResourceEvidence], head int, intervals []evidence.NodeCounterInterval[[]evidence.NodeInterfaceRates]) {
 	// Overview and Monitoring opt into a minute series. Inventory needs the head only.
+	window := r.window
+	if window == 0 {
+		window = 24 * time.Hour
+	}
 	for _, v := range intervals {
 		if (r.History == nil && v.To != head) || v.Exclusion != "" || v.Reading == nil || v.WallClockRegressed {
 			continue
 		}
 		from, _ := src.Reference(v.From)
 		to, _ := src.Reference(v.To)
-		if from.ReceivedAt.Before(r.At.Add(-24*time.Hour)) || to.ReceivedAt.After(r.At) || !to.ReceivedAt.After(from.ReceivedAt) {
+		if from.ReceivedAt.Before(r.At.Add(-window)) || to.ReceivedAt.After(r.At) || !to.ReceivedAt.After(from.ReceivedAt) {
 			continue
 		}
 		down, up, ok := sumInterfaces(*v.Reading)

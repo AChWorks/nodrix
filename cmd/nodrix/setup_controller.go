@@ -515,8 +515,25 @@ func hostSetupChild(ctx context.Context, exe, action string, account *user.User,
 	return nil
 }
 
+// Reuse the native deployment readiness budget for both host launchers.
+func setupReadinessTimeout() (time.Duration, error) {
+	raw := os.Getenv("NODRIX_SETUP_READINESS_TIMEOUT")
+	if raw == "" {
+		return 30 * time.Second, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, errors.New("NODRIX_SETUP_READINESS_TIMEOUT must be a positive duration")
+	}
+	return d, nil
+}
+
 func setupControllerHost(ctx context.Context, p *controllerHostSelection, source string, prompts io.Writer, credentials setupCredentials, selectionSource controllerSelectionSource) (out controllerHostResult, err error) {
 	out.State = "not_prepared"
+	readiness, err := setupReadinessTimeout()
+	if err != nil {
+		return out, err
+	}
 	state := filepath.Join("/var/lib", p.Instance)
 	intentDir := state + "-setup"
 	unit := p.Instance + ".service"
@@ -775,7 +792,7 @@ func setupControllerHost(ctx context.Context, p *controllerHostSelection, source
 	binding := deployment.SystemdBinding{Role: deployment.ControllerRole, Unit: unit, Config: prepared.Configuration, UID: uid, GID: gid, Arguments: []string{"controller", "-config", prepared.Configuration, "-panel-config", prepared.PanelConfiguration}}
 	nativeDir := filepath.Join(intentDir, "native")
 	unitSource := filepath.Join(nativeDir, "unit.source")
-	install := localLifecyclePlan{Store: storePath, Unit: &deployment.NativeUnitPlan{Fragment: deployment.UnitFragment{Role: deployment.ControllerRole, Path: unitPath, Identity: bundleIdentity(raw)}}, UnitSource: unitSource, Artifact: p.Binary, Source: executable, ExpectedConfiguration: prepared.ConfigurationIdentity, EnableOnBoot: true, Activation: &localDeploymentPlan{Operation: intent.Epoch, Binding: binding, Preparation: deployment.ApplicationPreparation{ReadinessTimeout: 30 * time.Second}}}
+	install := localLifecyclePlan{Store: storePath, Unit: &deployment.NativeUnitPlan{Fragment: deployment.UnitFragment{Role: deployment.ControllerRole, Path: unitPath, Identity: bundleIdentity(raw)}}, UnitSource: unitSource, Artifact: p.Binary, Source: executable, ExpectedConfiguration: prepared.ConfigurationIdentity, EnableOnBoot: true, Activation: &localDeploymentPlan{Operation: intent.Epoch, Binding: binding, Preparation: deployment.ApplicationPreparation{ReadinessTimeout: readiness}}}
 	installRaw, err := json.Marshal(install)
 	if err != nil {
 		return out, err
