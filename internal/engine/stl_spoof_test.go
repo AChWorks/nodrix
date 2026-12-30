@@ -158,3 +158,39 @@ func TestSpoofPrivateAttachment(t *testing.T) {
 		t.Fatal("renamed orphan missed", err)
 	}
 }
+
+func TestSpoofCreatorFirstEnrollment(t *testing.T) {
+	i, v, status := spoofFixture(t)
+	before, guard, err := observedSTLInstance(v, i, status, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pin = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI"
+	i.Link.Spoof.PeerPublicKey = pin
+	i.Link.ProviderIdentity.Revision = "r1:33333333333333333333333333333333"
+	status.Link = i.Link.stlLink
+	after, _, err := observedSTLInstance(v, i, status, nil)
+	if err != nil || !after.Owned || after.Identity != before.Identity || after.Revision == before.Revision || i.Link.Spoof.PeerPublicKey != pin {
+		t.Fatal(after, err)
+	}
+	if _, err := selectSTLSavedMutation(v, i, guard); err == nil {
+		t.Fatal("pre-enrollment guard admitted")
+	}
+	pinned, err := carrierResource(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.Link.Spoof.PeerPublicKey = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+	if exactCarrierIntent(pinned, i) {
+		t.Fatal("peer replacement")
+	}
+	i.Link.Spoof.PeerPublicKey = ""
+	if exactCarrierIntent(pinned, i) {
+		t.Fatal("lost peer binding")
+	}
+	i.Link.Spoof.PeerPublicKey = pin
+	i.Link.ProviderIdentity.Incarnation = "i1:33333333333333333333333333333333"
+	if exactCarrierIntent(v, i) {
+		t.Fatal("replacement creator")
+	}
+}

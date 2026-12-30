@@ -173,8 +173,13 @@ func connectionReviewMember(lang string, c protocol.Command) connectionReviewMem
 				add("carrier_tls_server_name", k.QUIC.TLSServerName)
 			case k.Spoof != nil:
 				add("connection_review_carrier_role", k.Spoof.Role)
-				port("carrier_port", k.Spoof.ListenPort)
-				add("carrier_transport", k.Spoof.OuterProtocol)
+				port("spoof_advertised_port", k.Spoof.ListenPort)
+				if binds, err := k.Spoof.ReceiveBindings(l.UnderlayLocal); err == nil {
+					for _, ep := range binds {
+						add("spoof_receiver", ep.String())
+					}
+				}
+				add("spoof_outer_protocol", k.Spoof.OuterProtocol)
 			case k.MASQUE != nil:
 				add("connection_review_carrier_role", k.MASQUE.Role)
 				port("connection_review_tcp_port", k.MASQUE.TCPPort)

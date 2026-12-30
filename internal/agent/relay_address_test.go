@@ -11,6 +11,31 @@ import (
 )
 
 func TestManagedRelayAddressDependency(t *testing.T) {
+	r := protocol.Resource{Engine: "relay", Instance: "hub", Relay: &protocol.ManagedRelay{Method: protocol.RelayTCP,
+		Management: protocol.RelayEndpoint{Listen: "192.0.2.1:7777", Address: "198.51.100.1:7777", Target: "controller.invalid:7790"},
+		Enrollment: &protocol.RelayEndpoint{Listen: "192.0.2.2:7788", Address: "198.51.100.2:7788", Target: "controller.invalid:7788"}}}
+	testBoundAddressDependencies(t, r)
+	r.Relay.Enrollment.Listen = "192.0.2.1:8888"
+	if got := localAddressUses(r); !slices.Equal(got, []string{"192.0.2.1"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestSpoofNATAddressDependency(t *testing.T) {
+	s := &protocol.STLSpoofConfig{OuterProtocol: "icmp", ListenPort: 4700, BindIPv4: "192.0.2.1", BindAlternates: "192.0.2.2:4701,192.0.2.1:4702", LocalAlternates: "198.51.100.2:4701"}
+	r := protocol.Resource{Engine: "stl", Instance: "lnk_11111111111111111111111111111111", Link: &protocol.Link{Backend: protocol.STLModeSpoof, UnderlayLocal: "198.51.100.1", Carrier: &protocol.STLCarrierLink{Spoof: s}}}
+	testBoundAddressDependencies(t, r)
+	if got := localAddressUses(r); !slices.Equal(got, []string{"192.0.2.1", "192.0.2.2"}) {
+		t.Fatal(got)
+	}
+	s.BindIPv4, s.BindAlternates = "", ""
+	if got := localAddressUses(r); !slices.Equal(got, []string{"198.51.100.1"}) {
+		t.Fatal(got)
+	}
+}
+
+func testBoundAddressDependencies(t *testing.T, r protocol.Resource) {
+	t.Helper()
 	ctx := context.Background()
 	j, err := Open(ctx, filepath.Join(t.TempDir(), "state.db"), "node", "epoch", nil)
 	if err != nil {
@@ -22,9 +47,6 @@ func TestManagedRelayAddressDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	r := protocol.Resource{Engine: "relay", Instance: "hub", Relay: &protocol.ManagedRelay{Method: protocol.RelayTCP,
-		Management: protocol.RelayEndpoint{Listen: "192.0.2.1:7777", Address: "198.51.100.1:7777", Target: "controller.invalid:7790"},
-		Enrollment: &protocol.RelayEndpoint{Listen: "192.0.2.2:7788", Address: "198.51.100.2:7788", Target: "controller.invalid:7788"}}}
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, e := tx.ExecContext(ctx, q, args...); e != nil {
@@ -39,9 +61,9 @@ func TestManagedRelayAddressDependency(t *testing.T) {
 			t.Fatalf("address %s blocked=%t: %q %v", ip, want, reason, err)
 		}
 	}
-	raw, _ := json.Marshal(protocol.Command{Resource: r, Action: "ensure"})
-	exec("INSERT INTO operations(id,source,fingerprint,command,state) VALUES('pending-relay','remote','fixture',?,'pending')", raw)
-	exec("INSERT INTO resources(key,pending) VALUES(?,'pending-relay')", r.Key())
+	raw, _ := json.Marshal(protocol.Command{Resource: r, Action: "adopt"})
+	exec("INSERT INTO operations(id,source,fingerprint,command,state) VALUES('pending-consumer','remote','fixture',?,'pending')", raw)
+	exec("INSERT INTO resources(key,pending) VALUES(?,'pending-consumer')", r.Key())
 	for _, stage := range []string{"pending", "managed", "removed"} {
 		if stage == "managed" {
 			spec, _ := json.Marshal(r)
@@ -56,9 +78,5 @@ func TestManagedRelayAddressDependency(t *testing.T) {
 		for _, ip := range []string{"192.0.2.3", "198.51.100.1", "198.51.100.2"} {
 			check(ip, false)
 		}
-	}
-	r.Relay.Enrollment.Listen = "192.0.2.1:8888"
-	if got := localAddressUses(r); !slices.Equal(got, []string{"192.0.2.1"}) {
-		t.Fatal(got)
 	}
 }

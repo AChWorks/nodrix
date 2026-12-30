@@ -21,6 +21,21 @@ func localAddressUses(v protocol.Resource) []string {
 	case v.Route != nil:
 		return []string{v.Route.Source}
 	case v.Link != nil:
+		if c := v.Link.Carrier; c != nil && c.Spoof != nil {
+			// The advertised endpoint may be an upstream NAT address.
+			// Protect each actual receiver, including non-UDP profiles.
+			if endpoints, err := c.Spoof.ReceiveBindings(v.Link.UnderlayLocal); err == nil {
+				out := make([]string, 0, len(endpoints))
+				seen := make(map[netip.Addr]bool, len(endpoints))
+				for _, ep := range endpoints {
+					if !seen[ep.Addr()] {
+						out = append(out, ep.Addr().String())
+						seen[ep.Addr()] = true
+					}
+				}
+				return out
+			}
+		}
 		return []string{v.Link.UnderlayLocal}
 	case v.Relay != nil:
 		var out []string

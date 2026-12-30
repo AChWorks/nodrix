@@ -34,14 +34,14 @@ func TestSTLProviderInventory(t *testing.T) {
 	}
 }
 func TestSpoofConnectionReview(t *testing.T) {
-	l := &protocol.Link{Backend: protocol.STLModeSpoof, Carrier: &protocol.STLCarrierLink{Spoof: &protocol.STLSpoofConfig{Role: "creator", ListenPort: 31000, OuterProtocol: "auto"}}}
+	l := &protocol.Link{Backend: protocol.STLModeSpoof, Carrier: &protocol.STLCarrierLink{Spoof: &protocol.STLSpoofConfig{Role: "creator", ListenPort: 31000, BindIPv4: "192.0.2.122", BindPort: 32000, OuterProtocol: "auto"}}}
 	view := connectionReviewMember("en", protocol.Command{Resource: protocol.Resource{Engine: "stl", Link: l}})
 	if !strings.Contains(view.Title, "Spoof Direct TUN") {
 		t.Fatal(view.Title)
 	}
-	for _, v := range []string{"creator", "31000", "auto"} {
-		if !slices.ContainsFunc(view.Fields, func(f connectionReviewField) bool { return f.Value == v }) {
-			t.Fatal(v)
+	for label, v := range map[string]string{"Advertised port": "31000", "Local receiver": "192.0.2.122:32000", "Outer protocol": "auto"} {
+		if !slices.ContainsFunc(view.Fields, func(f connectionReviewField) bool { return f.Label == label && f.Value == v }) {
+			t.Fatal(label, view.Fields)
 		}
 	}
 }

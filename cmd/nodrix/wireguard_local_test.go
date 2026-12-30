@@ -45,7 +45,7 @@ func TestIPsecLocalExactOperationAndReceipt(t *testing.T) {
 }
 
 func TestCarrierLocalExactOperationAndReceipt(t *testing.T) {
-	for _, mode := range []string{"wss", "quic", "masque"} {
+	for _, mode := range []string{"wss", "quic", "masque", "spoof"} {
 		t.Run(mode, func(t *testing.T) {
 			v := publicWireGuardFixture()
 			v.Link.Carrier = &protocol.STLCarrierLink{ProviderIncarnation: "i1:11111111111111111111111111111111", Interface: "stl-carrier"}
@@ -57,6 +57,11 @@ func TestCarrierLocalExactOperationAndReceipt(t *testing.T) {
 			case "quic":
 				v.Link.Backend = protocol.STLModeQUIC
 				v.Link.Carrier.QUIC = &protocol.STLQUICConfig{Role: "dial", UDPPort: 443, ForwardUDPPort: 51900, PublicHTTP3: &f}
+			case "spoof":
+				v.Link.Backend = protocol.STLModeSpoof
+				v.Link.WireGuard = nil
+				v.Link.Local, v.Link.Peer = "10.1.0.1/32", "10.1.0.2/32"
+				v.Link.Carrier.Spoof = &protocol.STLSpoofConfig{Role: "creator", ListenPort: 51000, PeerPort: 51001, OuterProtocol: "udp", LocalPublicKey: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"}
 			case "masque":
 				v.Link.Backend = protocol.STLModeMASQUE
 				v.Link.WireGuard = nil

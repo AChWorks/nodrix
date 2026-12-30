@@ -77,6 +77,14 @@ func exactCarrierIntent(v protocol.Resource, i stlSavedIntent) bool {
 		return false
 	}
 	x, y := *v.Link, *actual.Link
+	// STL pins the creator's first authenticated recipient after provisioning.
+	// The pin is provider-owned only when absent from the original selection.
+	// A supplied pin, local key, incarnation and every other field stay exact.
+	// The freshly read saved revision still fences every subsequent effect.
+	if x.Backend == protocol.STLModeSpoof && x.Carrier.Spoof.Role == "creator" &&
+		x.Carrier.Spoof.PeerPublicKey == "" && y.Backend == protocol.STLModeSpoof {
+		y.Carrier.Spoof.PeerPublicKey = ""
+	}
 	// Explicit tuning remains exact; omitted policies retain the same
 	// provider-owned semantics as ordinary native STL management.
 	x.Native, y.Native = nil, nil
