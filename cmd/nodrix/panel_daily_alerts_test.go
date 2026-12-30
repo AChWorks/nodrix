@@ -35,6 +35,13 @@ func dailyAlertPanelFixture(t *testing.T, ctx context.Context, m *backupManager,
 		form.Set("revision", g.revision)
 		b, _ := p.post(dailyAlertPath, form, 200)
 		requirePanelText(t, b, "تأیید و اجرا")
+		en := switchFixtureView(t, p, b, "en", 200)
+		back := switchFixtureView(t, p, en, "fa", 200)
+		for _, view := range [][]byte{en, back} {
+			if opsValue(t, view, "prepared") != opsValue(t, b, "prepared") || opsValue(t, view, "signature") != opsValue(t, b, "signature") || strings.Contains(opsValue(t, view, "view_state"), "fixture-config-secret") {
+				t.Fatal("changed or unsafe translated alert review")
+			}
+		}
 		after, _ := m.snapshot()
 		if after.revision != g.revision || calls.Load() != before {
 			t.Fatal("preview caused effects")
@@ -51,19 +58,36 @@ func dailyAlertPanelFixture(t *testing.T, ctx context.Context, m *backupManager,
 	f := preview(url.Values{"action": {"add_policy"}, "policy": {"desk"}, "check": {string(selection)}, "severity": {"warning"}, "interval": {"30s"}, "open_samples": {"2"}, "recovery_samples": {"2"}, "open_for": {"0s"}, "recovery_for": {"0s"}, "max_gap": {"5m"}, "freshness": {"2m"}, "unconfirmed": {"yes"}})
 	sig := f.Get("signature")
 	f.Set("signature", "changed")
-	p.post(dailyAlertPath+"/confirm", f, 422)
+	rejected, _ := p.post(dailyAlertPath+"/confirm", f, 422)
+	en := switchFixtureView(t, p, rejected, "en", 422)
+	requirePanelText(t, en, panelText("en", "al_reload"))
+	switchFixtureView(t, p, en, "fa", 422)
 	f.Set("signature", sig)
 	submit(f)
 	p.post(dailyAlertPath+"/confirm", f, 422)
 	if initial, _ := m.snapshot(); len(initial.probeHealthPolicies) != 1 || !initial.probeHealthPolicies[0].Paused {
 		t.Fatal("new rule must not start incident evaluation")
 	}
-	submit(preview(url.Values{"action": {"resume_policy"}, "policy": {"desk"}}))
+	resume := preview(url.Values{"action": {"resume_policy"}, "policy": {"desk"}})
+	submit(resume)
 	submit(preview(url.Values{"action": {"pause_policy"}, "policy": {"desk"}}))
+	p.post(dailyAlertPath+"/confirm", resume, 422)
 	submit(preview(url.Values{"action": {"smtp"}, "channel": {"desk-mail"}, "address": {"localhost:2525"}, "tls_mode": {"plain"}, "from": {"n@example.test"}, "to": {"o@example.test"}, "interval": {"5s"}, "retry_initial": {"10s"}, "retry_maximum": {"1m"}}))
 	submit(preview(url.Values{"action": {"route"}, "channel": {"desk-mail"}, "policy": {"desk"}}))
 	submit(preview(url.Values{"action": {"pause_channel"}, "channel": {"telegram"}}))
+	beforeToggle, _ := m.snapshot()
+	first, second := "enable", "disable"
+	if beforeToggle.alerts.enabled {
+		first, second = second, first
+	}
+	toggle := preview(url.Values{"action": {first}})
+	submit(toggle)
+	submit(preview(url.Values{"action": {second}}))
+	p.post(dailyAlertPath+"/confirm", toggle, 422)
 	g, _ := m.snapshot()
+	if !bytes.Equal(g.material.Config, beforeToggle.material.Config) || g.revision == beforeToggle.revision {
+		t.Fatal("configuration generation did not reflect intervening change")
+	}
 	if len(g.probeHealthPolicies) != 1 || !g.probeHealthPolicies[0].Paused || g.probeHealthPolicies[0].Policy.Rule.Selection != sel || !g.alerts.channels[1].paused || len(g.alerts.routing.Routes) != 2 {
 		t.Fatal("panel settings not activated")
 	}

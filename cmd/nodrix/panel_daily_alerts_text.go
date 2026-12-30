@@ -1,6 +1,8 @@
 package main
 
 var panelAlertMessages = map[string][2]string{
+	"al_evaluating":        {"Evaluation scheduled", "ارزیابی زمان‌بندی شده"},
+	"al_revision_help":     {"Evaluation needs fresh samples for this check revision. If the check changed, select its current revision in a new rule.", "ارزیابی به نمونه‌های تازه از همین نسخه نیاز دارد. اگر بررسی تغییر کرده است، نسخهٔ جاری را در قاعده‌ای جدید انتخاب کنید."},
 	"al_result":            {"Delivery result", "نتیجهٔ ارسال"},
 	"al_more_attempts":     {"More attempts", "تلاش‌های بیشتر"},
 	"al_unknown":           {"Unconfirmed", "تأییدنشده"},

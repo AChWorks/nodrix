@@ -118,26 +118,32 @@ func (m *panelMonitorSetup) selectTarget(q url.Values) {
 	if m.Method == "http" || m.Method == "https" {
 		m.Status = q.Get("monitor_status")
 	}
-	if i, err := strconv.Atoi(q.Get("target")); err == nil && i >= 0 && i < len(m.Targets) {
-		m.Target = i
-		return
-	}
-	if key := q.Get("monitor_listener"); protocol.ValidDigest(key) {
-		m.Listener = key
-		m.Target = slices.IndexFunc(m.Targets, func(t controller.ConnectionProbeTarget) bool { return t.Key() == key })
-		return
-	}
 	want := m.Method
 	switch want {
-	case "auto":
-		return
 	case "http", "https", "tls":
 		want = "tcp"
 	case "dns":
 		want = "udp_echo"
 	}
+	compatible := func(t controller.ConnectionProbeTarget) bool {
+		// A link target is the remote peer seen from t.Node. Using it
+		// from the opposite end could probe that node's own IP.
+		return t.Method != "icmp" || ((want == "auto" || want == "icmp") && (m.Origin == "" || m.Origin == t.Node))
+	}
+	m.Target = -1
+	if i, err := strconv.Atoi(q.Get("target")); err == nil && i >= 0 && i < len(m.Targets) {
+		if compatible(m.Targets[i]) {
+			m.Target = i
+		}
+		return
+	}
+	if key := q.Get("monitor_listener"); protocol.ValidDigest(key) {
+		m.Listener = key
+		m.Target = slices.IndexFunc(m.Targets, func(t controller.ConnectionProbeTarget) bool { return t.Key() == key && compatible(t) })
+		return
+	}
 	m.Target = slices.IndexFunc(m.Targets, func(t controller.ConnectionProbeTarget) bool {
-		return t.Method == want
+		return (want == "auto" || t.Method == want) && compatible(t)
 	})
 }
 
@@ -169,7 +175,7 @@ func (p *panel) monitorForm(o *panelOperations) {
 	if m.Pending || len(m.Targets) == 0 || o.ProbeEditing {
 		return
 	}
-	target := controller.ConnectionProbeTarget{Node: m.Targets[0].Node, Method: "tcp"}
+	target := controller.ConnectionProbeTarget{Node: m.Targets[0].Node, Method: m.Targets[0].Method}
 	if m.Target >= 0 {
 		target = m.Targets[m.Target]
 	}

@@ -343,3 +343,37 @@ func TestMonitorPlannedListener(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestMonitorLinkDirection(t *testing.T) {
+	a := controller.ConnectionProbeTarget{Node: "a", Method: "icmp", Address: "10.0.0.2"}
+	b := controller.ConnectionProbeTarget{Node: "b", Method: "icmp", Address: "10.0.0.1"}
+	for _, targets := range [][]controller.ConnectionProbeTarget{{a, b}, {b, a}} {
+		for _, method := range []string{"auto", "icmp"} {
+			for _, origin := range []string{"a", "b"} {
+				for _, explicit := range []string{"", "target", "monitor_listener"} {
+					m := &panelMonitorSetup{Method: method, ConnectionProbePlan: controller.ConnectionProbePlan{Nodes: []string{"a", "b"}, Targets: targets}}
+					q := url.Values{"monitor_origin": {origin}}
+					switch explicit {
+					case "target":
+						q.Set("target", "0")
+					case "monitor_listener":
+						q.Set("monitor_listener", targets[0].Key())
+					}
+					m.selectTarget(q)
+					o := &panelOperations{Monitor: m, DraftID: "123456789012", Form: map[string]string{}}
+					(&panel{}).monitorForm(o)
+					want := a.Address
+					if origin == "b" {
+						want = b.Address
+					}
+					if explicit != "" && targets[0].Node != origin {
+						want = ""
+					}
+					if o.Form["node"] != origin || o.Form["probe_kind"] != "icmp" || o.Form["probe_address"] != want {
+						t.Fatalf("%s %s %s: %v", method, origin, explicit, o.Form)
+					}
+				}
+			}
+		}
+	}
+}

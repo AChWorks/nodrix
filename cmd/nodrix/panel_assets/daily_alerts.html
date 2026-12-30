@@ -55,9 +55,10 @@
 {{if .Config.Enabled}}<button name="action" value="disable">{{t $.Lang "al_disable"}}</button>{{else}}<button class="primary" name="action" value="enable">{{t $.Lang "al_enable"}}</button>{{end}}</form>{{end}}
 </section>
 <section class="card" id="rules"><div class="section-head"><h2>{{t $.Lang "al_rules"}}</h2><a class="button" href="/monitoring/reachability/definitions">{{t $.Lang "probe_definitions"}}</a></div>
-{{range .Policies}}<div class="record"><div class="section-head"><strong><bdi>{{.Policy.ID}}</bdi></strong><span class="status">{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></div>
+{{range .Policies}}<div class="record"><div class="section-head"><strong><bdi>{{.Policy.ID}}</bdi></strong><span class="status">{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "al_evaluating"}}{{end}}</span></div>
 <p><bdi>{{.Policy.Rule.Selection.Node}} / {{.Policy.Rule.Selection.ID}} · {{.Policy.Rule.Severity}} · {{.Interval}}</bdi></p>
 <p class="sub">{{t $.Lang "al_open"}} {{.Policy.Rule.OpenSamples}} · {{t $.Lang "al_recovery"}} {{.Policy.Rule.RecoverySamples}}</p>
+<details><summary>{{t $.Lang "al_check"}}</summary><bdi class="mono">{{.Policy.Rule.Selection.Revision}}</bdi><p>{{t $.Lang "al_revision_help"}}</p></details>
 {{if $.ConfigWritable}}<form method="post" action="/settings/alerts">{{template "alert_fields" $}}<input type="hidden" name="policy" value="{{.Policy.ID}}">
 {{if .Paused}}<button name="action" value="resume_policy">{{t $.Lang "al_resume_policy"}}</button>{{else}}<button name="action" value="pause_policy">{{t $.Lang "al_pause_policy"}}</button>{{end}}</form>{{end}}</div>
 {{else}}<p>{{t $.Lang "al_no_rules"}}</p>{{end}}
