@@ -36,7 +36,15 @@ type independentOnboardingRecord struct {
 
 type independentSelectionLink struct{ ID, Node, Version, Expiry string }
 
+type enrollmentProgress struct {
+	Registered, Authenticated, Installed, Ready bool
+	RuntimeAt                                   time.Time
+	Next                                        string
+}
+
 type panelIndependentView struct {
+	Progress                                                                                                enrollmentProgress
+	NodeName                                                                                                string
 	Choices                                                                                                 []relayChoice
 	RelayKey                                                                                                string
 	Selections                                                                                              []independentSelectionLink
@@ -195,6 +203,11 @@ func (p *panel) independentView(w http.ResponseWriter, r *http.Request, s panelS
 	if mode == "ssh" {
 		page.Onboarding.Independent.Target.User = "root"
 		page.Onboarding.Independent.JumpEnabled = "no"
+	}
+	// A detail refresh needs only its exact record. Avoid scanning every
+	// saved selection or rebuilding the new-install profile catalog.
+	if r.PathValue("id") != "" {
+		return page, true
 	}
 	p.fillOnboardingProfiles(page.Onboarding)
 	// Ordinary independent enrollment already requires the configured
@@ -503,6 +516,48 @@ func independentLocalLauncher(arch string) string {
 	return "install-agent-linux-" + arch + ".sh"
 }
 
+// Installation, registration, join and management readiness have
+// independent evidence. The Controller can receive a registration before
+// installation finishes. An installer exit alone cannot imply contact.
+func (v *panelIndependentView) enrollmentProgress(profile independentNodeProfile, registered bool, inv protocol.NodeInventory, contact string) enrollmentProgress {
+	progress := enrollmentProgress{
+		Installed:     v.SSHResult != nil && v.SSHResult.State == "onboarding_ssh_completed",
+		Registered:    registered,
+		Authenticated: v.State == "enrolled",
+	}
+	switch v.State {
+	case "onboarding_new":
+		switch v.Mode {
+		case "offline":
+			progress.Next = "onboarding_transfer_step"
+		case "ssh":
+			progress.Next = "onboarding_ssh_step"
+		default:
+			progress.Next = "onboarding_run_step"
+		}
+	case "pending":
+		progress.Next = "onboarding_join_step"
+		if v.Mode == "offline" {
+			progress.Next = "onboarding_finish_step"
+		}
+	case "enrolled":
+		progress.Next = "onboarding_poll_step"
+		if r := inv.LastRuntime; r != nil {
+			progress.RuntimeAt = r.ReceivedAt
+			if r.Identity.Artifact != profile.Artifact {
+				progress.Next = "onboarding_runtime_differs"
+			} else {
+				progress.Installed = true
+				if contact == "recent" {
+					progress.Ready = true
+					progress.Next = "onboarding_ready_step"
+				}
+			}
+		}
+	}
+	return progress
+}
+
 func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardingView, record independentOnboardingRecord) error {
 	view := onboarding.Independent
 	view.ID, view.Mode, view.Version = record.Profile.ID, record.Mode, record.Profile.Version
@@ -545,16 +600,29 @@ func (p *panel) fillIndependentDetail(r *http.Request, onboarding *panelOnboardi
 	}
 	// Cancellation retires the invitation, not the admitted registration.
 	// Keep observing the original admitted Node even after cancellation.
+	var inv protocol.NodeInventory
+	var contact string
+	registered := false
 	if response != nil {
-		view.State = "pending"
+		view.State = "unknown"
 		ctx, cancel := p.operationContext(r)
 		defer cancel()
-		observation, err := p.backup.store.ObserveRegistration(ctx, cfg.Epoch, response.Registration)
+		observation, n, at, err := p.backup.store.ObserveEnrollment(ctx, cfg.Epoch, response.Registration)
 		if err != nil {
 			return err
 		}
 		view.State = observation.State
+		switch view.State {
+		case "pending", "pending_expired", "enrolled", "revoked":
+			registered = true
+		}
+		if view.State == "enrolled" {
+			inv = n
+			view.NodeName = panelNodeName(n)
+			contact = panelNodeContact(n, cfg.Epoch, at, p.backup.store.DiscoveryPolicy().ContactMaxAge)
+		}
 	}
+	view.Progress = view.enrollmentProgress(record.Profile, registered, inv, contact)
 	// Availability is checked against the exact bytes when downloaded.
 	view.OfflineBundleAvailable = record.LauncherArch != "" && record.LocalArtifactSource != ""
 	fillIndependentOfflineCommands(view, record.Profile.ID, record.LauncherArch)

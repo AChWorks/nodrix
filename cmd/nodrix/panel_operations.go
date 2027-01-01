@@ -62,6 +62,7 @@ type panelOperations struct {
 	PathSchedules                               []panelPathScheduleView
 	PathScheduleUnavailable                     bool
 	PathNodeNames                               map[string]string
+	PathTools                                   []panelPathTool
 	PathRun, PathCompare                        *controller.PathRunView
 	PathPrepared                                *controller.PreparedPathRun
 	ProbeDefinitions                            []controller.ProbeDefinitionRow

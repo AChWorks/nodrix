@@ -750,6 +750,7 @@ type JoinResult struct {
 	AgentUpdate           bool     `json:"agent_update,omitempty"`
 	AgentUpdateResolution bool     `json:"agent_update_resolution,omitempty"`
 	PathSTLNativeReport   bool     `json:"path_stl_native_report,omitempty"`
+	PathToolReport        bool     `json:"path_tool_report,omitempty"`
 }
 
 // PollRequest reports the configured adapter set, not engine health,

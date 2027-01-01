@@ -282,7 +282,7 @@ func (s *Store) sessionResult(node string) protocol.JoinResult {
 	return protocol.JoinResult{
 		Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration,
 		ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true,
-		PathWorkload: true, PathService: true, PathSTLNativeReport: true,
+		PathWorkload: true, PathService: true, PathSTLNativeReport: true, PathToolReport: true,
 		NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true,
 		TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(),
 		AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true,

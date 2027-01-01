@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -238,10 +239,54 @@ func (p *panel) operationalPathNew(w http.ResponseWriter, r *http.Request, s pan
 		}
 		repeatPathForm(f, view.Intent)
 	}
-	if nodes, err := p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25}); err == nil {
-		v.Ops.Nodes = nodes.Items
-	}
+	p.pathToolStatus(ctx, v.Ops)
 	p.render(w, r, v, 200)
+}
+
+type panelPathTool struct {
+	Node, Name, Status string
+	At                 time.Time
+}
+
+func pathToolAt(page controller.BrowsePage[protocol.NodeInventory], n protocol.NodeInventory) panelPathTool {
+	row := panelPathTool{Node: n.Node, Name: panelNodeName(n), Status: "nt_tool_unknown"}
+	r := n.LastRuntime
+	if nodePageContact(page, n) == "recent" && r != nil && r.IPerf3Available != nil {
+		row.At, row.Status = r.ReceivedAt, "nt_tool_missing"
+		if *r.IPerf3Available {
+			row.Status = "nt_tool_present"
+		}
+	}
+	return row
+}
+
+// Advisory only. Use the same qualified inventory and contact clock as
+// Nodes, including for endpoints entered by hand outside the suggestions.
+func (p *panel) pathToolStatus(ctx context.Context, ops *panelOperations) {
+	var page controller.BrowsePage[protocol.NodeInventory]
+	if ops.PathPrepared == nil {
+		page, _ = p.backup.store.ListNodes(ctx, controller.BrowseQuery{Limit: 25})
+		ops.Nodes = page.Items
+	}
+	ops.PathNodeNames = make(map[string]string)
+	for _, id := range []string{ops.Form["node_a"], ops.Form["node_b"]} {
+		if _, seen := ops.PathNodeNames[id]; seen || !protocol.ValidID(id) {
+			continue
+		}
+		rows := page
+		if !slices.ContainsFunc(rows.Items, func(n protocol.NodeInventory) bool { return n.Node == id }) {
+			rows, _ = p.backup.store.ListNodes(ctx, controller.BrowseQuery{Node: id, Limit: 1})
+		}
+		row := panelPathTool{Node: id, Name: id, Status: "nt_tool_unknown"}
+		for _, n := range rows.Items {
+			if n.Node == id {
+				row = pathToolAt(rows, n)
+				break
+			}
+		}
+		ops.PathNodeNames[id] = row.Name
+		ops.PathTools = append(ops.PathTools, row)
+	}
 }
 
 // Repeat copies editable workload fields only. A new review resolves
@@ -297,7 +342,7 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	f := v.Ops.Form
-	fields := []string{"run_id", "plan_id", "revision", "window_seconds", "node_a", "node_b", "mode"}
+	fields := []string{"repeat", "run_id", "plan_id", "revision", "window_seconds", "node_a", "node_b", "mode"}
 	for _, prefix := range []string{"f", "r"} {
 		for _, k := range []string{"sender_address", "receiver_address", "sender_interface", "receiver_interface", "sender_deps", "receiver_deps", "port", "protocol", "duration", "streams", "rate", "payload", "service_entry", "connector_role"} {
 			fields = append(fields, prefix+"_"+k)
@@ -309,6 +354,11 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	fail := func(err error) { p.fail(w, r, v, "path.preview", err) }
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
+	if r.PostForm.Get("check_tools") == "yes" {
+		p.pathToolStatus(ctx, v.Ops)
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
 	run, err := parseNativePathForm(ctx, f, p.backup.store.ResolvePathDependency)
 	if err != nil {
 		fail(err)
@@ -321,7 +371,7 @@ func (p *panel) operationalPathPreview(w http.ResponseWriter, r *http.Request, s
 	}
 	raw, _ := json.Marshal(prepared)
 	v.Ops.PathPrepared = &prepared
-	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, pathIntentNodes(run))
+	p.pathToolStatus(ctx, v.Ops)
 	v.Ops.PreparedJSON = string(raw)
 	v.Ops.Signature = operationSignature(s.ViewKey, "path-run:"+string(raw))
 	p.pathScheduleSettings(&v)

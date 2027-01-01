@@ -130,6 +130,10 @@ func TestNativeNodeRegistrationExpiry(t *testing.T) {
 		if e != nil || got.State != want {
 			t.Fatal("registration observation differs", r.Node, got, e)
 		}
+		selected, n, at, e := store.ObserveEnrollment(ctx, epoch, r)
+		if e != nil || selected != got || at.IsZero() || n.Enrolled != (want == "enrolled") || n.LastRuntime != nil {
+			t.Fatal("registration without poll supplied runtime evidence", r.Node, e)
+		}
 	}
 	checkRows := func(store *Store) {
 		t.Helper()

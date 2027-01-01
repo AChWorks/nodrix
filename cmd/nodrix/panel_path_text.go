@@ -1,6 +1,17 @@
 package main
 
 var panelPathMessages = map[string][2]string{
+	"nt_tool_title":    {"Is iperf3 available?", "آیا iperf3 در دسترس است؟"},
+	"nt_tool_scope":    {"Standard direct tests use iperf3 on both nodes. A native STL sender can use its own tool. TCP service tests do not need iperf3. This check reads Agent reports without installing software or sending test traffic.", "آزمون مستقیم معمولی به iperf3 روی هر دو نود نیاز دارد. فرستندهٔ بومی STL می‌تواند از ابزار خودش استفاده کند. آزمون سرویس TCP به iperf3 نیاز ندارد. این بررسی فقط گزارش Agent را می‌خواند و نرم‌افزاری نصب نمی‌کند و ترافیک آزمایشی نمی‌فرستد."},
+	"nt_tool_select":   {"Choose nodes or enter their IDs, then check before review.", "نودها را انتخاب یا شناسهٔ آن‌ها را وارد کنید و پیش از بازبینی وضعیت را بررسی کنید."},
+	"nt_tool_unknown":  {"Unknown · no recent report", "نامشخص · گزارش تازه‌ای در دسترس نیست"},
+	"nt_tool_present":  {"Executable found", "فایل اجرایی پیدا شد"},
+	"nt_tool_missing":  {"Executable unavailable", "فایل اجرایی در دسترس نیست"},
+	"nt_tool_check":    {"Check iperf3 on selected nodes", "بررسی iperf3 روی نودهای انتخابی"},
+	"nt_tool_remedy":   {"How to make iperf3 available", "چگونه iperf3 را آماده کنم؟"},
+	"nt_tool_install":  {"On each affected node, install iperf3 without enabling a server daemon. On Debian, run", "روی هر نود نیازمند نصب، iperf3 را بدون فعال‌کردن سرویس سرور نصب کنید. دستور در Debian"},
+	"nt_tool_override": {"Check execute permission and the Agent’s PATH or its absolute path_workload.iperf3 override. Check again after the next Agent contact.", "مجوز اجرا و PATH مربوط به Agent یا مسیر مطلق تنظیم‌شده در path_workload.iperf3 را بررسی کنید. پس از تماس بعدی Agent دوباره بررسی کنید."},
+
 	"nt_path":        {"Path", "مسیر"},
 	"nt_rtt":         {"Sender RTT", "RTT فرستنده"},
 	"nt_loss":        {"Loss", "اتلاف بسته"},

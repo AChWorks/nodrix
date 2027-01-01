@@ -15,6 +15,8 @@ func TestAgentRuntimeIsLatestContactEvidence(t *testing.T) {
 	gen := protocol.Digest([]byte("writer"))
 	r := protocol.AgentRuntimeReport{Identity: protocol.AgentRuntimeIdentity{Artifact: artifact.Identity{SHA256: protocol.Digest([]byte("actual executable")), Bytes: 17},
 		OS: "linux", Arch: "amd64", PID: 42, BootID: "test-boot", StartTicks: "1234"}, ManagementPath: 1, ManagementPaths: &protocol.ManagementPathSelection{Node: "test-node", Epoch: "epoch", ControllerURL: "https://controller.example:8443", Alternates: []string{"relay.example:9443"}}}
+	missing := false
+	r.IPerf3Available = &missing
 	raw, err := json.Marshal(map[string]any{"report": r, "received_at": now, "writer_generation": gen})
 	if err != nil {
 		t.Fatal(err)

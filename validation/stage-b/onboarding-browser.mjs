@@ -148,6 +148,30 @@ export async function validateIndependentSSHBrowser(page, base) {
         await page.goto(base+"?lang=fa&state=independent-command");
         const command=page.locator("#join-command");
         const expected=await command.inputValue();
+        // A live refresh of a creation POST reads the exact saved
+        // selection. Reject context drift and retain the original command.
+        const statusPattern="**/node-onboarding/command/fixture-install?lang=fa";
+        let refreshed=0;
+        const status=async route=>{
+            if(route.request().method()!=="GET")throw Error("status update submitted a form");
+            const lang=refreshed++===0?"en":"fa";
+            const response=await page.request.get(base+"?lang="+lang+"&state=independent-command-pending");
+            await route.fulfill({response});
+        };
+        await page.route(statusPattern,status);
+        try {
+            await command.focus();
+            const refresh=()=>page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+            await refresh();
+            await page.locator("[data-check-error]").waitFor({state:"visible"});
+            await refresh();
+            await page.locator("[data-connection-live] li strong").waitFor();
+            if(refreshed!==2||await page.locator("[data-check-error]").isVisible()||
+                await command.inputValue()!==expected||!await command.evaluate(el=>el===document.activeElement))
+                throw Error("status refresh replaced command, lost focus or accepted wrong language");
+        } finally {
+            await page.unroute(statusPattern,status);
+        }
         await page.locator('[data-copy-target=join-command]').click();
         await page.waitForFunction(()=>document.querySelector('[data-copy-field] [data-copy-status]').textContent==="کپی شد");
         if(await page.evaluate(()=>navigator.clipboard.readText())!==expected)throw Error("clipboard differs from selected exact command");
@@ -155,7 +179,7 @@ export async function validateIndependentSSHBrowser(page, base) {
         await page.locator('[data-copy-target=join-command]').click();
         await page.waitForFunction(()=>{const e=document.querySelector("#join-command");return e.selectionStart===0&&e.selectionEnd===e.value.length;});
         if(errors.length)throw Error(JSON.stringify(errors));
-        return {matrixCount:matrix.length,existingAgentMatrix:existing.length,expirySelection:true,automaticDirectObservation:true,explicitTrust:true,splitEndpoint:true,staleCredentialReset:true,jumpOnly:true,staleObservationInvalidated:true,clipboardExact:true,manualCopyFallback:true,errors};
+        return {matrixCount:matrix.length,existingAgentMatrix:existing.length,expirySelection:true,automaticDirectObservation:true,explicitTrust:true,splitEndpoint:true,staleCredentialReset:true,jumpOnly:true,staleObservationInvalidated:true,clipboardExact:true,liveEnrollment:true,manualCopyFallback:true,errors};
     } finally {
         await page.unroute(pattern,reply);
         await page.context().clearPermissions();

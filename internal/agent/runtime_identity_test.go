@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
@@ -29,6 +31,45 @@ func TestRuntimeReportNegotiationAndSingleObservation(t *testing.T) {
 	got := s.runtimeReport(ctx)
 	if got == nil || calls != 2 {
 		t.Fatal(got, calls)
+	}
+	if got.IPerf3Available != nil {
+		t.Fatal("unnegotiated tool report")
+	}
+	// Check every contact, independently of the cached executable hash.
+	s.peerPathToolReport = true
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	check := func(want bool) {
+		t.Helper()
+		r := s.runtimeReport(ctx)
+		if r == nil || r.IPerf3Available == nil || *r.IPerf3Available != want || calls != 2 {
+			t.Fatalf("wrong executable status, want %t", want)
+		}
+	}
+	check(false)
+	path := filepath.Join(dir, "iperf3")
+	marker := filepath.Join(dir, "invoked")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n: > \"$NODRIX_FIXTURE_MARKER\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NODRIX_FIXTURE_MARKER", marker)
+	check(false)
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	s.c.PathRunner.IPerf = filepath.Join(dir, "missing")
+	check(false)
+	s.c.PathRunner.IPerf = "iperf3"
+	check(false)
+	s.c.PathRunner.IPerf = path
+	check(true)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("tool was invoked", err)
+	}
+	s.peerPathToolReport = false
+	if s.runtimeReport(ctx).IPerf3Available != nil {
+		t.Fatal("tool report survived negotiation change")
 	}
 	s.activeRoute.Store(2)
 	s.managementPaths = protocol.ManagementPathSelection{Node: "test", Epoch: "fixture", ControllerURL: "https://controller.example:8443/", Primary: "relay.example:8443", Alternates: []string{"alternate.example:9443", "[::1]:8443"}}
