@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -16,6 +17,27 @@ type RegistrationObservation struct {
 }
 
 func (s *Store) ObserveRegistration(ctx context.Context, epoch string, r protocol.NodeRegistration) (RegistrationObservation, error) {
+	return s.observeRegistrationFrom(ctx, s.db, epoch, r)
+}
+
+// ObserveEnrollment binds the latest authenticated runtime to the exact
+// registration and database clock in one snapshot. A join alone does not
+// establish which Agent is running.
+func (s *Store) ObserveEnrollment(ctx context.Context, epoch string, r protocol.NodeRegistration) (RegistrationObservation, protocol.NodeInventory, time.Time, error) {
+	var inv protocol.NodeInventory
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return RegistrationObservation{}, inv, at, err
+	}
+	defer tx.Rollback(ctx)
+	observed, err := s.observeRegistrationFrom(ctx, tx, epoch, r)
+	if err == nil && observed.State == "enrolled" {
+		inv, err = s.inventoryFrom(ctx, tx, r.Node)
+	}
+	return observed, inv, at, err
+}
+
+func (s *Store) observeRegistrationFrom(ctx context.Context, reader rowReader, epoch string, r protocol.NodeRegistration) (RegistrationObservation, error) {
 	out := RegistrationObservation{Node: r.Node}
 	if s.epoch != epoch {
 		return out, diagnostic.Known("register.observe_epoch", "conflict", ErrConflict)
@@ -29,7 +51,7 @@ func (s *Store) ObserveRegistration(ctx context.Context, epoch string, r protoco
 	// database time for pending expiry (the Join admission clock).
 	var active bool
 	var state string
-	err = s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
+	err = reader.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$5),
  COALESCE((SELECT CASE
  WHEN certificate<>$2 OR join_digest<>$3 OR join_expires IS DISTINCT FROM $4 OR writer_generation<>$5 THEN 'conflict'
  WHEN revoked THEN 'revoked'

@@ -1806,6 +1806,16 @@ Preview 5 retains four **Add node** paths: **Install with command**,
 installation**. The independent flows require the matching release launcher and executable;
 Preview 1 does not provide them.
 
+In development builds, select the option matching your host access. For
+command, SSH and offline installs, enrollment status shows four independent
+observations. A successful SSH installer receipt or a matching Agent report
+confirms installation. Registration can arrive first. Authentication means
+the selected registration has joined. Management readiness also needs a
+recent report of that exact Agent build under the current writer. If the
+sequence stalls, verify the Agent service and Controller reachability.
+Live updates leave the one-time command in place. With JavaScript disabled,
+copy the command first and use **Refresh** to check the saved selection.
+
 For **Install with command**, select the Node, exact ordinary installation profile,
 optional registration expiry (R1 default Never expires) and (optionally)
 finite client certificate expiry. The generated
@@ -5584,6 +5594,17 @@ MTU observations do not measure path MTU.
 For overlapping runs on the same pair, a waiting connector takes priority
 over a later queued listener. This keeps single-slot Agents from waiting
 on opposite tests. The original coordination deadlines still apply.
+
+In development builds, select both nodes or enter their IDs in **New test**,
+then use **Check iperf3 on selected nodes** before reviewing the test. The
+panel reads the most recent authenticated report within the configured
+contact window. A missing or stale observation is unknown. The Agent
+checks executable availability during its regular poll without running
+iperf3. This advisory check neither reserves a listener nor blocks review.
+On an affected Debian node, install the client with `sudo apt-get install iperf3`
+and decline daemon startup. Verify the Agent's PATH or the configured
+absolute `path_workload.iperf3` override and execute permission, then check
+again after the next poll.
 
 The direct coordinated executor uses installed iperf3 and ss, one-off
 foreground processes, numeric endpoint and optional device binding. It

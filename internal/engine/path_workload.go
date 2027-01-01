@@ -38,6 +38,16 @@ func pathBinary(selected, name string) (string, error) {
 	return exec.LookPath(name)
 }
 
+// IPerf3Available follows the same selection as Run without invoking the
+// executable. An explicit override is authoritative even when missing.
+func (r PathRunner) IPerf3Available() bool {
+	path, err := pathBinary(r.IPerf, "iperf3")
+	if err == nil && r.IPerf != "" {
+		_, err = exec.LookPath(path)
+	}
+	return err == nil
+}
+
 func pathArgs(t protocol.PathTask) []string {
 	e, d := t.Endpoint(), t.Direction
 	args := []string{"-J", "-i", "0", "-B", e.Address, "-p", strconv.Itoa(int(d.Port))}

@@ -2523,7 +2523,9 @@ function bindConnectionUpdates(signal) {
     signal.addEventListener("abort", cancel, {once:true});
     const deadline = setTimeout(cancel, timeout);
     try {
-      const response = await fetch(location.href, {signal:request.signal,cache:"no-store",redirect:"error"});
+      // Creation POSTs have no selection ID in location.href. Read only
+      // the canonical selection and keep the one-time command in place.
+      const response = await fetch(notice.dataset.enrollmentStatus || location.href, {signal:request.signal,cache:"no-store",redirect:"error"});
       if (!response.ok) throw Error("read");
       const doc = parsePanelHTML(await response.text());
       if (signal.aborted || !notice.isConnected) return;
