@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 # Do not create untracked bytecode in an exact source checkout.
 sys.dont_write_bytecode = True
+from release_identity import release_flags, update_generation
 from release_installer import installer_assets, release_installer
 
 
@@ -215,8 +216,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--version", required=True, help="intended release tag, not a published release")
     p.add_argument("--channel", choices=("stable", "preview"), required=True)
+    p.add_argument("--notes", type=Path, help="optional UTF-8 release notes for offline or mirror checks")
     p.add_argument("--output", type=Path, required=True, help="new candidate directory outside checkout")
     a = p.parse_args()
+    notes = a.notes.read_text(encoding="utf-8") if a.notes else ""
     epoch = os.environ.get("SOURCE_DATE_EPOCH")
     try:
         timestamp = datetime.now(timezone.utc) if epoch is None else datetime.fromtimestamp(int(epoch), timezone.utc)
@@ -238,7 +241,7 @@ def main():
     binary = out / ("nodrix-" + env["GOOS"] + "-" + env["GOARCH"] +
                     (".exe" if env["GOOS"] == "windows" else ""))
     subprocess.check_call(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=true",
-                           "-o", str(binary), "./cmd/nodrix"])
+                           release_flags(a.version, a.channel), "-o", str(binary), "./cmd/nodrix"])
     info = json.loads(run("go", "version", "-m", "-json", str(binary)))
     settings = {s["Key"]: s["Value"] for s in info["Settings"]}
     if (settings.get("vcs.revision") != revision or settings.get("vcs.modified") != "false" or
@@ -292,6 +295,7 @@ def main():
     if run("git", "rev-parse", "HEAD").strip() != revision or run("git", "status", "--porcelain"):
         raise RuntimeError("checkout changed during preparation")
     write_json(out / "candidate.json", {"publication": "not_published", "intended_channel": a.channel,
+        "update_generation": update_generation(root), "release_notes": notes,
         "revision": revision, "tree": tree, "asset": binary.name,
         "release": {"component": "nodrix", "version": a.version, "os": env["GOOS"], "arch": env["GOARCH"],
                     "identity": raw},
