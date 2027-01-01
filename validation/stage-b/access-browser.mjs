@@ -30,6 +30,15 @@ export async function validateAccessBrowser(page, base) {
     }
     await page.setViewportSize({width:390,height:844});
     await page.goto(base+"?lang=fa&state=detail");
+    if(await page.locator("#api-endpoint").inputValue()!=="https://localhost:9443/v1/api" ||
+        await page.locator("#mcp-endpoint").inputValue()!=="https://localhost:9443/mcp")
+        throw Error("bound endpoints missing");
+    const test=page.locator("#test-permissions");
+    await test.locator("summary").click();
+    await test.locator("[name=test_operation]").click();
+    await page.locator('#grant-options [data-value="nodes"]').click();
+    if(!await test.locator("[name=test_action]").evaluate(e=>e.readOnly))throw Error("incorrect test scope");
+    await test.locator("summary").click();
     const picker=page.locator("[data-expiry-picker] input");
     const exact=page.locator("input[name=expires_at]");
     await page.locator('[name=access_expiry_mode]').selectOption("date");
@@ -104,6 +113,15 @@ export async function validateAccessBrowser(page, base) {
     await options.locator('[data-value="*"]').click();
     if(await node.inputValue()!=="*"||await resource.inputValue()!=="backup_catalog:"+"a".repeat(64))
         throw Error("explicit wildcard escaped its field");
+    await page.route("**/connectivity/connections/node-options*",route=>route.fulfill({json:{items:["node-7"],names:{"node-7":"Edge"}}}),{times:1});
+    await node.fill("Edge");
+    const named=options.locator('[data-value="node-7"]');
+    await named.waitFor();
+    if(!await named.evaluate(e=>e.textContent.includes("Edge") && e.textContent.includes("node-7")))throw Error("node identity missing");
+    await named.click();
+    if(await node.inputValue()!=="node-7")throw Error("name submitted instead of ID");
+    await node.fill("*");
+    await node.press("Escape");
     // A late reply for another row must never populate the current list.
     // Hold one synthetic read past cancellation, even if the transport
     // normally discards aborted responses. Wait for its microtasks to run.
