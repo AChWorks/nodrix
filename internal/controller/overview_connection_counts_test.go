@@ -291,7 +291,7 @@ func testMonitorAdmission(t *testing.T, ctx context.Context, s *Store, pair Crea
 		}
 	}
 	id := "group-001"
-	plan, err := s.ReadConnectionProbePlan(ctx, connectionGroup, id)
+	plan, err := s.ReadConnectionProbePlan(ctx, connectionGroup, id, ConnectionProbeEdit{})
 	must(err)
 	if !plan.Independent(pair.NodeA) || plan.Blocked || plan.Pending {
 		t.Fatal(plan)

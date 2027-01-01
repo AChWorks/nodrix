@@ -135,7 +135,7 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 	must(err)
 	poll := func(node, action string) protocol.Command {
 		t.Helper()
-		result, err := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"frp"}, ResourceFeatures: protocol.ResourceFeatures()})
+		result, err := s.Poll(ctx, node, protocol.PollRequest{Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ConfiguredAdapters: []string{"frp", "probe"}, ProbeControl: true, ResourceFeatures: protocol.ResourceFeatures()})
 		must(err)
 		if len(result.Commands) != 1 || result.Commands[0].Action != action {
 			t.Fatalf("expected %s: %+v", action, result.Commands)
@@ -276,10 +276,39 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 	must(err)
 	check("inactive", 1)
 
+	// The second restart must compare against this check's reviewed
+	// records, even when the native spec and fence did not change.
+	first, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID, ConnectionProbeEdit{})
+	must(err)
+	web := protocol.NativeProbeSpec{ID: "life-history", Kind: "http", Layer: "application", Address: "192.0.2.4", Port: 80, PathRef: &protocol.ProbeObjectRef{ID: first.ID, Revision: first.Revision}, Dependencies: first.Dependencies}
+	add, err := s.PreviewOperation(ctx, protocol.Command{ID: "add-life-history", Action: "ensure", Node: pair.NodeA, Resource: protocol.Resource{Engine: "probe", Instance: web.ID, Probe: &protocol.ProbeDefinition{Spec: web, Interval: "1m"}}}, actor)
+	must(err)
+	must(s.SubmitConnectionProbe(ctx, add, first, actor))
+	applied := poll(pair.NodeA, "ensure")
+	r := protocol.NewReceipt(applied, "verified", "fixture")
+	r.Observed, r.ProbeRevision = "present", applied.Fingerprint()
+	must(s.AcceptReceipt(ctx, pair.NodeA, r))
+	// Model the earlier restart in the retained check only. The connection
+	// and the other member keep their original records.
+	_, err = s.db.Exec(ctx, `UPDATE jobs SET probe_selection=jsonb_set(probe_selection,'{selections,0,operation_id}','"previous-start"') WHERE id=$1`, add.ID)
+	must(err)
+	edit := ConnectionProbeEdit{Node: add.Node, ID: web.ID, Revision: r.ProbeRevision}
+	again, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID, edit)
+	must(err)
+	if len(again.Changes) != 1 || again.Changes[0].Previous.OperationID != "previous-start" || again.Changes[0].Current.OperationID != first.Selections[0].OperationID {
+		t.Fatalf("wrong previous member: %+v", again.Changes)
+	}
+	edit.Revision = protocol.Digest([]byte("unrelated"))
+	other, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID, edit)
+	must(err)
+	if len(other.Changes) != 0 {
+		t.Fatal("another revision inherited the binding")
+	}
+
 	// An unchanged check can still be paused on the origin after the
 	// far end is revoked. No job or positive evidence is granted to it.
 	must(s.Revoke(ctx, pair.NodeB))
-	plan, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID)
+	plan, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID, ConnectionProbeEdit{})
 	must(err)
 	if len(plan.Dependencies) != 2 || len(plan.Changes) != 0 {
 		t.Fatal(plan)

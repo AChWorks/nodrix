@@ -151,8 +151,8 @@ func (m *panelMonitorSetup) current(snapshot string) bool {
 	return !m.Pending && !m.Blocked && len(m.Targets) > 0 && m.Snapshot == snapshot
 }
 
-func (p *panel) loadMonitor(ctx context.Context, o *panelOperations, q url.Values) error {
-	plan, err := p.backup.store.ReadConnectionProbePlan(ctx, q.Get("association"), q.Get("connection"))
+func (p *panel) loadMonitor(ctx context.Context, o *panelOperations, q url.Values, edit controller.ConnectionProbeEdit) error {
+	plan, err := p.backup.store.ReadConnectionProbePlan(ctx, q.Get("association"), q.Get("connection"), edit)
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,11 @@ func (p *panel) monitorForm(o *panelOperations) {
 
 func (p *panel) monitorCommand(ctx context.Context, o *panelOperations, form url.Values) (protocol.Command, error) {
 	var empty protocol.Command
-	if err := p.loadMonitor(ctx, o, form); err != nil {
+	var edit controller.ConnectionProbeEdit
+	if form.Get("editing") == "yes" {
+		edit = controller.ConnectionProbeEdit{Node: form.Get("node"), ID: form.Get("instance"), Revision: form.Get("previous_revision")}
+	}
+	if err := p.loadMonitor(ctx, o, form, edit); err != nil {
 		return empty, err
 	}
 	m := o.Monitor
@@ -346,7 +350,7 @@ func (p *panel) monitorConfirm(w http.ResponseWriter, r *http.Request, s panelSe
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	q := url.Values{"association": {kind}, "connection": {c.Resource.Probe.Spec.PathRef.ID}}
-	if err := p.loadMonitor(ctx, v.Ops, q); err != nil {
+	if err := p.loadMonitor(ctx, v.Ops, q, controller.ConnectionProbeEdit{Node: c.Node, ID: c.Resource.Instance, Revision: c.PreviousProbeRevision}); err != nil {
 		if errors.Is(err, controller.ErrConflict) {
 			p.monitorConflict(w, r, v, q)
 			return

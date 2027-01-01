@@ -4941,7 +4941,8 @@ its actions. Local-file ownership still requires explicit adoption of the
 exact definition before a controller edit.
 
 If a member restarts or is replaced, **Edit check** identifies the changed
-member and shows its original and current operation IDs. Request a lifecycle
+member and shows its previous and current operation IDs. Each edit compares
+against the last verified selection for that check. Request a lifecycle
 inspection of the current member. Once the active, centrally owned record
 has a verified inspection, reopen **Edit check**, check the destination
 and expected response, review and explicitly confirm the current records.

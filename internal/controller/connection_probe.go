@@ -151,23 +151,29 @@ func (p *ConnectionProbePlan) targets(records []protocol.Resource) {
 	}
 }
 
+// A new check starts from the connection. An edit starts from the
+// operation records previously reviewed for that exact managed revision.
+type ConnectionProbeEdit struct {
+	Node, ID, Revision string
+}
+
 // Owner-only panel workflow. Wait for verified membership before binding
 // a probe. Review the same snapshot again on form submission.
-func (s *Store) ReadConnectionProbePlan(ctx context.Context, kind, id string) (ConnectionProbePlan, error) {
+func (s *Store) ReadConnectionProbePlan(ctx context.Context, kind, id string, edit ConnectionProbeEdit) (ConnectionProbePlan, error) {
 	var p ConnectionProbePlan
 	tx, _, err := beginBrowse(ctx, s)
 	if err != nil {
 		return p, err
 	}
 	defer tx.Rollback(ctx)
-	p, err = s.connectionProbePlan(ctx, tx, kind, id)
+	p, err = s.connectionProbePlan(ctx, tx, kind, id, edit)
 	if err != nil {
 		return p, err
 	}
 	return p, tx.Commit(ctx)
 }
 
-func (s *Store) connectionProbePlan(ctx context.Context, tx pgx.Tx, kind, id string) (ConnectionProbePlan, error) {
+func (s *Store) connectionProbePlan(ctx context.Context, tx pgx.Tx, kind, id string, edit ConnectionProbeEdit) (ConnectionProbePlan, error) {
 	var p ConnectionProbePlan
 	d, members, err := s.connectionFrom(ctx, tx, ConnectionSelection{Kind: kind, ID: id})
 	if err != nil {
@@ -185,6 +191,23 @@ func (s *Store) connectionProbePlan(ctx context.Context, tx pgx.Tx, kind, id str
 			p.Blocked = true
 		}
 		return p, nil
+	}
+	if edit.Revision != "" {
+		var prior *probeBinding
+		err = tx.QueryRow(ctx, `SELECT (SELECT j.probe_selection FROM desired d
+ JOIN jobs j ON j.id=d.operation_id
+ WHERE d.node=$1 AND d.resource=$2 AND d.present AND j.state='verified'
+ AND j.fingerprint=$3 AND d.spec->'probe'->'spec'->'path'=$4::jsonb)`,
+			edit.Node, protocol.TelemetryProbePrefix+edit.ID, edit.Revision, protocol.ProbeObjectRef{ID: id, Revision: p.Revision}).Scan(&prior)
+		if err != nil {
+			return p, err
+		}
+		if prior != nil {
+			members = probeMembers(kind, members, prior)
+			if members == nil {
+				return p, ErrConflict
+			}
+		}
 	}
 	var changed []CreationEvidenceMember
 	for i := range members {
@@ -309,7 +332,7 @@ func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, p
 		}
 		return nil
 	}
-	current, err := s.connectionProbePlan(ctx, tx, plan.Kind, plan.ID)
+	current, err := s.connectionProbePlan(ctx, tx, plan.Kind, plan.ID, ConnectionProbeEdit{Node: c.Node, ID: c.Resource.Instance, Revision: c.PreviousProbeRevision})
 	if err != nil {
 		return err
 	}
