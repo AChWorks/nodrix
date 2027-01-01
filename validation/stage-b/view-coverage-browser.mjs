@@ -53,7 +53,9 @@ export const views = {
     probes: scope("monitoring/2","probe_definitions","/monitoring/reachability/definitions",[catalog]),
     collection: scope("monitoring/3","monitoring_collection","Collection",[facet("edit collection",'main [data-a="start:collect"]',"main form")]),
     engineHealth: scope("monitoring/4","monitoring_engines","Engine monitoring",[catalog]),
-    traffic: scope("monitoring/5","monitoring_rates","Traffic",[facet("traffic series","main .trace-drawing","main svg")]),
+    traffic: scope("monitoring/5","monitoring_link_rates","Traffic",[
+        facet("traffic series","main .trace-drawing","main #monitoring-rates [data-link-rate-chart] svg")
+    ], {variants:["monitoring_rates"], gaps:"Link and node interface rates have different scopes. Node intervals alone do not show a link series."}),
     tests: scope("tests","path_runs_populated","/connectivity/path-qualification",[tabs,catalog],
         {variants:["path_runs"],gaps:"Schedules and receiver receipts need separate evidence."}),
     observers: missing("tests/1","Check-Host","main #matrix","Internal probes do not represent public observers."),
@@ -63,12 +65,17 @@ export const views = {
     comparison: missing("quality/1","Route comparison",'main [data-a^="pair:"]',"Verify pair eligibility before comparing measurements."),
     measurements: scope("quality/2","path_runs_populated","Quality measurements",[catalog],{gaps:"Measurement history alone cannot establish a ranking."}),
     operations: scope("operations","operations","/operations",[search,catalog],{variants:["operations_empty"]}),
-    nativeActions: scope("operations/1","operation_new","Native actions",[facet("operation entry",'main [data-a="start:operation"]',"main #operation-preview")]),
+    nativeActions: scope("operations/1","operations","Native actions",[
+        facet("operation entry",'main [data-a="start:operation"]','main .page-head a[href^="/operations/new?"]')]),
     followUp: scope("operations/2","operations_empty","Pending and failed",[facet("empty state","main .emptyart","main .empty")],{gaps:"An empty inventory does not prove pending or failed operation handling."}),
     backups: scope("backups","backups","/backups",[tabs,catalog]),
     schedules: scope("backups/1","schedules","/schedules",[tabs,facet("schedule editor",'main [data-a="start:schedule"]','main form[action="/schedules"]')]),
-    restore: scope("backups/2","restore","/restore",[tabs,facet("archive import",'main [data-a="start:import"]',"main input[type=file]")],
-        {layout:{name:"local archive and import",reference:["main .subscreen .pack:first-child","main .subscreen .pack:nth-child(2)"],native:["main .restore-options > :first-child","main .restore-options > :nth-child(2)"]}}),
+    restore: scope("backups/2","restore","/restore",[tabs,facet("archive import",'main [data-a="start:import"]',"main .bk-restore input[type=file]")],
+        {layout:{name:"local archive and import",
+            reference:['main [data-a="start:restore:0"]','main [data-a="start:import"]'],
+            native:['main .bk-restore :is(select[name=backup_id], a[href="/backups"])',
+                'main .bk-restore summary:has(~ form[enctype="multipart/form-data"])']},
+            gaps:"The fixture offers a catalog link and an upload form without a selectable local archive."}),
     destinations: missing("backups/3","Backup destinations",'main [data-a="start:destination"]',"Delivery requires separate receipt evidence."),
     storage: scope("storage","storage","/storage",[facet("storage categories","main .pack","main table")],{variants:["storage_empty","storage_zero","storage_comparison"]}),
     retention: scope("storage/1","monitoring_retention","Retention",[facet("retention policies",'main [data-a^="start:retention:"]',"main form")]),
@@ -77,9 +84,12 @@ export const views = {
         facet("Controller update",'main [data-a="up:review:-1"]',null),
         facet("Agent selection",'main [data-up-node]',null)
     ],{gaps:"Current SSR offers instructions and a single target. Map guided Controller and staged Agent controls when implemented under #139."}),
-    alerts: scope("settings/2","settings_alerts","/settings/alerts",[tabs,catalog]),
+    alerts: scope("settings/2","settings_alerts","/settings/alerts",[tabs,
+        facet("alert rules",'main [data-a^="start:alert:"]',"main #rules details.record")]),
     management: scope("settings/3","settings_management","/settings/management",[catalog],{variants:["node_management"]}),
-    users: scope("settings/4","owner_users","/settings/users",[tabs,catalog]),
+    users: scope("settings/4","owner_users","/settings/users",[tabs,
+        facet("user accounts","main .catalog-body",'main section:has(> form[action="/settings/users"]) table')
+    ],{gaps:"The selected account fixture has grant rows. It cannot stand in for the user inventory."}),
     access: scope("settings/5","settings_access","/settings/access",[tabs,catalog]),
     login: scope("login","login","/login",[
         facet("username","#demo-login #user","main input[name=owner]"),
@@ -100,8 +110,10 @@ export const views = {
     reviewConnection: drawer("tunnels",["new:1","continue"],"connection_initial_review","Connection review",[
         facet("steps","dialog .steps","main .connection-steps"),review],{variants:["connection_review"]}),
     connection: drawer("tunnels",["detail:0"],"connection_detail","Connection detail",[
-        facet("path","dialog .pathvis","main [data-detail-navigation]"),records]),
-    tunnel: drawer("tunnels/1",["native:0"],"operation_tuning","Native inspection",[records],
+        facet("path","dialog .pathvis","main #connection-view-overview .route-diagram"),
+        facet("member contact","dialog .kv","main #connection-view-overview .connection-evidence table")]),
+    tunnel: drawer("tunnels/1",["native:0"],"operation_tuning","Native inspection",[
+        facet("local state","dialog .kv",'main section:has(> form[action$="/lifecycle-preview"]) > dl')],
         {gaps:"The inspected engine and the sample member may differ."}),
     editTunnel: drawer("tunnels/1",["start:instance:1"],"native_edit","Native configuration",[
         facet("review configuration","dialog .sheetfoot .primary","main #native-configuration-edit button.primary")]),
@@ -114,7 +126,9 @@ export const views = {
         facet("destination",'dialog [data-a="lookup:fTo"]',"main [data-single-node-picker]:has(input[name=node_b]) [data-node-search]"),
         facet("direction","dialog #ed-direction","main select[name=mode]")],{disclose:"dialog details.advanced"}),
     testDetail: drawer("tests",["measurement:0"],"path_detail_retained","Path result",[
-        facet("directional results","dialog .barrows","main dl")],{variants:["path_detail"],gaps:"Synthetic results cannot establish measured delivery."}),
+        {...facet("directions","dialog .barrows > .barrow","main [data-nt-direction]"),compareCount:true},
+        facet("measured values","dialog .barrows .meter","main [data-nt-direction] dl.nt-values")
+    ],{variants:["path_detail"],gaps:"Direction cards can be visible without measured receiver results."}),
     job: drawer("operations",["job:0"],"job","/operations/:id",[
         facet("progress evidence","dialog .tag","main [data-job-evidence]"),records]),
     newOperation: drawer("operations",["start:operation"],"operation_stl","/operations/new",[
@@ -123,7 +137,7 @@ export const views = {
     backupDetail: drawer("backups",["archive:0"],"backup","/backups/:id",[records]),
     restorePlan: drawer("backups/2",["start:restore:0","continue"],"plan","Restore review",[
         facet("archive details","dialog .reviewkey","main dl"),
-        facet("restore next action","dialog .sheetfoot .primary",'main form[action*="/apply"] button')],
+        facet("simulated restore","dialog .sheetfoot .primary",null)],
         {gaps:"The sample stops at review. Native apply is a distinct effect."})
 };
 

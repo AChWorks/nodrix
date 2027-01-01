@@ -15,6 +15,8 @@ test("approved reference and fixture mapping reject drift", () => {
     assert.equal(views.login.route, "login");
     assert.equal(views.observers.case, null);
     assert.equal(views.tunnel.case, "operation_tuning");
+    assert.equal(views.nativeActions.case, "operations");
+    assert.deepEqual([views.traffic.case, ...views.traffic.variants], ["monitoring_link_rates","monitoring_rates"]);
     assert.equal(views.editTunnel.case, "native_edit");
     const cases = Object.values(views).flatMap(v => [v.case, ...(v.variants || [])].filter(Boolean));
     assert.doesNotThrow(() => validateMapping(keys, cases));
@@ -94,7 +96,43 @@ test("populated and empty states and initial and correction reviews stay distinc
     assert.equal(views.newConnection.facets.find(f => f.name === "connection name").reference, "dialog #ed-name");
 });
 
-test("live snapshots distinguish overview evidence, closed disclosures and operation draft vs review", {skip: !process.env.PANEL_URL}, async () => {
+async function checkWorkflowFacets(page, base, reference, lang, width) {
+    // Keep unrelated charts, navigation and job controls visible.
+    // A generic SVG, tab strip or prepared review is never evidence for these tasks.
+    for (const [key, unrelated] of [
+        ["traffic","main svg"],
+        ["connection","main [data-detail-navigation]"],
+        ["nativeActions","main table"]
+    ]) {
+        const view = views[key], item = view.facets[0];
+        await page.goto(`${reference}?audit=${key}-${lang}-${width}#${view.route}`);
+        await prepareReference(page, key, lang);
+        const ref = await snapshot(page, [item.reference]);
+        await page.goto(`${base}/?case=${view.case}&lang=${lang}`);
+        const result = async () => {
+            const native = await snapshot(page, [item.native]);
+            return compareFacets([item], ref.facets, native.facets)[0].result;
+        };
+        assert.equal(await result(), "present-on-both", key);
+        await page.locator(item.native).evaluate(el => el.style.display = "none");
+        assert.ok((await snapshot(page, [unrelated])).facets[unrelated].visible, unrelated);
+        assert.equal(await result(), "native-unrepresented", key);
+    }
+    await page.goto(`${base}/?case=monitoring_rates&lang=${lang}`);
+    assert.equal(await page.locator(views.traffic.facets[0].native).count(), 0);
+    for (const [fixture, count] of [["path_detail_retained",2],["path_detail",0]]) {
+        await page.goto(`${base}/?case=${fixture}&lang=${lang}`);
+        const [cards, values] = views.testDetail.facets.map(f => f.native);
+        const path = await snapshot(page, [cards, values]);
+        assert.equal(path.facets[cards].count, count);
+        assert.equal(path.facets[values].count, 0);
+    }
+    await page.goto(`${base}/?case=restore&lang=${lang}`);
+    for (const sel of views.restore.layout.native)
+        assert.equal(await page.locator(sel).isVisible(), true, sel);
+}
+
+test("live snapshots distinguish visible workflow controls, real charts, unmeasured directions and review states", {skip: !process.env.PANEL_URL}, async () => {
     const base = allowedFixtureURL(process.env.PANEL_URL);
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
@@ -156,12 +194,14 @@ test("live snapshots distinguish overview evidence, closed disclosures and opera
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
             await toggle.press("Space");
             assert.equal(await detail.isVisible(), false);
+            await checkWorkflowFacets(page, base, reference, lang, width);
             const engine = "main select[name=engine]";
             await page.goto(`${base}/?case=${views.newOperation.case}&lang=${lang}`);
             assert.equal((await snapshot(page, [engine])).facets[engine].visible, true);
             assert.equal(await page.locator(views.newOperation.facets[0].native).isVisible(), true);
             await page.goto(`${base}/?case=operation_new&lang=${lang}`);
             assert.equal(await page.locator("#operation-preview").isVisible(), true);
+            assert.equal(await page.locator(views.nativeActions.facets[0].native).count(), 0);
             assert.equal(await page.locator(engine).count(), 0);
             await page.goto(`${reference}?audit=${lang}-${width}#overview`);
             await prepareReference(page, "overview", lang);
