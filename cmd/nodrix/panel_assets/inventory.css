@@ -50,8 +50,8 @@ a:hover .nx-identity strong, a:focus-visible .nx-identity strong { color:var(--a
 
 /* One bounded viewport per inventory. In narrow layouts the same native
    table rows retain their labels, links, order and progressive controls. */
-.nx-inventory.card > .nx-filters:has(+ .nx-window) { margin-block-end:8px; padding-block-end:4px; }
-.nx-inventory.card > .sub + .technical-details { margin-block-start:8px; padding-block-start:4px; }
+.nx-inventory.card > :is(.nx-filters,p.sub) { margin-block-end:8px; padding-block-end:4px; }
+.nx-inventory.card > .sub + .technical-details { padding-block-start:4px; }
 .nx-inventory.card > .nx-window { padding:0; margin:0; border-radius:0; border-inline:0; }
 .nx-window.table-wrap {
   position:relative; max-block-size:min(560px,58vh); max-block-size:min(560px,58dvh);

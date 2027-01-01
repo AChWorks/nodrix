@@ -70,7 +70,7 @@ export const views = {
     restore: scope("backups/2","restore","/restore",[tabs,facet("archive import",'main [data-a="start:import"]',"main .bk-restore input[type=file]")],
         {layout:{name:"local archive and import",
             reference:['main [data-a="start:restore:0"]','main [data-a="start:import"]'],
-            native:['main .bk-restore :is(select[name=backup_id], a[href="/backups"])',
+            native:['main .bk-restore :is(select[name=backup_id], p + a[href="/backups"])',
                 'main .bk-restore summary:has(~ form[enctype="multipart/form-data"])']},
             gaps:"The fixture offers a catalog link and an upload form without a selectable local archive."}),
     destinations: scope("backups/3","backup_destinations","/schedules#destinations",[facet("destination editor",'main [data-a="start:destination"]',"main #destinations")]),
