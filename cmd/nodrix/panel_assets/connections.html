@@ -1,3 +1,10 @@
+{{define "route_diagram"}}
+<div class="route-diagram">
+<div>{{template "panel_icon" "nodes"}}<bdi{{if .preview}} data-intent-a data-placeholder="{{.a}}"{{end}}>{{.a}}</bdi></div>
+<div>{{template "panel_icon" "path-link"}}{{if not .preview}}<bdi>{{if .group}}{{t .lang "connection_group"}}{{else}}{{range $i,$e:=.engines}}{{if $i}} + {{end}}{{$e}}{{else}}{{t .lang "unknown"}}{{end}}{{end}}</bdi>{{end}}</div>
+<div>{{template "panel_icon" "nodes"}}<bdi{{if .preview}} data-intent-b data-placeholder="{{.b}}"{{end}}>{{.b}}</bdi></div>
+</div>
+{{end}}
 {{define "member_selection"}}{{$p:=.page}}{{$sel:=.selection}}
 <input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{opID}}"><input type="hidden" name="node" value="{{$sel.Node}}"><input type="hidden" name="resource" value="{{$sel.Resource}}"><input type="hidden" name="fence" value="{{$sel.Fence}}"><input type="hidden" name="epoch" value="{{$sel.Epoch}}"><input type="hidden" name="writer_generation" value="{{$sel.WriterGeneration}}"><input type="hidden" name="source" value="{{$sel.Source}}"><input type="hidden" name="operation" value="{{$sel.OperationID}}">
 {{end}}
@@ -71,11 +78,7 @@
 <div class="section-head"><h2>{{t $.Lang "monitor_path"}}</h2><a class="button" href="{{connectionLink $.Human .Kind .ID}}{{if and .Group (ne .Revision .CurrentRevision)}}?revision={{.Revision}}{{end}}">{{template "panel_icon" "refresh"}}{{t $.Lang "refresh"}}</a></div>
 {{$engines:=connectionEngines .Evidence.Members}}
 {{with .Evidence.Pair}}
-<div class="route-diagram">
-<div>{{template "panel_icon" "nodes"}}<bdi>{{.NodeA}}</bdi></div>
-<div>{{template "panel_icon" "path-link"}}<bdi>{{if $.Ops.Connection.Group}}{{t $.Lang "connection_group"}}{{else}}{{range $i,$e:=$engines}}{{if $i}} + {{end}}{{$e}}{{else}}{{t $.Lang "unknown"}}{{end}}{{end}}</bdi></div>
-<div>{{template "panel_icon" "nodes"}}<bdi>{{.NodeB}}</bdi></div>
-</div>{{else}}<p>{{range $engines}}<span class="chip">{{.}}</span> {{else}}{{t $.Lang "unknown"}}{{end}}</p>{{end}}
+{{template "route_diagram" (dict "lang" $.Lang "a" .NodeA "b" .NodeB "group" $.Ops.Connection.Group "engines" $engines)}}{{else}}<p>{{range $engines}}<span class="chip">{{.}}</span> {{else}}{{t $.Lang "unknown"}}{{end}}</p>{{end}}
 {{if .Group}}<p class="sub">{{t $.Lang "link_none"}}</p>{{end}}
 {{if .Retired}}<p>{{t $.Lang "connection_retired"}}</p>{{end}}
 <div class="path-meta"><span>{{t $.Lang "record_revision"}} <bdi>{{.Revision}}{{if .CurrentRevision}} / {{.CurrentRevision}}{{end}}</bdi></span><span>{{t $.Lang "ui_visible_members"}} <bdi>{{len .Evidence.Members}}</bdi></span>
@@ -180,7 +183,7 @@
 <button type="button" data-link-revert>{{t $.Lang "link_revert"}}</button></div></div>
 {{if $configured}}<button type="submit" formaction="{{connectionBase $.Human}}/suggest" formnovalidate>{{t $.Lang "connection_reconfigure"}}</button>{{else}}<button class="primary" type="submit">{{t $.Lang "ui_configure"}}</button>{{end}}</div></section></div>
 <aside class="intent-stack intent-preview" data-intent-preview hidden><section class="card"><h2>{{t $.Lang "net_preview"}}</h2>
-<div class="intent-pair"><div>{{template "panel_icon" "nodes"}}<bdi data-intent-a data-placeholder="{{t $.Lang "node_a"}}">{{t $.Lang "node_a"}}</bdi></div>{{template "panel_icon" "connectivity"}}<div>{{template "panel_icon" "nodes"}}<bdi data-intent-b data-placeholder="{{t $.Lang "node_b"}}">{{t $.Lang "node_b"}}</bdi></div></div>
+{{template "route_diagram" (dict "preview" true "a" (t $.Lang "node_a") "b" (t $.Lang "node_b"))}}
 <dl><dt>{{t $.Lang "link_goal"}}</dt><dd data-intent-kind></dd>
 <dt>{{t $.Lang "ui_connection_path"}}</dt><dd data-intent-path></dd>
 <dt>{{t $.Lang "connection_transfer"}}</dt><dd data-intent-transfer></dd></dl>

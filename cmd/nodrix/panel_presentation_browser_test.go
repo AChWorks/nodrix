@@ -88,6 +88,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 		at, nodes := inventoryPresentationFixture()
 		v.Ops.MonitoringOverview = &controller.MonitoringOverview{
 			OperationalOverview: *v.Ops.Overview,
+			NodeRates: map[string]*controller.NodeIntervalRates{"fixture-node": {History: map[int64]controller.OverviewMinute{
+				v.Ops.Overview.AsOf.Unix() / 60: {At: v.Ops.Overview.AsOf, Down: 1024, Up: 512},
+			}}},
 			Connections:         []controller.OperationalCount{{State: "group", Count: 1}, {State: "workflow", Count: 1}},
 			ConnectionLifecycle: []controller.OperationalCount{{State: "running", Count: 1}, {State: "unknown", Count: 1}},
 			ConnectionPreview:   []controller.OverviewConnectionTile{{Kind: "group", ID: "fixture", Name: "Group", State: "running", Delivery: "issue", Samples: []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "web"}, Outcomes: []string{"response_observed", "response_issue_observed"}, Successful: 1}}}, {Kind: "workflow", ID: "draft", Name: "Workflow", State: "unknown", Delivery: "unmeasured"}},

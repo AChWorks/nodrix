@@ -307,7 +307,6 @@ var panelOperationMessages = map[string][2]string{
 	"ui_configure":               {"Configure", "تنظیم"},
 	"ui_connection_path":         {"Network path", "مسیر شبکه"},
 	"ui_connection_path_help":    {"Choose a direct path, reuse existing resources or create a private link. For forwarding, select a transfer engine. A direct path with no additional engine only records the association.", "مسیر مستقیم را انتخاب کنید، از منابع موجود استفاده کنید یا لینک خصوصی بسازید. برای انتقال ترافیک، موتور انتقال را انتخاب کنید. در مسیر مستقیم، «بدون انجین اضافی» فقط ارتباط را ثبت می‌کند."},
-	"monitoring_select_node":     {"Monitor a node on this page", "انتخاب نود از این صفحه برای پایش"},
 	"ui_selection_changed":       {"Selection changed. Configure to review the new selection, or restore the previous selection to keep editing.", "انتخاب تغییر کرد. برای بررسی انتخاب جدید، تنظیم را بزنید یا برای ادامه ویرایش، انتخاب قبلی را برگردانید."},
 	"ui_native_filter":           {"Resource type", "نوع منبع"},
 	"ui_measurement_note":        {"Only the selected directions are used; switching direction keeps the values you entered.", "فقط جهت‌های انتخاب‌شده استفاده می‌شوند؛ با تغییر جهت، مقادیر واردشده حفظ می‌شوند."},
