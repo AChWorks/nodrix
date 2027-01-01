@@ -27,7 +27,13 @@ func (s *Store) NewHumanAccess(source AccessCatalogSource) (*HumanAccess, error)
 }
 func (h *HumanAccess) Invoke(ctx context.Context, session HumanAccessSession, name string, raw json.RawMessage) (int, accessResult) {
 	id := diagnostic.NewRequestID()
-	p, e := h.store.humanSessionPrincipal(ctx, session)
+	var p accessPrincipal
+	var e error
+	if snap := h.store.qualitySnapshot(ctx); snap != nil && (name == "connections" || name == "path_runs" || name == "tunnel_quality") {
+		p, e = h.store.humanSessionPrincipalFrom(ctx, snap.tx, session)
+	} else {
+		p, e = h.store.humanSessionPrincipal(ctx, session)
+	}
 	if e != nil {
 		return accessResultError(id, e, false)
 	}

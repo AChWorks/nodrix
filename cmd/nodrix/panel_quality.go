@@ -122,10 +122,22 @@ func qualityOptions(ids []string, page []qualityOption) []qualityOption {
 	return page
 }
 func (p *panel) loadQuality(w http.ResponseWriter, ctx context.Context, s panelSession, v *panelPage) *humanCatalogFailure {
-	x := v.Ops.Quality
 	if v.Human && !v.HumanView.CanQuality {
 		return monitoringReadFailure(w, controller.ErrDenied)
 	}
+	var failure *humanCatalogFailure
+	err := p.backup.store.WithQualitySnapshot(ctx, func(ctx context.Context) bool {
+		failure = p.loadQualitySnapshot(w, ctx, s, v)
+		return failure == nil
+	})
+	if err != nil {
+		return monitoringReadFailure(w, err)
+	}
+	return failure
+}
+
+func (p *panel) loadQualitySnapshot(w http.ResponseWriter, ctx context.Context, s panelSession, v *panelPage) *humanCatalogFailure {
+	x := v.Ops.Quality
 	store := p.backup.store
 	var ids []string
 	// Selection is a convenience, never a grant. Exact invocations still

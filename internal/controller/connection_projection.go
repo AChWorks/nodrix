@@ -67,32 +67,18 @@ func (s *Store) visitProjectedWorkflows(ctx context.Context, tx pgx.Tx, nodes []
 			return err
 		}
 		for _, id := range ids {
-			w := batch[id]
-			v, err := s.creationPlanView(w.plans, w.history)
+			c, err := s.projectedConnection(id, batch[id])
 			if err != nil {
 				return err
 			}
-			if v.Plan.Pair == nil {
-				return pgx.ErrNoRows
-			}
-			members := creationPairMembers(w.plans, w.history)
-			scope := connectionScope(id, v.Plan.Pair, memberSelections(members))
 			if allow != nil {
-				if err = allow(scope); errors.Is(err, ErrDenied) {
+				if err = allow(c.scope); errors.Is(err, ErrDenied) {
 					continue
 				} else if err != nil {
 					return err
 				}
 			}
-			name := w.plans[0].Name
-			if name == "" {
-				name = id
-			}
-			if w.name != nil {
-				name = w.name.Name
-			}
-			retired := w.history.Retirement != nil || w.history.Deletion == nil && v.Progress.Failure != nil
-			next, err := visit(summarizeConnection(connectionWorkflow, id, name, v.Plan.Revision, retired, members, v.Plan.Pair, &v.Progress), scope, members)
+			next, err := visit(c.row, c.scope, c.members)
 			if err != nil || !next {
 				return err
 			}
@@ -102,6 +88,27 @@ func (s *Store) visitProjectedWorkflows(ctx context.Context, tx pgx.Tx, nodes []
 			return nil
 		}
 	}
+}
+
+func (s *Store) projectedConnection(id string, w *projectedWorkflow) (connectionProjection, error) {
+	v, err := s.creationPlanView(w.plans, w.history)
+	if err != nil {
+		return connectionProjection{}, err
+	}
+	if v.Plan.Pair == nil {
+		return connectionProjection{}, pgx.ErrNoRows
+	}
+	members := creationPairMembers(w.plans, w.history)
+	scope := connectionScope(id, v.Plan.Pair, memberSelections(members))
+	name := w.plans[0].Name
+	if name == "" {
+		name = id
+	}
+	if w.name != nil {
+		name = w.name.Name
+	}
+	retired := w.history.Retirement != nil || w.history.Deletion == nil && v.Progress.Failure != nil
+	return connectionProjection{summarizeConnection(connectionWorkflow, id, name, v.Plan.Revision, retired, members, v.Plan.Pair, &v.Progress), members, scope}, nil
 }
 
 func memberSelections(members []CreationPairMember) []InspectSelection {

@@ -536,6 +536,10 @@ func (s *Store) humanSessionPrincipal(ctx context.Context, v HumanAccessSession)
 		return accessPrincipal{}, e
 	}
 	defer tx.Rollback(ctx)
+	return s.humanSessionPrincipalFrom(ctx, tx, v)
+}
+
+func (s *Store) humanSessionPrincipalFrom(ctx context.Context, tx pgx.Tx, v HumanAccessSession) (accessPrincipal, error) {
 	a, e := s.readHumanSession(ctx, tx, v)
 	if e != nil {
 		return accessPrincipal{}, e

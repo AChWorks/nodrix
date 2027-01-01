@@ -61,6 +61,9 @@ type PathRunDirectionSummary struct {
 // count only that run's indexed child records. Job terminal counts are
 // progress, not a receiver-qualified throughput result.
 func (s *Store) ListPathRuns(ctx context.Context, q BrowseQuery) (BrowsePage[PathRunSummary], error) {
+	if snap := s.qualitySnapshot(ctx); snap != nil {
+		return s.listPathRunsFrom(ctx, snap.tx, snap.at, q)
+	}
 	out := BrowsePage[PathRunSummary]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Items: []PathRunSummary{}}
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {

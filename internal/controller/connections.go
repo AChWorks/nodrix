@@ -97,9 +97,13 @@ func normalizeConnectionChange(v ConnectionChange) (ConnectionChange, error) {
 }
 
 func readConnectionRecord(ctx context.Context, q rowReader, id string, revision int64) (out ConnectionRecord, err error) {
+	return scanConnectionRecord(q.QueryRow(ctx, `SELECT id,revision,writer_generation,document,change_sha256,actor,created_at
+FROM connection_revisions WHERE id=$1 AND ($2=0 OR revision=$2) ORDER BY revision DESC LIMIT 1`, id, revision))
+}
+
+func scanConnectionRecord(row pgx.Row) (out ConnectionRecord, err error) {
 	var raw []byte
-	err = q.QueryRow(ctx, `SELECT id,revision,writer_generation,document,change_sha256,actor,created_at
-FROM connection_revisions WHERE id=$1 AND ($2=0 OR revision=$2) ORDER BY revision DESC LIMIT 1`, id, revision).Scan(&out.ID, &out.Revision, &out.WriterGeneration, &raw, &out.changeDigest, &out.UpdatedBy, &out.UpdatedAt)
+	err = row.Scan(&out.ID, &out.Revision, &out.WriterGeneration, &raw, &out.changeDigest, &out.UpdatedBy, &out.UpdatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -425,11 +429,18 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 	if err != nil {
 		return out, err
 	}
-	tx, at, err := beginBrowse(ctx, s)
-	if err != nil {
-		return out, err
+	snap := s.qualitySnapshot(ctx)
+	var tx pgx.Tx
+	var at time.Time
+	if snap != nil {
+		tx, at = snap.tx, snap.at
+	} else {
+		tx, at, err = beginBrowse(ctx, s)
+		if err != nil {
+			return out, err
+		}
+		defer tx.Rollback(ctx)
 	}
-	defer tx.Rollback(ctx)
 	out.AsOf = at
 
 	var nodes []string
@@ -444,6 +455,9 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 		canEvidence, canHistory = principal.connectionListEvidenceAllowed, principal.connectionListHistoryAllowed
 		batchSize = max(batchSize, 64)
 	}
+	if snap != nil {
+		batchSize = projectedWorkflowBatch
+	}
 	var visibleMembers [][]CreationPairMember
 	var visibleExternal []int
 	err = s.visitConnections(ctx, tx, pos.LastNode, pos.LastResource, nodes, q.Search, batchSize, allow, func(d ConnectionSummary, scope []accessPair, members []CreationPairMember) (bool, error) {
@@ -455,6 +469,13 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 			pos.LastNode, pos.LastResource = last.ID, last.Kind
 			out.NextCursor, err = cursorEncode(pos)
 			return false, err
+		}
+		// Quality choices need only catalog metadata. Defer all probe and
+		// history reads to the separately authorized report.
+		if snap != nil {
+			snap.choices[QualityConnection{d.Kind, d.ID}] = connectionProjection{d, members, scope}
+			out.Items = append(out.Items, d)
+			return true, nil
 		}
 		d.ManageAllowed = true
 		if allowDetail != nil {
@@ -482,7 +503,7 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 		visibleMembers = append(visibleMembers, members)
 		return true, nil
 	})
-	if err != nil {
+	if err != nil || snap != nil {
 		return out, err
 	}
 	if err = s.fillConnectionListEvidence(ctx, tx, at, out.Items, visibleMembers, canEvidence); err != nil {
@@ -544,35 +565,42 @@ func (s *Store) visitConnectionsOfKind(ctx context.Context, tx pgx.Tx, afterID, 
 		if err != nil {
 			return diagnostic.Wrap("connection.list", err)
 		}
-		var selections []ConnectionSelection
-		for rows.Next() {
-			var v ConnectionSelection
-			if err = rows.Scan(&v.ID, &v.Kind); err != nil {
-				rows.Close()
-				return err
-			}
-			selections = append(selections, v)
-		}
-		rows.Close()
-		if err = rows.Err(); err != nil {
+		selections, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (QualityConnection, error) {
+			var v QualityConnection
+			err := row.Scan(&v.ID, &v.Kind)
+			return v, err
+		})
+		if err != nil {
 			return err
 		}
-		for _, sel := range selections {
-			afterID, afterKind = sel.ID, sel.Kind
-			d, members, err := s.connectionFrom(ctx, tx, sel)
+		var batch map[QualityConnection]connectionProjection
+		if snap := s.qualitySnapshot(ctx); snap != nil {
+			batch, err = snap.connectionProjections(ctx, selections)
 			if err != nil {
 				return err
 			}
-			scope := connectionReadScope(d, members)
+		}
+		for _, sel := range selections {
+			afterID, afterKind = sel.ID, sel.Kind
+			c, ok := batch[sel]
+			if batch == nil {
+				d, members, err := s.connectionFrom(ctx, tx, ConnectionSelection{Kind: sel.Kind, ID: sel.ID})
+				if err != nil {
+					return err
+				}
+				c = connectionProjection{d.ConnectionSummary, members, connectionReadScope(d, members)}
+			} else if !ok {
+				return pgx.ErrNoRows
+			}
 			if allow != nil {
-				if err = allow(scope); errors.Is(err, ErrDenied) {
+				if err = allow(c.scope); errors.Is(err, ErrDenied) {
 					continue
 				}
 				if err != nil {
 					return err
 				}
 			}
-			next, err := visit(d.ConnectionSummary, scope, members)
+			next, err := visit(c.row, c.scope, c.members)
 			if err != nil || !next {
 				return err
 			}
