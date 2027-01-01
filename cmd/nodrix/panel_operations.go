@@ -22,6 +22,8 @@ import (
 )
 
 type panelOperations struct {
+	Delivery                                           *controller.BrowsePage[controller.OverviewConnectionTile]
+	JobFilters                                         string
 	Updates                                            *panelUpdates
 	Quality                                            *panelQuality
 	Automatic                                          *panelAutomaticChecks
@@ -445,6 +447,19 @@ func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelS
 	v.Ops.Query = q
 	v.Ops.ReadComplete = true
 	v.Ops.Jobs = x.Items
+	if q.Node != "" || q.Search != "" || q.State != "" || q.Cursor != "" || q.Since != "" || q.Until != "" || q.Limit != 25 {
+		v.Ops.JobFilters = q.Values().Encode()
+	}
+	var ids []string
+	for _, job := range x.Items {
+		ids = append(ids, job.Node)
+	}
+	if len(ids) > 0 {
+		v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, ids)
+	}
+	if paths, err := p.backup.store.DeliveryPreview(ctx, q.Node); err == nil {
+		v.Ops.Delivery = &paths
+	}
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.render(w, r, v, 200)
@@ -469,6 +484,12 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		return
 	}
 	v.Ops.Job = &j
+	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, []string{j.Command.Node})
+	if filters := r.URL.Query().Get("history"); filters != "" {
+		if q, err := controller.ParseBrowseQuery("jobs", filters); err == nil {
+			v.Ops.JobFilters = q.Values().Encode()
+		}
+	}
 	if j.Command.Action == "inspect" {
 		v.Ops.PickerIntent = lifecycleSuggestion(r.URL.Query().Get("intent"))
 	}

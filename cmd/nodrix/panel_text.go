@@ -73,6 +73,8 @@ var panelMessages = map[string][2]string{
 	"ov_recent":       {"Recent contact", "تماس اخیر"},
 	"ov_sample":       {"Last sample", "آخرین نمونه"},
 	"ov_find":         {"Open policy findings", "هشدارهای بازِ قواعد پایش"},
+	"ov_diagnose":     {"Review checks", "بررسی شواهد"},
+	"ov_today":        {"Current response issues · independent of job time and status", "مشکل‌های فعلی پاسخ · مستقل از زمان و وضعیت عملیات"},
 	"ov_issues":       {"Paths with response issues in preview", "مسیرهای دارای خطای پاسخ در پیش‌نمایش"},
 	"ov_recorded":     {"Last recorded", "آخرین وضعیت ثبت‌شده"},
 	"ov_no_delivery":  {"Unverified", "بدون نمونهٔ معتبر انتقال"},

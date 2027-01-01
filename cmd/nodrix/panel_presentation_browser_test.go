@@ -884,7 +884,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
 			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
-			if size == 1 || size == 2 || size == 20 || size == 100 {
+			if size == 1 || size == 2 || size == 20 || size == 50 || size == 100 {
 				o := v.Ops.MonitoringOverview
 				o.Contacts = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
 				o.Connections = []controller.OperationalCount{{State: "group", Count: int64(size)}}
@@ -895,6 +895,11 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 					id := fmt.Sprintf("example-%03d", i)
 					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, protocol.NodeInventory{Node: id, Enrolled: true})
 					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown"})
+				}
+				if size == 2 || size == 50 {
+					failed := &o.ConnectionPreview[size-1]
+					failed.Delivery = "issue"
+					failed.Samples = []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "http", Node: "example-001", Target: "[2001:db8:ffff:1:2:3:4:5]:8443", Layer: "application", State: "delivery_issue", ObservedAt: o.AsOf, HTTPStatus: 503}}}
 				}
 				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items}
 				v.Ops.MonitoringRates = nil

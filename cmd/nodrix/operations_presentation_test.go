@@ -182,3 +182,44 @@ func TestResourceReferencePreservesFullSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestOperationFilterAndIssueDirection(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	tile := controller.OverviewConnectionTile{Kind: "workflow", ID: "one", Name: "Shared", Samples: []controller.DeliverySamples{
+		{Check: controller.ConnectionCheck{Node: "west", Target: "[2001:db8::1]:8000", State: "delivery_issue", HTTPStatus: 503, ObservedAt: at}},
+		{Check: controller.ConnectionCheck{Node: "east", Target: "second", State: "delivery_reply", ObservedAt: at.Add(time.Minute)}},
+		{Check: controller.ConnectionCheck{Node: "east", Target: "previous", State: "delivery_issue", ObservedAt: at.Add(-time.Minute)}},
+	}}
+	if tile.Issue() == nil || tile.Issue().Node != "west" {
+		t.Fatal("lost reported direction")
+	}
+	for _, lang := range []string{"fa", "en"} {
+		q := controller.BrowseQuery{Node: "west", Search: "bad & data", State: "attention", Limit: 25}
+		for _, page := range []string{"operations", "job"} {
+			v := operationalTemplateFixture(lang, page)
+			v.Ops.Query = q
+			v.Ops.JobFilters = q.Values().Encode()
+			v.Ops.Delivery = &controller.BrowsePage[controller.OverviewConnectionTile]{AsOf: at, Items: []controller.OverviewConnectionTile{tile}}
+			v.Ops.ReadComplete = true
+			v.Ops.Jobs = []controller.OperationSummary{{ID: "exact-record", Action: "inspect", Node: "west", Resource: "frp:test", State: "uncertain"}}
+			v.Ops.PathNodeNames = map[string]string{"west": "shared", "east": "shared"}
+			var b bytes.Buffer
+			if e := tpl.ExecuteTemplate(&b, "panel.html", v); e != nil {
+				t.Fatal(e)
+			}
+			if page == "operations" {
+				for _, key := range []string{"west → [2001:db8::1]:8000", "HTTP 503", "exact-record?history=", "shared (west)", "state%3dattention"} {
+					if !strings.Contains(strings.ToLower(b.String()), strings.ToLower(key)) {
+						t.Errorf("missing %s", key)
+					}
+				}
+			} else if !strings.Contains(b.String(), "/operations?limit=25&amp;node=west&amp;q=bad+%26+data&amp;state=attention") {
+				t.Error("history link lost filters")
+			}
+		}
+	}
+}

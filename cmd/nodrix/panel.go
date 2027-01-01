@@ -323,6 +323,7 @@ func newPanelTemplateWithContact(window time.Duration) (*template.Template, erro
 		"countTotal":                   panelCountTotal,
 		"countState":                   panelCountState,
 		"overviewTraffic":              panelOverviewTrafficSummary,
+		"jobScopeLabel":                jobScopeLabel,
 		"displayedJobCounts":           panelDisplayedJobCounts,
 		"capacityTrends":               panelCapacityTrends,
 		"nodeFleetEntry":               panelNodeFleetEntry,

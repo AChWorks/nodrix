@@ -214,7 +214,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 failures.push({kind,lang,issue:"collection details unavailable"});
         }
         await checkNodePickerRetry(page, base, lang);
-        if (lang==="en") await checkOverviewDensity(page, base);
+        if (lang==="en") {
+            await checkOverviewDensity(page, base);
+            await checkOverviewReturn(page.context().browser(),base);
+        }
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         // Findings and path evidence lead, with the full contact and traffic
@@ -1298,6 +1301,33 @@ export async function validateConnectionIntent(page, base, lang) {
 }
 
 // Exercise both sparse and truncated inventory using the real server templates.
+export async function checkOverviewReturn(b,base) {
+ for(const lang of ['en','fa']) for (const size of [2,50]) for (const touch of [false,true]) {
+ const p=await b.newPage({hasTouch:touch,viewport:{width:360,height:800}});
+ p.setDefaultTimeout(6500);
+ const url=base+"?case=overview&lang="+lang+"&inventory="+size;
+ await p.goto(url);
+ const act=async x=>{if(touch) await x.tap(); else {await x.focus();await x.press("Enter")}};
+ const drawer=p.locator(".ov-tools details");
+ if(!(await drawer.evaluate(x=>x.open)))await act(drawer.locator("summary"));
+ const name="example-"+String(size).padStart(3,"0");
+ const input=drawer.locator("input");
+ await input.fill(name);
+ await act(drawer.locator("[data-exceptions]"));
+ const item=p.locator("[data-board=connections] tbody tr:visible");
+ if(await item.count()!==1||!(await item.innerText()).includes("503"))throw Error("selection");
+ await act(item.locator(".path-evidence summary"));
+ if(!(await item.locator(".pulse-history").isVisible()))throw Error("expand");
+ const link=item.locator(".path-symptom a");
+ if(!(await link.getAttribute("href")).includes(name))throw Error("link");
+ await p.route("**/monitoring?*",r=>r.fulfill({contentType:"text/html",body:"<p>detail</p>"}));
+ await act(link); await p.waitForURL("**/monitoring?*"); await p.goBack();
+ if((await input.inputValue())!==name||await item.count()!==1||!await drawer.evaluate(x=>x.open)||await drawer.locator("[data-exceptions]").getAttribute("aria-pressed")!=="true"||await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))throw Error("lost filter or overflow "+lang+size+touch);
+ console.log("RETURN_PASS",lang,size,touch);
+ await p.close();
+ }
+}
+
 export async function checkOverviewDensity(page, base) {
     for (const size of [0,1,2,20,100]) {
         const view = size ? "overview" : "overview_empty";

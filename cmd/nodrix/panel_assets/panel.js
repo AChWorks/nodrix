@@ -1576,7 +1576,7 @@ function enableReadNavigation() {
   const ownsEntry=()=>history.state?.nodrixView===group;
   const state=index=>({nodrixView:group,index});
   if(managed) {
-    history.replaceState(state(browserHistory.currentEntry.index),"",activeURL);
+    history.replaceState({...history.state,...state(browserHistory.currentEntry.index)},"",activeURL);
     activeKey=browserHistory.currentEntry.key;
     readNavigationOwnsFragments=true;
     if("scrollRestoration" in history) history.scrollRestoration="manual";
@@ -2296,9 +2296,17 @@ function bindOverview(root, signal) {
   if (!root) return;
   let current = "connections", paused = false, loading = false;
   const setupChart = bindRateChart(root, signal);
-  const exceptions = new Set();
-  let searchOpen = !matchMedia("(max-width: 760px)").matches;
-  const filters = new Map();
+  const saved = history.state?.overview;
+  if (saved?.current==="fleet") current="fleet";
+  const exceptions = new Set(saved?.exceptions);
+  let searchOpen = saved?.searchOpen ?? !matchMedia("(max-width: 760px)").matches;
+  const filters = new Map(saved?.filters);
+  function remember() {
+    if (!root.isConnected || signal.aborted) return;
+    try {
+      history.replaceState({...history.state,overview:{current,searchOpen,exceptions:[...exceptions],filters:[...filters]}},"");
+    } catch { /* Native navigation and local filtering still work. */ }
+  }
   const setup = () => {
     setupChart();
     const tools = root.querySelector(".ov-tools");
@@ -2306,7 +2314,7 @@ function bindOverview(root, signal) {
     tools.hidden = false;
     const drawer = tools.querySelector(".pulse-search");
     drawer.open = searchOpen;
-    drawer.ontoggle = () => { if (drawer.isConnected) searchOpen = drawer.open; };
+    drawer.ontoggle = () => { if (drawer.isConnected) { searchOpen = drawer.open; remember(); } };
     const except = tools.querySelector("[data-exceptions]");
     except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
     tools.querySelector("[data-clear]").onclick = () => {
@@ -2321,6 +2329,7 @@ function bindOverview(root, signal) {
     function filter() {
       const text = search.value.trim().toLowerCase();
       filters.set(current, [search.value, states.value]);
+      remember();
       for (const row of rows) {
         row.hidden = !row.textContent.toLowerCase().includes(text) ||
           Boolean(states.value && status(row) !== states.value) ||
@@ -2371,7 +2380,7 @@ function bindOverview(root, signal) {
   };
   // Do not take focus from a reader or interfere with a pending selection.
   const busy = () => paused || document.hidden ||
-    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,[data-overview-recent-operations] details[open]") ||
+    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,.path-evidence[open],[data-overview-recent-operations] details[open]") ||
     document.querySelector("#nav-drawer[open]");
   async function update(manual) {
     if (loading || signal.aborted || (!manual && busy())) return;

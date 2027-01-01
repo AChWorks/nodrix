@@ -189,6 +189,7 @@ func (p *panel) connectionDetail(ctx context.Context, v *panelPage, kind, id str
 		return err
 	}
 	v.Ops.Connection = &x
+	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, x.Nodes)
 	v.Ops.ReadComplete = true
 	v.Ops.ConnectionStatus = status
 	if status != nil {

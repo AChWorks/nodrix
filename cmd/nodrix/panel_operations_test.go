@@ -206,7 +206,11 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, p.get("/nodes?lang=en", 200), node)
 	p.get("/nodes/"+node+"?lang=fa", 200)
 	p.get("/nodes?lang=en", 200)
-	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?node=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
+	requirePanelText(t, p.get("/nodes?node="+url.QueryEscape(node), 200), node)
+	if bytes.Contains(p.get("/nodes?node=unused", 200), []byte("/nodes/"+node+"\"")) {
+		t.Fatal("node filter ignored")
+	}
+	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?unsupported=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
 		failed := p.get(path, 422)
 		requirePanelText(t, failed, "Read unavailable")
 		if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
