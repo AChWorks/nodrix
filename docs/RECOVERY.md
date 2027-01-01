@@ -490,7 +490,11 @@ nodrix recovery node admit -plan "$PLAN" -config "$DEST_CONFIG" \
 
 An independently selected `-registration` JSON record can enroll an absent or
 unenrolled node with its explicit registration identity, join digest and
-expiration through the existing registration contract. Existing revoked nodes
+expiration through the existing registration contract. For an already
+pending registration on this writer, supply the exact original registration
+including its deadline. This admits the verified history without replacing
+or extending the credential. Resume the Agent only after admission and
+confirm its one-use Join and subsequent contact. Existing revoked nodes
 are not revived implicitly. The selected artifact is staged and verified;
 saved authority/history and the exact node's eligibility commit together.
 Exact retries are safe and return already-admitted evidence. Other nodes

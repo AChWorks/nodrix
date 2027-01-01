@@ -282,6 +282,13 @@ func (s *Syncer) joinVia(ctx context.Context, client *http.Client, v *protocol.J
 	if !fresh || v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != "" {
 		return writerBindingConflict("initial writer selection does not match fresh enrollment")
 	}
+	digest, err := initialCredential(ctx, s.j.db)
+	if err != nil {
+		return sqliteFailure("agent.initial_writer.inspect", err)
+	}
+	if digest == "" || digest != s.j.initialJoin {
+		return ErrInitialWork
+	}
 	s.selectedWriter = v.InitialWriter
 	s.c.DrainForInitialWriter()
 	return context.Canceled

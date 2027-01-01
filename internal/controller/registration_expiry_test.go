@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AChWorks/nodrix/internal/agent"
+	"github.com/AChWorks/nodrix/internal/engine"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
 )
@@ -202,6 +204,7 @@ func TestNativeNodeRegistrationExpiry(t *testing.T) {
 	observe(restore, selected, "enrolled")
 	checkRows(s)
 	testInitialEnrollment(t, ctx, restore)
+	testPendingHandover(t, ctx, restore)
 	t.Log("NATIVE_REGISTRATION_EXPIRY_PASS omitted API expiry, SQL NULL, finite records unchanged, exact replay/conflict, backup/restore/reopen, one-use join and revocation")
 }
 
@@ -265,5 +268,93 @@ func testInitialEnrollment(t *testing.T, ctx context.Context, s *Store) {
 	denied(cert, pinned)
 	if id, e := s.Authenticate(ctx, cert); e != nil || id != q.Node {
 		t.Fatal("missing enrolled identity", e)
+	}
+}
+
+// A pending registration is not a live Agent. Require independent
+// handover of its real local history and leave the one-use Join intact.
+func testPendingHandover(t *testing.T, ctx context.Context, s *Store) {
+	t.Helper()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	_, err := s.db.Exec(ctx, "INSERT INTO writer_transitions(generation,predecessor_key,restore_operation) VALUES($1,'previous','fixture')", s.writerGeneration)
+	must(err)
+	const secret = "test-pending-enrollment-credential-only"
+	for _, state := range []string{"pending", "revoked", "enrolled"} {
+		node := "local-" + state
+		reg := protocol.NodeRegistration{Node: node, CertificateSHA256: protocol.Digest([]byte(node)), JoinSHA256: protocol.Digest([]byte(secret)), ExpiresAt: time.Now().UTC().Add(time.Hour).Format(time.RFC3339)}
+		must(s.Register(ctx, reg))
+		q := protocol.Join{Version: protocol.Version, Epoch: s.epoch, Node: node, Secret: secret, WriterGeneration: s.writerGeneration}
+		if state == "enrolled" {
+			_, err = s.Join(ctx, reg.CertificateSHA256, q)
+			must(err)
+		}
+		if state == "revoked" {
+			must(s.Revoke(ctx, node))
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "journal.db")
+		dest := filepath.Join(dir, "bound")
+		a := &humanFixtureAdapter{present: map[string]bool{}}
+		j, e := agent.Open(ctx, path, node, s.epoch, engine.Registry{"address": a})
+		must(e)
+		c := protocol.Command{Node: node, Epoch: s.epoch, Actor: "local-uid:0", ID: "local-claim", Action: "takeover", Resource: protocol.Resource{Engine: "address", Instance: "sample", Address: &protocol.LogicalAddress{IP: "192.0.2.17"}}}
+		c.Version = c.WireVersion()
+		receipt, e := j.Execute(ctx, c, "local", nil)
+		j.Close()
+		must(e)
+		if receipt.State != "verified" {
+			t.Fatal(receipt.State, receipt.Detail)
+		}
+		_, m, e := agent.BindAndBackupWriterGeneration(ctx, path, node, s.epoch, dest, "", s.writerGeneration)
+		must(e)
+		h, e := agent.StageWriterHandover(ctx, dest, dest+"-check", m)
+		must(e)
+		admit := func(v protocol.NodeRegistration) (WriterHandoverResult, error) {
+			return s.AdmitWriterHandover(ctx, h, WriterHandoverSelection{CertificateSHA256: v.CertificateSHA256, Registration: &v})
+		}
+		if state != "pending" {
+			if _, e = admit(reg); e == nil {
+				t.Fatal("accepted", state)
+			}
+			continue
+		}
+		wrong := reg
+		wrong.JoinSHA256 = protocol.Digest([]byte("changed"))
+		if _, e = admit(wrong); e == nil {
+			t.Fatal("changed Join allowed")
+		}
+		wrong = reg
+		wrong.ExpiresAt = ""
+		if _, e = admit(wrong); e == nil {
+			t.Fatal("removed expiry")
+		}
+		for _, want := range []string{"admitted", "already_admitted"} {
+			got, e := admit(reg)
+			must(e)
+			if got.State != want || got.Enrolled {
+				t.Fatal(got.State, got.Enrolled)
+			}
+		}
+		var local bool
+		must(s.db.QueryRow(ctx, "SELECT local_authority FROM resource_authority WHERE node=$1 AND resource=$2", node, c.Resource.Key()).Scan(&local))
+		if !local {
+			t.Fatal("lost local authority")
+		}
+		fresh := q
+		fresh.WriterGeneration = ""
+		fresh.FreshEnrollment = true
+		if _, e = s.Join(ctx, reg.CertificateSHA256, fresh); !errors.Is(e, ErrDenied) {
+			t.Fatal("offered automatic binding on transferred Journal", e)
+		}
+		_, e = s.Join(ctx, reg.CertificateSHA256, q)
+		must(e)
+		if _, e = s.Join(ctx, reg.CertificateSHA256, q); !errors.Is(e, ErrDenied) {
+			t.Fatal("second Join accepted", e)
+		}
 	}
 }

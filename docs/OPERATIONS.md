@@ -1005,9 +1005,11 @@ provisioned client certificate trusted by that Controller, and the trusted
 Controller TLS material. Keep the client private key on the Agent. For an
 existing local-only Agent, preserve its actual node, epoch, journal, native
 configuration and telemetry spool; do not create a new journal to enroll it.
-This procedure is for an ordinary same-epoch, unbound writer. A recovered
-writer requires the independent binding and admission procedure in
-[Recovery](RECOVERY.md#4-migrate-each-agent-independently).
+A new managed Agent with a fresh Journal can also [join a recovered
+Controller](RECOVERY.md#add-a-new-identity-after-recovery). The local-only
+transition below has an existing Journal and is for an ordinary same-epoch
+writer. To move that Journal to a recovered writer use the [independent
+binding and admission procedure](RECOVERY.md#4-migrate-each-agent-independently).
 
 ### Guided transition of an existing local-only Agent
 

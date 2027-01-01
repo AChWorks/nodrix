@@ -9,10 +9,16 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+// ErrInitialWork keeps management offline until explicit handover.
+// Local authority remains available.
+var ErrInitialWork = errors.New("local state predates initial writer selection; use explicit Agent handover")
+
 // This short-lived marker belongs to first enrollment, not to the
 // versioned layout. Neither an empty operations list nor a pending
 // registration alone can distinguish a new journal from an old one.
-func initialCredential(ctx context.Context, tx *sql.Tx) (string, error) {
+func initialCredential(ctx context.Context, tx interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (string, error) {
 	var pending bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='initial_enrollment')").Scan(&pending); err != nil || !pending {
 		return "", err
@@ -54,7 +60,10 @@ func (s *Syncer) CompleteInitialWriter(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if digest == "" || digest != j.initialJoin || j.writerGeneration != "" || !protocol.ValidDigest(s.selectedWriter) {
+	if digest == "" {
+		return false, ErrInitialWork
+	}
+	if digest != j.initialJoin || j.writerGeneration != "" || !protocol.ValidDigest(s.selectedWriter) {
 		return false, writerBindingConflict("initial enrollment requires a fresh journal")
 	}
 	if err = validateJournalIdentity(ctx, tx, j.node, j.epoch); err != nil {

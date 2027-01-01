@@ -20,7 +20,7 @@ import (
 func TestInitialWriterEnrollment(t *testing.T) {
 	const secret = "synthetic-enrollment-secret-test-only"
 	ctx := context.Background()
-	for _, tc := range []string{"fresh", "interrupted", "ordinary", "unmarked", "changed", "local-work", "wrong-key", "wrong-node", "denied", "bound"} {
+	for _, tc := range []string{"fresh", "interrupted", "ordinary", "unmarked", "changed", "local-work", "prior-work", "wrong-key", "wrong-node", "denied", "bound"} {
 		t.Run(tc, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "agent.db")
@@ -95,8 +95,17 @@ func TestInitialWriterEnrollment(t *testing.T) {
 				return s
 			}
 			s := connect()
+			if tc == "prior-work" {
+				_, e := j.db.Exec("INSERT INTO resources(key) VALUES('earlier')")
+				must(e)
+			}
 			_, err := s.managementSession(ctx)
 			switch tc {
+			case "prior-work":
+				if drained || !errors.Is(err, ErrInitialWork) {
+					t.Fatal("local work interrupted", err)
+				}
+				must(j.db.Ping())
 			case "ordinary":
 				must(err)
 				j.Close()
@@ -111,8 +120,18 @@ func TestInitialWriterEnrollment(t *testing.T) {
 				if tc == "local-work" {
 					_, e := j.db.Exec("INSERT INTO resources(key) VALUES('example')")
 					must(e)
-					if selected, e := s.CompleteInitialWriter(ctx); e == nil || selected {
+					if selected, e := s.CompleteInitialWriter(ctx); !errors.Is(e, ErrInitialWork) || selected {
 						t.Fatal("bound after local work")
+					}
+					j.Close()
+					j = reopen()
+					if j.initialJoin != "" || j.writerGeneration != "" {
+						t.Fatal("existing work lost on reopen")
+					}
+					var key string
+					must(j.db.QueryRow("SELECT key FROM resources").Scan(&key))
+					if key != "example" {
+						t.Fatal("local state changed")
 					}
 					return
 				}

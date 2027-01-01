@@ -497,13 +497,13 @@ func runNetworkRestore(ctx context.Context, path string) error {
 
 func runAgent(ctx context.Context, path string) error {
 	err := runAgentInstance(ctx, path)
-	if errors.Is(err, errInitialWriterSelected) && ctx.Err() == nil {
+	if errors.Is(err, errReopenAgent) && ctx.Err() == nil {
 		return runAgentInstance(ctx, path)
 	}
 	return err
 }
 
-var errInitialWriterSelected = errors.New("reopen Agent with selected initial writer")
+var errReopenAgent = errors.New("reopen Agent after initial writer review")
 
 func runAgentInstance(ctx context.Context, path string) error {
 	var c agentConfig
@@ -636,10 +636,13 @@ func runAgentInstance(ctx context.Context, path string) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	if selected, err := telemetrySync.CompleteInitialWriter(ctx); err != nil {
+	if selected, err := telemetrySync.CompleteInitialWriter(ctx); errors.Is(err, agent.ErrInitialWork) {
+		slog.Warn("initial writer selection deferred", "node", c.Node, "reason", err.Error())
+		return errReopenAgent
+	} else if err != nil {
 		return err
 	} else if selected {
-		return errInitialWriterSelected
+		return errReopenAgent
 	}
 	return nil
 }
