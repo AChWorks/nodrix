@@ -150,6 +150,11 @@ func TestQualityStabilityPostgres(t *testing.T) {
 	rule := sampledFixtureRule()
 	rule.Connection = &path
 	rule.Selection.Revision = def.Digest()
+	choices, e := s.AlertPaths(ctx, rule.Selection)
+	must(e)
+	if len(choices) != 1 || choices[0].Scope != path || choices[0].Name != doc.Name {
+		t.Fatalf("path review: %+v", choices)
+	}
 	policy := ProbeHealthPolicy{ID: "policy-a", Revision: "revision", Rule: rule}
 	for j := 1; j <= 5; j++ {
 		at := base.Add(time.Duration(j) * 5 * time.Second)
@@ -170,6 +175,15 @@ func TestQualityStabilityPostgres(t *testing.T) {
 		member := ProbeHealthMember{State: state, Reason: reason, Health: ConfiguredProbeHealth{position: &pos, RetainedProbe: &ProbeReport{Observation: &o}}}
 		_, err = s.finishProbeHealth(ctx, policy, plan, member, at, nil)
 		must(err)
+		if j <= 3 {
+			independent := policy
+			independent.ID = "check-only"
+			independent.Rule.Connection = nil
+			checkPlan, e := s.prepareProbeHealth(ctx, independent)
+			must(e)
+			_, e = s.finishProbeHealth(ctx, independent, checkPlan, member, at, nil)
+			must(e)
+		}
 	}
 	sel := QualityConnection{Kind: path.Kind, ID: path.ID}
 	read := func(p *accessPrincipal, from, until time.Time) QualityStability {
@@ -184,6 +198,9 @@ func TestQualityStabilityPostgres(t *testing.T) {
 		t.Fatal("checks", all)
 	}
 	c := all.Checks[0]
+	if len(c.CheckAlerts) != 1 || c.CheckAlerts[0].PolicyID != "check-only" || c.CheckAlerts[0].DomainKey == "" {
+		t.Fatalf("check alert attribution: %+v", c.CheckAlerts)
+	}
 	if c.Success != 2 || c.Failed != 2 || c.PolicyCount != 1 || len(c.Incidents) != 1 || c.DowntimeSeconds == nil || *c.DowntimeSeconds != 10 || *c.MeanRecoverySeconds != 10 {
 		t.Fatal(c)
 	}
@@ -207,7 +224,7 @@ func TestQualityStabilityPostgres(t *testing.T) {
 	}
 	allow("history")
 	allow("incidents")
-	if v := read(&p, base, end); v.IncidentsAvailable || v.Checks[0].Success != 2 || len(v.Checks[0].Incidents) != 0 {
+	if v := read(&p, base, end); v.IncidentsAvailable || v.Checks[0].Success != 2 || len(v.Checks[0].CheckAlerts) != 0 || len(v.Checks[0].Incidents) != 0 {
 		t.Fatal("timeline disclosure", v)
 	}
 	allow("incident_transitions")
@@ -257,7 +274,7 @@ func TestQualityStabilityPostgres(t *testing.T) {
 			t.Fatal("snapshot mismatch")
 		}
 		one, two := report.Connections[0].Checks[0], report.Connections[1].Checks[0]
-		if one.Success != 1 || one.Failed != 0 || one.PolicyCount != 0 || two.Success != 2 || two.Failed != 2 || two.PolicyCount != 1 || len(two.Incidents) != 1 {
+		if len(one.CheckAlerts) != 0 || len(two.CheckAlerts) != 1 || one.Success != 1 || one.Failed != 0 || one.PolicyCount != 0 || two.Success != 2 || two.Failed != 2 || two.PolicyCount != 1 || len(two.Incidents) != 1 {
 			t.Fatal("crossed history or policy evidence")
 		}
 		restricted := accessPrincipal{Grants: []AccessGrant{
@@ -333,7 +350,7 @@ func TestQualityStabilityPostgres(t *testing.T) {
 	def.Interval = "15s"
 	exec("UPDATE nodes SET probe_catalog=$1,probe_catalog_at=clock_timestamp() WHERE id=$2", cat, src)
 	changed := read(nil, base, end).Checks[0]
-	if changed.Revision == c.Revision || changed.PolicyCount != 0 || len(changed.Incidents) != 0 || changed.DowntimeSeconds != nil {
+	if len(changed.CheckAlerts) != 0 || changed.Revision == c.Revision || changed.PolicyCount != 0 || len(changed.Incidents) != 0 || changed.DowntimeSeconds != nil {
 		t.Fatal("cross-revision leak", changed)
 	}
 

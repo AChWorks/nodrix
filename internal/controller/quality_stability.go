@@ -31,28 +31,29 @@ type QualityCheck struct {
 	Group           int    `json:"group,omitempty"`
 	AlternateSHA256 string `json:"alternate_sha256"`
 
-	Provider            string            `json:"provider"`
-	Check               ConnectionCheck   `json:"check"`
-	Origin              string            `json:"origin"`
-	Revision            string            `json:"revision"`
-	ComparisonSHA256    string            `json:"comparison_sha256"`
-	Interval            time.Duration     `json:"interval_ns"`
-	MaxGap              time.Duration     `json:"max_gap_ns"`
-	HistoryAvailable    bool              `json:"history_available"`
-	First               *time.Time        `json:"first_received_at,omitempty"`
-	Last                *time.Time        `json:"last_received_at,omitempty"`
-	Success             int64             `json:"success"`
-	Failed              int64             `json:"failed"`
-	Unanswered          int64             `json:"unanswered"`
-	Unknown             int64             `json:"unknown"`
-	Gaps                int64             `json:"gaps"`
-	Discontinuities     int64             `json:"discontinuities"`
-	SuccessFraction     *float64          `json:"success_fraction,omitempty"`
-	Hours               []MonitoringHour  `json:"hours"`
-	PolicyCount         int               `json:"policy_count"`
-	Incidents           []QualityIncident `json:"incidents"`
-	DowntimeSeconds     *float64          `json:"downtime_seconds,omitempty"`
-	MeanRecoverySeconds *float64          `json:"mean_recovery_seconds,omitempty"`
+	Provider            string              `json:"provider"`
+	Check               ConnectionCheck     `json:"check"`
+	Origin              string              `json:"origin"`
+	Revision            string              `json:"revision"`
+	ComparisonSHA256    string              `json:"comparison_sha256"`
+	Interval            time.Duration       `json:"interval_ns"`
+	MaxGap              time.Duration       `json:"max_gap_ns"`
+	HistoryAvailable    bool                `json:"history_available"`
+	First               *time.Time          `json:"first_received_at,omitempty"`
+	Last                *time.Time          `json:"last_received_at,omitempty"`
+	Success             int64               `json:"success"`
+	Failed              int64               `json:"failed"`
+	Unanswered          int64               `json:"unanswered"`
+	Unknown             int64               `json:"unknown"`
+	Gaps                int64               `json:"gaps"`
+	Discontinuities     int64               `json:"discontinuities"`
+	SuccessFraction     *float64            `json:"success_fraction,omitempty"`
+	Hours               []MonitoringHour    `json:"hours"`
+	CheckAlerts         []QualityCheckAlert `json:"check_alerts,omitempty"`
+	PolicyCount         int                 `json:"policy_count"`
+	Incidents           []QualityIncident   `json:"incidents"`
+	DowntimeSeconds     *float64            `json:"downtime_seconds,omitempty"`
+	MeanRecoverySeconds *float64            `json:"mean_recovery_seconds,omitempty"`
 }
 
 // Retain indices while appending checks. An append may move the backing

@@ -10,6 +10,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// A currently open check-only alert can explain the reported issue.
+// It never contributes to the incident counts or downtime of a path.
+type QualityCheckAlert struct {
+	PolicyID  string `json:"policy_id"`
+	Revision  string `json:"revision"`
+	DomainKey string `json:"domain_key"`
+	State     string `json:"state"`
+}
+
 // QualityIncident describes a policy decision, not continuous packet loss.
 // Seconds, when present, is the confirmed interval clipped to the window.
 // Unresolved interruptions or still-open incidents have no known duration.
@@ -31,6 +40,8 @@ func (s *Store) qualityIncidents(ctx context.Context, tx pgx.Tx, out []QualitySt
 	}
 	checks := map[target]*QualityCheck{}
 	var paths []PathIncidentScope
+	var selections []ProbeHealthSelection
+	byCheck := map[ProbeHealthSelection][]*QualityCheck{}
 	for _, r := range out {
 		path := PathIncidentScope{Kind: r.Kind, ID: r.ID, Revision: r.Revision}
 		first := true
@@ -41,7 +52,12 @@ func (s *Store) qualityIncidents(ctx context.Context, tx pgx.Tx, out []QualitySt
 					paths = append(paths, path)
 					first = false
 				}
-				checks[target{path, ProbeHealthSelection{Node: c.Check.Node, ID: c.Check.ID, Origin: c.Origin, Revision: c.Revision}}] = c
+				sel := ProbeHealthSelection{Node: c.Check.Node, ID: c.Check.ID, Origin: c.Origin, Revision: c.Revision}
+				checks[target{path, sel}] = c
+				if len(byCheck[sel]) == 0 {
+					selections = append(selections, sel)
+				}
+				byCheck[sel] = append(byCheck[sel], c)
 			}
 		}
 	}
@@ -49,8 +65,12 @@ func (s *Store) qualityIncidents(ctx context.Context, tx pgx.Tx, out []QualitySt
 		return nil
 	}
 	rows, err := tx.Query(ctx, "SELECT "+incidentDomainFields+incidentDomainJoin+`
- WHERE p.definition->>'Epoch'=$1 AND p.definition->'ProbeHealth'->'connection' IN (SELECT value FROM jsonb_array_elements($2::jsonb))
- ORDER BY d.policy_id,d.revision,d.domain_key`, s.epoch, paths)
+ WHERE p.definition->>'Epoch'=$1 AND (
+ p.definition->'ProbeHealth'->'connection' IN (SELECT value FROM jsonb_array_elements($2::jsonb))
+ OR (p.definition->'ProbeHealth'->'connection' IS NULL
+ AND p.definition->'ProbeHealth'->'selection' IN (SELECT value FROM jsonb_array_elements($3::jsonb))
+ AND `+incidentActivePredicate+`))
+ ORDER BY d.policy_id,d.revision,d.domain_key`, s.epoch, paths, selections)
 	if err != nil {
 		return err
 	}
@@ -60,7 +80,14 @@ func (s *Store) qualityIncidents(ctx context.Context, tx pgx.Tx, out []QualitySt
 	}
 	for _, domain := range domains {
 		rule := domain.Definition.ProbeHealth
-		if rule == nil || rule.Connection == nil {
+		if rule == nil {
+			continue
+		}
+		if rule.Connection == nil {
+			for _, c := range byCheck[rule.Selection] {
+				c.CheckAlerts = append(c.CheckAlerts, QualityCheckAlert{domain.PolicyID, domain.Revision, domain.DomainKey, domain.Checkpoint.ActiveState})
+			}
+
 			continue
 		}
 		c := checks[target{*rule.Connection, rule.Selection}]

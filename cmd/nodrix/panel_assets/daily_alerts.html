@@ -22,6 +22,7 @@
 {{if .ID}}<dt>{{t $.Lang "al_channel"}}</dt><dd><bdi>{{.ID}}</bdi></dd>{{end}}
 {{if eq .Action "add_policy"}}{{with .Rule}}
 <dt>{{t $.Lang "al_check"}}</dt><dd><bdi>{{.Selection.Node}} / {{.Selection.ID}} · {{.Selection.Origin}}</bdi><small class="sub mono">{{.Selection.Revision}}</small></dd>
+<dt>{{t $.Lang "al_scope"}}</dt><dd>{{with .Connection}}<bdi>{{$.DailyAlerts.Preview.PathName}}</bdi> · <bdi dir="ltr">{{.Kind}}:{{.ID}} · r{{.Revision}}</bdi>{{else}}{{t $.Lang "al_check_only"}}{{end}}</dd>
 <dt>{{t $.Lang "al_severity"}}</dt><dd><bdi>{{.Severity}}</bdi></dd>
 <dt>{{t $.Lang "al_open"}}</dt><dd><bdi>{{.OpenSamples}} · {{.OpenFor}}</bdi></dd>
 <dt>{{t $.Lang "al_recovery"}}</dt><dd><bdi>{{.RecoverySamples}} · {{.RecoveryFor}}</bdi></dd>
@@ -39,6 +40,7 @@
 <p class="alert">{{if eq .Action "test"}}{{t $.Lang "al_test_help"}}{{else if or (eq .Action "route") (eq .Action "unroute")}}{{t $.Lang "al_route_help"}}{{else if eq .Action "add_policy"}}{{t $.Lang "al_rules_help"}}{{else}}{{t $.Lang "al_global_help"}}{{end}}</p>{{end}}
 <form class="context-actions busy-form" action="/settings/alerts/confirm" method="post" data-working="{{t $.Lang "working"}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="prepared" value="{{.Prepared}}"><input type="hidden" name="signature" value="{{.Signature}}">
+{{range $i,$path:=.Preview.Paths}}<button name="review_path" value="{{$i}}">{{t $.Lang "al_review_path"}} · <bdi>{{$path.Name}}</bdi> <bdi dir="ltr">{{$path.Scope.Kind}}:{{$path.Scope.ID}} · r{{$path.Scope.Revision}}</bdi></button>{{end}}
 <button class="primary">{{t $.Lang "al_confirm"}}</button><a class="button" href="/settings/alerts">{{t $.Lang "cancel"}}</a></form></section>
 {{else}}
 {{with .Selected}}
@@ -58,7 +60,7 @@
 {{range .Policies}}<div class="record"><div class="section-head"><strong><bdi>{{.Policy.ID}}</bdi></strong><span class="status">{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "al_evaluating"}}{{end}}</span></div>
 <p><bdi>{{.Policy.Rule.Selection.Node}} / {{.Policy.Rule.Selection.ID}} · {{.Policy.Rule.Severity}} · {{.Interval}}</bdi></p>
 <p class="sub">{{t $.Lang "al_open"}} {{.Policy.Rule.OpenSamples}} · {{t $.Lang "al_recovery"}} {{.Policy.Rule.RecoverySamples}}</p>
-<details><summary>{{t $.Lang "al_check"}}</summary><bdi class="mono">{{.Policy.Rule.Selection.Revision}}</bdi><p>{{t $.Lang "al_revision_help"}}</p></details>
+<details><summary>{{t $.Lang "al_check"}}</summary><bdi class="mono">{{.Policy.Rule.Selection.Revision}}</bdi><p>{{with .Policy.Rule.Connection}}<bdi dir="ltr">{{.Kind}}:{{.ID}} · r{{.Revision}}</bdi>{{else}}{{t $.Lang "al_check_only"}}{{end}}</p><p>{{t $.Lang "al_revision_help"}}</p></details>
 {{if $.ConfigWritable}}<form method="post" action="/settings/alerts">{{template "alert_fields" $}}<input type="hidden" name="policy" value="{{.Policy.ID}}">
 {{if .Paused}}<button name="action" value="resume_policy">{{t $.Lang "al_resume_policy"}}</button>{{else}}<button name="action" value="pause_policy">{{t $.Lang "al_pause_policy"}}</button>{{end}}</form>{{end}}</div>
 {{else}}<p>{{t $.Lang "al_no_rules"}}</p>{{end}}

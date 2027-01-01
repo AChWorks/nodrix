@@ -34,6 +34,8 @@ type dailyAlertView struct {
 }
 
 type dailyAlertRequest struct {
+	Paths    []controller.AlertPath `json:",omitempty"`
+	PathName string                 `json:",omitempty"`
 	Revision string
 	Change   alertChange
 	Test     controller.AlertTestRequest
@@ -231,6 +233,11 @@ func (p *panel) dailyAlerts(w http.ResponseWriter, r *http.Request, s panelSessi
 	}
 	f := r.PostForm
 	sign := func(raw string) string { return operationSignature(s.ViewKey, "alerts\x00"+raw) }
+	preview := func(q dailyAlertRequest) {
+		raw, _ := json.Marshal(q)
+		a.Preview, a.Prepared, a.Signature = &q, string(raw), sign(string(raw))
+		p.render(w, r, v, 200)
+	}
 	if r.URL.Path == dailyAlertPath {
 		if f.Get("revision") != g.revision {
 			fail(invalid)
@@ -245,15 +252,37 @@ func (p *panel) dailyAlerts(w http.ResponseWriter, r *http.Request, s panelSessi
 			fail(invalid)
 			return
 		}
-		raw, _ := json.Marshal(q)
-		a.Preview, a.Prepared, a.Signature = &q, string(raw), sign(string(raw))
-		p.render(w, r, v, 200)
+		if q.Change.Action == "add_policy" {
+			q.Paths, err = m.store.AlertPaths(ctx, q.Change.Rule.Selection)
+			if err != nil {
+				fail(err)
+				return
+			}
+		}
+		preview(q)
 		return
 	}
 	var q dailyAlertRequest
 	raw := f.Get("prepared")
-	if len(f) != 3 || len(f["prepared"]) != 1 || len(f["signature"]) != 1 || len(f["csrf"]) != 1 || !hmac.Equal([]byte(f.Get("signature")), []byte(sign(raw))) || json.Unmarshal([]byte(raw), &q) != nil || q.Revision != g.revision {
+	fields := 3
+	if f.Has("review_path") {
+		fields++
+	}
+	if len(f) != fields || len(f["prepared"]) != 1 || len(f["signature"]) != 1 || len(f["csrf"]) != 1 || !hmac.Equal([]byte(f.Get("signature")), []byte(sign(raw))) || json.Unmarshal([]byte(raw), &q) != nil || q.Revision != g.revision {
 		fail(invalid)
+		return
+	}
+	if f.Has("review_path") {
+		i, e := strconv.Atoi(f.Get("review_path"))
+		if e != nil || len(f["review_path"]) != 1 || i < 0 || i >= len(q.Paths) || q.Change.Action != "add_policy" || q.Change.Rule.Connection != nil {
+			fail(invalid)
+			return
+		}
+		choice := q.Paths[i]
+		q.Paths = nil
+		q.PathName = choice.Name
+		q.Change.Rule.Connection = &choice.Scope
+		preview(q)
 		return
 	}
 	target := dailyAlertPath
