@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -185,6 +186,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	if len(foundNext.Accounts) != 1 || foundNext.Accounts[0].ID != "operator-b" {
 		t.Fatal("filtered account pagination incorrect")
 	}
+	testHumanAccountCorrection(t, ctx, owner, store)
 	saveOnly := form("operator-c", "fixture-node-a", "", pass, true)
 	saveOnly["grant_operation"] = []string{"service_save", "node_metadata_save"}
 	saveOnly["grant_node"] = []string{"*", "fixture-node-a"}
@@ -823,4 +825,118 @@ func testHumanLocalCLI(t *testing.T, ctx context.Context, store *controller.Stor
 	result = run("human-connections", nil, "-id", account.ID)
 	requirePanelText(t, result, "fixture-local-connection")
 	t.Log("HUMAN_LOCAL_CLI_PASS: exact protected preparation, Unix Owner submission/retry and scoped account/connection readback")
+}
+
+func testHumanAccountCorrection(t *testing.T, ctx context.Context, owner *panelTestClient, store *controller.Store) {
+	t.Helper()
+	const preview = "/settings/users/preview"
+	const submit = "/settings/users/submit"
+	const secret = "fixture-correction-only"
+	for _, lang := range []string{"en", "fa"} {
+		id := "correction-" + lang
+		view := "/settings/users/" + id
+		post := func(path string, f url.Values, status int) []byte {
+			t.Helper()
+			page, _ := owner.post(path+"?lang="+lang, f, status)
+			excludeConnectionText(t, page, secret, "$argon2id$", "fixture-token-only")
+			return page
+		}
+		confirm := func(rev string, status int) []byte {
+			t.Helper()
+			return post(submit, url.Values{"prepared": {rev}, "confirm": {"yes"}}, status)
+		}
+		read := func() controller.HumanAccount {
+			t.Helper()
+			a, err := store.ReadHumanAccount(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return a
+		}
+		f := url.Values{"kind": {"account"}, "account": {id}, "expected_revision": {""}, "enabled": {"yes"}, "api_enabled": {"yes"},
+			"grant_operation": {"nodes", "resources", "operation_preview"}, "grant_node": {"fixture-node-a", "fixture-node-a", "fixture-node-b"},
+			"grant_resource": {"*", "invalid <resource>", "address:visible-one"}, "grant_action": {"", "", "inspect"}}
+		retry := func(edit bool) url.Values {
+			t.Helper()
+			f.Set("password", secret)
+			f.Set("credential", "fixture-token-only")
+			f.Set("action", "revoke") // A standalone client control must never discard account grants.
+			body := post(preview, f, 422)
+			excludeConnectionText(t, body, `name="prepared"`, panelText(lang, "human_no_accounts"), panelText(lang, "human_no_connections"), `<input type="hidden" name="kind" value="connection"`)
+			requirePanelText(t, body, panelText(lang, "account_invalid_grants"))
+			requirePanelText(t, body, panelText(lang, "account_grant_resource"))
+			requirePanelText(t, body, `name="grant_resource" dir="ltr" value="invalid &lt;resource&gt;" autocomplete="off" spellcheck="false" aria-invalid="true"`)
+			if edit {
+				requirePanelText(t, body, panelText(lang, "account_edit_retry"))
+				requirePanelText(t, body, `value="`+id+`" required readonly`)
+				requirePanelText(t, body, `href="`+view+`"`)
+				excludeConnectionText(t, body, `id="add-user"`)
+			} else {
+				requirePanelText(t, body, `id="add-user"`)
+				requirePanelText(t, body, panelText(lang, "account_retry"))
+			}
+			got := nativeConfigurationFormValues(t, body, preview)
+			f.Set("password", "")
+			f.Del("credential")
+			f.Del("action")
+			if !reflect.DeepEqual(got, f) {
+				t.Fatal(lang, "failed preview changed submitted form fields")
+			}
+			return got
+		}
+		f = retry(false)
+		if _, err := store.ReadHumanAccount(ctx, id); !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal("unexpected account after invalid creation", err)
+		}
+		f["grant_resource"][1] = "address:visible-two"
+		requirePanelText(t, post(preview, f, 422), panelText(lang, "account_password_required"))
+		f.Set("password", secret)
+		created := opsValue(t, post(preview, f, 200), "prepared")
+		confirm(created, 303)
+		original := read()
+		duplicate := post(preview, f, 422)
+		requirePanelText(t, duplicate, panelText(lang, "account_exists"))
+		requirePanelText(t, duplicate, `id="add-user"`)
+		f.Set("expected_revision", created)
+		f.Del("enabled")
+		f.Del("api_enabled")
+		f.Set("mcp_enabled", "yes")
+		f["grant_resource"][1] = "invalid <resource>"
+		f = retry(true)
+		f["grant_resource"][1] = "address:visible-one"
+		review := opsValue(t, post(preview, f, 200), "prepared")
+		if !reflect.DeepEqual(original, read()) {
+			t.Fatal("account preview wrote changes")
+		}
+
+		// A second edit wins between review and confirmation.
+		f.Set("enabled", "yes")
+		f["grant_node"][0] = "fixture-node-b"
+		winner := opsValue(t, post(preview, f, 200), "prepared")
+		confirm(winner, 303)
+		current := read()
+		want := []controller.AccessGrant{
+			{Operation: "nodes", Node: "fixture-node-b", Resource: "*"},
+			{Operation: "resources", Node: "fixture-node-a", Resource: "address:visible-one"},
+			{Operation: "operation_preview", Node: "fixture-node-b", Resource: "address:visible-one", Action: "inspect"},
+		}
+		if current.Revision != winner || !current.Enabled || current.APIEnabled || !current.MCPEnabled || !reflect.DeepEqual(current.Grants, want) {
+			t.Fatal("corrected account did not save exact permissions")
+		}
+		f["grant_resource"][1] = "invalid <resource>"
+		for _, stale := range [][]byte{confirm(review, 422), post(preview, f, 422)} {
+			requirePanelText(t, stale, panelText(lang, "account_reload"))
+			requirePanelText(t, stale, `href="`+view+`"`)
+			excludeConnectionText(t, stale, `name="prepared"`, `name="expected_revision"`, `id="account-id"`)
+		}
+		f.Set("expected_revision", winner)
+		f.Del("grant_action")
+		incomplete := post(preview, f, 422)
+		requirePanelText(t, incomplete, panelText(lang, "account_incomplete_rows"))
+		excludeConnectionText(t, incomplete, `name="prepared"`, `id="account-id"`)
+		if !reflect.DeepEqual(current, read()) {
+			t.Fatal("stale correction changed account permissions")
+		}
+	}
+	t.Log("HUMAN_ACCOUNT_CORRECTION_PASS: EN/FA create, edit, field error, blank secrets, exact grants, concurrent preview and submit")
 }

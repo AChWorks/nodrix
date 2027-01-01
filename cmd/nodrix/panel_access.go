@@ -183,18 +183,30 @@ func parsePanelAccessDraft(r *http.Request) (panelAccessDraft, error) {
 	var expiryErr error
 	d.Expiry, expiryErr = accessFormExpiry(f)
 	d.CustomExpiry = expiryErr != nil || d.Expiry != ""
+	var err error
+	d.Grants, err = parsePanelGrants(f)
+	if err != nil {
+		return d, err
+	}
+	return d, expiryErr
+}
+
+// Account and standalone client forms share grant rows, not client actions
+// (e.g. revocation) or expiration controls. Never realign partial rows.
+func parsePanelGrants(f url.Values) ([]controller.AccessGrant, error) {
+	grants := []controller.AccessGrant{}
 	ops, nodes, resources, actions := f["grant_operation"], f["grant_node"], f["grant_resource"], f["grant_action"]
 	if len(ops) != len(nodes) || len(ops) != len(resources) || len(ops) != len(actions) {
-		return d, panelError("access.grants", "Review the exact grant rows.")
+		return grants, panelError("access.grants", "Review the exact grant rows.")
 	}
 	for i, op := range ops {
 		g := controller.AccessGrant{Operation: strings.TrimSpace(op), Node: strings.TrimSpace(nodes[i]), Resource: strings.TrimSpace(resources[i]), Action: strings.TrimSpace(actions[i])}
 		if g == (controller.AccessGrant{}) {
 			continue
 		}
-		d.Grants = append(d.Grants, g)
+		grants = append(grants, g)
 	}
-	return d, expiryErr
+	return grants, nil
 }
 func (p *panel) preparePanelAccess(ctx context.Context, d panelAccessDraft) (panelAccessPrepared, string, error) {
 	result := panelAccessPrepared{Action: d.Action}

@@ -173,20 +173,38 @@ func (p *panel) humanFailure(w http.ResponseWriter, r *http.Request, v panelPage
 	// Never echo supplied password or credential material in diagnostics.
 	d := diagnostic.Describe(err)
 	v.Error = panelText(v.Lang, "human_change_failed")
-	if d.Stage == "panel.account.id" {
+	h := v.HumanView
+	switch d.Stage {
+	case "panel.account.id":
 		v.Error = panelText(v.Lang, "account_invalid_id")
+	case "panel.account.exists":
+		v.Error = panelText(v.Lang, "account_exists")
+	case "panel.account.password":
+		v.Error = panelText(v.Lang, "account_password_required")
+	case "panel.access.grants":
+		v.Error = panelText(v.Lang, "account_incomplete_rows")
+	case "access.selection":
+		if h != nil && h.AccountDraft != nil {
+			v.Error = panelText(v.Lang, "account_invalid_grants")
+		}
+	}
+	// Never rebase an edit onto another revision, even if it was already
+	// reviewed. Send the owner back to the current record for a fresh edit.
+	if errors.Is(err, controller.ErrConflict) {
+		v.Error = panelText(v.Lang, "selection_changed")
+		if h != nil && (d.Stage == "panel.account.revision" || h.Prepared != nil && h.Prepared.Account != nil) {
+			h.AccountDraft, h.Prepared = nil, nil
+			v.Error = panelText(v.Lang, "account_reload")
+		}
 	}
 	v.FailureStage, v.FailureClass = d.Stage, d.Class
-	if v.HumanView != nil && v.HumanView.Prepared == nil {
-		v.LanguageEN = v.HumanView.Back + "?lang=en"
-		v.LanguageFA = v.HumanView.Back + "?lang=fa"
+	if h != nil && h.Prepared == nil {
+		v.LanguageEN = h.Back + "?lang=en"
+		v.LanguageFA = h.Back + "?lang=fa"
 	}
 	slog.Warn("panel human access", "stage", d.Stage, "class", d.Class, "request_id", w.Header().Get(diagnostic.RequestIDHeader))
 	if errors.Is(err, controller.ErrDenied) {
 		v.Error = panelText(v.Lang, "human_owner_required")
-	}
-	if errors.Is(err, controller.ErrConflict) {
-		v.Error = panelText(v.Lang, "selection_changed")
 	}
 	p.render(w, r, v, 422)
 }
@@ -392,53 +410,62 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 			return
 		}
 	}
-	// Keep only the editable account fields for correction. A draft is
-	// neither a stored account nor evidence of an observed inventory.
-	var account controller.HumanAccount
-	if f.Get("kind") == "account" {
-		if s.Human != nil {
-			http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
-			return
+	expected := f.Get("expected_revision")
+	accountForm := f.Get("kind") == "account"
+	if accountForm && s.Human != nil {
+		http.Error(w, panelText(v.Lang, "human_owner_required"), 403)
+		return
+	}
+	validID := protocol.ValidID(id)
+	if s.Human == nil && validID && (expected != "" || !accountForm) {
+		h.Back = h.Base + "/" + url.PathEscape(id)
+	}
+	if expected != "" && (!diagnostic.ValidRequestID(expected) || accountForm && !validID) {
+		err := errors.New("invalid revision")
+		if accountForm {
+			err = diagnostic.Known("panel.account.revision", "conflict", controller.ErrConflict)
 		}
-		draft, err := parsePanelAccessDraft(r)
+		p.humanFailure(w, r, v, err)
+		return
+	}
+	// Only bind non-secret fields. The submitted revision belongs to
+	// this draft, never to a stored account or observed inventory.
+	if accountForm {
+		grants, err := parsePanelGrants(f)
 		if err != nil {
 			p.humanFailure(w, r, v, err)
 			return
 		}
-		account = controller.HumanAccount{ID: id, Grants: draft.Grants, Enabled: f.Get("enabled") == "yes", APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes"}
-		if f.Get("expected_revision") == "" {
-			h.AccountDraft = &account
-			h.Operations, h.Catalogs = p.accessNames, p.catalogs()
+		h.AccountDraft = &controller.HumanAccount{
+			ID: id, Revision: expected, Grants: grants,
+			Enabled: f.Get("enabled") == "yes", APIEnabled: f.Get("api_enabled") == "yes", MCPEnabled: f.Get("mcp_enabled") == "yes",
 		}
+		h.Operations, h.Catalogs = p.accessNames, p.catalogs()
 	}
-	if !protocol.ValidID(id) {
+	if !validID {
 		p.humanFailure(w, r, v, diagnostic.Known("panel.account.id", "validation", errors.New("invalid account")))
 		return
-	}
-	if s.Human == nil && f.Get("expected_revision") != "" || s.Human == nil && f.Get("kind") != "account" {
-		h.Back = h.Base + "/" + url.PathEscape(id)
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	rev := diagnostic.NewRequestID()
 	prepared := panelHumanPrepared{AccountID: id, Revision: rev}
-	expected := f.Get("expected_revision")
 	var err error
-	if expected != "" && !diagnostic.ValidRequestID(expected) {
-		p.humanFailure(w, r, v, errors.New("invalid revision"))
-		return
-	}
 	switch f.Get("kind") {
 	case "account":
-		change := controller.HumanAccountChange{HumanAccount: account, ExpectedRevision: expected}
+		change := controller.HumanAccountChange{HumanAccount: *h.AccountDraft, ExpectedRevision: expected}
 		change.Revision = rev
 		old, e := p.backup.store.ReadHumanAccount(ctx, id)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			err = e
 			break
 		}
-		if e == nil && (expected == "" || old.Revision != expected) || e != nil && expected != "" {
-			err = controller.ErrConflict
+		if e == nil && expected == "" {
+			err = diagnostic.Known("panel.account.exists", "conflict", errors.New("account ID in use"))
+			break
+		}
+		if expected != "" && (e != nil || old.Revision != expected) {
+			err = diagnostic.Known("panel.account.revision", "conflict", controller.ErrConflict)
 			break
 		}
 		if password := f.Get("password"); password != "" {
@@ -451,7 +478,7 @@ func (p *panel) humanPreview(w http.ResponseWriter, r *http.Request, s panelSess
 			change.PasswordHash, err = argon2id.CreateHash(password, argon2id.DefaultParams)
 			<-p.loginSlots
 		} else if expected == "" {
-			err = errors.New("password required")
+			err = diagnostic.Known("panel.account.password", "validation", errors.New("password required"))
 		}
 		if err == nil {
 			err = controller.ValidateHumanAccountChange(change)
