@@ -166,7 +166,7 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 			must(err)
 			queued, e := old.Job(ctx, c.review.Plan.Stages[0].Commands[0].ID)
 			must(e)
-			if queued.State != "queued" || queued.Receipt != nil || c.a.stl.creates != 0 {
+			if queued.State != "queued" || queued.FinishedAt != nil || queued.Receipt != nil || c.a.stl.creates != 0 {
 				t.Fatal("late receipt fixture already executed")
 			}
 			continue
@@ -305,6 +305,7 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 			if _, err = s.PreviewPanelCreationCorrection(ctx, draft, owner); err == nil {
 				t.Fatal("unadmitted recovered nodes accepted")
 			}
+			handoverStarted := time.Now().Truncate(time.Microsecond)
 			for _, n := range []*endpoint{c.a, c.b} {
 				dest := filepath.Join(root, n.id, "bound")
 				binding, manifest, err := BindAndBackupWriterGeneration(ctx, n.path, n.id, epoch, dest, "", generation)
@@ -345,9 +346,19 @@ func TestNativePairingWriterRecovery(t *testing.T) {
 				}
 				source, e := s.Job(ctx, c.source.Command.ID)
 				must(e)
-				if !reflect.DeepEqual(source, c.source) {
+				// The archive held a queued job. The replacement records arrival
+				// during handover, not the retired writer's completion time.
+				if c.source.FinishedAt == nil || source.FinishedAt == nil ||
+					source.FinishedAt.Before(handoverStarted) || source.FinishedAt.After(time.Now()) {
+					t.Fatal("late receipt missing its handover arrival time")
+				}
+				want := c.source
+				want.FinishedAt = source.FinishedAt
+				if !reflect.DeepEqual(source, want) {
 					t.Fatal("late receipt or command identity changed")
 				}
+				// Subsequent reconciliation must preserve the arrival time too.
+				c.source = source
 				t.Log("PAIRING_WRITER_LATE_RECEIPT_RESTORED")
 			}
 			if len(review.Plan.Stages) != 1 || review.Plan.WriterGeneration != generation {
