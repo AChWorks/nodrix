@@ -22,8 +22,9 @@ func TestBackhaulNativeMappingGrammar(t *testing.T) {
 		{BackhaulMapping{Bind: "0.0.0.0:8000", Backend: "9000"}, []string{"0.0.0.0:8000=9000"}, "127.0.0.1:9000"},
 	} {
 		a, _, err := tc.m.Interval()
-		if err != nil || tc.m.Validate() != nil || !reflect.DeepEqual(tc.m.NativePortSpecs(), tc.specs) || tc.m.BackendAt(a.Port()) != tc.backend {
-			t.Fatalf("unexpected native mapping projection: %+v %v %v", tc, tc.m.NativePortSpecs(), err)
+		b := Backhaul{Role: BackhaulServer, Native: &BackhaulNativeConfig{Mappings: []BackhaulMapping{tc.m}}}
+		if err != nil || tc.m.Validate() != nil || !reflect.DeepEqual(b.NativePortSpecs(), tc.specs) || tc.m.BackendAt(a.Port()) != tc.backend {
+			t.Fatalf("unexpected native mapping projection: %+v %v %v", tc, b.NativePortSpecs(), err)
 		}
 	}
 	b := Backhaul{Role: BackhaulServer, Transport: BackhaulTCP, Tunnel: ":9000", Credential: "fixture", Native: &BackhaulNativeConfig{Mappings: []BackhaulMapping{{Bind: "8000", EndPort: 8999}}}}

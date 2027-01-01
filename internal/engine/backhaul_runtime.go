@@ -125,6 +125,11 @@ func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulLi
 	if firstConflict != "" {
 		return r, false, firstConflict
 	}
+	if !r.Complete {
+		// Keep activation tied to the positive owner match, without
+		// asserting exclusive verification (or absence) from partial data.
+		return r, r.Control.OwnedMatch, "listener inventory incomplete; peer handshake and service reachability not measured"
+	}
 	if !r.Control.OwnedMatch {
 		return r, false, "control listener absent"
 	}
@@ -136,9 +141,19 @@ func readBackhaulListeners(raw string, v protocol.Resource, pid int) (BackhaulLi
 		return r, true, "control listener verified; UDP tunnel listener absent, peer handshake and service reachability not measured"
 	}
 	for _, ev := range []*ListenerEvidence{&r.EntryTCP, &r.EntryUDP} {
+		if ev.State == "partial" {
+			return r, true, "control listener verified; entry listener coverage partial, peer handshake and service reachability not measured"
+		}
 		if ev.State != "not_applicable" && !ev.OwnedMatch {
 			return r, true, "control listener verified; required entry listener absent, peer handshake and service reachability not measured"
 		}
+	}
+	if r.EntryTCP.State == "not_applicable" && r.EntryUDP.State == "not_applicable" {
+		verified := "control listener verified"
+		if r.TunnelUDP != nil {
+			verified = "control and UDP tunnel listeners verified"
+		}
+		return r, true, verified + "; no entry mappings configured, peer handshake and service reachability not measured"
 	}
 	return r, true, "control and entry listeners verified; peer payload and address-family reachability not measured"
 }

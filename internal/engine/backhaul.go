@@ -92,17 +92,11 @@ func renderBackhaul(v protocol.Resource, token, dir string) ([]byte, error) {
 		if p, _ := protocol.BackhaulProfile(c.Transport); p.AcceptUDP {
 			fmt.Fprintf(&out, "accept_udp = %t\n", c.UDP)
 		}
-		if c.Native == nil {
-			fmt.Fprintf(&out, "ports = [%s]\n", strconv.Quote(c.Entry+"="+c.Backend))
-		} else {
-			var mappings []string
-			for _, m := range c.PortMappings() {
-				for _, spec := range m.NativePortSpecs() {
-					mappings = append(mappings, strconv.Quote(spec))
-				}
-			}
-			fmt.Fprintf(&out, "ports = [%s]\n", strings.Join(mappings, ", "))
+		mappings := c.NativePortSpecs()
+		for i, spec := range mappings {
+			mappings[i] = strconv.Quote(spec)
 		}
+		fmt.Fprintf(&out, "ports = [%s]\n", strings.Join(mappings, ", "))
 	} else {
 		fmt.Fprintf(&out, "remote_addr = %s\n", strconv.Quote(c.Tunnel))
 	}
