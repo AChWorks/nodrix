@@ -218,3 +218,13 @@ func TestBackhaulRemovalAbsenceDurability(t *testing.T) {
 		t.Fatal("foreign artifact affected", err)
 	}
 }
+
+func beginBackhaulRemoval(dir string, marker []byte, uid uint32) error {
+	return beginNativeRemoval(dir, marker, uid, backhaulFileLayout)
+}
+func readBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32) (*backhaulRemoval, error) {
+	return readNativeRemoval(backhaulIdentity(v, binary), dir, uid, backhaulFileLayout)
+}
+func finishBackhaulRemoval(v protocol.Resource, dir, binary string, uid uint32, remove, syncDirectory func(string) error) error {
+	return finishNativeRemoval(backhaulIdentity(v, binary), dir, uid, backhaulFileLayout, remove, syncDirectory)
+}

@@ -18,3 +18,9 @@ func TestOverviewRecordedFinding(t *testing.T) {
 		}
 	}
 }
+
+// An active ID is the checkpoint's retained unresolved incident. Its
+// state may be unconfirmed or unresolved; neither establishes a live outage.
+func overviewRecordedFinding(checkpoint IncidentCheckpoint) bool {
+	return checkpoint.ActiveID != ""
+}

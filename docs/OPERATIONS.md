@@ -696,11 +696,10 @@ acceptance evidence. The first Preview is public, not access-restricted.
 
 Use an exact, independently accepted Preview binary and matching source/unit
 templates from [candidate preparation](#private-release-candidate-preparation).
-This describes the administrator-assisted machine workflow also consumed
-by the local interactive console, independently of the fresh Controller
-host setup command and the remaining public retrieval/short Agent
-install/join work required by the active R1
-[installation and functional completion decision](https://github.com/AChWorks/nodrix/issues/69). It does not assume an empty host or authorize a new
+This administrator-assisted workflow is also available in the local
+interactive console. For a fresh installation, see the [Controller
+launcher](#release-bound-controller-launcher) or [Agent installation
+and enrollment](#local-agent-host-installation). It does not assume an empty host or authorize a new
 account, package, trust root, network listener or service replacement.
 Actual private systemd installation, compatible rollback/re-upgrade and
 manual enrollment have been exercised on Debian 13 amd64; consult the
@@ -3854,6 +3853,20 @@ UID identity on submission. See `internal/protocol/types.go` for typed
 resource and operation schema. Existing native direct enqueue remains
 available; Web review is not an added API-wide approval requirement.
 
+For paginated lists, `nodrix ops -help` shows the filters by action.
+Use exact `-node` on nodes, services and other node-scoped lists.
+Use `-engine` on resources or jobs to match the engine component of
+the recorded scope. For jobs and path runs the CLI flags `-from` and
+`-until` correspond to `since` (inclusive) and `until` (exclusive) in
+the API and MCP. Supply RFC3339 timestamps. Keep the same filters
+when continuing with `-cursor`. For example:
+
+```sh
+nodrix ops -socket /run/nodrix-controller/api.sock -node west nodes
+nodrix ops -socket /run/nodrix-controller/api.sock -engine frp jobs
+nodrix ops -socket /run/nodrix-controller/api.sock -source east -direction a_to_b -workload tcp path-runs
+```
+
 CLI failures retain a safe JSON error response on stdout when available,
 and report structured diagnostics on stderr with a nonzero exit status.
 The diagnostic distinguishes request rejection, read/request failure and
@@ -5314,7 +5327,7 @@ representation in the console and Web. Catalog round-trip and browser
 regressions detect presentation drift. Protected STL handoff remains a
 separate pairing workflow rather than a substitute plain-link operation.
 
-Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Ordinary TCP and its v1/v3 operations use their exact representations. The current schemas include native records and restored-writer handover state from initialization. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; complete operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
+Native Backhaul commands, including advanced TCP and instance lifecycle, use wire v4 and negotiated `backhaul_transports` (plus the applicable operation feature). Ordinary TCP and its v1/v3 operations use their exact representations. The current schemas include native records and restored-writer handover state from initialization. Native v0.7.2 loopback qualification covers all seven transports, multiple mappings and bidirectional TCP/UDP payload where supported; it does not prove installed cross-host operation. Native diagnostics and storage are described below. Separate installed A/B direct and composed IPv4 evidence covers all seven transports; full installed verification of operator forms, additional applicable compositions and independent-host/field acceptance remain separate obligations.
 
 #### Automatic material for reviewed pair creation
 
@@ -5429,7 +5442,7 @@ gaps block R1. Deferred field, recovery and matrix coverage is not a release gat
 | STL GRE/GUE, IPIP/FOU/GUE, L2TPv3 | All seven plain profiles, including these modes, exercised in paired isolated native Linux namespaces: exact provider creation/readback, tuning, lifecycle, route witness, scoped removal and bidirectional ICMP; actual native bound database restore with synthetic management effects | End-to-end application TCP/UDP evidence for remaining compositions, installed operator journey and independent-host acceptance; ICMP is not application traffic |
 | STL WSS / QUIC / MASQUE / IPsec ESP and NAT-T | Actual A/B private installed native lifecycles with acknowledged Controller/Agent operations, receiver-hash-confirmed TCP/UDP and scoped retirements; separate selected native MASQUE recovery, WSS arming and protected handoff recovery fixtures | WSS positive post-reboot/extinction reconciliation and distinct QUIC/IPsec positive native reconciliation; installed protected cross-node transfer/native import and complete installed operator journey; no WAN, continuous-session or new reboot acceptance |
 | STL Spoof | Existing committed Links support protected resource projection, explicit ownership, native lifecycle, TX queue, peer attachment, monitoring and guarded removal. See [managed carriers](#managed-carriers-through-the-shared-api-and-cli). | Agents use native Setup Code v2 review. No ordinary Quick Link or general prefix routing. |
-| Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Complete operator forms/composed-service task, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
+| Backhaul / FRP | Actual installed owned-systemd lifecycle; Backhaul v0.7.2 all seven paired transports on direct IPv4 and existing IPIP paths (92 receiver-verified samples), selected stop/start with sibling continuity, native IPv6 control/entry and hostname backend loopback; FRP v0.71.1/v0.72.0 two-VM independent in-place migration and reverse (20 acknowledged operations, 24 matched TCP/UDP samples) | Full installed verification of forms and composed services, remaining applicable composition and field/mode qualification; explicit bracketed IPv6 backend resolver limitation belongs to Backhaul v0.7.2, not a NODRIX admission restriction |
 | Independent engine distribution | Exact verified released artifacts, compatible installed selection, native installation and independent version transitions/rollback for STL, Backhaul and FRP in scoped fixtures; native state and unrelated instances preserved | Complete installed operator workflow and selected distribution/mirror/field acceptance; no forced upgrade or fixed version ceiling |
 | Reviewed creation, unified Connections and Recovery | Actual PostgreSQL/mTLS/SQLite Controller and Agent workflow acceptance, durable selective correction, exact logical catalog and native detail, explicit Service binding, independent member lifecycle, actual Full/Compact ZIP restore and Controller process restart; installed FRP ordinary native edit, port-conflict correction, exact terminal automatic cleanup and independent TCP/UDP payload | Every protected pairing/provider combination and advanced operator correction/recovery; synthetic native-effect fixtures do not certify installed traffic |
 | Native address and route / service composition | Representative shared and independent claims, typed route and service composition, directed repair and scoped cleanup; real shared logical address and paired FIB in private fleet | Remaining installed physical shared-address/FIB/RPF, independent-host service/performance acceptance |
@@ -6689,7 +6702,7 @@ dependent-route checks.
 The extended shape uses command v6 and negotiated
 `stl_native_plain_v1` (plus any applicable lifecycle feature).
 The complete current schemas preserve unbound/bound retained history. Do not reset persisted schema markers. Legacy structured resources
-retain their previous wire representation. Guided Web/TUI forms and operator pairing integration remain separate work. An advertised mode alone is not a qualified installed tunnel.
+retain their previous wire representation. Use the guided Web or terminal forms for plain links and Connections for protected pairing. An advertised mode alone is not a qualified installed tunnel.
 
 ### Selected STL native live tuning
 
