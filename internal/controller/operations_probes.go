@@ -29,7 +29,7 @@ func ProbeQueryFields() []string {
 	return []string{"node", "id", "cursor", "limit", "source_age", "receipt_age", "contact_age", "source_group", "target_group", "kind", "source_network", "target_network"}
 }
 
-func ParseProbeQuery(raw string) (ProbeQuery, error) {
+func (s *Store) ParseProbeQuery(raw string) (ProbeQuery, error) {
 	v, err := historyValues(raw, ProbeQueryFields()...)
 	if err != nil {
 		return ProbeQuery{}, err
@@ -48,7 +48,7 @@ func ParseProbeQuery(raw string) (ProbeQuery, error) {
 			age.Set(k, v.Get(k))
 		}
 	}
-	out.Policy, err = ParseDiscoveryPolicy(age.Encode())
+	out.Policy, err = s.ParseDiscoveryPolicy(age.Encode())
 	return out, err
 }
 func (q ProbeQuery) Values() url.Values {
@@ -139,7 +139,7 @@ func (s *Store) listProbes(ctx context.Context, q ProbeQuery, dep *evidence.Prob
 }
 
 func (s *Store) listAssociatedProbes(ctx context.Context, q ProbeQuery, association *ProbeAssociationScope) (ProbePage, error) {
-	parsed, err := ParseProbeQuery(q.Values().Encode())
+	parsed, err := s.ParseProbeQuery(q.Values().Encode())
 	if err != nil || q.Limit < 0 {
 		return ProbePage{}, errHistoryQuery
 	}

@@ -35,21 +35,21 @@ func panelNodeLocation(n protocol.NodeInventory) string {
 // A page's database evaluation time and existing freshness policy qualify
 // authenticated contact, not native process or payload health. No new
 // heartbeat, per-row query, admission prerequisite or guessed clock.
-func panelNodeContact(n protocol.NodeInventory, epoch string, at time.Time) string {
+func panelNodeContact(n protocol.NodeInventory, epoch string, at time.Time, maxAge time.Duration) string {
 	if !n.Enrolled || n.Revoked {
 		return ""
 	}
 	if n.WriterGeneration != n.ControllerWriterGeneration {
 		return "unknown"
 	}
-	h, err := evidence.AssessManagementContact(n, epoch, at, controller.DefaultDiscoveryPolicy().ContactMaxAge)
+	h, err := evidence.AssessManagementContact(n, epoch, at, maxAge)
 	if err != nil {
 		return "unknown"
 	}
 	return h.State
 }
-func panelNodeContactWindow() string {
-	return controller.DefaultDiscoveryPolicy().ContactMaxAge.String()
+func nodePageContact(page controller.BrowsePage[protocol.NodeInventory], n protocol.NodeInventory) string {
+	return panelNodeContact(n, page.Epoch, page.AsOf, time.Duration(page.ContactAgeSeconds)*time.Second)
 }
 
 func panelNodeReportedRoute(n protocol.NodeInventory) *controller.NodeReportedRoute {

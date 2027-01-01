@@ -343,7 +343,7 @@ func (s *Store) ReadPanelConnectionDetail(ctx context.Context, sel ConnectionSel
 	return s.readConnectionDetail(ctx, sel, owner, nil)
 }
 func (s *Store) readConnectionDetail(ctx context.Context, sel ConnectionSelection, panelOwner string, principal *accessPrincipal) (ConnectionDetail, *CreationOwnerStatus, error) {
-	p := DefaultDiscoveryPolicy()
+	p := s.DiscoveryPolicy()
 	if sel.Policy != nil {
 		p = *sel.Policy
 	}
@@ -489,11 +489,11 @@ func (s *Store) listConnections(ctx context.Context, q BrowseQuery, principal *a
 		return out, err
 	}
 	if principal == nil || principal.hasOperation("probe_health") {
-		if err = s.fillConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), out.Items, visibleMembers, principal, false); err != nil {
+		if err = s.fillConnectionChecks(ctx, tx, at, s.DiscoveryPolicy(), out.Items, visibleMembers, principal, false); err != nil {
 			return out, err
 		}
 	}
-	if err = s.fillExternal(ctx, tx, at, DefaultDiscoveryPolicy(), out.Items, visibleExternal, ""); err != nil {
+	if err = s.fillExternal(ctx, tx, at, s.DiscoveryPolicy(), out.Items, visibleExternal, ""); err != nil {
 		return out, err
 	}
 	if err = s.fillOptionalConnectionListTraffic(ctx, tx, out.Items, visibleMembers, canHistory); err != nil {

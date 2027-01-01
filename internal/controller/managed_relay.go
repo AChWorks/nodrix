@@ -69,6 +69,7 @@ func (s *Store) relayInventory(ctx context.Context, tx pgx.Tx) ([]ManagedRelaySt
 	}
 	defer rows.Close()
 	var items []ManagedRelayStatus
+	contactAge := s.DiscoveryPolicy().ContactMaxAge
 	for rows.Next() {
 		var v ManagedRelayStatus
 		var key, fp string
@@ -96,7 +97,7 @@ func (s *Store) relayInventory(ctx context.Context, tx pgx.Tx) ([]ManagedRelaySt
 			v.State = "uncertain"
 		}
 		if !pending && !unresolved && v.Managed && !v.local && runtime != nil && runtime.ManagedRelay && runtime.RelayListeners[v.ID] == v.Relay.Fingerprint() &&
-			finished != nil && !runtime.ReceivedAt.Before(*finished) && !runtime.ReceivedAt.After(now) && now.Sub(runtime.ReceivedAt) <= DefaultDiscoveryPolicy().ContactMaxAge {
+			finished != nil && !runtime.ReceivedAt.Before(*finished) && !runtime.ReceivedAt.After(now) && !runtime.ReceivedAt.Before(now.Add(-contactAge)) {
 			v.Ready = true
 		}
 		if v.State == "verified" {

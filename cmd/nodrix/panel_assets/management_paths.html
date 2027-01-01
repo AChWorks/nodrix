@@ -94,12 +94,14 @@
 {{else}}<div class="page-head"><h1>{{t .Lang "node_management"}}</h1><a class="button" href="/nodes">{{t .Lang "fleet_nodes"}}</a></div>{{end}}
 {{end}}
 
+{{define "relay_window"}}{{t . "relay_freshness"}} <bdi dir="ltr">{{nodeContactWindow}}</bdi>.{{end}}
+
 {{define "relay_picker"}}{{if .choices}}
 <div class="field"><label for="managed-relay-choice">{{t .lang "relay_use"}}</label>
 <select id="managed-relay-choice" name="managed_relay" dir="ltr">
 <option value="">{{t .lang "relay_default"}}</option>
 {{range .choices}}<option value="{{.Key}}" {{if eq $.selected .Key}}selected{{end}}>{{.Node}} · {{.Method}} · {{.Management}}{{with .Enrollment}} / {{.}}{{end}} → {{.Target}}</option>{{end}}
-</select><small class="field-help">{{t .lang .help}}</small></div>
+</select><small class="field-help">{{t .lang .help}} {{template "relay_window" .lang}}</small></div>
 {{end}}{{end}}
 
 {{define "relay_endpoints"}}
@@ -112,7 +114,7 @@
 {{with .Ops.ManagementPaths.Relay}}
 <section class="card fields" id="managed-relay">
 <h2>{{t $.Lang "relay_title"}}</h2>
-<p class="sub">{{t $.Lang "relay_intro"}}</p>
+<p class="sub">{{t $.Lang "relay_intro"}} {{template "relay_window" $.Lang}} {{t $.Lang "node_contact_cadence"}}</p>
 {{if .Review}}
 {{$r:=.Review}}
 <h3>{{t $.Lang (printf "relay_%s" $r.Action)}} · <bdi>{{$n}} · {{$r.Relay.Method}}</bdi></h3>

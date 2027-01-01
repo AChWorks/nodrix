@@ -25,7 +25,7 @@ func (s *Store) overviewDelivery(ctx context.Context, tx pgx.Tx, at time.Time, r
 	}
 	var batch pgx.Batch
 	configs := make([][]*protocol.ProbeConfiguration, len(rows))
-	err := s.projectConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), rows, groups, nil, false, func(i int, c ConnectionCheck, config *protocol.ProbeConfiguration) {
+	err := s.projectConnectionChecks(ctx, tx, at, s.DiscoveryPolicy(), rows, groups, nil, false, func(i int, c ConnectionCheck, config *protocol.ProbeConfiguration) {
 		sel := &r.Connections[i]
 		sel.Checks = append(sel.Checks, newQualityCheck(c, config, 0))
 		if c.Layer != "application" {

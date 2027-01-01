@@ -8,6 +8,7 @@ var panelManagementMessages = map[string][2]string{
 	"relay_bind":       {"Listener → Controller", "درگاه ورودی ← کنترلر"},
 	"relay_address":    {"Advertised address", "نشانی اعلام‌شده"},
 	"relay_title":      {"Managed relay", "رلهٔ مدیریت"},
+	"relay_freshness":  {"Relay choices exclude listener reports older than", "رله‌هایی با گزارش درگاه قدیمی‌تر از این بازه در فهرست انتخاب نمی‌آیند"},
 	"relay_intro":      {"This node forwards encrypted connections to the Controller. Ready means the Agent recently reported its listeners. Check reachability from the connecting node. Keep independent access and restrict ingress on the host network.", "این نود اتصال‌های رمزگذاری‌شده را به کنترلر هدایت می‌کند. وضعیت ready گزارش اخیر درگاه‌های Agent است. دسترسی را از نود متصل‌شونده بررسی کنید. دسترسی مستقل را حفظ و ورودی شبکه را روی میزبان مدیریت کنید."},
 	"relay_ensure":     {"Apply relay settings", "اعمال تنظیمات رله"},
 	"relay_remove":     {"Remove relay", "حذف رله"},

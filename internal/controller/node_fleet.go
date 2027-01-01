@@ -493,7 +493,7 @@ func (s *Store) fillFleetConnectivity(ctx context.Context, tx pgx.Tx, at time.Ti
 				if principal != nil {
 					allowJob = func(c protocol.Command) bool { return principal.command("job", c, false) == nil }
 				}
-				d, err = s.qualifyConnectionDetail(ctx, tx, at, DefaultDiscoveryPolicy(), d, members, allowJob)
+				d, err = s.qualifyConnectionDetail(ctx, tx, at, s.DiscoveryPolicy(), d, members, allowJob)
 				if err != nil {
 					return err
 				}

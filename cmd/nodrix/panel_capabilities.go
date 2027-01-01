@@ -27,7 +27,7 @@ func (p *panel) operationalCapabilities(w http.ResponseWriter, r *http.Request, 
 		p.fail(w, r, v, "capabilities.query", controller.ErrBrowseQuery)
 		return
 	}
-	policy, err := controller.ParseDiscoveryPolicy(values.Encode())
+	policy, err := p.backup.store.ParseDiscoveryPolicy(values.Encode())
 	if err != nil {
 		p.fail(w, r, v, "capabilities.query", controller.ErrBrowseQuery)
 		return

@@ -58,7 +58,7 @@ func (s *Store) readNodeSummary(ctx context.Context, session *HumanAccessSession
  SELECT count(*),count(*) FILTER (WHERE contact='recent'),
  count(*) FILTER (WHERE contact='stale'),count(*) FILTER (WHERE contact='unknown'),
  count(*) FILTER (WHERE contact='not_enrolled') FROM selected`,
-		s.writerGeneration, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge), accessSQLScope(scope)).
+		s.writerGeneration, at, at.Add(-s.DiscoveryPolicy().ContactMaxAge), accessSQLScope(scope)).
 		Scan(&out.Nodes, &out.Recent, &out.Stale, &out.Unknown, &out.NotEnrolled)
 	if err != nil {
 		return NodeSummary{}, diagnostic.Wrap("nodes.summary", err)

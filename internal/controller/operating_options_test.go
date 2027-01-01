@@ -18,10 +18,10 @@ import (
 func TestOperatingDefaults(t *testing.T) {
 	var s Store
 	d := s.operatingDefaults()
-	if d.NodePreview != 64 || d.ConnectionPreview != 64 || d.FindingPreview != 8 || d.JobPreview != 8 || d.LinkPreview != 8 || d.InterfaceWindowSeconds != 86400 || d.BackhaulCertificateSeconds != 31536000 {
+	if d.ContactAgeSeconds != 120 || d.NodePreview != 64 || d.ConnectionPreview != 64 || d.FindingPreview != 8 || d.JobPreview != 8 || d.LinkPreview != 8 || d.InterfaceWindowSeconds != 86400 || d.BackhaulCertificateSeconds != 31536000 {
 		t.Fatal(d)
 	}
-	for _, o := range []OperatingOptions{{JobPreview: math.MaxInt64}, {LinkPreview: -1}, {NodePreview: -1}, {FindingPreview: -1}, {ConnectionPreview: -1}, {InterfaceWindowSeconds: math.MaxInt64}, {BackhaulCertificateSeconds: -10}} {
+	for _, o := range []OperatingOptions{{ContactAgeSeconds: -1}, {ContactAgeSeconds: math.MaxInt64}, {JobPreview: math.MaxInt64}, {LinkPreview: -1}, {NodePreview: -1}, {FindingPreview: -1}, {ConnectionPreview: -1}, {InterfaceWindowSeconds: math.MaxInt64}, {BackhaulCertificateSeconds: -10}} {
 		if o.Validate() == nil {
 			t.Fatal("accepted invalid options", o)
 		}

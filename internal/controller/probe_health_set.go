@@ -27,8 +27,7 @@ type ProbeHealthSetQuery struct {
 	Policy       *DiscoveryPolicy           `json:"policy,omitempty"`
 }
 
-func (q ProbeHealthSetQuery) validate() (DiscoveryPolicy, error) {
-	p := DefaultDiscoveryPolicy()
+func (q ProbeHealthSetQuery) validate(p DiscoveryPolicy) (DiscoveryPolicy, error) {
 	if q.Policy != nil {
 		p = *q.Policy
 	}
@@ -289,7 +288,7 @@ func summarizeProbeHealthSet(ctx context.Context, out *ProbeHealthSetReport, q P
 // traffic. No persisted health vote, external delivery or effect admission.
 func (s *Store) ReadProbeHealthSet(ctx context.Context, q ProbeHealthSetQuery) (ProbeHealthSetReport, error) {
 	out := ProbeHealthSetReport{Epoch: s.epoch, WriterGeneration: s.writerGeneration, Service: q.Service, Path: q.Path, Dependencies: q.Dependencies, Members: []ProbeHealthMember{}, Groups: []ProbeHealthGroup{}, EvidenceMode: "retained_recent_observations", ContinuityState: "unmeasured"}
-	p, err := q.validate()
+	p, err := q.validate(s.DiscoveryPolicy())
 	if err != nil {
 		return out, err
 	}
