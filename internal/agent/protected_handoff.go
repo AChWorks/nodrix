@@ -668,7 +668,7 @@ type handoffOpportunity struct {
 }
 
 func (s *Syncer) handoffOpportunity() handoffOpportunity {
-	return handoffOpportunity{route: int(s.activeRoute.Load()), writerRecovery: slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureSTLPairingWriterRecovery)}
+	return handoffOpportunity{route: int(s.activeRoute.Load()), writerRecovery: slices.Contains(s.peerCommands.ResourceFeatures, protocol.ResourceFeatureSTLPairingWriterRecovery)}
 }
 
 func (s *Syncer) syncHandoff(ctx context.Context, ticket handoffOpportunity, after *string, key *ecdh.PrivateKey) error {

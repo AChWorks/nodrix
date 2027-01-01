@@ -33,7 +33,7 @@ func (s *Syncer) runtimeReport(ctx context.Context) *protocol.AgentRuntimeReport
 		s.runtimeFailure = ""
 	}
 	r := &protocol.AgentRuntimeReport{Identity: *s.runtimeIdentity, ManagementPath: int(s.activeRoute.Load())}
-	if s.j.relay != nil && slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureManagedRelay) {
+	if s.j.relay != nil && slices.Contains(s.peerCommands.ResourceFeatures, protocol.ResourceFeatureManagedRelay) {
 		r.ManagedRelay = true
 		r.RelayListeners = s.j.relay.Ready()
 	}

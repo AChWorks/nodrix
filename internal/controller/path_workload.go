@@ -215,8 +215,7 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
  AND r.command->'path_workload'->>'role'<>j.command->'path_workload'->>'role'
  AND coalesce(r.command->>'writer_generation','')=$2
  WHERE j.node=$1 AND j.command->>'action' IN ('path_measure','path_service_measure') AND j.state IN ('queued','dispatched')
- AND coalesce(j.command->>'writer_generation','')=$2
- AND ($3 OR j.command->>'action'='path_measure') ORDER BY j.seq`, node, s.writerGeneration, report.PathService)
+ AND coalesce(j.command->>'writer_generation','')=$2 ORDER BY j.seq`, node, s.writerGeneration)
 	if err != nil {
 		return err
 	}
@@ -235,6 +234,9 @@ func (s *Store) pollPathJobs(ctx context.Context, tx pgx.Tx, node string, report
 		}
 		if c.Validate() != nil || c.Path == nil {
 			return errors.New("retained coordinated workload identity invalid")
+		}
+		if c.Dispatch(report, canceled) != protocol.DispatchReady {
+			continue
 		}
 		dispatch := protocol.PathDispatch{RemainingMS: remaining, StartAllowed: !canceled && remaining > 0}
 		peer := c.Path.Direction.Sender.Node

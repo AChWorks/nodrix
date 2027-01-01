@@ -49,7 +49,7 @@ func TestOversizedPathReceiptDoesNotBlockAnotherRun(t *testing.T) {
 		}
 		io.WriteString(w, `{"accepted":true}`)
 	}))
-	s.peerPathWorkload = true
+	s.peerCommands.PathWorkload = true
 	if err := s.flush(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -215,5 +215,66 @@ func testReceiptEnvelopeMTLS(t *testing.T, ctx context.Context, s *controller.St
 	}
 	if auth, err := s.Authority(ctx, n.id, n.spec.Key()); err != nil || auth["fence"] != int64(1) || auth["local_authority"] != true {
 		t.Fatal("takeover missing", err)
+	}
+}
+
+func TestTypedReceiptAcrossPeerChangeAndRestart(t *testing.T) {
+	ctx := t.Context()
+	db := filepath.Join(t.TempDir(), "journal")
+	a := &fakeEngine{state: map[string]bool{}}
+	j := open(t, db, a)
+	defer func() { j.Close() }()
+	v := link("11111111111111111111111111111111", "10.0.0.1/30", "10.0.0.2/30")
+	v.Link.Backend, v.Link.UDPPort = protocol.STLModeGREFou, 55347
+	c := cmd("typed-retry", "ensure", v, 0)
+	want := mustJSON(execute(t, j, c, "remote", "verified"))
+	var compatible atomic.Bool
+	var calls atomic.Int32
+	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/v1/session":
+			session := protocol.JoinResult{Node: c.Node, Epoch: c.Epoch, Version: protocol.Version}
+			if compatible.Load() {
+				session.ResourceFeatures = []string{protocol.ResourceFeatureGREFou}
+			}
+			json.NewEncoder(w).Encode(session)
+		case "/v1/poll":
+			var p protocol.PollRequest
+			if err := json.NewDecoder(req.Body).Decode(&p); err != nil || p.Validate() != nil || c.ResourceFeatureSupported(p.ResourceFeatures) != compatible.Load() {
+				t.Error("poll did not reflect the authenticated peer", err)
+			}
+			// Simulate an already dispatched command in a retained response.
+			json.NewEncoder(w).Encode(protocol.PollResult{Version: protocol.Version, Epoch: c.Epoch, Commands: []protocol.Command{c}})
+		case "/v1/receipt":
+			body, err := io.ReadAll(req.Body)
+			if !compatible.Load() || err != nil || !bytes.Equal(body, want) {
+				t.Error("incompatible or lossy receipt", err)
+			}
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			io.WriteString(w, `{"accepted":true}`)
+		default:
+			http.NotFound(w, req)
+		}
+	})
+	s := telemetryFixtureSyncer(t, j, handler)
+	if err := s.cycle(ctx); err != nil || calls.Load() != 0 || a.count != 1 {
+		t.Fatal("gap lost", err)
+	}
+	out, err := j.Outbox(ctx)
+	if err != nil || len(out) != 1 || !bytes.Equal(out[0].raw, want) {
+		t.Fatal("missing exact receipt", err)
+	}
+	j.Close()
+	j = open(t, db, a)
+	compatible.Store(true)
+	s = telemetryFixtureSyncer(t, j, handler)
+	if err = s.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if out, err = j.Outbox(ctx); err != nil || len(out) != 0 || a.count != 1 || calls.Load() != 2 {
+		t.Fatal("exact retry or effect count", err, len(out), a.count, calls.Load())
 	}
 }
