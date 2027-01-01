@@ -179,7 +179,7 @@ func (c *operatorConsole) summaryPrompt(action string, raw []byte) error {
 			return nil
 		default:
 			if len(page.Items) > 0 {
-				i, err := strconv.Atoi(v)
+				i, err := consoleNumber(v)
 				if err == nil && i >= 1 && i <= len(page.Items) && protocol.ValidID(page.Items[i-1].ID) {
 					return c.dispatch(consoleAction{action: "job"}, []string{"-socket", c.socket, "-id", page.Items[i-1].ID}, nil)
 				}

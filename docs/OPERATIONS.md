@@ -352,6 +352,9 @@ Check the operation ID before retrying an uncertain submission.
 Overview, node lists, connections, jobs and local adapter discovery
 offer a summary in full-screen mode for recognized responses. At the
 details prompt, `/json` displays the full response without a second request.
+On a full-screen jobs page, enter a displayed row number to read that
+exact job and receipt. This sends a separate read, retains the original
+operation ID and does not retry or modify the job.
 Line mode and `nodrix ops` retain the detailed output.
 
 In guided STL setup, enter plain IPv4 addresses for the underlay and
@@ -4928,6 +4931,23 @@ socket observations. Matching tuples verify neither continuity nor
 application delivery. The read does not enqueue probes or effects.
 
 ### Connection application checks
+
+On Overview and the owner’s Operations page, the latest observed response
+problem on each affected preview path names the initiator, target and
+observation time. Expand the row for evidence or open Quality for the
+selected path. Operations shows current path issues for the selected node
+independently of the job history window, search and state. Both previews
+respect `operating.connection_preview`. Back restores the local Overview
+filters in browsers with history support. Job details link back to the
+filtered history. A missing reading differs from a measured zero.
+
+An active check alert in Quality follows the initiating node, check ID,
+origin and definition revision. It does not count towards path downtime.
+In Alerts, review a supported application check, select the matching
+connection and review its kind, ID and revision before confirming a path
+rule. Confirming the check alone keeps the rule check-only. The Controller
+rechecks the binding before saving. Neither a shared endpoint nor a
+matching display name transfers the incident to another path revision.
 
 In the owner panel, choose Monitoring during New Connection review or
 open Set up monitoring on an existing connection. Set up later preserves
