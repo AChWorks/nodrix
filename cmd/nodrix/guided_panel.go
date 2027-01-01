@@ -11,8 +11,6 @@ import (
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 )
 
-func init() { guidedUpdates = panelUpdateAction }
-
 func catalogNode(c updateCatalog, version string, current artifact.Identity) (state, reason string) {
 	if c.Failure != "" {
 		return "unavailable", c.Failure

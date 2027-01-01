@@ -126,6 +126,10 @@ func panelAgentUpdates(ctx context.Context, p *panel, q guidedUpdateRequest, sna
 	}
 
 	busy := map[string]string{}
+	started := map[string]time.Time{}
+	for _, entry := range snap.History {
+		started[entry.Operation] = entry.Started
+	}
 	var latest time.Time
 	if len(snap.History) > 0 {
 		latest = snap.History[0].Started
@@ -140,7 +144,11 @@ func panelAgentUpdates(ctx context.Context, p *panel, q guidedUpdateRequest, sna
 				return controller.ErrConflict
 			}
 			run := rolloutView(a)
-			if q.Operation == run.Operation || q.Operation == "" && a.Started.After(latest) {
+			started[run.Operation] = a.Started
+			// A later completed operation must not hide work in progress.
+			currentActive := v.Run != nil && (v.Run.InProgress() || v.Run.State == "recovery")
+			prefer := run.InProgress() && !currentActive || run.InProgress() == currentActive && a.Started.After(latest)
+			if q.Operation == run.Operation || q.Operation == "" && prefer {
 				latest = a.Started
 				v.Run = &run
 			}
@@ -152,6 +160,7 @@ func panelAgentUpdates(ctx context.Context, p *panel, q guidedUpdateRequest, sna
 			}
 		}
 	}
+	slices.SortStableFunc(v.History, func(a, b guidedUpdateRun) int { return started[b.Operation].Compare(started[a.Operation]) })
 	if q.Operation != "" && q.Action == "status" && v.Run == nil {
 		return controller.ErrConflict
 	}

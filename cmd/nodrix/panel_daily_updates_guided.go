@@ -18,7 +18,7 @@ import (
 // display fields and opaque, session-bound review data cross into the form.
 // A GET can only inspect. In particular, refreshing a status after a lost
 // response must never create another attempt.
-var guidedUpdates func(context.Context, *panel, panelSession, guidedUpdateRequest) (guidedUpdateView, error)
+var guidedUpdates = panelUpdateAction
 
 type guidedUpdateRequest struct {
 	Revision                                                                          int64

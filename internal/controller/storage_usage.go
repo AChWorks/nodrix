@@ -57,6 +57,7 @@ func controllerStorageRelations() []ControllerRelationStorage {
 		{Table: "api_clients", Category: storageOperational},
 		{Table: "human_accounts", Category: storageOperational},
 		{Table: "agent_updates", Category: storageOperational},
+		{Table: "agent_rollouts", Category: storageOperational},
 		{Table: "writer_transitions", Category: storageOperational},
 		{Table: "writer_handover_receipts", Category: storageOperational},
 		{Table: "resource_authority", Category: storageOperational},

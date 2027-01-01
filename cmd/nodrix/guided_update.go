@@ -233,7 +233,7 @@ func updateDuration(name string, fallback time.Duration) time.Duration {
 	}
 	return fallback
 }
-func updateInterval() time.Duration { return updateDuration("NODRIX_UPDATE_INTERVAL", 6*time.Hour) }
+func updateInterval() time.Duration { return updateDuration("NODRIX_UPDATE_INTERVAL", 24*time.Hour) }
 
 func (d updateDirectory) handle(ctx context.Context, q updateCall, respond func(updateSnapshot)) error {
 	var lock *os.File
