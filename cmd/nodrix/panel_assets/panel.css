@@ -1864,3 +1864,236 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .path-attention > *, .path-symptom > * { min-width:0; max-width:100% }
 .path-evidence { white-space:normal; overflow-wrap:anywhere; min-width:0 }
 .path-evidence bdi, .op-history details bdi { user-select:all }
+/* Settings → Updates. The viewport may be much wider than this workspace. */
+.gu {
+  container: updates / inline-size;
+  --gu-pad: clamp(14px, 1.8vw, 22px);
+  --gu-blue: var(--meter-fill);
+  --gu-gold: #dfa044;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.gu [hidden] { display:none }
+.gu * { min-inline-size:0 }
+.gu .card { padding:0 }
+.gu .card > * { margin-block:0 }
+.gu :is(h2,h3) { margin:0; font-weight:650 }
+.gu h2 { font-size:1.15rem }
+.gu h3 { font-size:1rem }
+.gu :is(small,p) { color:var(--muted); font-size:.9rem; line-height:1.7 }
+.gu :is(button,.button,select,input:not([type=checkbox])) { min-block-size:40px; font-size:var(--control-text) }
+.gu :is(button,.button) { padding-block:7px; max-inline-size:100% }
+.gu :is(button,.button,summary) { overflow-wrap:anywhere }
+.gu .panel-icon { width:17px; height:17px }
+.gu :is(.gu-link,.gu-brief,.gu-stat,.gu-donut button,.gu-head button) {
+  display:inline-flex; align-items:center; min-block-size:34px; gap:6px; padding:0; cursor:pointer;
+  background:transparent; border:0; box-shadow:none; font-size:var(--control-text); font-weight:550;
+  color:var(--accent); text-decoration:none; text-align:start;
+}
+.gu [data-gu-drawer]>summary { list-style:none }
+.gu [data-gu-drawer]>summary::-webkit-details-marker { display:none }
+.gu :is(.gu-link,.gu-brief,.gu-stat,.gu-donut button,.gu-head button):hover { background:var(--hover); color:var(--accent); border-radius:8px }
+.gu .page-head { flex-direction:row; flex-wrap:wrap; justify-content:space-between; margin-block-end:12px }
+.gu .tabs { flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; margin-block-end:9px }
+.gu .tabs a { white-space:nowrap; flex:none; font-size:var(--control-text) }
+.gu .tabs a[aria-current=page] { background:transparent }
+.gu :is(.gu-meta,.gu-line,.gu-between,.gu-foot,.gu-stats,.gu-actions,.gu-lower,.gu-recent) {
+  display:flex; align-items:center; gap:var(--s2); flex-wrap:wrap
+}
+.gu :is(.gu-between,.gu-meta) { justify-content:space-between }
+.gu .gu-meta { font-size:.9rem; gap:0 16px; color:var(--muted); margin-block-end:12px }
+.gu-meta .gu-line { gap:4px 8px }
+.gu-callout { background:var(--warning-surface); border-radius:11px; padding:10px 15px; margin-block:12px; display:flex; flex-wrap:wrap; gap:8px }
+.gu p.gu-callout { color:var(--warning) }
+.gu-grid { display:grid; grid-template-columns:minmax(0,1.34fr) minmax(0,1fr); gap:16px }
+.gu :is(.gu-controller,.gu-fleet,.gu-pad) { display:flex; flex-direction:column }
+.gu-pad { padding:18px var(--gu-pad); gap:12px; flex:1; justify-content:space-between }
+.gu-controller .gu-pad { gap:17px }
+.gu-heading { gap:12px }
+.gu-heading small { display:block; margin-block-start:2px }
+.gu-symbol { width:45px; height:45px; border-radius:13px; display:grid; place-items:center; background:var(--hover); color:var(--accent); flex:none }
+.gu-symbol .panel-icon { width:24px; height:24px }
+.gu-heading .gu-tag { margin-inline-start:auto }
+.gu-tag {
+  display:inline-flex; align-items:center; gap:5px; background:var(--sub); color:var(--muted);
+  border-radius:7px; padding:4px 8px; font-size:.875rem; font-weight:550; max-width:100%
+}
+.gu-tag .panel-icon { width:15px; height:15px }
+.gu-tag:is([data-state="current"],[data-state="verified"],[data-state="newer"]) { background:var(--hover); color:var(--accent) }
+.gu-tag:is([data-state="eligible"],[data-state="active"]) { background:transparent; color:var(--gu-blue); padding-inline:0 }
+.gu-tag:is([data-state="incompatible"],[data-state="rejected"],[data-state="recovery"]) { background:var(--danger-surface); color:var(--danger) }
+.gu-tag:is([data-state="offline"],[data-state="paused"],[data-state="rolled_back"],[data-state="awaiting"]) { background:var(--warning-surface); color:var(--warning) }
+.gu-version { display:inline-flex; align-items:center; flex-wrap:wrap; gap:10px; color:var(--muted); font-size:1.1rem }
+.gu-version strong { color:var(--ink); font-size:1.57rem; line-height:1.3; font-weight:680 }
+.gu .gu-foot { padding:6px var(--gu-pad); gap:6px 22px; border-block-start:1px solid var(--line) }
+.gu-foot .gu-link { color:var(--muted) }
+.gu-stats { flex:1; gap:clamp(14px,2vw,35px); flex-wrap:nowrap }
+.gu-stats>div+div { flex:1 }
+.gu-donut { position:relative; width:108px; aspect-ratio:1; flex:none }
+.gu-donut svg { inline-size:100%; block-size:100%; display:block }
+.gu .gu-donut button { border-radius:50%; position:absolute; inset:16%; display:grid; place-content:center; gap:0; color:var(--ink); text-align:center }
+.gu-donut strong { font-size:1.62rem; font-weight:680; line-height:1.2 }
+.gu-donut small { font-size:.85rem }
+.gu-eligible { --segment:#5c72e3 }
+.gu-current { --segment:#0b9b83 }
+.gu-attention { --segment:var(--gu-gold) }
+.gu-donut circle[class] { stroke:var(--segment) }
+.gu .gu-stat { width:100%; gap:10px; padding:2px 4px; color:var(--ink); min-block-size:36px; font-weight:500; justify-content:start }
+.gu-stat i { border-radius:50%; width:9px; height:9px; flex:none; background:var(--segment) }
+.gu-stat strong { margin-inline-start:auto; font-size:1.08rem; font-weight:630 }
+.gu-stat .panel-icon { width:15px; color:var(--muted) }
+[dir=rtl] .gu-stat .panel-icon { transform:scaleX(-1) }
+.gu .gu-agents,.gu .gu-recent { margin-block-start:16px }
+.gu .gu-recent { padding:12px var(--gu-pad); gap:16px }
+.gu-summary { flex:1; min-width:110px }
+.gu-summary small { display:block; margin-block-start:5px }
+.gu-meter { display:flex; gap:1px; direction:ltr; height:7px; border-radius:8px; overflow:hidden }
+.gu-meter span { flex:1; background:var(--line) }
+.gu-meter [data-state=verified] { background:var(--success) }
+.gu-meter [data-state=active] { background:var(--gu-blue) }
+.gu-meter :is([data-state=awaiting],[data-state=rolled_back]) { background:var(--gu-gold) }
+.gu-meter :is([data-state=rejected],[data-state=recovery]) { background:var(--danger) }
+.gu .gu-history,.gu .gu-advanced { margin-block-start:12px }
+.gu-agents { scroll-margin-block-start:calc(var(--header-height) + 8px); overflow:clip }
+.gu-agents>.gu-between { padding:16px var(--gu-pad) 12px }
+.gu-tools { padding:0 var(--gu-pad) 15px; display:grid; gap:10px; grid-template-columns:minmax(140px,1.7fr) minmax(124px,.8fr) minmax(140px,.85fr) minmax(104px,.48fr) }
+.gu-tools label { position:relative }
+.gu-tools .panel-icon { position:absolute; inset-inline-start:12px; inset-block-start:12px; color:var(--muted); pointer-events:none }
+.gu-tools select { text-overflow:ellipsis }
+.gu-tools input[type=search] { padding-inline-start:37px; block-size:40px }
+.gu-row {
+  display:grid; align-items:center; gap:10px; padding:5px var(--gu-pad); padding-inline-start:9px;
+  grid-template-columns:36px minmax(148px,1.6fr) .85fr 1.07fr 1fr 1.18fr minmax(83px,.75fr);
+  font-size:var(--control-text); min-block-size:58px; border-block-end:1px solid var(--line)
+}
+.gu-row>label { display:grid; place-items:center; min-block-size:38px; cursor:pointer }
+.gu-row input[type=checkbox] { accent-color:var(--accent); width:16px; height:16px; margin:0 }
+.gu-row:hover { background:var(--sub) }
+.gu-row:has([name=picked]:checked) { background:var(--hover) }
+.gu-row :is(.gu-col-gu_contact,.gu-col-gu_group) { color:var(--muted) }
+.gu-command { text-align:end }
+.gu .gu-brief { min-block-size:42px; color:var(--ink); max-width:100%; gap:9px; justify-content:start }
+.gu-brief .gu-flag { flex:none; font-size:18px; line-height:1; color:var(--muted) }
+.gu-brief strong,.gu-brief small { display:block }
+.gu-brief strong { font-weight:610 }
+.gu-brief small { font-size:.85rem; font-weight:400 }
+.gu-row.gu-head { background:var(--sub); min-block-size:41px; padding-block:2px; color:var(--muted); border-block-start:1px solid var(--line); font-size:.86rem }
+.gu .gu-head button { color:var(--muted); font-size:inherit; gap:4px; padding:0; justify-content:start }
+.gu-head [aria-sort] button { color:var(--accent) }
+.gu-head .panel-icon { width:13px; height:13px }
+.gu-head [aria-sort=ascending] .panel-icon { transform:rotate(180deg) }
+.gu-scroll,.gu-targets { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; max-block-size:min(55vh,580px) }
+.gu-scroll:focus-visible { outline-offset:-3px }
+.gu-lower { padding:8px var(--gu-pad); min-block-size:41px; color:var(--muted); font-size:.9rem }
+.gu-lower span { margin-inline-end:auto }
+.gu-empty { text-align:center; padding:36px 10px; color:var(--muted) }
+.gu-empty a { margin-inline-start:12px }
+.gu [data-gu-drawer][open] { width:100% }
+.gu [data-gu-drawer][open]>.gu-sheet { margin-block:var(--s3); border:1px solid var(--line); padding:var(--s3); border-radius:var(--radius-small) }
+.gu .gu-decision,.gu-dialog {
+  max-inline-size:min(100%,42rem); padding:var(--s5); margin-inline:auto; background:var(--surface);
+  color:var(--ink); border:1px solid var(--line); border-radius:var(--radius-card); box-shadow:var(--shadow)
+}
+.gu .gu-dialog { width:min(calc(100vw - 24px),41rem); max-inline-size:none; max-block-size:90dvh; margin:auto; padding-block-end:18px; overscroll-behavior:contain; overflow:auto }
+.gu-dialog::backdrop { background:#101c2a66 }
+.gu-dialog>header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-block-end:12px; margin-block-end:14px; border-block-end:1px solid var(--line) }
+.gu-dialog>header>button { flex:none }
+.gu :is(.gu-sheet,.gu-decision form,[data-gu-results]) { display:grid; gap:var(--s4) }
+.gu .gu-notes { white-space:pre-wrap }
+.gu .gu-box { background:var(--sub); border:1px solid var(--line); border-radius:12px; padding:var(--s4) }
+.gu-box small { display:block; margin-block-start:7px }
+.gu :is(.gu-sheet,.gu-decision) .gu-version strong { font-size:1.2rem }
+.gu :is(.gu-sheet,.gu-decision) .gu-version { font-size:1rem }
+.gu :is(.gu-sheet,.gu-decision) label.gu-line { display:flex; flex-direction:row }
+.gu .gu-actions,.gu .gu-decision .gu-actions {
+  position:sticky; inset-block-end:-18px; z-index:1; display:flex; flex-wrap:wrap; justify-content:end; gap:8px;
+  padding-block:14px max(16px,env(safe-area-inset-bottom)); background:var(--surface); border-block-start:1px solid var(--line)
+}
+.gu form.gu-actions:not(:has(button)) { display:none }
+.gu-actions .danger-button { margin-inline-end:auto }
+.gu .gu-targets { max-block-size:180px; border-block:1px solid var(--line) }
+.gu .gu-targets:focus-visible { outline-offset:-2px }
+.gu .gu-item { padding:8px 3px; font-size:var(--control-text); min-block-size:42px }
+.gu-item+.gu-item { border-block-start:1px solid var(--line) }
+.gu-decision .gu-line { flex-wrap:nowrap; align-items:start; gap:12px }
+.gu-decision .gu-line .panel-icon { color:var(--accent); margin-block-start:3px }
+.gu-decision [name=batch] { width:7rem }
+.gu-decision .gu-artifact { margin-block:8px 16px }
+.gu-timeline { list-style:none; padding:0; margin:0 }
+.gu-timeline li { display:flex; gap:10px; align-items:center; min-height:36px; color:var(--muted); font-size:var(--control-text) }
+.gu-timeline li[data-state=verified] { color:var(--accent) }
+.gu-timeline li[data-state=active] { color:var(--gu-blue); font-weight:640 }
+.gu-timeline li:is([data-state=recovery],[data-state=rejected]) { color:var(--danger) }
+.gu-timeline li>span { width:17px; text-align:center }
+.gu .gu-advanced > .card { padding:var(--card-inset) }
+@container updates (max-width:920px) {
+ .gu-grid { gap:12px; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) }
+ .gu-row { grid-template-columns:31px minmax(132px,1.45fr) .75fr 1fr 1fr 1.15fr minmax(76px,.75fr); gap:6px; padding-inline-start:5px }
+ .gu-heading { gap:8px }
+ .gu .gu-stat { gap:6px }
+ .gu-donut { width:91px }
+ .gu-version { gap:7px }
+ .gu-version strong { font-size:1.4rem }
+ .gu-tools { gap:7px }
+ .gu .gu-foot { gap:5px 15px }
+}
+@container updates (max-width:735px) {
+ .gu-grid { grid-template-columns:minmax(0,1fr) }
+ .gu-fleet .gu-pad { padding-block:13px; gap:9px }
+ .gu-tools label { grid-column:1/-1 }
+ .gu-tools { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,.85fr) }
+ .gu-row { grid-template-columns:32px minmax(128px,1.4fr) 1fr 1.13fr minmax(76px,.75fr) }
+ .gu-row :is(.gu-col-gu_group,.gu-col-gu_contact) { display:none }
+ .gu .gu-brief small { display:none }
+ .gu-identity:has(details[open]) { grid-column:1/-1 }
+ .gu .gu-recent { gap:9px }
+}
+@container updates (max-width:540px) {
+ .gu .page-head { gap:8px }
+ .gu .gu-meta { font-size:.86rem }
+ .gu-grid { gap:11px }
+ .gu-symbol { width:35px; height:35px; border-radius:10px }
+ .gu-symbol .panel-icon { width:21px; height:21px }
+ .gu-controller .gu-pad { padding-block:14px; gap:13px }
+ .gu-controller .gu-heading { gap:8px }
+ .gu .gu-foot { justify-content:space-between; padding-block:3px; gap:5px 10px }
+ .gu :is(.gu-foot .gu-link,.gu-buttons button,.gu-row .gu-link,.gu-tools select) { font-size:.86rem }
+ .gu-donut strong { font-size:1.42rem }
+ .gu .gu-stat { min-block-size:32px; gap:9px }
+ .gu-agents>.gu-between { padding-block:13px 8px }
+ .gu .gu-buttons { width:100%; gap:7px }
+ .gu-buttons button { flex:auto; padding-inline:7px }
+ .gu-tools { padding-block-end:12px; gap:8px 6px }
+ .gu-tools select { padding-inline-start:7px }
+ .gu-tools input[type=search] { font-size:1.1rem }
+ .gu-row.gu-head { grid-template-columns:30px 1fr 1fr; min-block-size:36px }
+ .gu-head :is(.gu-col-gu_installed,.gu-command) { display:none }
+ .gu-head .gu-col-gu_status { text-align:end }
+ .gu-scroll .gu-row {
+  grid-template-columns:30px minmax(0,1fr) minmax(78px,auto);
+  grid-template-areas:"box id state" "box ver action"; padding-block:9px; gap:1px 6px
+ }
+ .gu-scroll .gu-row>label { grid-area:box; min-block-size:48px }
+ .gu-identity { grid-area:id }
+ .gu .gu-brief { min-block-size:29px; gap:7px }
+ .gu-col-gu_installed { grid-area:ver; padding-inline-start:26px; color:var(--muted) }
+ .gu-scroll .gu-col-gu_status { grid-area:state; justify-self:end; max-inline-size:130px }
+ .gu-scroll .gu-command { grid-area:action }
+ .gu-row .gu-tag { font-size:.82rem; padding:3px 5px }
+ .gu-recent .gu-summary { flex-basis:100% }
+ .gu .gu-decision,.gu .gu-dialog { padding:14px }
+ .gu .gu-actions,.gu .gu-decision .gu-actions { inset-block-end:-14px }
+}
+@container updates (max-width:355px) {
+ .gu-symbol { display:none }
+ .gu-version { gap:6px; font-size:1rem }
+ .gu-version strong { font-size:1.29rem }
+ .gu-heading .gu-tag .panel-icon,.gu-buttons .panel-icon { display:none }
+ .gu-tools { grid-template-columns:1fr 1fr }
+ .gu-tools select[name=filter] { grid-column:1/3; grid-row:3 }
+ .gu .gu-stat { gap:5px; font-size:.84rem }
+ .gu-donut { width:74px }
+ .gu-donut strong { font-size:1.2rem }
+ .gu .gu-stats { gap:8px }
+ .gu-scroll .gu-col-gu_status { max-inline-size:100px }
+}

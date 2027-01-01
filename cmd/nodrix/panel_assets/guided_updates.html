@@ -1,0 +1,353 @@
+{{define "guided_updates"}}
+{{$d:=.Ops.Updates.Guided}}
+<div class="gu" data-guided-updates data-close="{{t .Lang "gu_close"}}">
+ <div class="section-head page-head">
+  <h1>{{t .Lang "settings"}}</h1>
+  <form action="/settings/updates" method="post" class="busy-form" data-working="{{t .Lang "gu_working"}}">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <button name="guided" value="check" {{if $d.Running}}disabled{{end}}>{{template "panel_icon" "refresh"}}{{t .Lang "gu_check"}}</button>
+  </form>
+ </div>
+ {{template "settings_tabs" .}}
+ {{with .Ops.Updates.CheckURL}}<a class="button" href="{{.}}">{{t $.Lang "update_check"}}</a>{{end}}
+ {{if and $d.Detail $d.Run}}
+  {{if $d.Review}}{{template "gu_review" .}}{{else}}{{template "gu_run" .}}{{end}}
+ {{else}}
+  {{template "gu_release" .}}
+  <div class="gu-grid">{{template "gu_controller" .}}{{template "gu_fleet" .}}</div>
+  {{template "gu_recent" .}}
+  {{template "gu_agents" .}}
+  <details class="gu-advanced"><summary>{{t .Lang "gu_advanced"}}</summary>{{template "update_controller_advanced" .}}</details>
+ {{end}}
+</div>
+{{end}}
+
+{{define "gu_context"}}
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{with .Ops.Updates.Guided}}
+<input type="hidden" name="source" value="{{.Source}}">
+<input type="hidden" name="channel" value="{{.Channel}}">
+<input type="hidden" name="release" value="{{.Release}}">
+{{end}}
+{{end}}
+
+{{define "gu_release"}}
+{{$d:=.Ops.Updates.Guided}}
+<div class="gu-meta">
+ <div class="gu-line" role="status">
+  {{template "panel_icon" "clock"}}
+  <span>{{if $d.CheckError}}{{t .Lang "gu_cached"}}{{else}}{{t .Lang "gu_checked"}}{{end}} <bdi dir="ltr">{{date $d.Checked}}</bdi></span>
+  {{with $d.Source}}<span>·</span><bdi dir="ltr">{{if eq . "github"}}GitHub{{else}}{{.}}{{end}}</bdi>{{end}}
+  {{with $d.Channel}}<span>·</span><bdi dir="ltr">{{.}}</bdi>{{end}}
+  <span>·</span><span>{{if $d.Auto}}{{t .Lang "gu_daily"}}{{else}}{{t .Lang "gu_manual"}}{{end}}</span>
+ </div>
+ <details data-gu-drawer><summary class="gu-link">{{template "panel_icon" "settings"}}{{t .Lang "gu_settings"}}</summary>
+  <form class="gu-sheet fields" action="/settings/updates" method="post">
+   <input type="hidden" name="csrf" value="{{.CSRF}}">
+   <label>{{t .Lang "gu_source"}}<select name="source" dir="ltr" data-gu-source>
+    {{range $d.Sources}}<option value="{{.}}" {{if eq $d.Source .}}selected{{end}} {{if $d.LocalSource .}}data-offline{{end}}>{{if eq . "github"}}GitHub{{else}}{{.}}{{end}}</option>{{end}}
+   </select></label>
+   <label>{{t .Lang "gu_channel_field"}}<select name="channel" dir="ltr"><option value="stable" {{if eq $d.Channel "stable"}}selected{{end}}>Stable</option><option value="preview" {{if eq $d.Channel "preview"}}selected{{end}}>Preview</option></select></label>
+   {{if $d.Release}}<span>{{t .Lang "gu_target"}} · <bdi dir="ltr">{{$d.Release}}</bdi></span>{{end}}
+   <label class="gu-line"><input type="checkbox" name="auto" value="yes" {{if $d.Auto}}checked{{end}}>{{t .Lang "gu_auto"}}</label>
+   <p>{{t .Lang "gu_auto_hint"}}</p><p>{{t .Lang "gu_trusted"}}</p>
+   <div class="gu-actions"><button class="primary" name="guided" value="preferences" {{if $d.Running}}disabled{{end}}>{{template "panel_icon" "refresh"}}{{t .Lang "gu_save"}}</button></div>
+  </form>
+ </details>
+</div>
+{{with $d.CheckError}}<p class="gu-callout" role="alert">{{template "panel_icon" "alert"}}<span>{{updateLabel $.Lang .}}</span></p>{{end}}
+{{end}}
+
+{{define "gu_controller"}}
+{{$d:=.Ops.Updates.Guided}}{{$c:=$d.Controller}}
+<section class="card gu-controller">
+ <div class="gu-pad">
+  <div class="gu-line gu-heading">
+   <span class="gu-symbol">{{template "panel_icon" "nodes"}}</span>
+   <div><h2>{{t .Lang "gu_panel"}}</h2><small dir="ltr">Controller{{if $c.OS}} · {{$c.OS}} {{$c.Arch}}{{end}}</small></div>
+   {{if and $d.CanReview (eq $c.State "eligible")}}<span class="gu-tag" data-state="current">{{template "panel_icon" "spark"}}{{t .Lang "gu_available"}}</span>
+   {{else if $c.State}}<span class="gu-tag" data-state="{{$c.State}}">{{updateLabel .Lang $c.State}}</span>{{end}}
+  </div>
+  {{if and $c.Reason (ne $c.Reason $d.CheckError)}}<p>{{updateLabel .Lang $c.Reason}}</p>{{end}}
+  <div class="gu-between">
+   <div class="gu-version" dir="ltr">
+    {{if and $d.Release (ne $c.State "current") (ne $c.State "newer")}}
+     <span>{{or $c.Version "—"}}</span>{{template "panel_icon" "arrow-right"}}<strong>{{$d.Release}}</strong>
+    {{else}}<strong>{{or $c.Version "—"}}</strong>{{end}}
+   </div>
+   {{if and (eq $c.State "eligible") $d.CanReview}}
+   <form method="post" action="/settings/updates">
+    {{template "gu_context" .}}
+    <button name="guided" value="review-controller" class="primary">{{template "panel_icon" "cloud-upload"}}{{t .Lang "gu_panel_update"}}</button>
+   </form>
+   {{end}}
+  </div>
+ </div>
+ <div class="gu-foot">
+  {{if $d.Release}}<details data-gu-drawer><summary class="gu-link">{{template "panel_icon" "operations"}}{{t .Lang "gu_notes"}}</summary>
+   <div class="gu-sheet">
+    <h3 dir="ltr"><bdi>{{$d.Release}}</bdi></h3>
+    <p class="gu-notes" dir="auto">{{or $d.Notes "—"}}</p>
+    <p>{{updateLabel .Lang $c.State}}{{with $c.Reason}} · {{updateLabel $.Lang .}}{{end}}</p>
+    {{template "gu_artifact" (dict "lang" .Lang "item" $c)}}
+   </div>
+  </details>{{end}}
+  <details data-gu-drawer><summary class="gu-link">{{template "panel_icon" "terminal"}}{{t .Lang "gu_cli"}}</summary>
+   <div class="gu-sheet">
+    <h3>{{t .Lang "gu_cli_intro"}}</h3>
+    <div class="gu-between gu-box" data-copy-field>
+     <code tabindex="0" dir="ltr" id="gu-cli">nodrix update</code>
+     <button type="button" class="gu-link" hidden data-copy-target="gu-cli" data-copy-success="{{t .Lang "onboarding_copied"}}" data-copy-manual="{{t .Lang "onboarding_copy_manual"}}">{{template "panel_icon" "copy"}}{{t .Lang "onboarding_copy"}}</button>
+     <span role="status" data-copy-status></span>
+    </div>
+    <p>{{t .Lang "gu_cli_help"}}</p>
+   </div>
+  </details>
+ </div>
+</section>
+{{end}}
+
+{{define "gu_artifact"}}
+{{with .item}}<dl class="gu-artifact">
+ {{if .OS}}<dt>{{t $.lang "update_platform"}}</dt><dd><bdi dir="ltr">{{.OS}}/{{.Arch}}</bdi></dd>{{end}}
+ {{if .Bytes}}<dt>{{t $.lang "update_size"}}</dt><dd><bdi dir="ltr">{{storageBytes .Bytes}} · {{.Bytes}} B</bdi></dd>{{end}}
+ {{if .SHA256}}<dt>SHA-256</dt><dd><bdi class="mono" dir="ltr">{{.SHA256}}</bdi></dd>{{end}}
+</dl>{{end}}
+{{end}}
+{{define "gu_fleet"}}
+{{$d:=.Ops.Updates.Guided}}{{$counts:=$d.Counts}}
+<section class="card gu-fleet">
+ <div class="gu-pad">
+  <h2>{{t .Lang "gu_versions"}}</h2>
+  <div class="gu-stats">
+   <div class="gu-donut">
+    <svg aria-hidden="true" viewBox="0 0 116 116" fill="none" stroke-width="11" transform="rotate(-90)">
+     <circle cx="58" cy="58" r="48" stroke="var(--line)"/>
+     {{range $d.Segments}}<circle cx="58" cy="58" r="48" pathLength="100" class="gu-{{.State}}" stroke-dasharray="{{.Span}} 100" stroke-dashoffset="{{.Offset}}"/>{{end}}
+    </svg>
+    <button type="button" data-gu-filter="" aria-label="{{t .Lang "gu_all"}}"><strong>{{len $d.Nodes}}</strong><small>{{t .Lang "gu_agents"}}</small></button>
+   </div>
+   <div>
+    {{range $state:=$d.Categories}}<button type="button" class="gu-stat" data-gu-filter="{{$state}}"><i class="gu-{{$state}}" aria-hidden="true"></i>{{updateLabel $.Lang $state}}<strong>{{index $counts $state}}</strong>{{template "panel_icon" "chevron-right"}}</button>{{end}}
+   </div>
+  </div>
+ </div>
+</section>
+{{end}}
+
+{{define "gu_agents"}}
+{{$d:=.Ops.Updates.Guided}}{{$q:=$d.Query}}
+<form method="post" action="/settings/updates#gu-agents" id="gu-agents" class="card gu-agents" {{if not $d.CanReview}}data-read-only{{end}}>
+ {{template "gu_context" .}}
+ <div class="gu-between">
+  <h2>{{t .Lang "gu_agents_title"}}</h2>
+  {{if $d.Nodes}}<div class="gu-line gu-buttons">
+   <button name="guided" value="clear" class="gu-link">{{t .Lang "gu_clear"}}</button>
+   <button name="guided" value="mark" title="{{t .Lang "gu_mark_all"}}" {{if not $d.CanReview}}disabled{{end}}>{{template "panel_icon" "check"}}{{t .Lang "gu_mark"}}</button>
+   <button name="guided" value="review-agents" data-chosen="{{t .Lang "gu_selected"}}" data-group="{{t .Lang "gu_group_update"}}" {{if not $d.CanReview}}disabled{{end}}>{{template "panel_icon" "cloud-upload"}}<span aria-live="polite">{{t .Lang "gu_group_update"}}</span></button>
+  </div>{{end}}
+ </div>
+ {{if $d.Nodes}}
+ <div class="gu-tools">
+  <label>{{template "panel_icon" "search"}}<input type="search" name="search" value="{{$q.Search}}" aria-label="{{t .Lang "gu_search"}}" placeholder="{{t .Lang "gu_search"}}" autocomplete="off"></label>
+  <select name="group" aria-label="{{t .Lang "gu_group"}}"><option value="">{{t .Lang "gu_groups"}}</option>{{range $d.Groups}}<option value="{{.}}" {{if eq . $q.Group}}selected{{end}}>{{.}}</option>{{end}}</select>
+  <select name="filter" aria-label="{{t .Lang "gu_status"}}"><option value="">{{t .Lang "gu_statuses"}}</option>{{range $d.Categories}}<option value="{{.}}" {{if eq . $q.Filter}}selected{{end}}>{{updateLabel $.Lang .}}</option>{{end}}</select>
+  <select name="rows" aria-label="{{t .Lang "gu_rows"}}" hidden>{{range $d.Limits}}<option value="{{.}}">{{.}} {{t $.Lang "gu_per_page"}}</option>{{end}}</select>
+  <button name="guided" value="filter">{{t .Lang "gu_filter"}}</button>
+ </div>
+ <div role="table" aria-label="{{t .Lang "gu_agents_title"}}">
+  <div role="row" class="gu-row gu-head">
+   <label role="columnheader"><input type="checkbox" data-gu-master hidden aria-label="{{t .Lang "gu_mark_all"}}" title="{{t .Lang "gu_mark_all"}}"></label>
+   {{range $key:=$d.Columns}}<div role="columnheader" class="gu-col-{{$key}}"><button type="button" data-gu-sort="{{$key}}">{{t $.Lang $key}}{{template "panel_icon" "sort"}}</button></div>{{end}}
+   <div role="columnheader" class="gu-command">{{t .Lang "gu_action"}}</div>
+  </div>
+  <div role="rowgroup" class="gu-scroll" tabindex="0">
+   {{range $d.Nodes}}
+    {{$ready:=and $d.CanReview (eq .State "eligible")}}
+    <div class="gu-row" role="row" data-search="{{.SearchText}}" data-category="{{.Category}}" data-name="{{or .Name .ID}}" data-version="{{.Version}}" data-time="{{.Seen.Unix}}" {{if not ($d.Matches .)}}hidden{{end}}>
+     <label role="cell"><input type="checkbox" name="picked" value="{{.ID}}" aria-label="{{t $.Lang "gu_select"}} {{.ID}}" {{if and $ready (index $d.Selected .ID)}}checked{{end}} {{if not $ready}}disabled{{end}}></label>
+     <div role="cell" class="gu-identity">
+      <details data-gu-drawer><summary class="gu-brief">
+       <span class="gu-flag" aria-hidden="true">{{with .Flag}}{{.}}{{else}}{{template "panel_icon" "globe"}}{{end}}</span>
+       <span><strong><bdi>{{or .Name .ID}}</bdi></strong><small>{{if and .Name (ne .Name .ID)}}<bdi dir="ltr">{{.ID}}</bdi> · {{end}}<bdi>{{or .Location .Address "—"}}</bdi></small></span>
+      </summary>
+      <div class="gu-sheet">
+       <div class="gu-between"><bdi dir="ltr">{{.ID}}</bdi>{{template "gu_badge" (dict "lang" $.Lang "item" .)}}</div>
+       <dl><dt>{{t $.Lang "gu_group"}}</dt><dd>{{range .Memberships}}<bdi>{{.}}</bdi> {{else}}—{{end}}</dd>
+        <dt>{{t $.Lang "gu_installed"}}</dt><dd><bdi dir="ltr">{{or .Version "—"}}</bdi></dd>
+        <dt>{{t $.Lang "gu_target"}}</dt><dd><bdi dir="ltr">{{or $d.Release "—"}}</bdi></dd>
+        <dt>{{t $.Lang "update_last"}}</dt><dd><bdi dir="ltr">{{date .Seen}}</bdi></dd>
+       </dl>
+       {{with .Reason}}<p class="gu-callout">{{updateLabel $.Lang .}}</p>{{end}}
+       {{template "gu_artifact" (dict "lang" $.Lang "item" .)}}
+       <div class="gu-actions"><a class="button" href="/nodes/{{.ID}}">{{t $.Lang "gu_open_node"}}</a><a class="button" href="/settings/updates?node={{.ID}}">{{t $.Lang "gu_advanced"}}</a>
+        {{if $ready}}<button class="primary" name="one" form="gu-agents" value="{{.ID}}">{{t $.Lang "gu_update"}}</button>{{end}}
+       </div>
+      </div>
+      </details>
+     </div>
+     <div role="cell" class="gu-col-gu_group">{{range .Memberships}}<bdi>{{.}}</bdi> {{else}}—{{end}}</div>
+     <div role="cell" class="gu-col-gu_installed"><bdi dir="ltr">{{or .Version "—"}}</bdi></div>
+     <div role="cell" class="gu-col-gu_contact"><bdi dir="ltr" title="{{date .Seen}}">{{.Contact}}</bdi></div>
+     <div role="cell" class="gu-col-gu_status">{{template "gu_badge" (dict "lang" $.Lang "item" .)}}</div>
+     <div role="cell" class="gu-command">
+      {{if $ready}}<button name="one" value="{{.ID}}" class="gu-link">{{t $.Lang "gu_update"}}</button>
+      {{else}}<a class="gu-link" data-gu-details href="/settings/updates?node={{.ID}}">{{t $.Lang "gu_details"}}</a>{{end}}
+     </div>
+    </div>
+   {{end}}
+  </div>
+ </div>
+ <div class="gu-empty" data-gu-empty {{if $d.HasMatches}}hidden{{end}}>{{t .Lang "gu_none"}} <a href="/settings/updates">{{t .Lang "gu_reset"}}</a></div>
+ <div class="gu-lower" hidden>
+  <span role="status"><bdi dir="ltr" data-gu-range></bdi> {{t .Lang "gu_of"}} <bdi data-gu-total></bdi></span>
+  <button type="button" class="gu-link" data-gu-more>{{t .Lang "gu_more"}}{{template "panel_icon" "chevron-down"}}</button>
+  <button type="button" data-gu-page="-1">{{t .Lang "gu_previous"}}</button>
+  <button type="button" data-gu-page="1">{{t .Lang "gu_next"}}</button>
+ </div>
+ {{else}}<p class="gu-empty">{{t .Lang "gu_empty"}}</p>{{end}}
+</form>
+{{end}}
+
+{{define "gu_badge"}}
+{{with .item}}<span class="gu-tag" data-state="{{.State}}" title="{{updateLabel $.lang .Reason}}">
+ {{if eq .State "eligible"}}{{template "panel_icon" "cloud-upload"}}{{else if or (eq .State "verified") (eq .State "current")}}{{template "panel_icon" "check"}}{{else if or (eq .State "rejected") (eq .State "recovery")}}{{template "panel_icon" "alert"}}{{end}}
+ {{updateLabel $.lang .State}}</span>{{end}}
+{{end}}
+{{define "gu_recent"}}
+{{$d:=.Ops.Updates.Guided}}
+{{with $d.Run}}
+<section class="card gu-recent" data-update-run="{{.Operation}}" {{if .InProgress}}data-gu-follow="{{.URL}}"{{end}}>
+ <div>{{template "gu_badge" (dict "lang" $.Lang "item" .)}} <bdi dir="ltr">{{.Operation}}</bdi></div>
+ <div class="gu-summary">{{template "gu_meter" (dict "lang" $.Lang "run" .)}}</div>
+ <a class="button" href="{{.URL}}">{{t $.Lang "gu_progress"}}</a>
+</section>
+{{end}}
+{{with $d.History}}<details data-gu-drawer class="gu-history">
+ <summary class="gu-link">{{template "panel_icon" "clock"}}{{t $.Lang "gu_history"}}</summary>
+ <div class="gu-sheet">{{range .}}<a class="gu-between gu-item" href="{{.URL}}">
+  <span><bdi dir="ltr">{{.Operation}}</bdi> · <bdi dir="ltr">{{.Release}}</bdi></span>{{template "gu_badge" (dict "lang" $.Lang "item" .)}}
+ </a>{{end}}</div>
+</details>{{end}}
+{{end}}
+
+{{define "gu_meter"}}
+{{with .run}}
+<div class="gu-meter" aria-hidden="true">{{range .Nodes}}<span data-state="{{.State}}"></span>{{end}}</div>
+<small><bdi dir="ltr">{{.Verified}} / {{len .Nodes}}</bdi> {{t $.lang "gu_verified"}}</small>
+{{end}}
+{{end}}
+
+{{define "gu_review"}}
+{{$d:=.Ops.Updates.Guided}}{{$r:=$d.Run}}
+<section class="card gu-decision" data-gu-review>
+ <h2>{{if $r.Controller}}{{t .Lang "gu_panel_update"}}{{else if gt (len $r.Nodes) 1}}{{t .Lang "gu_group_update"}}{{else}}{{t .Lang "update_agent"}}{{end}}</h2>
+ <form method="post" action="/settings/updates" data-gu-confirm="{{$r.URL}}" data-gu-uncertain="{{t .Lang "gu_pending"}}">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="intent" value="{{$d.Review}}">
+  <input type="hidden" name="proof" value="{{$d.Signature}}">
+  <input type="hidden" name="update" value="{{$r.Operation}}">
+  <div class="gu-box">
+   <div class="gu-between">
+    <strong>{{if $r.Controller}}{{t .Lang "gu_panel"}}{{else}}{{t .Lang "gu_targets"}} · {{len $r.Nodes}}{{end}}</strong>
+    <div class="gu-version" dir="ltr">
+     {{if eq (len $r.Nodes) 1}}<span>{{or (index $r.Nodes 0).Version "—"}}</span>{{template "panel_icon" "arrow-right"}}{{end}}
+     <strong>{{$r.Release}}</strong>
+    </div>
+   </div>
+   <small><bdi dir="ltr">{{$r.Source}}</bdi> · <bdi dir="ltr">{{$r.Operation}}</bdi></small>
+  </div>
+  {{with $r.Outside}}<p class="gu-callout">{{t $.Lang "gu_outside"}} ({{len .}}) {{range .}}<bdi dir="ltr">{{.}}</bdi> {{end}}</p>{{end}}
+  {{if not $r.Controller}}
+   <div class="gu-targets" tabindex="0">{{range $r.Nodes}}<div class="gu-between gu-item">
+    <span>{{if and .Name (ne .Name .ID)}}<bdi>{{.Name}}</bdi> · {{end}}<bdi dir="ltr">{{.ID}}</bdi></span>
+    <bdi dir="ltr">{{or .Version "—"}}</bdi>
+   </div>{{end}}</div>
+  {{end}}
+  {{with $r.Excluded}}<details><summary>{{t $.Lang "gu_excluded"}} ({{len .}})</summary><div class="gu-targets" tabindex="0">
+   {{range .}}<div class="gu-between gu-item"><bdi dir="ltr">{{.ID}} · {{.Version}}</bdi> {{updateLabel $.Lang (or .Reason .State)}}</div>{{end}}
+  </div></details>{{end}}
+  {{if and (not $r.Controller) (gt (len $r.Nodes) 1)}}
+   <label class="gu-between">{{t .Lang "gu_batch"}}<input dir="ltr" name="batch" type="number" min="1" value="{{or $r.Batch 5}}" list="gu-batches" required></label>
+   <datalist id="gu-batches"><option value="1"><option value="3"><option value="5"><option value="10"></datalist>
+   <p>{{t .Lang "gu_pilot"}} · <bdi dir="ltr">{{(index $r.Nodes 0).ID}}</bdi>. {{t .Lang "gu_pilot_help"}}</p>
+  {{end}}
+  <h3>{{t .Lang "gu_before"}}</h3>
+  {{if $r.Controller}}<div class="gu-line">{{template "panel_icon" "nodes"}}<p>{{t .Lang "gu_impact"}}</p></div>{{end}}
+  <div class="gu-line">{{template "panel_icon" "backup"}}<div><strong>{{t .Lang "gu_backup_title"}}</strong>
+   {{with $d.Backup}}<div><bdi dir="ltr" class="mono">{{.}}</bdi></div>{{end}}<p>{{t .Lang "gu_backup_help"}}</p>
+  </div></div>
+  <div class="gu-line">{{template "panel_icon" "clock"}}<div>
+   {{if $r.Controller}}<strong>{{t .Lang "gu_interruption"}}</strong><p>{{t .Lang "gu_interruption_help"}}</p>
+   {{else}}<p>{{t .Lang "gu_disconnect"}}</p>{{end}}
+  </div></div>
+  <details><summary>{{t .Lang "gu_technical"}}</summary>
+   {{range $r.Nodes}}{{if not $r.Controller}}<bdi dir="ltr">{{.ID}}</bdi>{{end}}
+   {{template "gu_artifact" (dict "lang" $.Lang "item" .)}}{{end}}
+  </details>
+  <div class="gu-actions">
+   <a class="button" href="/settings/updates">{{t .Lang "cancel"}}</a>
+   <button class="primary" name="guided" value="apply">{{if $r.Controller}}{{t .Lang "gu_confirm"}}{{else}}{{t .Lang "gu_confirm_agents"}} ({{len $r.Nodes}}){{end}}</button>
+  </div>
+ </form>
+ <p role="status" data-gu-reconnect hidden>{{t .Lang "gu_pending"}} <a href="{{$r.URL}}">{{t .Lang "update_check"}}</a></p>
+</section>
+{{end}}
+
+{{define "gu_run"}}
+{{$d:=.Ops.Updates.Guided}}{{$r:=$d.Run}}
+<section class="card gu-decision" data-update-run="{{$r.Operation}}" {{if $r.InProgress}}data-gu-follow="{{$r.URL}}"{{end}}>
+ <h2>{{if $r.Controller}}{{t .Lang "gu_panel"}}{{else}}{{t .Lang "gu_agents"}} · {{len $r.Nodes}}{{end}}</h2>
+ <div data-gu-results>
+  <div class="gu-between"><bdi dir="ltr">{{$r.Operation}}</bdi><bdi dir="ltr">{{$r.Source}} · {{$r.Release}}</bdi></div>
+  <div class="gu-between" role="status" data-gu-status>
+   {{template "gu_badge" (dict "lang" .Lang "item" $r)}}
+   {{with $r.Reason}}<span>{{updateLabel $.Lang .}}</span>{{end}}
+  </div>
+  <div class="gu-summary">{{template "gu_meter" (dict "lang" .Lang "run" $r)}}</div>
+  {{if or $r.Controller (eq (len $r.Nodes) 1)}}
+   <ol class="gu-timeline">
+    {{range $step:=$r.Phases}}{{$state:=$r.StepStatus $step}}<li data-state="{{$state}}">
+     {{if eq $state "verified"}}{{template "panel_icon" "check"}}{{else if eq $state "active"}}{{template "panel_icon" "clock"}}{{else if $state}}{{template "panel_icon" "alert"}}{{else}}<span>—</span>{{end}}
+     {{updateLabel $.Lang $step}}{{if $state}} · {{updateLabel $.Lang $state}}{{end}}
+    </li>{{end}}
+   </ol>
+  {{end}}
+  {{if gt $r.Batch 0}}<div>{{t .Lang "gu_batch"}} · {{$r.Batch}}</div>{{end}}
+  <div class="gu-targets" tabindex="0">
+   {{range $r.Nodes}}
+    <div class="gu-item">
+     <div class="gu-between">
+      <bdi dir="ltr">{{if $r.Controller}}Controller{{else}}{{.ID}}{{end}} · {{.Version}}</bdi>
+      {{template "gu_badge" (dict "lang" $.Lang "item" .)}}
+     </div>
+     {{with .Reason}}<p>{{updateLabel $.Lang .}}</p>{{end}}
+     {{if and .Operation (not $r.Controller)}}<a href="/settings/updates?node={{.ID}}&amp;operation={{.Operation}}"><bdi dir="ltr">{{.Operation}}</bdi></a>{{end}}
+    </div>
+   {{end}}
+  </div>
+  {{with $r.RecoveryOperation}}<p>{{t $.Lang "gu_recovery_id"}} · <bdi dir="ltr">{{.}}</bdi></p>{{end}}
+  {{if eq $r.State "verified"}}<p>{{if $r.Controller}}{{t .Lang "gu_panel_verified"}}{{else}}{{t .Lang "gu_agents_verified"}}{{end}}</p>
+  {{else if eq $r.State "rolled_back"}}<p>{{t .Lang "gu_restored"}}</p>
+  {{else if eq $r.State "recovery"}}<p>{{t .Lang "gu_recovery_required"}}</p>
+  {{else if eq $r.State "awaiting"}}<p>{{t .Lang "gu_pending"}}</p>
+  {{else if eq $r.State "paused"}}<p>{{t .Lang "gu_paused_help"}}</p>{{end}}
+ </div>
+ <p data-gu-reconnect role="status" hidden>{{t .Lang "gu_pending"}}</p>
+ <form class="gu-actions" method="post" action="/settings/updates" data-gu-controls>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="update" value="{{$r.Operation}}">
+  <input type="hidden" name="revision" value="{{$r.Revision}}">
+  <input type="hidden" name="proof" value="{{$d.Signature}}">
+  {{if $r.CanStop}}<button name="guided" value="stop" class="danger-button">{{t .Lang "gu_stop"}}</button>{{end}}
+  {{if $r.CanPause}}<button name="guided" value="pause">{{template "panel_icon" "pause"}}{{t .Lang "gu_pause"}}</button>{{end}}
+  {{if $r.CanResume}}<button name="guided" value="resume">{{template "panel_icon" "play"}}{{t .Lang "gu_resume"}}</button>{{end}}
+  {{if $r.CanReconcile}}<button name="guided" value="reconcile">{{t .Lang "gu_reconcile"}}</button>{{end}}
+  {{if and $r.CanRetry (not $r.Controller)}}<button class="primary" name="guided" value="retry">{{t .Lang "gu_retry"}}</button>{{end}}
+ </form>
+ <div class="gu-between">
+  <a class="back-link" href="/settings/updates">{{template "panel_icon" "chevron-right"}}{{t .Lang "gu_back"}}</a>
+  <a class="button" href="{{$r.URL}}" data-native-navigation>{{template "panel_icon" "refresh"}}{{t .Lang "update_check"}}</a>
+ </div>
+</section>
+{{end}}
