@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -90,5 +91,59 @@ func TestControllerIngressRetryLoopbackOnly(t *testing.T) {
 	got, ok, err := retryControllerDashboard(context.Background(), prior, bindAnswers(t, "3", "", "", "0.0.0.0:8080", "3", "", "", "127.0.0.1:8080"))
 	if err != nil || !ok || got.PanelListen != "127.0.0.1:8080" || got.PanelURL != prior.PanelURL || !got.DashboardIngress {
 		t.Fatalf("selection %+v err %v", got, err)
+	}
+}
+
+func TestControllerDomainRetryBeforeTLS(t *testing.T) {
+	prior := controllerHostSelection{IP: "192.0.2.1", PanelURL: "https://192.0.2.1", Certificate: "/cert", Key: "/key", Owner: "owner"}
+	label := strings.Repeat("a", 63)
+	invalid := []string{
+		"192.0.2.7", "2001:db8::7", "999.1.2.3", "a..test", "a-.test", "a.-test",
+		"_bad.test", "panel.test:443", "panel", "*.test", "panel.test.", "panel.test/path",
+		label + "x.test", strings.Repeat(label+".", 3) + strings.Repeat("z", 62),
+		"１９２.０.２.７", "https://panel.test", "panel.test?x", "panel@test.test",
+	}
+	for _, name := range append(invalid, "panel.test ") {
+		p := controllerHostSelection{ACMEDomain: name, AcceptACMETerms: true}
+		if selectHostACME(&p) == nil {
+			t.Errorf("accepted malformed ACME domain %q", name)
+		}
+	}
+	for _, valid := range []string{"Panel-1.test", "bücher.test", "xn--bcher-kva.test", strings.Repeat(label+".", 3) + strings.Repeat("Z", 61)} {
+		answers := append([]string{"2"}, invalid...)
+		answers = append(answers, valid, "", "y")
+		c := bindAnswers(t, answers...)
+		read := c.read
+		var prompts []string
+		c.read = func(ctx context.Context, prompt string, secret bool) ([]byte, error) {
+			prompts = append(prompts, prompt)
+			return read(ctx, prompt, secret)
+		}
+		got, retry, err := retryControllerDashboard(context.Background(), prior, c)
+		if err != nil || !retry || !sameControllerNonPanelSelection(prior, got) || got.ACMEDomain != strings.ToLower(valid) || !got.AcceptACMETerms || len(prompts) != len(answers) {
+			t.Fatalf("selection %+v retry %v err %v prompts %v", got, retry, err, prompts)
+		}
+		for _, prompt := range prompts[1 : len(prompts)-2] {
+			if !strings.HasPrefix(prompt, "Dashboard domain") || strings.Contains(prompt, prior.IP) {
+				t.Fatalf("expected only DNS correction before bind and consent, got %q", prompt)
+			}
+		}
+	}
+	for _, answers := range [][]string{{"2", "a..test", "/back", "0"}, {"2", "192.0.2.7", "panel.test", "", "n", "0"}} {
+		got, retry, err := retryControllerDashboard(context.Background(), prior, bindAnswers(t, answers...))
+		if err != nil || retry || got != prior {
+			t.Fatalf("cancellation changed selection: %+v retry %v err %v", got, retry, err)
+		}
+	}
+}
+
+func TestControllerManualHostsRemainSelectable(t *testing.T) {
+	for _, host := range []string{"internal", "2001:db8::1", "192.0.2.1"} {
+		for _, answers := range [][]string{{"3", host, "443", ""}, {"4", host, "443", "/cert", "/key"}} {
+			got, retry, err := retryControllerDashboard(context.Background(), controllerHostSelection{}, bindAnswers(t, answers...))
+			if err != nil || !retry || got.PanelURL != "https://"+net.JoinHostPort(host, "443") || got.AcceptACMETerms {
+				t.Fatalf("manual selection %+v retry %v err %v", got, retry, err)
+			}
+		}
 	}
 }

@@ -202,6 +202,32 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
                                [b"Detected local server IP: 192.0.2.9", b"LAUNCH 192.0.2.9"])
         self.assertNotIn(b"No unambiguous local IP", out)
 
+    def test_correct_domain_before_tls(self):
+        label = b"a" * 63
+        invalid = [b"192.0.2.7", b"2001:db8::7", b"999.1.2.3", b"a..test",
+                   b"a-.test", b"a.-test", b"_bad.test", b"panel.test:443",
+                   b"panel", b"*.test", b"panel.test.", b"panel.test/path",
+                   label + b"x.test", b".".join([label] * 3 + [b"z" * 62])]
+        valid = b".".join([label] * 3 + [b"Z" * 61])
+        out = self.interactive([(b"Dashboard domain", name) for name in invalid + [valid]] + [
+            (b"Public HTTPS port", b""), (b"HTTPS method", b""), (b"Accept CA terms", b"y")],
+            [b"LAUNCH -acme-domain", b"LAUNCH " + valid, b"LAUNCH -accept-acme-terms"])
+        self.assertEqual(out.count(b"Enter a DNS hostname"), len(invalid))
+        self.assertLess(out.rindex(b"Dashboard domain"), out.index(b"Detected local server IP"))
+        self.assertEqual(out.count(b"Accept CA terms"), 1)
+
+    def test_domain_retry_can_cancel_or_switch_to_direct_ip(self):
+        choices = [(b"Dashboard domain", b"192.0.2.7")]
+        out = self.interactive(choices + [(b"Dashboard domain", None)],
+                               [b"Enter a DNS hostname"], success=False)
+        self.assertNotIn(b"Public HTTPS port", out)
+        self.assertNotIn(b"Accept CA terms", out)
+        self.assertFalse(self.log.exists())
+        out = self.interactive(choices + [(b"Dashboard domain", b"")],
+                               [b"LAUNCH -ip", b"LAUNCH 192.0.2.9"])
+        self.assertNotIn(b"HTTPS method", out)
+        self.assertNotIn(b"LAUNCH -acme-domain", out)
+
     def test_existing_domain_ingress_and_custom_port(self):
         self.interactive([(b"Dashboard domain", b"panel.example.test"),
                           (b"Public HTTPS port", b"8443"),
@@ -240,7 +266,8 @@ printf '%s\\n' "${FIXTURE_ADDRESSES:-192.0.2.9 192.0.2.10}"
         self.assertNotIn(b"LAUNCH -accept-acme-terms", out)
 
     def test_domain_tls_declined_never_installs(self):
-        out = self.interactive([(b"Dashboard domain", b"panel.example.test"),
+        out = self.interactive([(b"Dashboard domain", b"a..test"),
+                                (b"Dashboard domain", b"xn--bcher-kva.test"),
                                 (b"Public HTTPS port", b""),
                                 (b"HTTPS method", b"1"),
                                 (b"Accept CA terms", b"no")],
