@@ -4128,11 +4128,25 @@ For an uncertain submission, inspect the retained Client/revision before
 retrying. Preview 5 shows the configured listener address when enabled.
 Check Controller logs for startup failures.
 
-**After Preview 5** the page also shows local HTTPS setup steps and
-distinguishes a disabled listener, a pending observation, the actual
-bound address and a failed activation stage. On either build, verify
-the certificate and reachability from the client, then request the
-catalog and a granted read.
+**After Preview 5** compare HTTPS settings on disk with the active
+listener on this page. Review any pending changes and restart the selected
+Controller unit explicitly. Replacing certificate or key contents at the
+same paths also needs a restart. A successful bind supplies the actual
+port for the copyable API and MCP endpoints. Replace HOST or a local
+bind address with the certificate name trusted by your client. Verify
+trust and reachability from that client, then try a granted read. Each
+channel shows its latest successful authenticated operation in this
+process. Discovery and failed calls do not update this evidence. A past
+success cannot prove current permissions or client trust settings.
+
+Search by operation, node or resource. Without JavaScript, search the
+inventory, enter exact IDs and use **Add grant** for more rows.
+**Test draft permissions** checks one operation, node, resource and optional
+action against the proposed rows. It creates no credential and performs no
+operation. A match covers that scope only. A live request also needs a
+current credential and every additional scope and operational prerequisite.
+After confirmation, check the rotation or revocation notice and revision.
+Previously admitted work may still finish.
 
 ### Human accounts and linked API/MCP authority
 

@@ -18,6 +18,17 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// AccessCall is a historical observation, never authority. Keep one successful
+// invocation per listener channel in memory, without credentials or arguments.
+type AccessCall struct {
+	Actor, Connection, Operation string
+	At                           time.Time
+}
+
+func (s *Store) LastAccessCalls() (api, mcp *AccessCall) {
+	return s.lastAPI.Load(), s.lastMCP.Load()
+}
+
 type accessVerifiedRequest struct {
 	ctx     context.Context
 	digest  string
@@ -114,7 +125,20 @@ func (s *Store) callAccess(v accessVerifiedRequest, op accessOperation, raw json
 		slog.Warn("delegated access authentication changed", "request_id", id, "operation", op.Name, "status", code, "class", out.Error.Class)
 		return code, out
 	}
-	return s.callAccessPrincipal(v.ctx, id, p, op, raw)
+	code, result := s.callAccessPrincipal(v.ctx, id, p, op, raw)
+	if code == http.StatusOK {
+		call := &AccessCall{Actor: p.actor(), Operation: op.Name, At: time.Now().UTC()}
+		if p.human != nil {
+			call.Connection = p.human.Connection
+		}
+		switch v.channel {
+		case "api":
+			s.lastAPI.Store(call)
+		case "mcp":
+			s.lastMCP.Store(call)
+		}
+	}
+	return code, result
 }
 func (s *Store) callAccessPrincipal(ctx context.Context, id string, p accessPrincipal, op accessOperation, raw json.RawMessage) (int, accessResult) {
 	attrs := []any{"request_id", id, "actor", p.actor(), "operation", op.Name, "client_revision", p.Revision}

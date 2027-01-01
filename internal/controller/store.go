@@ -27,6 +27,7 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
+	lastAPI, lastMCP         atomic.Pointer[AccessCall]
 	operating                OperatingOptions
 	publicSource             publicSource
 	publicOptions            PublicCheckOptions

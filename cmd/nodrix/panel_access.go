@@ -27,6 +27,9 @@ type panelAccessDraft struct {
 	Expiry           string
 	CustomExpiry     bool
 	Grants           []controller.AccessGrant
+	Scope            controller.AccessGrant
+	Match            string
+	Lookup           string
 }
 type panelAccessPrepared struct {
 	Action string                       `json:"action"`
@@ -61,6 +64,37 @@ type panelAccessView struct {
 	Operations []string
 	Catalogs   []controller.RecoveryCatalogSelection
 	Machine    panelMachineStatus
+	Choices    *grantSuggestions
+}
+
+type grantSuggestions struct {
+	Nodes     []grantNode
+	Resources []grantResource
+	More      bool
+}
+type grantNode struct{ ID, Name string }
+type grantResource struct{ Node, Resource string }
+
+// Script-free forms reuse the same paged inventory as the live pickers.
+// Project only identifiers and let users narrow the query or type any ID.
+func (p *panel) grantChoices(ctx context.Context, search string) (*grantSuggestions, error) {
+	q := controller.BrowseQuery{Search: search}
+	nodes, err := p.backup.store.ListNodes(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	resources, err := p.backup.store.ListResources(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	v := &grantSuggestions{More: nodes.NextCursor != "" || resources.NextCursor != ""}
+	for _, n := range nodes.Items {
+		v.Nodes = append(v.Nodes, grantNode{n.Node, panelNodeName(n)})
+	}
+	for _, r := range resources.Items {
+		v.Resources = append(v.Resources, grantResource{r.Node, r.Resource})
+	}
+	return v, nil
 }
 
 // These are suggestions for action-scoped checks, never authorization.
@@ -177,16 +211,23 @@ func (p *panel) accessDetail(w http.ResponseWriter, r *http.Request, s panelSess
 func parsePanelAccessDraft(r *http.Request) (panelAccessDraft, error) {
 	f := r.PostForm
 	d := panelAccessDraft{ID: strings.TrimSpace(f.Get("id")), ExpectedRevision: f.Get("expected_revision"), Action: f.Get("action"), Grants: []controller.AccessGrant{}}
-	if d.Action == "revoke" {
+	if d.Action == "revoke" && !f.Has("grant_intent") {
 		return d, nil
 	}
 	var expiryErr error
 	d.Expiry, expiryErr = accessFormExpiry(f)
 	d.CustomExpiry = expiryErr != nil || d.Expiry != ""
 	var err error
-	d.Grants, err = parsePanelGrants(f)
+	draft := f.Has("grant_intent")
+	d.Grants, err = parseGrantRows(f, draft)
 	if err != nil {
 		return d, err
+	}
+	if draft {
+		d.Scope = controller.AccessGrant{Operation: strings.TrimSpace(f.Get("test_operation")), Node: strings.TrimSpace(f.Get("test_node")), Resource: strings.TrimSpace(f.Get("test_resource")), Action: strings.TrimSpace(f.Get("test_action"))}
+		d.Lookup = strings.TrimSpace(f.Get("grant_lookup"))
+		// An unfinished expiry can be corrected before preview.
+		return d, nil
 	}
 	return d, expiryErr
 }
@@ -194,6 +235,9 @@ func parsePanelAccessDraft(r *http.Request) (panelAccessDraft, error) {
 // Account and standalone client forms share grant rows, not client actions
 // (e.g. revocation) or expiration controls. Never realign partial rows.
 func parsePanelGrants(f url.Values) ([]controller.AccessGrant, error) {
+	return parseGrantRows(f, false)
+}
+func parseGrantRows(f url.Values, keepBlank bool) ([]controller.AccessGrant, error) {
 	grants := []controller.AccessGrant{}
 	ops, nodes, resources, actions := f["grant_operation"], f["grant_node"], f["grant_resource"], f["grant_action"]
 	if len(ops) != len(nodes) || len(ops) != len(resources) || len(ops) != len(actions) {
@@ -201,7 +245,7 @@ func parsePanelGrants(f url.Values) ([]controller.AccessGrant, error) {
 	}
 	for i, op := range ops {
 		g := controller.AccessGrant{Operation: strings.TrimSpace(op), Node: strings.TrimSpace(nodes[i]), Resource: strings.TrimSpace(resources[i]), Action: strings.TrimSpace(actions[i])}
-		if g == (controller.AccessGrant{}) {
+		if !keepBlank && g == (controller.AccessGrant{}) {
 			continue
 		}
 		grants = append(grants, g)
@@ -243,6 +287,24 @@ func (p *panel) preparePanelAccess(ctx context.Context, d panelAccessDraft) (pan
 	result.Change = &v
 	return result, token, nil
 }
+func (d *panelAccessDraft) testScope() string {
+	if d.Action == "revoke" {
+		return "access_test_revoke"
+	}
+	if d.Scope.InvalidField() != "" || d.Scope.Operation == "*" || d.Scope.Action == "*" {
+		return "access_test_invalid"
+	}
+	for _, g := range d.Grants {
+		if g != (controller.AccessGrant{}) && g.InvalidField() != "" {
+			return "access_test_invalid"
+		}
+	}
+	if controller.MatchAccessGrant(d.Grants, d.Scope) {
+		return "access_test_match"
+	}
+	return "access_test_miss"
+}
+
 func (p *panel) accessPreview(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -253,6 +315,31 @@ func (p *panel) accessPreview(w http.ResponseWriter, r *http.Request, s panelSes
 	}
 	d, err := parsePanelAccessDraft(r)
 	v.Access.Draft = &d
+	// Draft-only actions must never reach token generation or signing.
+	if intents, ok := r.PostForm["grant_intent"]; ok && err == nil {
+		if len(intents) != 1 {
+			err = controller.ErrBrowseQuery
+		} else {
+			switch intents[0] {
+			case "add":
+				d.Grants = append(d.Grants, controller.AccessGrant{})
+			case "search":
+				ctx, cancel := p.operationContext(r)
+				defer cancel()
+				v.Access.Choices, err = p.grantChoices(ctx, d.Lookup)
+			case "test":
+				d.Match = d.testScope()
+			default:
+				err = controller.ErrBrowseQuery
+			}
+		}
+		if err != nil {
+			p.fail(w, r, v, "access.draft", err)
+			return
+		}
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
 	if err == nil {
 		ctx, cancel := p.operationContext(r)
 		defer cancel()
@@ -314,6 +401,12 @@ func (p *panel) accessSubmit(w http.ResponseWriter, r *http.Request, s panelSess
 		return
 	}
 	slog.Info("panel client change applied", "request_id", w.Header().Get(diagnostic.RequestIDHeader), "actor", actor, "client", result.ID, "revision", result.Revision, "action", selected.Action)
-	p.flash(r, "settings_access", "access_saved", result.ID)
+	notice := "access_saved"
+	if selected.Revoke != nil {
+		notice = "access_revoked"
+	} else if selected.Action == "issue" && selected.Change.ExpectedRevision != "" {
+		notice = "access_rotated"
+	}
+	p.flash(r, "settings_access", notice, result.ID)
 	p.redirect(w, r, "/settings/access/"+url.PathEscape(result.ID))
 }

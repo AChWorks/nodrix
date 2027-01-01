@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -291,13 +292,29 @@ func TestNativeDelegatedAccess(t *testing.T) {
 		}
 		return out.Result
 	}
+	untrusted := client.Transport.(*http.Transport).Clone()
+	untrusted.TLSClientConfig.RootCAs = x509.NewCertPool()
+	defer untrusted.CloseIdleConnections()
+	var trustErr x509.UnknownAuthorityError
+	if resp, e := (&http.Client{Transport: untrusted}).Get(api); !errors.As(e, &trustErr) {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		t.Fatal("expected TLS trust rejection", e)
+	}
 	request(client, "GET", api, "", nil, 401)
 	request(client, "GET", api, a.CredentialSHA256, nil, 401)
 	request(client, "GET", api, tokenB, nil, 200)
 	request(client, "GET", tlsServer.URL+"/v1/access/clients", tokenB, nil, 404)
 	request(client, "POST", tlsServer.URL+"/v1/poll", tokenB, map[string]any{}, 404)
 	var catalogs []RecoveryCatalogSelection
+	if api, mcp := s.LastAccessCalls(); api != nil || mcp != nil {
+		t.Fatal("discovery or rejected requests recorded as a successful invocation")
+	}
 	listed := call(tokenA, "recovery_catalogs", accessEmpty{}, 200)
+	if api, mcp := s.LastAccessCalls(); api == nil || api.Actor != "api-client:client-a" || api.Operation != "recovery_catalogs" || api.At.IsZero() || mcp != nil {
+		t.Fatal("missing or incorrect API observation")
+	}
 	must(json.Unmarshal(listed, &catalogs))
 	if len(catalogs) != 1 || catalogs[0].ID != ca || bytes.Contains(listed, []byte(catalogA)) || bytes.Contains(listed, []byte(cb)) {
 		t.Fatal("catalog scope or filesystem disclosure")
@@ -483,6 +500,9 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	defer timelineSession.Close()
 	mr, err := timelineSession.CallTool(ctx, &mcp.CallToolParams{Name: "incident_transitions", Arguments: timeline})
 	must(err)
+	if api, mcp := s.LastAccessCalls(); api == nil || mcp == nil || mcp.Operation != "incident_transitions" || mcp.Actor != "api-client:client-b" || mcp.At.IsZero() {
+		t.Fatal("missing or incorrect MCP observation")
+	}
 	content, err := json.Marshal(mr.StructuredContent)
 	must(err)
 	if mr.IsError || !bytes.Contains(content, []byte(decision.DomainKey)) || !bytes.Contains(content, []byte("absent-path")) {

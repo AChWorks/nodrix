@@ -31,6 +31,38 @@ func testPanelAccessLifecycle(t *testing.T, ctx context.Context, p *panelTestCli
 		requirePanelText(t, first, want)
 	}
 	form := url.Values{"id": {"web-fixture"}, "action": {"issue"}, "grant_operation": {"nodes", "resources"}, "grant_node": {"*", "fixture-node-a"}, "grant_resource": {"*", "address:fixture"}, "grant_action": {"", ""}}
+	// Exercise the script-free controls before creating any credential.
+	requirePanelText(t, first, "name=\"grant_intent\" value=\"add\"")
+	form.Set("grant_intent", "add")
+	form.Set("access_expiry_mode", "date")
+	added, _ := p.post("/settings/access/preview?lang=en", form, 200)
+	if bytes.Count(added, []byte("name=\"grant_operation\"")) != 4 || bytes.Contains(added, []byte("id=\"access-credential\"")) {
+		t.Fatal("add must append one blank row beside two rows and a template without issuing a credential")
+	}
+	requirePanelText(t, added, "value=\"address:fixture\"")
+	requirePanelText(t, added, "value=\"date\" selected")
+	form.Set("grant_intent", "search")
+	form.Set("grant_lookup", "fixture-node-a")
+	choices, _ := p.post("/settings/access/preview?lang=en", form, 200)
+	requirePanelText(t, choices, "<option value=\"fixture-node-a\">")
+	form.Set("grant_intent", "test")
+	form.Set("test_operation", "resources")
+	form.Set("test_node", "fixture-node-a")
+	form.Set("test_resource", "address:fixture")
+	match, _ := p.post("/settings/access/preview?lang=fa", form, 200)
+	requirePanelText(t, match, panelText("fa", "access_test_match"))
+	form.Set("test_node", "fixture-node-b")
+	miss, _ := p.post("/settings/access/preview?lang=en", form, 200)
+	requirePanelText(t, miss, panelText("en", "access_test_miss"))
+	for _, body := range [][]byte{added, choices, match, miss} {
+		if bytes.Contains(body, []byte("name=\"prepared\"")) || bytes.Contains(body, []byte("id=\"access-credential\"")) {
+			t.Fatal("draft prepared credential")
+		}
+	}
+	form.Add("grant_intent", "add")
+	p.post("/settings/access/preview", form, 422)
+	form.Del("grant_intent")
+	form.Del("access_expiry_mode")
 	b, _ := p.post("/settings/access/preview", form, 200)
 	token := testAccessCredential(t, b)
 	raw, sig := opsValue(t, b, "prepared"), opsValue(t, b, "signature")
@@ -103,12 +135,22 @@ func testPanelAccessLifecycle(t *testing.T, ctx context.Context, p *panelTestCli
 		t.Fatal("rotation reused credential")
 	}
 	p.post("/settings/access/submit", url.Values{"prepared": {opsValue(t, rotated, "prepared")}, "signature": {opsValue(t, rotated, "signature")}, "confirm": {"yes"}}, 303)
+	noticerotated := p.get(loc+"?lang=en", 200)
+	requirePanelText(t, noticerotated, panelText("en", "access_rotated"))
+	if bytes.Contains(noticerotated, []byte(nextToken)) || bytes.Contains(noticerotated, []byte(token)) {
+		t.Fatal("credential recalled")
+	}
 	client, err = store.AccessClient(ctx, client.ID)
 	if err != nil || client.State != "active" {
 		t.Fatal("rotation failed", err)
 	}
 	revoked, _ := p.post("/settings/access/preview", url.Values{"id": {client.ID}, "expected_revision": {client.Revision}, "action": {"revoke"}}, 200)
 	p.post("/settings/access/submit", url.Values{"prepared": {opsValue(t, revoked, "prepared")}, "signature": {opsValue(t, revoked, "signature")}, "confirm": {"yes"}}, 303)
+	noticerevoked := p.get(loc+"?lang=en", 200)
+	requirePanelText(t, noticerevoked, panelText("en", "access_revoked"))
+	if bytes.Contains(noticerevoked, []byte(nextToken)) || bytes.Contains(noticerevoked, []byte(token)) {
+		t.Fatal("credential recalled")
+	}
 	client, err = store.AccessClient(ctx, client.ID)
 	if err != nil || client.State != "revoked" {
 		t.Fatal("revocation failed", err)
@@ -153,4 +195,41 @@ func TestPanelAccessPresentation(t *testing.T) {
 	// Unauthenticated POST does not enter the owner handler.
 	p.client.Jar = nil
 	p.request(http.MethodPost, "/settings/access/submit", "application/x-www-form-urlencoded", strings.NewReader("confirm=yes"), 401)
+}
+
+func TestDraftScopeMatch(t *testing.T) {
+	d := panelAccessDraft{Action: "issue", Grants: []controller.AccessGrant{{Operation: "operation_preview", Node: "alpha", Resource: "address:one", Action: "ensure"}, {Operation: "operation_preview", Node: "beta", Resource: "address:two", Action: "*"}, {}}}
+	d.Scope = controller.AccessGrant{Operation: "operation_preview", Node: "alpha", Resource: "address:two", Action: "ensure"}
+	if d.testScope() != "access_test_miss" {
+		t.Fatal("scopes combined across grants")
+	}
+	d.Scope.Node = "beta"
+	if d.testScope() != "access_test_match" {
+		t.Fatal("wildcard action")
+	}
+	d.Scope.Action = "*"
+	if d.testScope() != "access_test_invalid" {
+		t.Fatal("non-concrete test")
+	}
+	d.Action = "revoke"
+	if d.testScope() != "access_test_revoke" {
+		t.Fatal("ignored revocation")
+	}
+}
+
+func TestGrantLabels(t *testing.T) {
+	names, err := (&controller.Store{}).AccessOperationNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"fa", "en"} {
+		for _, op := range names {
+			if got := panelAccessOperationLabel(lang, op); got == op || got == "" {
+				t.Errorf("missing grant label %s %s", lang, op)
+			}
+		}
+		if got := panelAccessOperationLabel(lang, "future_command"); got != "future_command" {
+			t.Error(got)
+		}
+	}
 }

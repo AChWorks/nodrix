@@ -95,6 +95,14 @@ func (p accessPrincipal) allows(operation, node, resource, action string) bool {
 	}
 	return false
 }
+
+// MatchAccessGrant tests a single scope against proposed permissions using the
+// same conjunctive match as admission. It neither authenticates a client nor
+// evaluates other scopes or preconditions required for an actual operation.
+func MatchAccessGrant(grants []AccessGrant, scope AccessGrant) bool {
+	return (accessPrincipal{Grants: grants}).allows(accessGrantOperation(scope.Operation), scope.Node, scope.Resource, scope.Action)
+}
+
 func (p accessPrincipal) require(operation, node, resource, action string) error {
 	if !p.allows(operation, node, resource, action) {
 		return accessDenied()

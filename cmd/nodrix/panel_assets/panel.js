@@ -179,9 +179,11 @@ function bindSuggestionPickers(listen, signal) {
   const selector = "input[data-choices]";
   const actions = document.getElementById("access-actions");
   const operations = document.getElementById("access-operations");
-  const remote = input => input.name==="grant_node" || input.name==="grant_resource";
+  const grantGroup = input => input.closest("[data-repeat-row],#test-permissions");
+  const remote = input => ["grant_node","grant_resource","test_node","test_resource"].includes(input.name);
+  const actionField = input => input.name==="grant_action" || input.name==="test_action";
   function scope(input) {
-    const operation = input.closest("[data-repeat-row]").querySelector("[name=grant_operation]").value.trim();
+    const operation = grantGroup(input).querySelector("[name=grant_operation],[name=test_operation]").value.trim();
     const option = Array.from(operations.options).find(o=>o.value===operation);
     return {operation, values:option ? option.dataset.actions.split(" ").filter(Boolean) : null, empty:option?.dataset.allowEmpty==="true"};
   }
@@ -220,7 +222,7 @@ function bindSuggestionPickers(listen, signal) {
       input.setAttribute("aria-controls",results.id);
       input.setAttribute("aria-autocomplete","list");
       input.setAttribute("aria-expanded","false");
-      if (input.name==="grant_action") updateAction(input,false);
+      if (actionField(input)) updateAction(input,false);
     }
   }
   root.append(menu);
@@ -285,12 +287,12 @@ function bindSuggestionPickers(listen, signal) {
     input.dispatchEvent(new Event("change",{bubbles:true}));
   }
   async function read(query, cursor = "") {
-    const controls = field.closest("[data-repeat-row]");
-    const resources = field.name === "grant_resource";
+    const controls = grantGroup(field);
+    const resources = field.name==="grant_resource" || field.name==="test_resource";
     const choices = document.getElementById(field.dataset.choices).options;
-    const action = field.name==="grant_action" ? scope(field) : null;
+    const action = actionField(field) ? scope(field) : null;
     const matches = option => !query || (option.value+" "+option.label).toLowerCase().includes(query.toLowerCase());
-    const wildcard = Array.from(choices).find(o=>o.value==="*" && matches(o));
+    const wildcard = field.name!=="test_operation" && field.name!=="test_action" && Array.from(choices).find(o=>o.value==="*" && matches(o));
     const previous = seen.size;
     if (action?.empty && !query) add("",actions.dataset.none);
     if (action?.values) {
@@ -301,7 +303,7 @@ function bindSuggestionPickers(listen, signal) {
     let failed = false;
     if (remote(field) && query !== "*") {
       const url = new URL(resources ? "/connectivity/services/binding-options" : "/connectivity/connections/node-options", location.origin);
-      const node = controls.querySelector('[name=grant_node]').value.trim();
+      const node = controls.querySelector('[name=grant_node],[name=test_node]').value.trim();
       if (resources && node && node !== "*") url.searchParams.set("node",node);
       if (query) url.searchParams.set("q",query);
       if (cursor) url.searchParams.set("cursor",cursor);
@@ -314,7 +316,8 @@ function bindSuggestionPickers(listen, signal) {
         const page = await response.json();
         if (current.signal.aborted) return;
         for (const item of page.items) {
-          add(resources ? item.resource : item);
+          if (resources) add(item.resource,item.node);
+          else add(item,page.names && Object.hasOwn(page.names,item) ? page.names[item] : "");
         }
         next = page.next_cursor || "";
       } catch {
@@ -364,8 +367,8 @@ function bindSuggestionPickers(listen, signal) {
     if (!committing && event.target.matches(selector)) open(event.target,true);
   });
   listen(root,"change",event=>{
-    if (event.target.name!=="grant_operation") return;
-    const action = event.target.closest("[data-repeat-row]").querySelector("[name=grant_action]");
+    if (event.target.name!=="grant_operation" && event.target.name!=="test_operation") return;
+    const action = grantGroup(event.target).querySelector("[name=grant_action],[name=test_action]");
     updateAction(action,action.dataset.operation!==event.target.value.trim());
   });
   listen(root,"keydown",event=>{
