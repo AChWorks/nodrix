@@ -1300,34 +1300,48 @@ export async function validateConnectionIntent(page, base, lang) {
     }
 }
 
-// Exercise both sparse and truncated inventory using the real server templates.
-export async function checkOverviewReturn(b,base) {
- for(const lang of ['en','fa']) for (const size of [2,50]) for (const touch of [false,true]) {
- const p=await b.newPage({hasTouch:touch,viewport:{width:360,height:800}});
- p.setDefaultTimeout(6500);
- const url=base+"?case=overview&lang="+lang+"&inventory="+size;
- await p.goto(url);
- const act=async x=>{if(touch) await x.tap(); else {await x.focus();await x.press("Enter")}};
- const drawer=p.locator(".ov-tools details");
- if(!(await drawer.evaluate(x=>x.open)))await act(drawer.locator("summary"));
- const name="example-"+String(size).padStart(3,"0");
- const input=drawer.locator("input");
- await input.fill(name);
- await act(drawer.locator("[data-exceptions]"));
- const item=p.locator("[data-board=connections] tbody tr:visible");
- if(await item.count()!==1||!(await item.innerText()).includes("503"))throw Error("selection");
- await act(item.locator(".path-evidence summary"));
- if(!(await item.locator(".pulse-history").isVisible()))throw Error("expand");
- const link=item.locator(".path-symptom a");
- if(!(await link.getAttribute("href")).includes(name))throw Error("link");
- await p.route("**/monitoring?*",r=>r.fulfill({contentType:"text/html",body:"<p>detail</p>"}));
- await act(link); await p.waitForURL("**/monitoring?*"); await p.goBack();
- if((await input.inputValue())!==name||await item.count()!==1||!await drawer.evaluate(x=>x.open)||await drawer.locator("[data-exceptions]").getAttribute("aria-pressed")!=="true"||await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1))throw Error("lost filter or overflow "+lang+size+touch);
- console.log("RETURN_PASS",lang,size,touch);
- await p.close();
- }
+// Canonical reads must retain the entry when the navigation script adopts
+// Quality and returns. A document fallback alone would mask lost state.
+export async function checkOverviewReturn(browser, base) {
+    for (const lang of ["en","fa"]) for (const size of [2,50]) for (const touch of [false,true]) {
+        const page = await browser.newPage({hasTouch:touch,viewport:{width:360,height:800}});
+        page.setDefaultTimeout(9000);
+        try {
+            const url = new URL("/overview?lang="+lang+"&inventory="+size,base).href;
+            await page.goto(url);
+            const act = async element => {
+                if (touch) await element.tap();
+                else { await element.focus(); await element.press("Enter"); }
+            };
+            const drawer = page.locator(".ov-tools details");
+            if (!await drawer.evaluate(x=>x.open)) await act(drawer.locator("summary"));
+            const name = "example-"+String(size).padStart(3,"0");
+            const input = drawer.locator("input");
+            await input.fill(name);
+            await act(drawer.locator("[data-exceptions]"));
+            const item = page.locator("[data-board=connections] tbody tr:visible");
+            if (await item.count()!==1 || !(await item.innerText()).includes("503")) throw Error("selection");
+            await act(item.locator(".path-evidence summary"));
+            if (!await item.locator(".pulse-history").isVisible()) throw Error("expand");
+            const link = item.locator(".path-symptom a");
+            if (!(await link.getAttribute("href")).includes(name)) throw Error("link");
+            await page.evaluate(()=>{ window.samePanel = true; });
+            await act(link);
+            await page.locator(".quality-form").first().waitFor({state:"attached"});
+            if (!await page.evaluate(()=>window.samePanel)) throw Error("unexpected document navigation");
+            await page.goBack();
+            await page.locator("[data-network-overview] .ov-tools").waitFor();
+            if (await input.inputValue()!==name || await item.count()!==1 ||
+                !await drawer.evaluate(x=>x.open) ||
+                await drawer.locator("[data-exceptions]").getAttribute("aria-pressed")!=="true" ||
+                await page.evaluate(()=>!window.samePanel || document.documentElement.scrollWidth>innerWidth+1))
+                throw Error("lost filter or overflow "+lang+size+touch);
+            console.log("RETURN_PASS",lang,size,touch);
+        } finally { await page.close(); }
+    }
 }
 
+// Exercise both sparse and truncated inventory using the real server templates.
 export async function checkOverviewDensity(page, base) {
     for (const size of [0,1,2,20,100]) {
         const view = size ? "overview" : "overview_empty";

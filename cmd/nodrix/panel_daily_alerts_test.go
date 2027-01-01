@@ -63,6 +63,11 @@ func dailyAlertPanelFixture(t *testing.T, ctx context.Context, m *backupManager,
 	requirePanelText(t, en, panelText("en", "al_reload"))
 	switchFixtureView(t, p, en, "fa", 422)
 	f.Set("signature", sig)
+	// Selection is an index into the signed choices, never an arbitrary
+	// path. An endpoint-only check has no eligible path.
+	f.Set("review_path", "0")
+	p.post(dailyAlertPath+"/confirm", f, 422)
+	f.Del("review_path")
 	submit(f)
 	p.post(dailyAlertPath+"/confirm", f, 422)
 	if initial, _ := m.snapshot(); len(initial.probeHealthPolicies) != 1 || !initial.probeHealthPolicies[0].Paused {

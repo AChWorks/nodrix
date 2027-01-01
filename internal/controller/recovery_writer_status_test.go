@@ -75,7 +75,16 @@ func testRecoveryNodeSnapshot(t *testing.T, ctx context.Context, s *Store) {
 	exec("UPDATE nodes SET contact_generation=$1,last_seen=now() WHERE id='a'", s.writerGeneration)
 	exec("UPDATE nodes SET writer_generation='',contact_generation='',last_seen=now() WHERE id='b'")
 	exec("SET LOCAL search_path=pg_catalog")
-	nodes, err := observeRecoveryNodes(ctx, tx, s.epoch, s.writerGeneration)
+	basic, err := observeRecoveryNodes(ctx, tx, s.epoch, s.writerGeneration, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range basic {
+		if n.AcceptedAt != nil || n.Name != "" || len(n.Payload) > 0 {
+			t.Fatal("basic status read optional metadata")
+		}
+	}
+	nodes, err := observeRecoveryNodes(ctx, tx, s.epoch, s.writerGeneration, true)
 	if err != nil {
 		t.Fatal(err)
 	}

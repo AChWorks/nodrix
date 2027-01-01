@@ -212,6 +212,18 @@ func projectCheck(v ConfiguredProbeHealth, group []CreationPairMember) Connectio
 // Never infer probe access from a scoped connection grant.
 // Search just the visible nodes' current catalogs, then qualify matching
 // observations in one batch using the existing causal and authority checks.
+func (s *Store) currentCheckMembers(members []CreationPairMember) bool {
+	if len(members) < 2 {
+		return false
+	}
+	for _, m := range members {
+		if m.Selection.Epoch != s.epoch || m.Selection.WriterGeneration != s.writerGeneration {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Store) fillConnectionChecks(ctx context.Context, tx pgx.Tx, at time.Time, p DiscoveryPolicy, rows []ConnectionSummary, groups [][]CreationPairMember, principal *accessPrincipal, detail bool) error {
 	return s.projectConnectionChecks(ctx, tx, at, p, rows, groups, principal, detail, nil)
 }
@@ -222,16 +234,7 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 	byID := map[string][]int{}
 	var ids, nodes []string
 	for i, r := range rows {
-		if r.Retired || len(groups[i]) < 2 {
-			continue
-		}
-		ok := true
-		for _, m := range groups[i] {
-			if m.Selection.Epoch != s.epoch || m.Selection.WriterGeneration != s.writerGeneration {
-				ok = false
-			}
-		}
-		if !ok {
+		if r.Retired || !s.currentCheckMembers(groups[i]) {
 			continue
 		}
 		if principal == nil {

@@ -324,7 +324,7 @@ func operatorRecordPath(plan, selected string) string {
 	return plan + ".restore"
 }
 
-func inspectOperatorRecovery(ctx context.Context, planPath, configPath, recordPath string, w io.Writer) error {
+func inspectOperatorRecovery(ctx context.Context, planPath, configPath, recordPath string, w io.Writer, panel bool) error {
 	p, err := readOperatorPlan(planPath)
 	if err != nil {
 		return err
@@ -352,7 +352,11 @@ func inspectOperatorRecovery(ctx context.Context, planPath, configPath, recordPa
 	if err != nil {
 		return diagnostic.Wrap("recovery.operator.target", err)
 	}
-	status, err := controller.ObserveRecoveryWriter(ctx, recordPath, cfg.ConnConfig, p.Generation, p.predecessor())
+	observe := controller.ObserveRecoveryWriter
+	if panel {
+		observe = controller.ObservePanelRecoveryWriter
+	}
+	status, err := observe(ctx, recordPath, cfg.ConnConfig, p.Generation, p.predecessor())
 	if err != nil {
 		return errors.Join(err, emitRecovery(w, map[string]any{"restore": record, "writer": status}))
 	}

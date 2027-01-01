@@ -448,9 +448,11 @@ func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelS
 	v.Ops.Query = q
 	v.Ops.ReadComplete = true
 	v.Ops.Jobs = x.Items
-	if q.Node != "" || q.Search != "" || q.State != "" || q.Cursor != "" || q.Since != "" || q.Until != "" || q.Limit != 25 {
-		v.Ops.JobFilters = q.Values().Encode()
+	filters := q.Values()
+	if q.Limit == 25 {
+		filters.Del("limit")
 	}
+	v.Ops.JobFilters = filters.Encode()
 	var ids []string
 	for _, job := range x.Items {
 		ids = append(ids, job.Node)
@@ -465,6 +467,23 @@ func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelS
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.render(w, r, v, 200)
 }
+
+// The only return target is the local job list. Rebuild its filters from
+// validated fields instead of accepting a return URL.
+func jobHistory(r *http.Request) string {
+	if filters := r.URL.Query().Get("history"); filters != "" {
+		values, e := url.ParseQuery(filters)
+		if q, err := parseOperationQuery(values, e, "jobs"); err == nil {
+			v := q.Values()
+			if q.Limit == 25 {
+				v.Del("limit")
+			}
+			return v.Encode()
+		}
+	}
+	return ""
+}
+
 func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "job")
 	if !ok {
@@ -480,17 +499,17 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		p.fail(w, r, v, "job", err)
 		return
 	}
+	v.Ops.JobFilters = jobHistory(r)
 	if j.Command.Path != nil {
-		p.redirect(w, r, pathPage+"/"+url.PathEscape(j.Command.Path.RunID))
+		target := pathPage + "/" + url.PathEscape(j.Command.Path.RunID)
+		if v.Ops.JobFilters != "" {
+			target += "?history=" + url.QueryEscape(v.Ops.JobFilters)
+		}
+		p.redirect(w, r, target)
 		return
 	}
 	v.Ops.Job = &j
 	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, []string{j.Command.Node})
-	if filters := r.URL.Query().Get("history"); filters != "" {
-		if q, err := controller.ParseBrowseQuery("jobs", filters); err == nil {
-			v.Ops.JobFilters = q.Values().Encode()
-		}
-	}
 	if j.Command.Action == "inspect" {
 		v.Ops.PickerIntent = lifecycleSuggestion(r.URL.Query().Get("intent"))
 	}

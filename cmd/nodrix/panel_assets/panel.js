@@ -1625,7 +1625,7 @@ function enableReadNavigation() {
   }
   function commitEntry(url,replace) {
     const index=browserHistory.currentEntry.index;
-    if(replace) history.replaceState(state(index),"",url);
+    if(replace) history.replaceState({...history.state,...state(index)},"",url);
     else history.pushState(state(index+1),"",url);
     activeKey=browserHistory.currentEntry.key;
     activeURL=location.href;

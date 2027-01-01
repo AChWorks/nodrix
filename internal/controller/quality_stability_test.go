@@ -155,6 +155,22 @@ func TestQualityStabilityPostgres(t *testing.T) {
 	if len(choices) != 1 || choices[0].Scope != path || choices[0].Name != doc.Name {
 		t.Fatalf("path review: %+v", choices)
 	}
+	// A restored member cannot authorize a rule against the new writer.
+	selectWriter := func(writer string) {
+		for i := range doc.Members {
+			doc.Members[i].WriterGeneration = writer
+		}
+		sum, e := catalogDigest(ConnectionChange{ID: path.ID, CatalogEdit: CatalogEdit{WriterGeneration: writer}, ConnectionDocument: doc}, "fixture")
+		must(e)
+		exec("UPDATE connection_revisions SET document=$1,change_sha256=$2,writer_generation=$3 WHERE id=$4", doc, sum, writer, path.ID)
+	}
+	selectWriter(protocol.Digest([]byte("prior-writer")))
+	stale, err := s.AlertPaths(ctx, rule.Selection)
+	must(err)
+	if len(stale) != 0 {
+		t.Fatalf("old writer offered: %+v", stale)
+	}
+	selectWriter(s.writerGeneration)
 	policy := ProbeHealthPolicy{ID: "policy-a", Revision: "revision", Rule: rule}
 	for j := 1; j <= 5; j++ {
 		at := base.Add(time.Duration(j) * 5 * time.Second)

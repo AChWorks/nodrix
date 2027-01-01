@@ -440,7 +440,7 @@ func (p *panel) planPage(r *http.Request, s panelSession) (panelPage, string, st
 	if _, e = os.Lstat(rec); e == nil {
 		v.RecordPresent = true
 		result := panelNativeResult{}
-		e = inspectOperatorRecovery(r.Context(), plan, selection.Target, rec, &result)
+		e = inspectOperatorRecovery(r.Context(), plan, selection.Target, rec, &result, true)
 		if m, ok := result.Value.(map[string]any); ok {
 			if record, ok := m["restore"].(controller.RestoreOperation); ok {
 				v.Restore = &record

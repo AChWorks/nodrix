@@ -35,7 +35,18 @@ type RecoveryNodeStatus struct {
 // ObserveRecoveryWriter uses the existing restore identity and transition
 // evidence. In particular it never opens a Store (which can
 // initialize a database), prepares a writer, or changes a node.
-func ObserveRecoveryWriter(ctx context.Context, recordPath string, target *pgx.ConnConfig, generation, predecessor string) (out RecoveryWriterStatus, err error) {
+func ObserveRecoveryWriter(ctx context.Context, recordPath string, target *pgx.ConnConfig, generation, predecessor string) (RecoveryWriterStatus, error) {
+	return observeRecoveryWriter(ctx, recordPath, target, generation, predecessor, false)
+}
+
+// ObservePanelRecoveryWriter optionally adds names, admission times and
+// transfer evidence to the same snapshot. Native admission and resume
+// never depend on optional history or additional column privileges.
+func ObservePanelRecoveryWriter(ctx context.Context, recordPath string, target *pgx.ConnConfig, generation, predecessor string) (RecoveryWriterStatus, error) {
+	return observeRecoveryWriter(ctx, recordPath, target, generation, predecessor, true)
+}
+
+func observeRecoveryWriter(ctx context.Context, recordPath string, target *pgx.ConnConfig, generation, predecessor string, panel bool) (out RecoveryWriterStatus, err error) {
 	out.State = "unobserved"
 	record, err := ReadRestoreOperation(recordPath)
 	if err != nil {
@@ -92,7 +103,7 @@ FROM public.controller_identity i LEFT JOIN public.writer_transitions t ON t.gen
 					result.State = "different_writer"
 					if result.Generation == generation && operation != nil && *operation == record.Start.ID && previous != nil && *previous == predecessor {
 						result.State = "prepared"
-						result.Nodes, err = observeRecoveryNodes(ctx, tx, epoch, generation)
+						result.Nodes, err = observeRecoveryNodes(ctx, tx, epoch, generation, panel)
 						if err != nil {
 							return out, diagnostic.Wrap("recovery.writer.status_nodes", err)
 						}
@@ -120,18 +131,20 @@ type RecoveryPayload struct {
 	CapturedAt              time.Time
 }
 
-func observeRecoveryNodes(ctx context.Context, tx pgx.Tx, epoch, generation string) ([]RecoveryNodeStatus, error) {
+func observeRecoveryNodes(ctx context.Context, tx pgx.Tx, epoch, generation string, panel bool) ([]RecoveryNodeStatus, error) {
 	// Keep basic status available to an observer with no access to optional
 	// metadata or job history. Both queries use only the recorded destination.
 	var extended bool
-	if err := tx.QueryRow(ctx, `SELECT has_table_privilege('public.jobs','SELECT') AND has_table_privilege('public.node_metadata','SELECT')`).Scan(&extended); err != nil {
-		return nil, err
+	if panel {
+		if err := tx.QueryRow(ctx, `SELECT has_table_privilege('public.jobs','SELECT') AND has_table_privilege('public.node_metadata','SELECT') AND has_column_privilege('public.writer_handover_receipts','accepted_at','SELECT')`).Scan(&extended); err != nil {
+			return nil, err
+		}
 	}
 	const core = `SELECT n.id,n.enrolled,n.revoked,n.writer_generation,
  CASE WHEN n.writer_generation=$1 AND n.contact_generation=$1 THEN n.last_seen END,
- h.accepted_at`
+ h.node IS NOT NULL`
 	const source = ` FROM public.nodes n LEFT JOIN public.writer_handover_receipts h ON h.generation=$1 AND h.node=n.id`
-	query := core + `,''::text,''::text` + source
+	query := core + `,NULL::timestamptz,''::text,''::text` + source
 	// Select only the last submitted Network Test per node. Never substitute
 	// an earlier success if the latest evidence is pending or broken.
 	if extended {
@@ -141,7 +154,7 @@ func observeRecoveryNodes(ctx context.Context, tx pgx.Tx, epoch, generation stri
  WHERE command->>'action' IN ('path_measure','path_service_measure')
  AND command->>'writer_generation'=$1 ORDER BY node,seq DESC
  )
- ` + core + `,coalesce(m.labels->>'name',''),coalesce(l.run,'')` + source + `
+ ` + core + `,h.accepted_at,coalesce(m.labels->>'name',''),coalesce(l.run,'')` + source + `
  LEFT JOIN public.node_metadata m ON m.node=n.id
  LEFT JOIN latest l ON l.node=n.id`
 	}
@@ -154,11 +167,11 @@ func observeRecoveryNodes(ctx context.Context, tx pgx.Tx, epoch, generation stri
 	for rows.Next() {
 		var n RecoveryNodeStatus
 		var current, run string
-		if err := rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &current, &n.LastContact, &n.AcceptedAt, &n.Name, &run); err != nil {
+		if err := rows.Scan(&n.Node, &n.Enrolled, &n.Revoked, &current, &n.LastContact, &n.Handover, &n.AcceptedAt, &n.Name, &run); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		n.Handover = n.AcceptedAt != nil
+
 		switch {
 		case n.Revoked:
 			n.State = "revoked"

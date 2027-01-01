@@ -85,7 +85,7 @@ func (s *Store) incidentConnection(ctx context.Context, tx pgx.Tx, p PathInciden
 	if err != nil {
 		return incidentConnection{}, err
 	}
-	if d.CurrentRevision != p.Revision || d.Retired {
+	if d.CurrentRevision != p.Revision || d.Retired || !s.currentCheckMembers(m) {
 		return incidentConnection{}, nil
 	}
 	return incidentConnection{d.ConnectionSummary, m}, nil

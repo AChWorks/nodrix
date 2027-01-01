@@ -515,6 +515,7 @@ func (p *panel) operationalPath(w http.ResponseWriter, r *http.Request, s panelS
 		return
 	}
 	v.Ops.PathRun = &x
+	v.Ops.JobFilters = jobHistory(r)
 	v.Ops.AsOf = x.AsOf
 	nodeIDs := pathIntentNodes(x.Intent)
 	if id := r.URL.Query().Get("compare"); id != "" {

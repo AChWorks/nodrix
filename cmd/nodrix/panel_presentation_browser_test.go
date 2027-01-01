@@ -952,7 +952,11 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 				return
 			}
-			serveFixture(w, r, view, true)
+			selected := view
+			if view == "monitoring" && r.URL.Query().Get("view") == "quality" {
+				selected = "monitoring_quality"
+			}
+			serveFixture(w, r, selected, true)
 		})
 	}
 	server := httptest.NewServer(mux)
