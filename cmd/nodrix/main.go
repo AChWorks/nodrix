@@ -358,6 +358,9 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 	slog.Info("controller ready", "epoch", c.Epoch, "address", tcp.Addr().String(), "local_socket", c.Socket)
 	var workers []func(context.Context)
 	workers = append(workers, manager.run, s.RunAutomaticChecks)
+	if path == "/var/lib/nodrix-controller/configuration/controller.json" {
+		workers = append(workers, automaticUpdateChecks)
+	}
 	var panelCreationOwner string
 	workers = append(workers, func(ctx context.Context) {
 		s.RunCreationPlans(ctx, owner, panelCreationOwner, time.Duration(c.RequestTimeout))
@@ -709,6 +712,7 @@ const commandUsage = `Usage: nodrix COMMAND [options]
   nodrix                         Interactive console on a terminal
   tui | install                  Operator menu or installation menu (-lang en|fa)
   setup controller|agent         Install a verified release
+  update                         Check and review a Controller update
   ops                            Read state or submit via a local socket
   panel                          Configure the web panel and owner access
   enrollment | access            Register nodes or prepare delegated access
@@ -781,6 +785,25 @@ func main() {
 				writeHumanCommandError(os.Stderr, "Console", err)
 			} else {
 				slog.Error("operator console stopped", diagnostic.Describe(err).Attrs()...)
+			}
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) >= 2 && (os.Args[1] == "update" || os.Args[1] == "update-service") {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		var err error
+		if os.Args[1] == "update-service" {
+			err = runUpdateService(ctx)
+		} else {
+			err = runGuidedCLI(ctx, os.Args[2:], os.Stdin, os.Stdout)
+		}
+		if err != nil {
+			if os.Args[1] == "update" {
+				writeHumanCommandError(os.Stderr, "Update", err)
+			} else {
+				slog.Error("update service stopped", diagnostic.Describe(err).Attrs()...)
 			}
 			os.Exit(1)
 		}
