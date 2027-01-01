@@ -5,6 +5,8 @@
 - [Architecture](docs/ARCHITECTURE.md): domain, ownership and implementation contracts.
 - [Approved panel reference](docs/PROJECT-SPEC.md#approved-panel-reference) and
   [view mapping](validation/stage-b/view-coverage.md) for interface work.
+  Verify the private file digest before comparison. Keep it outside Git.
+  Follow the [R1 delivery order](docs/ROADMAP.md#r1-delivery-order--finish-operator-outcomes).
 - [Roadmap](docs/ROADMAP.md): release scope and order.
 - [Program #1](https://github.com/AChWorks/nodrix/issues/1) and
   [R1 #69](https://github.com/AChWorks/nodrix/issues/69): live execution,

@@ -4,20 +4,62 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
-import {allowedFixtureURL, compareFacets, controlDifference, verifyReference, referenceDestinations, prepareReference, referenceKeys, snapshot, validateMapping, views} from "./view-coverage-browser.mjs";
+import {referenceDigest, allowedFixtureURL, compareFacets, controlDifference, verifyReference, referenceDestinations, prepareReference, referenceKeys, snapshot, validateMapping, mappedRoutes, views} from "./view-coverage-browser.mjs";
 
 test("approved reference and fixture mapping reject drift", () => {
     assert.throws(() => verifyReference(Buffer.from("old reference")), /approved/);
-    const keys = Object.keys(views);
-    assert.equal(keys.length, 35);
+    const keys = mappedRoutes();
+    assert.equal(keys.length, 41);
+    assert.equal(views.updates.route, "settings/1");
+    assert.equal(views.updates.case, "settings_updates");
+    assert.equal(views.login.route, "login");
+    assert.equal(views.observers.case, null);
     assert.equal(views.tunnel.case, "operation_tuning");
     assert.equal(views.editTunnel.case, "native_edit");
     const cases = Object.values(views).flatMap(v => [v.case, ...(v.variants || [])].filter(Boolean));
     assert.doesNotThrow(() => validateMapping(keys, cases));
     assert.throws(() => validateMapping([...keys,"unmapped"], cases), /unmapped/);
+    assert.throws(() => validateMapping(keys.filter(k => k !== "settings/1"), cases), /settings\/1/);
     assert.throws(() => validateMapping(keys, []), /unavailable/);
     assert.throws(() => validateMapping(keys, cases.filter(c => c !== "connections")), /connections/);
     assert.throws(() => validateMapping([...keys,keys[0]], cases), /duplicateKeys/);
+});
+
+test("approved file matches the project reference and live route catalog", {skip: !process.env.PANEL_REFERENCE}, async () => {
+    const file = resolve(process.env.PANEL_REFERENCE);
+    const bytes = await readFile(file);
+    verifyReference(bytes);
+    const digest = (await readFile(new URL("../../docs/PROJECT-SPEC.md", import.meta.url), "utf8"))
+        .split("### Approved panel reference")[1].split("## 3.")[0];
+    assert.ok(digest.includes(referenceDigest));
+    assert.ok(digest.includes(bytes.length.toLocaleString("en-US")));
+    const require = createRequire(import.meta.url);
+    const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
+    const browser = await chromium.launch({headless:true});
+    try {
+        const page = await browser.newPage({serviceWorkers:"block"});
+        const reference = pathToFileURL(file).href;
+        const errors = [];
+        page.on("pageerror", e => errors.push(e.message));
+        await page.route("**/*", route => {
+            const request = route.request();
+            if (request.method() === "GET" && request.url().split(/[?#]/,1)[0] === reference)
+                return route.continue();
+            errors.push("external request");
+            return route.abort();
+        });
+        await page.goto(reference);
+        assert.deepEqual((await referenceKeys(page)).sort(), mappedRoutes().sort());
+        for (const [key, view] of Object.entries(views)) {
+            await page.goto(reference + "?case=" + key + "#" + view.route);
+            await prepareReference(page, key, "fa");
+            for (const f of view.facets)
+                assert.ok((await snapshot(page, [f.reference])).facets[f.reference].visible, key + " missing " + f.name);
+        }
+        assert.deepEqual(errors, []);
+    } finally {
+        await browser.close();
+    }
 });
 
 test("control semantics compare effective types without losing raw attributes", () => {
@@ -44,19 +86,20 @@ test("missing reference, missing native and count differences are not passes", (
 test("populated and empty states and initial and correction reviews stay distinct", () => {
     assert.deepEqual([views.overview.case, ...views.overview.variants], ["overview","overview_empty"]);
     assert.equal(views.overview.facets.find(f => f.name === "traffic plot").native, "main [data-overview-traffic] .ov-plot svg");
-    assert.equal(views.overview.facets.find(f => f.name === "node status preview").reference, 'main .grid article:first-child .tiles');
+    assert.equal(views.overview.facets.find(f => f.name === "node status preview").reference, 'main .snap[data-a="table:0"]');
     assert.deepEqual([views.connections.case, ...views.connections.variants], ["connections_populated","connections"]);
     assert.deepEqual([views.tests.case, ...views.tests.variants], ["path_runs_populated","path_runs"]);
     assert.deepEqual([views.reviewConnection.case, ...views.reviewConnection.variants], ["connection_initial_review","connection_review"]);
     assert.equal(views.enroll.case, "onboarding_command_form");
-    assert.equal(views.newConnection.facets.find(f => f.name === "connection name").reference, "main #linkname");
+    assert.equal(views.newConnection.facets.find(f => f.name === "connection name").reference, "dialog #ed-name");
 });
 
 test("live snapshots distinguish overview evidence, closed disclosures and operation draft vs review", {skip: !process.env.PANEL_URL}, async () => {
     const base = allowedFixtureURL(process.env.PANEL_URL);
     const require = createRequire(import.meta.url);
     const {chromium} = require(process.env.NODRIX_PLAYWRIGHT_MODULE || "playwright");
-    const file = resolve(process.env.PANEL_REFERENCE || "NODRIX-Panel-Sidebar.html");
+    assert.ok(process.env.PANEL_REFERENCE, "Set PANEL_REFERENCE to the approved private file");
+    const file = resolve(process.env.PANEL_REFERENCE);
     verifyReference(await readFile(file));
     const browser = await chromium.launch({headless:true});
     const context = await browser.newContext({serviceWorkers:"block"});
@@ -113,23 +156,24 @@ test("live snapshots distinguish overview evidence, closed disclosures and opera
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
             await toggle.press("Space");
             assert.equal(await detail.isVisible(), false);
-            const engine = views.newOperation.facets[0].native;
+            const engine = "main select[name=engine]";
             await page.goto(`${base}/?case=${views.newOperation.case}&lang=${lang}`);
             assert.equal((await snapshot(page, [engine])).facets[engine].visible, true);
+            assert.equal(await page.locator(views.newOperation.facets[0].native).isVisible(), true);
             await page.goto(`${base}/?case=operation_new&lang=${lang}`);
             assert.equal(await page.locator("#operation-preview").isVisible(), true);
             assert.equal(await page.locator(engine).count(), 0);
             await page.goto(`${reference}?audit=${lang}-${width}#overview`);
             await prepareReference(page, "overview", lang);
-            assert.equal(await page.locator(referenceDestinations).count(),8);
+            assert.equal(await page.locator(referenceDestinations).count(),11);
             assert.equal(await page.locator(referenceDestinations).first().getAttribute("aria-current"),"page");
-            assert.deepEqual((await referenceKeys(page)).sort(), Object.keys(views).sort());
+            assert.deepEqual((await referenceKeys(page)).sort(), mappedRoutes().sort());
             const ref = await snapshot(page, [plot.reference, capacity.reference]);
             assert.equal(ref.facets[plot.reference].visible, true);
             assert.equal(ref.facets[capacity.reference].count, 1);
-            await page.goto(`${reference}?audit=${lang}-${width}#newConnection`);
+            await page.goto(`${reference}?audit=${lang}-${width}#tunnels`);
             await prepareReference(page, "newConnection", lang);
-            const closed = "main details #control", summary = "main details summary";
+            const closed = "dialog details #ed-keepalive", summary = "dialog details.advanced summary";
             const hidden = await snapshot(page, [closed, summary]);
             assert.equal(hidden.facets[closed].visible, false);
             assert.equal(hidden.facets[closed].text, undefined);
