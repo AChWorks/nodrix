@@ -5,9 +5,8 @@ journey. This document is the detailed operations reference; select the
 section that matches the task.
 
 **Which instructions apply?** The [Preview installer](../README.md#2-install-the-controller)
-selects [Preview 5](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.5).
-This guide also covers development builds from `main`. Sections marked
-**After Preview 5** describe changes absent from that download.
+selects [Preview 6](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.6).
+Use matching launchers and executables on fresh hosts.
 
 | Task | Section |
 | --- | --- |
@@ -303,7 +302,7 @@ returns to the Controller. This is discovery, not service readiness.
 Explicit role/socket selections remain available for stopped services and
 custom deployments. The native service forms with `-config` are unchanged.
 
-Preview 5 publishes `/usr/local/bin/nodrix` for an
+Preview 6 publishes `/usr/local/bin/nodrix` for an
 ordinary owned native installation, through an owned alias in the shared
 version store. It follows the selected Controller version when both roles
 are installed, otherwise the installed Agent version. No additional
@@ -336,7 +335,7 @@ offers EN/FA menus, numeric selection (including Persian digits),
 and bidirectional display depend on the terminal emulator. Noninteractive
 structured CLI commands and JSON output are unchanged.
 
-**After Preview 5** use `nodrix -help` for the command list,
+Use `nodrix -help` for the command list,
 `nodrix version` for the complete build revision and `nodrix ops -help`
 for available operations. Put flags before the action. For example,
 `nodrix ops -socket /run/nodrix-controller/api.sock -limit 10 nodes`.
@@ -519,7 +518,7 @@ and the same existing immutable executable store, Controller trust/config,
 IP-SAN dashboard certificate, owner, default SSH onboarding catalog/profile,
 and native systemd ownership/activation contracts. The default dashboard
 is HTTPS on port 7788, the Agent management listener is on 7790.
-In Preview 5, interactive native setup prompts for the
+In Preview 6, interactive native setup prompts for the
 initial Owner name (Enter selects the default) and a password (Enter
 generates one). Custom password entry is not echoed and requires
 confirmation. The secret is retained in the existing protected setup
@@ -530,7 +529,7 @@ the current Owner and password hash. Take care when recording a terminal
 session. A changed or removed credential is not reset or reconstructed.
 Retrying the same retained setup reuses omitted Owner/password-file
 choices; an explicitly different selection still requires reconciliation.
-In Preview 5, fresh/unpublished setup
+In Preview 6, fresh/unpublished setup
 checks the selected machine and dashboard TCP binds together before
 creating installation state, and validates an explicit certificate/key
 before provisioning the database. These are observations, not port
@@ -549,7 +548,7 @@ Controller account. NODRIX's native automatic TLS remains TLS-ALPN-01
 on public TCP 443, independent of the selected local forwarded bind.
 Use `-non-interactive`, or `-json`, for automation without prompts or
 credential display. The existing explicit `-owner` and `-password-file`
-options remain available. Use the matching Preview 5 launcher and native executable for these prompts.
+options remain available. Use the matching Preview 6 launcher and native executable for these prompts.
 The short result identifies the selected dashboard endpoint, public
 certificate and root-only initial password file. Retrieve the public
 certificate over the independently authenticated administrative channel
@@ -584,13 +583,13 @@ HTTPS ingress path. The native first-install probe attempts HTTPS with the selec
 and normal system CA trust; it reports a specific unconfirmed readiness
 error if certificate issuance or the HTTPS endpoint is not ready. Local
 verified HTTPS is not proof of external reachability. The repository bootstrap explicitly selects the HTTPS method before
-invoking the verified Preview 5 launcher: automatic TLS is the
+invoking the verified Preview 6 launcher: automatic TLS is the
 recommended default on public port 443 (CA consent remains explicit),
 existing ingress uses an already configured same-host reverse proxy,
 and existing certificate/key uses direct native HTTPS on the selected
 port. The latter two are independently selectable; no proxy is created
 or public reachability inferred. The main bootstrap is pinned to the verified
-Preview 5 launcher.
+Preview 6 launcher.
 Saved SSH credentials are opt-in
 (`-save-ssh-credentials`); no SSH password/key is required to set up
 the Controller. Agent artifacts in the generated default profile are
@@ -1172,12 +1171,12 @@ and queued publications across disconnected operation and reconnection.
 
 ## Explicit single-node Remote Update
 
-On Preview 5, use the Controller owner commands `agent-update` and
+Use the Controller owner commands `agent-update` and
 `agent-update-status` below or the granted machine operations
 `agent_update` and `agent_update_status`. Controller updates and rollback
 use the [local deployment procedure](#local-deployment-preparation-and-activation-r1-development-contract).
 
-**After Preview 5** the owner can also use **Settings → Updates** to compare the running
+The owner can also use **Settings → Updates** to compare the running
 Controller executable with each Agent's last authenticated observation.
 Choose the node, enter the exact target and local source name, review the
 impact and confirm. The same request ID follows the operation through
@@ -1806,12 +1805,12 @@ operations. A locally finalized receipt remains usable offline.
 
 #### Controller panel: Add node
 
-Preview 5 retains four **Add node** paths: **Install with command**,
+Preview 6 retains four **Add node** paths: **Install with command**,
 **SSH-assisted installation**, **Connect existing Agent**, and **Manual / Offline
 installation**. The independent flows require the matching release launcher and executable;
 Preview 1 does not provide them.
 
-In development builds, select the option matching your host access. For
+Select the option matching your host access. For
 command, SSH and offline installs, enrollment status shows four independent
 observations. A successful SSH installer receipt or a matching Agent report
 confirms installation. Registration can arrive first. Authentication means
@@ -1988,7 +1987,7 @@ replace an admitted identity; use the existing prepared configuration/
 identity recovery path. The initial failed invocation can also return
 the corresponding manual command to the authorized Owner. No automatic
 retry of native setup or parallel installation executor is added.
-Progress-enabled installation requires the matching Preview 5 launcher;
+Progress-enabled installation requires the matching Preview 6 launcher;
 previously published assets remain unchanged.
 
 For **Manual / Offline installation**, use the selected offline record to
@@ -2051,7 +2050,7 @@ not a newly generated replacement.
 
 **Installation profile selection**
 
-In Preview 5, the panel
+In Preview 6, the panel
 automatically selects and shows the exact available profile when
 only one is compatible; multiple available profiles are offered in
 a selector. The profile describes verified Agent release bytes,
@@ -3927,7 +3926,7 @@ view retains the original operation or diagnostic identity.
 
 ## Operational logs and native retention
 
-In **Operations** on Preview 5, filter by `rejected` and `uncertain`
+In **Operations**, filter by `rejected` and `uncertain`
 separately. For example, run
 `nodrix ops -socket /run/nodrix-controller/api.sock -state rejected jobs`,
 then repeat with `-state uncertain`. The `jobs` catalog operation accepts
@@ -3936,7 +3935,7 @@ For an uncertain job check current state before considering a retry. For
 a rejection inspect the receipt and settings. Job details require the
 corresponding grants.
 
-**After Preview 5** use **Operations → Rejected or uncertain** for both
+Use **Operations → Rejected or uncertain** for both
 states together. You can also filter jobs by creation time.
 The local CLI accepts `nodrix ops -socket /run/nodrix-controller/api.sock -state attention jobs`.
 Add RFC3339 `-from` and `-until` before `jobs` for an inclusive start and
@@ -4140,10 +4139,10 @@ in the initial issue/rotation preview, not included in submitted fields
 or the language-switch view, and never available from later metadata.
 If it was lost before submission, cancel and prepare another credential.
 For an uncertain submission, inspect the retained Client/revision before
-retrying. Preview 5 shows the configured listener address when enabled.
+retrying.
 Check Controller logs for startup failures.
 
-**After Preview 5** compare HTTPS settings on disk with the active
+Compare HTTPS settings on disk with the active
 listener on this page. Review any pending changes and restart the selected
 Controller unit explicitly. Replacing certificate or key contents at the
 same paths also needs a restart. A successful bind supplies the actual
@@ -4165,7 +4164,7 @@ Previously admitted work may still finish.
 
 ### Human accounts and linked API/MCP authority
 
-On current source builds, correct invalid account fields in the returned
+Correct invalid account fields in the returned
 form. Re-enter a password if creating an account or replacing its password.
 Review and confirm the corrected selection. When the stored account has
 changed, reload it and compare the latest grants before making a new edit.
@@ -4953,9 +4952,8 @@ matching display name transfers the incident to another path revision.
 
 In the owner panel, choose Monitoring during New Connection review or
 open Set up monitoring on an existing connection. Set up later preserves
-the connection-only workflow. On Preview 5, choose the method during
-review and set the origin, destination and any expected HTTP status
-in the subsequent check form. Leaving the status blank accepts 2xx.
+the connection-only workflow. For a single connection, review the method,
+origin, available listener and any expected HTTP status. Leaving the status blank accepts 2xx.
 The optional next step waits for current
 records. A blocked setup links back to the connection. Pick an entry or
 direction, check the destination, change the method or interval as needed,
@@ -4964,10 +4962,8 @@ implicitly submits a measurement. The review binds the exact plan snapshot
 and has a separate confirmation action. The job receipt, scheduled collection
 and latest response are separate states.
 
-**After Preview 5** the single-connection review also offers the origin,
-available listener and expected HTTP status. Scoped clients can now read
-`spec_sha256` directly from each authorized `authority` snapshot. Preview 5
-omits this field. Check the dependency against `connection_detail`,
+Scoped clients can read `spec_sha256` directly from each authorized
+`authority` snapshot. Check the dependency against `connection_detail`,
 including source, current fence, presence and operation identity.
 Copy the matching digest without re-encoding the resource.
 Review the check via `operation_preview` before `operation_submit`,
@@ -5005,10 +5001,7 @@ applicable observation. A restart receipt alone never proves delivery.
 If delivery works but local readiness is unknown, check **Collection settings**
 on each member node for the reported sources. Find sample times in
 **Monitoring → Nodes → [node name] → Observation history** and member
-freshness in the connection details. Preview 5's ordinary profile needs
-the relevant local source
-(`stl_links`, `backhaul_runtime` or `frp_runtime`) enabled explicitly.
-Fresh ordinary profiles built from the current source enable passive STL,
+freshness in the connection details. Fresh default profiles enable passive STL,
 Backhaul and FRP monitoring for managed resources. The editable 30-second
 sample delay is shared between managed reads. With several resources a
 full round takes longer. See [monitoring cadence](#monitoring-cadence-and-hourly-history).
@@ -5616,7 +5609,7 @@ For overlapping runs on the same pair, a waiting connector takes priority
 over a later queued listener. This keeps single-slot Agents from waiting
 on opposite tests. The original coordination deadlines still apply.
 
-In development builds, select both nodes or enter their IDs in **New test**,
+Select both nodes or enter their IDs in **New test**,
 then use **Check iperf3 on selected nodes** before reviewing the test. The
 panel reads the most recent authenticated report within the configured
 contact window. A missing or stale observation is unknown. The Agent
@@ -6563,12 +6556,12 @@ No raw URL, probe configuration or provider response body is included.
 
 ### Optional alerting and delivery operations
 
-On Preview 5, configure `probe_health_policies` and `alerting` locally
+You can configure `probe_health_policies` and `alerting` locally
 on the Controller. Use `alert-configuration`, `alert-test` and
 `alert-deliveries` on the owner socket as shown below. An explicit test attempts
 real delivery to the selected destination, even if paused.
 
-**After Preview 5** open **Settings → Alerts and notifications** in the
+Open **Settings → Alerts and notifications** in the
 owner panel. Choose an existing reported check, review an incident rule
 and add a Telegram or SMTP channel. New
 rules and channels start paused. Connect a rule to a channel for opening
