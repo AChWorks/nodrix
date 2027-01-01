@@ -214,6 +214,77 @@ func TestQualityStabilityPostgres(t *testing.T) {
 	if v := read(&p, base, end); !v.IncidentsAvailable || len(v.Checks[0].Incidents) != 1 {
 		t.Fatal("full grants", v)
 	}
+	// A second connection with the same member set and its own history.
+	// Request in reverse order; grant history for only one of the checks.
+	other := QualityConnection{Kind: connectionGroup, ID: "connection-b"}
+	digest, e = catalogDigest(ConnectionChange{ID: other.ID, CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration}, ConnectionDocument: doc}, "fixture")
+	must(e)
+	exec(`INSERT INTO connection_revisions(id,revision,writer_generation,document,change_sha256,actor) VALUES($1,1,$2,$3,$4,'fixture')`, other.ID, s.writerGeneration, doc, digest)
+	alt := def.Clone()
+	alt.Spec.ID = "probe-b"
+	alt.Spec.PathRef = &protocol.ProbeObjectRef{ID: other.ID, Revision: "1"}
+	both := cat
+	both.Definitions = append(both.Definitions, protocol.ProbeConfiguration{ID: alt.Spec.ID, State: "local", Effective: &alt, Local: &alt, ScheduledCollection: true})
+	must(both.Validate())
+	exec("UPDATE nodes SET probe_catalog=$1 WHERE id=$2", both, src)
+	exec("INSERT INTO telemetry_streams(node,epoch,stream,last_sequence,accepted_sequence) VALUES ($1,$2,'other-stream',1,1)", src, s.epoch)
+	at := base.Add(15 * time.Second)
+	sample := evidence.ProbeEvidence{TelemetryIdentity: evidence.TelemetryIdentity{Node: src, Epoch: s.epoch, Resource: alt.Spec.Resource(), StartedAt: at, ObservedAt: at, RuntimeOrder: protocol.RuntimeOrder{Series: "second", Sequence: 1}}, Spec: alt.Spec, SpecSHA256: alt.Spec.Revision(), ConfigurationOrigin: "local", ConfigurationRevision: alt.Digest(), Stage: "http", Outcome: "success", Reason: "observed_response", Connected: true, LocalEndpoint: "127.0.0.1:2345", HTTPStatus: 200}
+	raw, e := json.Marshal(sample)
+	must(e)
+	exec(`INSERT INTO telemetry_observations(node,epoch,stream,sequence,resource,started_at,observed_at,received_at,payload,payload_sha256) VALUES($1,$2,'other-stream',1,$3,$4,$4,$4,$5,$6)`, src, s.epoch, alt.Spec.Resource(), at, raw, protocol.Digest(raw))
+	query := QualityQuery{Connections: []QualityConnection{other, sel}, From: base, Until: end}
+	must(s.WithQualitySnapshot(ctx, func(scoped context.Context) bool {
+		page, e := s.ListConnections(scoped, BrowseQuery{Limit: 1})
+		must(e)
+		if len(page.Items) != 1 || page.Items[0].ID != sel.ID || page.NextCursor == "" || len(page.Items[0].Checks) > 0 {
+			t.Fatal("expected only the first choice")
+		}
+		// The older definition ends only its own Overview strip.
+		tiles := []OverviewConnectionTile{{Samples: []DeliverySamples{{Check: ConnectionCheck{Node: src, ID: spec.ID}}, {Check: ConnectionCheck{Node: src, ID: alt.Spec.ID}}}}}
+		configs := [][]*protocol.ProbeConfiguration{{&both.Definitions[0], &both.Definitions[1]}}
+		counted := &projectionCountingTx{Tx: s.qualitySnapshot(scoped).tx}
+		must(s.readDeliverySamples(scoped, counted, end, tiles, configs))
+		a, b := tiles[0].Samples[0], tiles[0].Samples[1]
+		if counted.queries != 1 || len(a.Outcomes) != 4 || a.Successful != 2 || a.Outcomes[0] == "response_observed" || a.Outcomes[3] != "response_observed" || len(b.Outcomes) != 1 || b.Successful != 1 {
+			t.Fatal("delivery batch mixed strips or crossed a revision", a, b)
+		}
+		// Simulate retention between list and report, from another transaction.
+		exec("DELETE FROM telemetry_observations WHERE stream='other-stream'")
+		report, e := s.TunnelQuality(scoped, query)
+		must(e)
+		if !report.AsOf.Equal(page.AsOf) || len(report.Connections) != 2 || len(report.Connections[0].Checks) != 1 || len(report.Connections[1].Checks) != 1 {
+			t.Fatal("snapshot mismatch")
+		}
+		one, two := report.Connections[0].Checks[0], report.Connections[1].Checks[0]
+		if one.Success != 1 || one.Failed != 0 || one.PolicyCount != 0 || two.Success != 2 || two.Failed != 2 || two.PolicyCount != 1 || len(two.Incidents) != 1 {
+			t.Fatal("crossed history or policy evidence")
+		}
+		restricted := accessPrincipal{Grants: []AccessGrant{
+			{Operation: "tunnel_quality", Node: "*", Resource: "*"},
+			{Operation: "connection_detail", Node: "*", Resource: "*"},
+			{Operation: "probe_health", Node: "*", Resource: "*"},
+			{Operation: "history", Node: "*", Resource: "backhaul:quality"},
+			{Operation: "history", Node: src, Resource: spec.Resource()},
+		}}
+		limited, e := s.tunnelQuality(scoped, query, &restricted)
+		must(e)
+		one, two = limited.Connections[0].Checks[0], limited.Connections[1].Checks[0]
+		if one.HistoryAvailable || one.Success != 0 || len(one.Hours) > 0 || !two.HistoryAvailable || two.Success != 2 || two.PolicyCount != 0 {
+			t.Fatal("history or incident grant leak")
+		}
+		restricted.Grants = restricted.Grants[:1]
+		if _, e = s.tunnelQuality(scoped, query, &restricted); !errors.Is(e, ErrDenied) {
+			t.Fatal("picker conferred detail", e)
+		}
+		return true
+	}))
+	fresh, e := s.TunnelQuality(ctx, query)
+	must(e)
+	if fresh.Connections[0].Checks[0].Success != 0 {
+		t.Fatal("history survived into a later request")
+	}
+	exec("UPDATE nodes SET probe_catalog=$1 WHERE id=$2", cat, src)
 	// Compare the local CLI transport and the operation shared by API, MCP and scoped panel reads.
 	data, e := json.Marshal(QualityQuery{From: base, Until: end, Connections: []QualityConnection{sel}})
 	must(e)

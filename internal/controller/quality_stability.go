@@ -8,6 +8,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // QualityStability reports retained evidence only for the current revision.
@@ -54,52 +55,71 @@ type QualityCheck struct {
 	MeanRecoverySeconds *float64          `json:"mean_recovery_seconds,omitempty"`
 }
 
-func (s *Store) qualityStability(ctx context.Context, tx pgx.Tx, at time.Time, sel ConnectionSelection, q QualityQuery, principal *accessPrincipal) (QualityStability, error) {
-	var empty QualityStability
-	policy := DefaultDiscoveryPolicy()
-	from, until, maxGap := q.From, q.Until, q.MaxGap
-	d, members, err := s.connectionFrom(ctx, tx, sel)
-	if err != nil {
+// Retain indices while appending checks. An append may move the backing
+// array, so only bind their addresses once the projection is complete.
+type qualitySeries struct {
+	row, index int
+	spec       string
+}
+
+func (snap *qualitySnapshot) qualityStability(ctx context.Context, selections []QualityConnection, q QualityQuery, principal *accessPrincipal) ([]QualityStability, error) {
+	s, tx, at := snap.store, snap.tx, snap.at
+	recordError := func(err error) error {
 		if principal != nil {
-			err = principal.recordError("tunnel_quality", principal.recordError("connection_detail", err))
+			return principal.recordError("tunnel_quality", principal.recordError("connection_detail", err))
 		}
-		return empty, err
+		return err
 	}
-	if principal != nil {
-		scope := connectionReadScope(d, members)
-		for _, op := range []string{"tunnel_quality", "connection_detail"} {
-			if err = principal.requirePairs(op, "", scope); err != nil {
-				return empty, err
+	choices, err := snap.connectionProjections(ctx, selections)
+	if err != nil {
+		return nil, recordError(err)
+	}
+	incidents := principal == nil || principal.allows("incidents", "*", "*", "") && principal.allows("incident_transitions", "*", "*", "")
+	out := make([]QualityStability, len(selections))
+	rows := make([]ConnectionSummary, len(selections))
+	groups := make([][]CreationPairMember, len(selections))
+	for i, sel := range selections {
+		c, ok := choices[sel]
+		if !ok {
+			return nil, recordError(pgx.ErrNoRows)
+		}
+		if principal != nil {
+			for _, op := range []string{"tunnel_quality", "connection_detail"} {
+				if err := principal.requirePairs(op, "", c.scope); err != nil {
+					return nil, err
+				}
 			}
 		}
+		d := c.row
+		if d.Retired {
+			return nil, catalogConflict("connection")
+		}
+		rows[i], groups[i] = d, c.members
+		out[i] = QualityStability{Kind: d.Kind, ID: d.ID, Name: d.Name, Revision: d.Revision, AsOf: at.UTC(), Nodes: d.Nodes, Engines: d.Engines, Checks: []QualityCheck{}, IncidentsAvailable: incidents}
 	}
-	if d.Retired || d.Revision != d.CurrentRevision {
-		return empty, catalogConflict("connection")
+	if principal != nil && !principal.hasOperation("probe_health") {
+		return out, nil
 	}
-	out := QualityStability{Kind: d.Kind, ID: d.ID, Name: d.Name, Revision: d.Revision, AsOf: at.UTC(), Nodes: d.Nodes, Engines: d.Engines, Checks: []QualityCheck{},
-		IncidentsAvailable: principal == nil || principal.allows("incidents", "*", "*", "") && principal.allows("incident_transitions", "*", "*", "")}
-	var specs []string
-	err = s.projectConnectionChecks(ctx, tx, at, policy, []ConnectionSummary{d.ConnectionSummary}, [][]CreationPairMember{members}, principal, false, func(_ int, check ConnectionCheck, c *protocol.ProbeConfiguration) {
-		v := newQualityCheck(check, c, maxGap)
+	var series []qualitySeries
+	err = s.projectConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), rows, groups, principal, false, func(i int, check ConnectionCheck, c *protocol.ProbeConfiguration) {
+		v := newQualityCheck(check, c, q.MaxGap)
 		v.HistoryAvailable = principal == nil || principal.probeSpec("history", check.Node, c.Effective.Spec) == nil
-		out.Checks = append(out.Checks, v)
-		specs = append(specs, c.Effective.Spec.Revision())
+		if v.HistoryAvailable {
+			series = append(series, qualitySeries{i, len(out[i].Checks), c.Effective.Spec.Revision()})
+		}
+		out[i].Checks = append(out[i].Checks, v)
 	})
 	if err != nil {
-		return empty, err
+		return nil, err
 	}
-	for i := range out.Checks {
-		v := &out.Checks[i]
-		if !v.HistoryAvailable {
-			continue
+	if len(series) > 0 {
+		if err = s.readQualitySeries(ctx, tx, out, series, q.From, q.Until); err != nil {
+			return nil, err
 		}
-		if err = s.readQualitySeries(ctx, tx, v, specs[i], from, until); err != nil {
-			return empty, err
-		}
-	}
-	if out.IncidentsAvailable {
-		if err = s.qualityIncidents(ctx, tx, &out, from, until); err != nil {
-			return empty, err
+		if incidents {
+			if err = s.qualityIncidents(ctx, tx, out, q.From, q.Until); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -144,32 +164,59 @@ func newQualityCheck(check ConnectionCheck, c *protocol.ProbeConfiguration, maxG
 	return v
 }
 
-func (s *Store) readQualitySeries(ctx context.Context, tx pgx.Tx, v *QualityCheck, specSHA256 string, from, until time.Time) error {
-	resource := protocol.TelemetryProbePrefix + v.Check.ID
-	rows, err := tx.Query(ctx, `SELECT received_at,stream,sequence,payload_sha256,payload,COALESCE(receipt_clock,'')
-FROM telemetry_observations WHERE node=$1 AND epoch=$2 AND resource=$3 AND received_at>=$4 AND received_at<$5
-ORDER BY received_at,stream,sequence`, v.Check.Node, s.epoch, resource, historySQLTime(from), historySQLTime(until))
+func (s *Store) readQualitySeries(ctx context.Context, tx pgx.Tx, out []QualityStability, series []qualitySeries, from, until time.Time) error {
+	nodes, resources := make([]string, len(series)), make([]string, len(series))
+	for i, key := range series {
+		v := &out[key.row].Checks[key.index]
+		nodes[i], resources[i] = v.Check.Node, protocol.TelemetryProbePrefix+v.Check.ID
+	}
+	// Keep only one acquisition stream in the hourly accumulator. The
+	// ordinality also distinguishes equal probe IDs on different nodes.
+	rows, err := tx.Query(ctx, `SELECT k.ord,o.received_at,o.stream,o.sequence,o.payload_sha256,o.payload,COALESCE(o.receipt_clock,'')
+FROM unnest($1::text[],$2::text[]) WITH ORDINALITY k(node,resource,ord)
+CROSS JOIN LATERAL (SELECT received_at,stream,sequence,payload_sha256,payload,receipt_clock
+ FROM telemetry_observations WHERE node=k.node AND epoch=$3 AND resource=k.resource AND received_at>=$4 AND received_at<$5
+ ORDER BY received_at,stream,sequence) o
+ORDER BY k.ord,o.received_at,o.stream,o.sequence`, nodes, resources, s.epoch, historySQLTime(from), historySQLTime(until))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	history := MonitoringHistory{MaxGap: v.MaxGap, Hours: v.Hours}
+	var history MonitoringHistory
 	var state hourlyState
 	var interrupted bool
+	var current int64
+	var v *QualityCheck
+	finish := func() {
+		if v != nil {
+			v.Hours = history.Hours
+			v.summarizeHours()
+		}
+	}
 	for rows.Next() {
+		var ord int64
 		var ref evidence.ObservationRef
-		var raw []byte
+		var raw pgtype.DriverBytes
 		var token string
-		if err = rows.Scan(&ref.ReceivedAt, &ref.Stream, &ref.Sequence, &ref.PayloadSHA256, &raw, &token); err != nil {
+		if err = rows.Scan(&ord, &ref.ReceivedAt, &ref.Stream, &ref.Sequence, &ref.PayloadSHA256, &raw, &token); err != nil {
 			return err
 		}
+		key := series[ord-1]
+		if ord != current {
+			finish()
+			current = ord
+			v = &out[key.row].Checks[key.index]
+			history = MonitoringHistory{MaxGap: v.MaxGap, Hours: v.Hours}
+			state, interrupted = hourlyState{}, false
+		}
+		resource := resources[ord-1]
 		o, e := evidence.DecodeRetainedObservation[evidence.ProbeEvidence](v.Check.Node, s.epoch, resource, ref, raw)
 		if e != nil {
 			return e
 		}
 		// Match sameProbeDefinition with a single digest per requested
 		// scope, rather than serializing the configuration for every row.
-		if o.ConfigurationOrigin != v.Origin || o.ConfigurationRevision != v.Revision || o.SpecSHA256 != specSHA256 {
+		if o.ConfigurationOrigin != v.Origin || o.ConfigurationRevision != v.Revision || o.SpecSHA256 != key.spec {
 			// A local definition can return to its original digest after
 			// a change. Do not join samples across that interruption.
 			if state.previous.data != nil {
@@ -193,8 +240,7 @@ ORDER BY received_at,stream,sequence`, v.Check.Node, s.epoch, resource, historyS
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	v.Hours = history.Hours
-	v.summarizeHours()
+	finish()
 	return ctx.Err()
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Owner overview only. The strip is a sequence of retained attempts,
@@ -23,7 +24,6 @@ func (s *Store) overviewDelivery(ctx context.Context, tx pgx.Tx, at time.Time, r
 	for _, row := range rows {
 		r.Connections = append(r.Connections, QualityStability{Kind: row.Kind, ID: row.ID})
 	}
-	var batch pgx.Batch
 	configs := make([][]*protocol.ProbeConfiguration, len(rows))
 	err := s.projectConnectionChecks(ctx, tx, at, DefaultDiscoveryPolicy(), rows, groups, nil, false, func(i int, c ConnectionCheck, config *protocol.ProbeConfiguration) {
 		sel := &r.Connections[i]
@@ -37,38 +37,17 @@ func (s *Store) overviewDelivery(ctx context.Context, tx pgx.Tx, at time.Time, r
 	if err != nil {
 		return err
 	}
-	// Queue in display order, independent of catalog enumeration.
 	for i, row := range rows {
 		tiles[i].Delivery = "unmeasured"
 		if row.Health != nil {
 			tiles[i].Delivery = row.Health.Application
 		}
-		for _, v := range tiles[i].Samples {
-			batch.Queue(`SELECT received_at,stream,sequence,payload_sha256,payload FROM telemetry_observations
-WHERE node=$1 AND epoch=$2 AND resource=$3 AND received_at<=$4
-ORDER BY received_at DESC,stream DESC,sequence DESC LIMIT 12`, v.Check.Node, s.epoch, protocol.TelemetryProbePrefix+v.Check.ID, at)
-		}
 	}
 	if !slices.ContainsFunc(r.Connections, func(c QualityStability) bool { return len(c.Checks) > 0 }) {
 		return nil
 	}
-	if batch.Len() > 0 {
-		result := tx.SendBatch(ctx, &batch)
-		defer result.Close()
-		for i := range tiles {
-			for j := range tiles[i].Samples {
-				history, e := result.Query()
-				if e != nil {
-					return e
-				}
-				if e = readDeliverySamples(history, s.epoch, &tiles[i].Samples[j], configs[i][j]); e != nil {
-					return e
-				}
-			}
-		}
-		if err = result.Close(); err != nil {
-			return err
-		}
+	if err := s.readDeliverySamples(ctx, tx, at, tiles, configs); err != nil {
+		return err
 	}
 	page, err := s.listPathRunsFrom(ctx, tx, at, BrowseQuery{Limit: s.operatingDefaults().JobPreview})
 	if err != nil {
@@ -90,20 +69,52 @@ ORDER BY received_at DESC,stream DESC,sequence DESC LIMIT 12`, v.Check.Node, s.e
 	return nil
 }
 
-func readDeliverySamples(rows pgx.Rows, epoch string, v *DeliverySamples, c *protocol.ProbeConfiguration) error {
+// Preserve the existing twelve-attempt strip and stop each strip at its
+// first definition change. Resolve every strip in a single ordered read.
+func (s *Store) readDeliverySamples(ctx context.Context, tx pgx.Tx, at time.Time, tiles []OverviewConnectionTile, configs [][]*protocol.ProbeConfiguration) error {
+	var nodes, resources []string
+	var targets []*DeliverySamples
+	var definitions []*protocol.ProbeConfiguration
+	for i := range tiles {
+		for j := range tiles[i].Samples {
+			v := &tiles[i].Samples[j]
+			nodes, resources = append(nodes, v.Check.Node), append(resources, protocol.TelemetryProbePrefix+v.Check.ID)
+			targets = append(targets, v)
+			definitions = append(definitions, configs[i][j])
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(ctx, `SELECT k.ord,o.received_at,o.stream,o.sequence,o.payload_sha256,o.payload
+FROM unnest($1::text[],$2::text[]) WITH ORDINALITY k(node,resource,ord)
+CROSS JOIN LATERAL (SELECT received_at,stream,sequence,payload_sha256,payload FROM telemetry_observations
+ WHERE node=k.node AND epoch=$3 AND resource=k.resource AND received_at<=$4
+ ORDER BY received_at DESC,stream DESC,sequence DESC LIMIT 12) o
+ORDER BY k.ord,o.received_at DESC,o.stream DESC,o.sequence DESC`, nodes, resources, s.epoch, at)
+	if err != nil {
+		return err
+	}
 	defer rows.Close()
+	var stopped int64
 	for rows.Next() {
+		var ord int64
 		var ref evidence.ObservationRef
-		var raw []byte
-		if err := rows.Scan(&ref.ReceivedAt, &ref.Stream, &ref.Sequence, &ref.PayloadSHA256, &raw); err != nil {
+		var raw pgtype.DriverBytes
+		if err := rows.Scan(&ord, &ref.ReceivedAt, &ref.Stream, &ref.Sequence, &ref.PayloadSHA256, &raw); err != nil {
 			return err
 		}
-		o, err := evidence.DecodeRetainedObservation[evidence.ProbeEvidence](v.Check.Node, epoch, protocol.TelemetryProbePrefix+v.Check.ID, ref, raw)
+		if ord == stopped {
+			continue
+		}
+		v := targets[ord-1]
+		o, err := evidence.DecodeRetainedObservation[evidence.ProbeEvidence](v.Check.Node, s.epoch, resources[ord-1], ref, raw)
 		if err != nil {
 			return err
 		}
-		if !sameProbeDefinition(c, &o) {
-			break
+		if !sameProbeDefinition(definitions[ord-1], &o) {
+			stopped = ord
+			continue
 		}
 		state, _ := classifyProbeOutcome(o)
 		if state == "response_observed" {
@@ -111,7 +122,9 @@ func readDeliverySamples(rows pgx.Rows, epoch string, v *DeliverySamples, c *pro
 		}
 		v.Outcomes = append(v.Outcomes, state)
 	}
-	slices.Reverse(v.Outcomes)
+	for _, v := range targets {
+		slices.Reverse(v.Outcomes)
+	}
 	return rows.Err()
 }
 

@@ -146,6 +146,66 @@ func TestOverviewConnectionCountsPostgres(t *testing.T) {
 	must(err)
 	assertParity(map[string]int64{"group": 66, "workflow": 1}, map[string]int64{"pending": 1})
 
+	// The Quality picker shares one read snapshot with the report. Compare
+	// both sides of a cursor, an off-page selection and identical group and
+	// workflow IDs. The batch size must never become a result limit.
+	must(s.WithQualitySnapshot(ctx, func(ctx context.Context) bool {
+		q := BrowseQuery{State: "active", Limit: 7}
+		var selected []QualityConnection
+		var at time.Time
+		for {
+			page, e := s.ListConnections(ctx, q)
+			must(e)
+			at = page.AsOf
+			for _, c := range page.Items {
+				selected = append(selected, QualityConnection{c.Kind, c.ID})
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			q.Cursor = page.NextCursor
+		}
+		if len(selected) != 67 || selected[65] != (QualityConnection{connectionGroup, "same"}) || selected[66] != (QualityConnection{connectionWorkflow, "same"}) {
+			t.Fatal("quality picker lost a page or namespace", selected)
+		}
+		selected[0], selected[66] = selected[66], selected[0]
+		snap := s.qualitySnapshot(ctx)
+		counted := &projectionCountingTx{Tx: snap.tx}
+		snap.tx = counted
+		quality := QualityQuery{Connections: selected, From: at.Add(-time.Hour), Until: at}
+		report, e := s.TunnelQuality(ctx, quality)
+		must(e)
+		if len(report.Connections) != len(selected) || !report.AsOf.Equal(at) {
+			t.Fatal("picker and report snapshot divergence")
+		}
+		for i, c := range report.Connections {
+			if c.ID != selected[i].ID || c.Kind != selected[i].Kind {
+				t.Fatal("selection reordered", i)
+			}
+		}
+		cached := counted.queries
+		clear(snap.choices)
+		counted.queries = 0
+		exact, e := s.TunnelQuality(ctx, quality)
+		must(e)
+		if !reflect.DeepEqual(report, exact) || counted.queries <= cached {
+			t.Fatal("off-page and listed reports differ or catalog re-read", cached, counted.queries)
+		}
+		counted.queries = 0
+		quality.Connections = selected[1:51]
+		_, e = s.TunnelQuality(ctx, quality)
+		must(e)
+		fifty := counted.queries
+		counted.queries = 0
+		quality.Connections = selected[1:2]
+		_, e = s.TunnelQuality(ctx, quality)
+		must(e)
+		if fifty != counted.queries {
+			t.Fatal("queries grew within a group batch", counted.queries, fifty)
+		}
+		return true
+	}))
+
 	group.ExpectedRevision, group.Retired = 1, true
 	_, err = s.SaveConnection(ctx, group, actor)
 	must(err)
