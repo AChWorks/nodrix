@@ -30,6 +30,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/privatefs"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	native "github.com/AChWorks/nodrix/packaging/systemd"
+	"golang.org/x/net/idna"
 	"golang.org/x/sys/unix"
 )
 
@@ -318,6 +319,19 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 	return parsed, nil
 }
 
+// Match autocert's dotted server names and IDNA lookup policy, including
+// DNS length checks here so malformed names can be corrected before consent.
+// The pre-download bootstrap checks the ASCII hostname syntax locally.
+var setupACMEProfile = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.VerifyDNSLength(true))
+
+func setupACMEName(name string) string {
+	ascii, err := setupACMEProfile.ToASCII(name)
+	if err != nil || !strings.Contains(ascii, ".") || strings.HasSuffix(ascii, ".") || strings.Trim(ascii, "0123456789.") == "" {
+		return ""
+	}
+	return ascii
+}
+
 // Select the existing native ACME mode before creating any installation
 // state. TLS-ALPN-01 uses public port 443; other public HTTPS ports use
 // the existing certificate or ingress path instead.
@@ -328,20 +342,25 @@ func selectHostACME(p *controllerHostSelection) error {
 		}
 		return nil
 	}
-	domain := strings.TrimSpace(p.ACMEDomain)
-	if domain != p.ACMEDomain || !p.AcceptACMETerms || p.Certificate != "" || p.Key != "" ||
-		net.ParseIP(domain) != nil || strings.ContainsAny(domain, "/:@?#*[] ") {
+	domain := setupACMEName(p.ACMEDomain)
+	if domain == "" || !p.AcceptACMETerms || p.Certificate != "" || p.Key != "" {
 		return setupError("host_arguments", "select a DNS hostname, accept CA terms and omit manual certificate paths for automatic TLS")
 	}
-	p.ACMEDomain = strings.ToLower(domain)
-	if p.PanelURL == "" {
-		p.PanelURL = "https://" + p.ACMEDomain
+	// Match the browser's ASCII Host and the ACME server name. Compare
+	// both normalized names before replacing any explicit URL authority.
+	origin := "https://" + domain
+	if p.PanelURL != "" {
+		u, err := url.Parse(p.PanelURL)
+		if err != nil || u.Scheme != "https" || setupACMEName(u.Hostname()) != domain || (u.Port() != "" && u.Port() != "443") ||
+			u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+			return setupError("host_arguments", "automatic TLS requires the selected HTTPS domain on public port 443; use existing certificate or ingress for another public port")
+		}
+		if u.Port() == "443" {
+			origin += ":443"
+		}
+		origin += u.Path
 	}
-	u, err := url.Parse(p.PanelURL)
-	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), p.ACMEDomain) || (u.Port() != "" && u.Port() != "443") ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return setupError("host_arguments", "automatic TLS requires the selected HTTPS domain on public port 443; use existing certificate or ingress for another public port")
-	}
+	p.ACMEDomain, p.PanelURL = domain, origin
 	if p.PanelListen == "" {
 		p.PanelListen = ":443"
 	}

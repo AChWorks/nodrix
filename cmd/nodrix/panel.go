@@ -721,6 +721,21 @@ func (p *panel) session(r *http.Request) (panelSession, bool) {
 	}
 	return p.resumeLogin(r, c.Value, k)
 }
+
+// Denied logins share one response, including a session that lost
+// authority during sign-in. Only the service log gets diagnostic metadata.
+func (p *panel) loginFailure(w http.ResponseWriter, r *http.Request, v panelPage, stage string, err error) {
+	if errors.Is(err, controller.ErrDenied) {
+		v.Error = panelText(v.Lang, "invalid_login")
+		p.render(w, r, v, http.StatusUnauthorized)
+		return
+	}
+	d := diagnostic.Describe(diagnostic.Wrap("panel.login."+stage, err))
+	slog.Warn("panel login unavailable", "stage", d.Stage, "class", d.Class, "error_type", d.ErrorType, "request_id", w.Header().Get(diagnostic.RequestIDHeader))
+	v.Error = panelText(v.Lang, "login_unavailable")
+	p.render(w, r, v, http.StatusServiceUnavailable)
+}
+
 func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	if !p.readPanelForm(w, r, panelSession{}, "login") {
 		return
@@ -738,30 +753,29 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 	defer func() { <-p.loginSlots }()
 	match, err := argon2id.ComparePasswordAndHash(r.PostForm.Get("password"), p.cfg.PasswordHash)
 	if err != nil {
-		p.fail(w, r, v, "login", err)
+		p.loginFailure(w, r, v, "owner", err)
 		return
 	}
 	var human *controller.HumanAccessSession
 	id := r.PostForm.Get("owner")
 	if !match || subtle.ConstantTimeCompare([]byte(id), []byte(p.cfg.Owner)) != 1 {
-		if p.backup != nil && p.backup.store != nil {
-			ctx, cancel := p.operationContext(r)
-			auth, e := p.backup.store.AuthenticateHuman(ctx, id, r.PostForm.Get("password"))
-			cancel()
-			if e == nil {
-				human = &auth
-			}
-		}
-		if human == nil {
-			v.Error = panelText(v.Lang, "invalid_login")
-			p.render(w, r, v, http.StatusUnauthorized)
+		if p.backup == nil || p.backup.store == nil {
+			p.loginFailure(w, r, v, "human", controller.ErrDenied)
 			return
 		}
+		ctx, cancel := p.operationContext(r)
+		auth, err := p.backup.store.AuthenticateHuman(ctx, id, r.PostForm.Get("password"))
+		cancel()
+		if err != nil {
+			p.loginFailure(w, r, v, "human", err)
+			return
+		}
+		human = &auth
 	}
 	token := panelToken()
 	s := panelSession{CSRF: panelToken(), ViewKey: panelToken(), Expires: time.Now().UTC().Add(p.loginLifetime()), Human: human, HumanID: id}
 	if err := p.startLogin(r, token, s); err != nil {
-		http.Error(w, "Unable to save the login session.", 503)
+		p.loginFailure(w, r, v, "session", err)
 		return
 	}
 	cookie := &http.Cookie{Name: "nodrix-session", Value: token, Path: "/", HttpOnly: true, Secure: p.secure, SameSite: http.SameSiteLaxMode}

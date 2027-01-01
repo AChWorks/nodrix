@@ -157,20 +157,21 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 			if name != p.IP {
 				next.DashboardInitialIP = name
 			}
-		} else {
-			name, err = ask("Dashboard hostname or IP (no scheme, port or path; /back to choose another method)", domain)
-			if err != nil {
-				return p, false, err
+		} else if method == "2" {
+			fallback := setupACMEName(domain)
+			for {
+				name, err = ask("Dashboard domain (/back to choose another method)", fallback)
+				if err != nil {
+					return p, false, err
+				}
+				if name == "/back" || setupACMEName(name) != "" {
+					break
+				}
+				fmt.Fprintln(c.terminal, "Enter a DNS hostname like panel.example.org, or use /back for IP access.")
 			}
 			if name == "/back" {
 				continue
 			}
-		}
-		if name == "" || (net.ParseIP(name) == nil && strings.ContainsAny(name, " /:@?#*[]")) {
-			fmt.Fprintln(c.terminal, "Select a valid dashboard hostname or IP.")
-			continue
-		}
-		if method == "2" {
 			bindDefault := p.PanelListen
 			if bindDefault == "" {
 				bindDefault = ":443"
@@ -196,6 +197,18 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 				continue
 			}
 			return next, true, nil
+		} else {
+			name, err = ask("Dashboard hostname or IP (no scheme, port or path; /back to choose another method)", domain)
+			if err != nil {
+				return p, false, err
+			}
+			if name == "/back" {
+				continue
+			}
+			if name == "" || (net.ParseIP(name) == nil && strings.ContainsAny(name, " /:@?#*[]")) {
+				fmt.Fprintln(c.terminal, "Select a valid dashboard hostname or IP.")
+				continue
+			}
 		}
 		portDefault := previousPort
 		if method == "3" && !ingress {

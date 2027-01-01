@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -240,7 +242,12 @@ func loadPanelConfigForUID(path string, expectedUID uint32) (panelConfig, error)
 		return p, diagnostic.Wrap("panel.read_config", err)
 	}
 	defer f.Close()
-	if err = decodeConfig(f, &p); err != nil {
+	return decodePanelConfig(f)
+}
+
+func decodePanelConfig(r io.Reader) (panelConfig, error) {
+	var p panelConfig
+	if err := decodeConfig(r, &p); err != nil {
 		return p, diagnostic.Wrap("panel.read_config", err)
 	}
 	return p, p.validate()
@@ -389,12 +396,84 @@ func panelListener(p panelConfig) (net.Listener, error) {
 	return l, nil
 }
 
+// Every option except the explicit command-specific ones below is a
+// panel setting shared by initial provisioning and later configuration.
+func panelOptionCommands(name string) []string {
+	switch name {
+	case "config":
+		return []string{"init", "configure", "password", "check", "recovery"}
+	case "initial-ip", "state":
+		return []string{"init"}
+	case "owner", "password-file":
+		return []string{"password", "init"}
+	case "controller-config":
+		return []string{"recovery"}
+	default:
+		return []string{"configure", "init"}
+	}
+}
+
+// Register only applicable options for help and parsing. A misplaced
+// option stops parsing immediately, without consuming or echoing its value.
+func parsePanelOptions(options *flag.FlagSet, args []string, out io.Writer) (map[string]bool, error) {
+	parser := flag.NewFlagSet(options.Name(), flag.ContinueOnError)
+	parser.SetOutput(io.Discard)
+	help := flag.NewFlagSet(options.Name(), flag.ContinueOnError)
+	help.SetOutput(out)
+	var misplaced error
+	options.VisitAll(func(opt *flag.Flag) {
+		commands := panelOptionCommands(opt.Name)
+		if slices.Contains(commands, args[0]) {
+			parser.Var(opt.Value, opt.Name, opt.Usage)
+			help.Var(opt.Value, opt.Name, opt.Usage)
+			return
+		}
+		parser.BoolFunc(opt.Name, "", func(string) error {
+			misplaced = panelError("command", "Use -"+opt.Name+" with panel "+strings.Join(commands, " or panel ")+".")
+			return misplaced
+		})
+	})
+	err := parser.Parse(args[1:])
+	if misplaced != nil {
+		return nil, misplaced
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		help.Usage()
+		return nil, err
+	}
+	if err != nil || parser.NArg() != 0 {
+		return nil, panelError("command", "Check the options and values with panel "+args[0]+" -help.")
+	}
+	selected := map[string]bool{}
+	parser.Visit(func(v *flag.Flag) { selected[v.Name] = true })
+	return selected, nil
+}
+
+func panelOwnerPassword(fileName string) (string, error) {
+	if fileName == "" {
+		return panelToken(), nil
+	}
+	file, err := openConfig(fileName)
+	if err != nil {
+		return "", diagnostic.Wrap("panel.password_file", err)
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return "", diagnostic.Wrap("panel.password_file", err)
+	}
+	password := panelPasswordText(raw)
+	if password == "" {
+		return "", panelError("owner", "The selected password file is empty.")
+	}
+	return password, nil
+}
+
 func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	if len(args) == 0 {
+	if len(args) == 0 || !slices.Contains(panelOptionCommands("config"), args[0]) {
 		return panelError("command", "Use panel init, panel configure, panel password, panel check or panel recovery.")
 	}
 	f := flag.NewFlagSet("panel "+args[0], flag.ContinueOnError)
-	f.SetOutput(out)
 	path := f.String("config", "", "absolute local panel configuration")
 	state := f.String("state", "", "private service-owned state directory")
 	catalog := f.String("catalog", "", "private service-owned backup catalog")
@@ -427,22 +506,22 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	sshKey := f.String("ssh-credential-key", "", "optional protected local saved SSH credential key file")
 	mirror := f.String("agent-mirror-url", "", "optional HTTPS Agent release mirror base directory")
 
-	if err := f.Parse(args[1:]); err != nil {
+	selected, err := parsePanelOptions(f, args, out)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if f.NArg() != 0 || *path == "" {
+	if *path == "" {
 		return panelError("command", "Select the panel configuration with -config.")
 	}
-	selected := map[string]bool{}
-	f.Visit(func(v *flag.Flag) { selected[v.Name] = true })
-	if selected["onboarding-plan"] && ((args[0] != "init" && args[0] != "configure") || *onboardingPlan == "" || selected["ssh-onboarding-catalog"] || selected["ssh-onboarding-profiles"]) {
-		return panelError("onboarding", "Select one local onboarding plan during init/configure, or the independently prepared catalog and profile paths.")
+
+	if selected["password-file"] && *passwordFile == "" {
+		return panelError("password_file", "Select a password file path or omit -password-file to generate a new password.")
 	}
-	if selected["initial-ip"] && args[0] != "init" {
-		return panelError("initial_ip", "Initial IP TLS is a first-install selection; configure an existing panel with the ordinary certificate options.")
+	if selected["onboarding-plan"] && (*onboardingPlan == "" || selected["ssh-onboarding-catalog"] || selected["ssh-onboarding-profiles"]) {
+		return panelError("onboarding", "Select one local onboarding plan during init/configure, or the independently prepared catalog and profile paths.")
 	}
 	ingressNetworks := func() []string {
 		var out []string
@@ -472,21 +551,9 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	switch args[0] {
 	case "init":
-		password := panelToken()
-		if *passwordFile != "" {
-			file, err := openConfig(*passwordFile)
-			if err != nil {
-				return diagnostic.Wrap("panel.password_file", err)
-			}
-			raw, err := io.ReadAll(file)
-			file.Close()
-			if err != nil {
-				return diagnostic.Wrap("panel.password_file", err)
-			}
-			password = panelPasswordText(raw)
-			if password == "" {
-				return panelError("owner", "The selected password file is empty.")
-			}
+		password, err := panelOwnerPassword(*passwordFile)
+		if err != nil {
+			return err
 		}
 		hash, err := argon2id.CreateHash(password, argon2id.DefaultParams)
 		if err != nil {
@@ -551,29 +618,19 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		if err != nil {
 			return diagnostic.Wrap("panel.config.read", err)
 		}
-		p, err := loadPanelConfig(*path)
+		p, err := decodePanelConfig(bytes.NewReader(previous))
 		if err != nil {
 			return err
 		}
-		oldListen := p.Listen
+		initial := p
+
 		var generated string
 		if args[0] == "password" {
-			password := panelToken()
-			if *passwordFile != "" {
-				file, err := openConfig(*passwordFile)
-				if err != nil {
-					return diagnostic.Wrap("panel.password_file", err)
-				}
-				raw, err := io.ReadAll(file)
-				file.Close()
-				if err != nil {
-					return diagnostic.Wrap("panel.password_file", err)
-				}
-				password = panelPasswordText(raw)
-				if password == "" {
-					return panelError("owner", "The selected password file is empty.")
-				}
-			} else {
+			password, err := panelOwnerPassword(*passwordFile)
+			if err != nil {
+				return err
+			}
+			if *passwordFile == "" {
 				generated = password
 			}
 			p.PasswordHash, err = argon2id.CreateHash(password, argon2id.DefaultParams)
@@ -655,7 +712,7 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 			if _, err := panelTLS(p); err != nil {
 				return err
 			}
-			if oldListen != p.Listen {
+			if initial.Listen != p.Listen {
 				l, err := panelListener(p)
 				if err != nil {
 					return err
@@ -671,6 +728,16 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		raw, err := json.MarshalIndent(p, "", "  ")
 		if err != nil {
 			return diagnostic.Wrap("panel.config.encode", err)
+		}
+		if args[0] == "configure" {
+			old, err := json.MarshalIndent(initial, "", "  ")
+			if err != nil {
+				return diagnostic.Wrap("panel.config.encode", err)
+			}
+			if bytes.Equal(raw, old) {
+				fmt.Fprintln(out, "Panel configuration unchanged.")
+				return nil
+			}
 		}
 		if err = replacePanelSettings(*path, previous, append(raw, '\n')); err != nil {
 			return err
