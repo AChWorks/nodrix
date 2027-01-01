@@ -43,7 +43,7 @@ test("missing reference, missing native and count differences are not passes", (
 
 test("populated and empty states and initial and correction reviews stay distinct", () => {
     assert.deepEqual([views.overview.case, ...views.overview.variants], ["overview","overview_empty"]);
-    assert.equal(views.overview.facets.find(f => f.name === "traffic plot").native, "main [data-overview-traffic] [data-link-rate-chart] svg");
+    assert.equal(views.overview.facets.find(f => f.name === "traffic plot").native, "main [data-overview-traffic] .ov-plot svg");
     assert.equal(views.overview.facets.find(f => f.name === "node status preview").reference, 'main .grid article:first-child .tiles');
     assert.deepEqual([views.connections.case, ...views.connections.variants], ["connections_populated","connections"]);
     assert.deepEqual([views.tests.case, ...views.tests.variants], ["path_runs_populated","path_runs"]);
@@ -76,23 +76,43 @@ test("live snapshots distinguish overview evidence, closed disclosures and opera
             await page.setViewportSize({width,height:900});
             for (const kind of ["monitoring_fleet","human_monitoring_fleet"]) {
                 await page.goto(`${base}/?case=${kind}&lang=${lang}`);
-                const scope = page.locator("[data-fleet-scope]");
-                const summary = scope.locator("summary");
-                await summary.focus();
-                await summary.press("Enter");
-                const links = scope.locator("a");
-                await links.first().waitFor({state:"visible",timeout:3000});
-                const targets = loc => loc.evaluateAll(items => items.map(item => item.href));
-                assert.deepEqual(await targets(links), await targets(page.locator("[data-monitoring-row] td:first-child a")));
-                const stale = (await targets(links)).map(href => new URL(href))
-                    .find(url => url.searchParams.get("node") === "fixture-stale");
-                assert.equal(stale?.searchParams.get("resource"), "node:resources");
-                if (kind === "human_monitoring_fleet") {
-                    assert.equal(await scope.getByText("fixture-unknown").count(), 0);
-                    assert.ok((await targets(links)).every(href => new URL(href).pathname === "/human/monitoring"));
-                }
+                assert.equal(await page.locator("[data-fleet-scope]").count(), 0);
+                const links = page.locator("[data-monitoring-row] td:first-child a");
+                const targets = await links.evaluateAll(items => items.map(item => item.href));
+                const urls = targets.map(href => new URL(href));
+                const nodes = urls.map(u => u.searchParams.get("node")).sort();
+                const expected = ["fixture-node","fixture-stale"];
+                if (kind === "monitoring_fleet") expected.push("fixture-unknown");
+                assert.deepEqual(nodes, expected);
+                assert.ok(urls.every(u => u.pathname === (kind === "human_monitoring_fleet" ? "/human/monitoring" : "/monitoring")));
+                assert.equal(urls.find(u => u.searchParams.get("node") === "fixture-stale").searchParams.get("resource"), "node:resources");
+                const toggle = page.locator("[data-monitoring-row] [data-node-toggle]").first();
+                await toggle.press("Enter");
+                assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+                await toggle.press("Space");
+                assert.equal(await toggle.getAttribute("aria-expanded"), "false");
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
             }
+            await page.goto(`${base}/?case=monitoring_engines&lang=${lang}`);
+            const row = page.locator("[data-monitoring-instance]").first();
+            const toggle = row.locator("[data-node-toggle]");
+            const detail = page.locator("#" + await toggle.getAttribute("aria-controls"));
+            assert.equal(await detail.isVisible(), false);
+            const height = (await row.boundingBox()).height;
+            await toggle.press("Enter");
+            assert.equal(await detail.isVisible(), true);
+            assert.ok(Math.abs((await detail.boundingBox()).width - (await row.boundingBox()).width) < 2);
+            assert.ok(Math.abs((await row.boundingBox()).height - height) < 2);
+            assert.deepEqual(await detail.locator(".instance-checks strong").evaluateAll(es => es.map(e => e.className)),
+                ["check-unknown", "check-satisfied", "check-satisfied"]);
+            const technical = detail.locator("details.technical-details");
+            const raw = technical.locator("[data-runtime-components]");
+            assert.equal(await raw.isVisible(), false);
+            await technical.locator("summary").press("Enter");
+            assert.equal(await raw.isVisible(), true);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+            await toggle.press("Space");
+            assert.equal(await detail.isVisible(), false);
             const engine = views.newOperation.facets[0].native;
             await page.goto(`${base}/?case=${views.newOperation.case}&lang=${lang}`);
             assert.equal((await snapshot(page, [engine])).facets[engine].visible, true);

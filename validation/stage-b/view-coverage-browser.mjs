@@ -18,7 +18,7 @@ const records = facet("record details", "main .line", "main dl");
 export const views = {
     overview: {case:"overview", variants:["overview_empty"], workflow:"/overview", facets:[
         facet("traffic card", "main .chart", "main [data-overview-traffic]"),
-        facet("traffic plot", "main #chart svg", "main [data-overview-traffic] [data-link-rate-chart] svg"),
+        facet("traffic plot", "main #chart svg", "main [data-overview-traffic] .ov-plot svg"),
         facet("node status preview", 'main .grid article:first-child .tiles', "main [data-overview-management] .fleet-tiles"),
         facet("connection receipt preview", "main .grid article:nth-child(2) .tiles", "main [data-overview-connections] .fleet-tiles"),
         facet("operations entry", 'main .pulse button:last-child', 'main [data-overview-recent-operations] a[href="/operations"]')],
@@ -64,7 +64,7 @@ export const views = {
     testDetail: {case:"path_detail_retained", variants:["path_detail"], workflow:"/connectivity/path-qualification/:id", facets:[records],
         gaps:"Retained synthetic run is unmeasured; the empty fixture and reference bidirectional observations are not equivalent."},
     monitoring: {case:"monitoring_fleet", variants:["monitoring"], workflow:"/monitoring", facets:[
-        facet("node scope","main #board input[type=search]",'main [data-fleet-scope] summary'),
+        facet("node scope","main #board input[type=search]",'main #monitoring-fleet form input[type=search]'),
         facet("fleet data","main #board table","main [data-monitoring-fleet]")],
         gaps:"Reference telemetry is illustrative; native charts and missing/stale states depend on selected evidence."},
     doctor: {case:"diagnosis_selected", variants:["diagnosis"], workflow:"/connectivity/diagnosis", facets:[records],

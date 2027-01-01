@@ -1444,9 +1444,6 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
 .fleet-metrics .card { display:flex; flex-direction:column; }
 .fleet-metrics .fleet-value { margin-block-start:auto; padding-block-start:var(--s2); }
 .fleet-metrics .card:nth-child(2) { --series-ingress:var(--series-egress); }
-#monitoring-fleet .section-head > details { flex:0 1 auto; margin:0; }
-#monitoring-fleet .section-head > details[open] { flex-basis:100%; }
-#monitoring-fleet [data-fleet-scope] ul { display:flex; flex-wrap:wrap; gap:var(--content-gap); }
 #monitoring-fleet [data-monitoring-fleet] :is(td,th) { padding:var(--s3); font-variant-numeric:tabular-nums; }
 #monitoring-fleet [data-monitoring-fleet] .node-evidence > td { padding:0 var(--s3); }
 #monitoring-fleet .node-evidence td::before { display:none; }
@@ -1483,6 +1480,30 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
 .mt-key { font-size:var(--control-text); overflow-wrap:anywhere; }
 .mt-key > summary { font-weight:500; color:var(--muted); }
 .mt-key[open] .mono { display:block; max-inline-size:32ch; }
+.instance-details > td { display:table-cell; text-align:start; background:var(--sub); }
+.instance-details > td::before { display:none; }
+.instance-details:hover > td,.instance-details:focus-within > td { background:var(--sub); }
+.instance-panel { display:grid; min-width:0; gap:var(--s3); }
+.instance-panel > .mt-links { justify-content:start; }
+.instance-panel > .mt-links:empty,.instance-checks:not(:has(li)) { display:none; }
+.instance-checks {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));
+  gap:var(--s2); padding:0; margin:0; list-style:none;
+}
+.instance-checks li {
+  display:flex; justify-content:space-between; gap:var(--s2); align-items:center;
+  padding:var(--s2) var(--s3); border-radius:var(--radius-small); background:var(--surface);
+}
+.instance-checks strong { font-weight:600; color:var(--muted); }
+.instance-checks .check-unsatisfied { color:var(--danger); }
+.instance-checks .check-satisfied { color:var(--success); }
+.instance-panel [data-runtime-components] .summary-row strong { font-size:inherit; }
+[data-monitoring-instance] .inventory-name > div { min-width:0; }
+@media (max-width:800px) {
+  .instance-details > td { display:block; }
+  .instance-panel .mt-links .button { flex:1 1 12rem; }
+  [data-monitoring-instance] td > div { max-inline-size:100%; }
+}
 .mt-local.local_ready { color:var(--success); }
 .mt-local.local_not_ready { color:var(--danger); }
 /* Keep receipt times tied to this history page, separate from collection state. */

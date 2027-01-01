@@ -14,13 +14,52 @@
 {{template "monitoring_guide" (dict "lang" .Lang "key" "monitoring_instances_notice")}}
 {{with .Ops.MonitoringInstances}}
 
-{{if $p.Ops.InstanceInventoryDenied}}<p class="sub">{{t $p.Lang "engine_inventory_scope"}}</p>{{else if .Items}}<div class="table-wrap"><table data-monitoring-instances><thead><tr><th>{{t $p.Lang "resource"}}</th><th>{{t $p.Lang "instances_configured_mode_role"}}</th><th>{{t $p.Lang "instances_linkage"}}</th><th>{{t $p.Lang "state"}}</th><th>{{t $p.Lang "connection_runtime"}}</th><th>{{t $p.Lang "monitoring_view_evidence"}}</th></tr></thead><tbody>
-{{range .Items}}{{$row:=.}}<tr data-monitoring-instance><td data-label="{{t $p.Lang "resource"}}"><div><strong><bdi>{{.Node}}</bdi></strong><small class="sub">{{nativeEngineLabel (engine .Resource)}}</small><details class="mt-key"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "resource"}}</summary><bdi class="mono">{{.Resource}}</bdi></details></div></td>
-<td data-label="{{t $p.Lang "instances_configured_mode_role"}}"><bdi>{{if .Mode}}{{.Mode}}{{else}}{{t $p.Lang "unknown"}}{{end}} / {{if .Role}}{{.Role}}{{else}}{{t $p.Lang "unknown"}}{{end}}</bdi><small class="sub">{{t $p.Lang "instances_authority"}}: {{if .LocalAuthority}}{{t $p.Lang "local_authority"}}{{else}}{{t $p.Lang "central_authority"}}{{end}}</small></td>
-<td data-label="{{t $p.Lang "instances_linkage"}}">{{if .ConnectionsRead}}{{range .Connections}}<div>{{if .CanDetail}}<a href="{{connectionLink $p.Human .Kind .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<bdi dir="auto">{{.Name}}</bdi>{{end}}</div>{{else}}{{t $p.Lang "instances_no_visible_links"}}{{end}}{{else}}{{t $p.Lang "instances_links_unavailable"}}{{end}}</td>
-<td data-label="{{t $p.Lang "state"}}">{{t $p.Lang .RecordState}}<small class="sub">{{t $p.Lang "fence"}} <bdi>{{.Fence}}</bdi></small></td>
-<td data-label="{{t $p.Lang "connection_runtime"}}">{{if eq .LocalState "not_read"}}{{t $p.Lang "monitoring_diagnosis_scope"}}{{else}}<strong class="mt-local {{.LocalState}}">{{t $p.Lang (printf "doctor_state_%s" .LocalState)}}</strong>{{if and .LocalReason (ne .LocalReason "observed_local_requirements_met")}}<small class="sub"><bdi>{{t $p.Lang .LocalReason}}</bdi></small>{{end}}{{with .Runtime}}{{with .Candidate}}<small class="sub">{{t $p.Lang "capability_source"}}: {{t $p.Lang (printf "cap_state_%s" .Source.State)}} · {{t $p.Lang "capability_receipt"}}: {{t $p.Lang (printf "cap_state_%s" .Receipt.State)}} · <bdi>{{date .Reference.ReceivedAt}}</bdi></small>{{end}}{{end}}{{end}}</td>
-<td data-label="{{t $p.Lang "monitoring_view_evidence"}}">{{with .Runtime}}{{with .Candidate}}<details class="mt-key"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "doctor_native_runtime"}}</summary>{{template "runtime_components" (dict "lang" $p.Lang "components" .Local.Components)}}</details>{{end}}{{end}}<div class="context-actions mt-links">{{if .CanDiagnose}}{{with .Selection}}<a class="button" href="{{connectionMemberDiagnosisURL $p.Human .}}">{{t $p.Lang "diagnosis"}}</a>{{end}}{{end}}{{if .CanPaths}}{{with monitoringMemberPathURL $p.Human .Runtime}}<a class="button" href="{{.}}">{{t $p.Lang "monitoring_current_record_paths"}}</a>{{end}}{{end}}{{if .CanHistory}}<a class="button" href="{{monitoringResourceURL $p.Human .Node .Resource}}">{{t $p.Lang "observation_history"}}</a>{{end}}</div></td></tr>{{end}}
+{{if $p.Ops.InstanceInventoryDenied}}<p class="sub">{{t $p.Lang "engine_inventory_scope"}}</p>{{else if .Items}}<div class="table-wrap"><table data-monitoring-instances>
+<thead><tr>{{range $key := connectionOptions "instance_node_engine" "instances_configured_mode_role" "instances_linkage" "instance_local" "instance_report"}}<th scope="col">{{t $p.Lang $key}}</th>{{end}}</tr></thead>
+<tbody>
+{{range $i,$_:=.Items}}
+{{$engine:=nativeEngineLabel (engine .Resource)}}
+<tr data-monitoring-instance>
+<td data-label="{{t $p.Lang "instance_node_engine"}}"><div class="inventory-name">
+<button type="button" hidden data-node-toggle aria-label="{{t $p.Lang "details"}} · {{.Node}} · {{$engine}}" aria-controls="instance-details-{{$i}}" aria-expanded="false">{{template "panel_icon" "chevron-right"}}</button>
+<div><strong><bdi>{{.Node}}</bdi></strong><small class="sub">{{$engine}}</small></div></div></td>
+<td data-label="{{t $p.Lang "instances_configured_mode_role"}}"><span><bdi>{{or .Role (t $p.Lang "unknown")}}</bdi> · <bdi>{{or .Mode (t $p.Lang "unknown")}}</bdi></span></td>
+<td data-label="{{t $p.Lang "instances_linkage"}}"><div>{{if .ConnectionsRead}}{{range .Connections}}<div>{{if .CanDetail}}<a href="{{connectionLink $p.Human .Kind .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<bdi dir="auto">{{.Name}}</bdi>{{end}}</div>{{else}}{{t $p.Lang "instances_no_visible_links"}}{{end}}{{else}}{{t $p.Lang "instances_links_unavailable"}}{{end}}</div></td>
+<td data-label="{{t $p.Lang "instance_local"}}"><div>
+{{if eq .LocalState "not_read"}}{{t $p.Lang "monitoring_diagnosis_scope"}}{{else}}
+<span class="status {{if eq .LocalState "local_ready"}}s-verified{{else if eq .LocalState "local_not_ready"}}s-failed{{end}}">{{t $p.Lang (printf "instance_state_%s" .LocalState)}}</span>
+{{if and .LocalReason (ne .LocalReason "observed_local_requirements_met") (ne .LocalReason (t $p.Lang .LocalReason))}}<small class="sub">{{t $p.Lang .LocalReason}}</small>{{end}}
+{{end}}</div></td>
+<td data-label="{{t $p.Lang "instance_report"}}">{{if and .Runtime .Runtime.Candidate}}<bdi>{{date .Runtime.Candidate.Reference.ReceivedAt}}</bdi>{{else}}—{{end}}</td>
+</tr>
+<tr class="node-evidence instance-details" id="instance-details-{{$i}}"><td colspan="5">
+<details><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "details"}} · <bdi>{{.Node}}</bdi> · {{$engine}}</summary>
+<div class="instance-panel">
+{{with .Runtime}}{{with .Candidate}}
+<p class="sub">{{t $p.Lang "instance_checks"}} · {{t $p.Lang "capability_source"}}: {{t $p.Lang (printf "cap_state_%s" .Source.State)}} · {{t $p.Lang "capability_receipt"}}: {{t $p.Lang (printf "cap_state_%s" .Receipt.State)}}</p>
+{{with .Local.Components}}
+<ul class="instance-checks">
+{{$checks:=.}}{{range $state:=connectionOptions "unsatisfied" "unknown" "satisfied"}}{{range $checks}}{{if eq .State $state}}
+<li><span>{{monitoringComponentName $p.Lang .Name}}</span><strong class="check-{{$state}}">{{t $p.Lang (printf "instance_check_%s" $state)}}</strong></li>
+{{end}}{{end}}{{end}}
+</ul>
+{{else}}<p class="sub">{{t $p.Lang "monitoring_component_empty"}}</p>{{end}}
+{{end}}{{end}}
+<div class="context-actions mt-links">{{if .CanDiagnose}}{{with .Selection}}<a class="button" href="{{connectionMemberDiagnosisURL $p.Human .}}">{{t $p.Lang "diagnosis"}}</a>{{end}}{{end}}{{if .CanPaths}}{{with monitoringMemberPathURL $p.Human .Runtime}}<a class="button" href="{{.}}">{{t $p.Lang "monitoring_current_record_paths"}}</a>{{end}}{{end}}{{if .CanHistory}}<a class="button" href="{{monitoringResourceURL $p.Human .Node .Resource}}">{{t $p.Lang "observation_history"}}</a>{{end}}</div>
+<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "technical_details"}}</summary>
+<dl class="mt-facts">
+<dt>{{t $p.Lang "resource"}}</dt><dd><bdi class="mono">{{.Resource}}</bdi></dd>
+<dt>{{t $p.Lang "instances_authority"}}</dt><dd>{{if .LocalAuthority}}{{t $p.Lang "local_authority"}}{{else}}{{t $p.Lang "central_authority"}}{{end}}</dd>
+<dt>{{t $p.Lang "state"}}</dt><dd>{{t $p.Lang .RecordState}}</dd>
+<dt>{{t $p.Lang "fence"}}</dt><dd><bdi>{{.Fence}}</bdi></dd>
+{{with .LocalReason}}<dt>{{t $p.Lang "instance_reason"}}</dt><dd><bdi class="mono">{{.}}</bdi></dd>{{end}}
+</dl>
+{{with .Runtime}}{{with .Candidate}}{{template "runtime_components" (dict "lang" $p.Lang "components" .Local.Components)}}{{end}}{{end}}
+</details>
+</div>
+</details>
+</td></tr>
+{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "mt_no_engine"}}</p>{{end}}{{end}}
 {{template "ops_pagination" .}}</section>
 {{template "engine_fleet_discovery" $p}}

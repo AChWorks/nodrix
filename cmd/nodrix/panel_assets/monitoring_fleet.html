@@ -52,13 +52,7 @@
 </div>
 {{end}}
 <section class="card network-list" id="monitoring-fleet">
-<div class="section-head"><h2>{{t .Lang "monitoring_fleet"}}</h2>
-{{if $f.Links}}<details class="technical-details" data-fleet-scope>
-<summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "monitoring_select_node"}}</summary>
-<ul class="plain-list">{{range $f.Nodes.Items}}{{$link := index $f.Links .Node}}{{if $link}}
-<li>{{template "fleet_node_link" (dict "base" $base "node" . "link" $link)}}{{if ne (nodeName .) .Node}} · <bdi>{{.Node}}</bdi>{{end}}</li>
-{{end}}{{end}}</ul></details>{{end}}
-</div>
+<h2>{{t .Lang "monitoring_fleet"}}</h2>
 <form method="get" action="{{$base}}" class="inline-form network-filters">
 <label><span class="net-label">{{t .Lang "ui_search_nodes"}}</span><span class="catalog-search"><input type="search" name="q" value="{{.Ops.Query.Search}}" placeholder="{{t .Lang "ov_search"}}" title="{{t .Lang "ui_search_nodes"}}" dir="auto">{{template "panel_icon" "search"}}</span></label>
 {{template "monitoring_contact_filter" (dict "lang" .Lang "value" .Ops.Query.Contact "inventory" true)}}

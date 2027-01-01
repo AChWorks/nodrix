@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"html"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -176,5 +177,47 @@ func TestCapabilityOnlyEngineNavigationAndPartialInventory(t *testing.T) {
 	humanNav(&scoped, controller.HumanAccount{Grants: []controller.AccessGrant{{Operation: "capabilities", Node: "node-a", Resource: "frp:one"}}})
 	if scoped.CanEngineDiscovery {
 		t.Fatal("non-node-wide capability grant implied node discovery")
+	}
+}
+
+func TestInstanceEvidenceDisclosure(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "monitoring_engines")
+		item := &v.Ops.MonitoringInstances.Items[0]
+		item.LocalState, item.LocalReason = "local_not_ready", "observed_local_requirement_not_met"
+		candidate := item.Runtime.Candidate
+		candidate.Local.Components = append(candidate.Local.Components,
+			evidence.RuntimeComponent{Name: "entry_tcp", State: "not_applicable", Reason: "not_required_by_selected_intent"},
+			evidence.RuntimeComponent{Name: "process", State: "unsatisfied", Reason: "local_requirement_not_met"})
+		var out bytes.Buffer
+		if err := tpl.ExecuteTemplate(&out, "monitoring_instances", v); err != nil {
+			t.Fatal(err)
+		}
+		row, more, found := strings.Cut(out.String(), `id="instance-details-0"`)
+		if !found || !strings.Contains(row, `aria-controls="instance-details-0"`) ||
+			!strings.Contains(row, panelText(lang, "instance_state_local_not_ready")) || strings.Contains(row, item.Resource) {
+			t.Fatal("summary must expose local failure and link to its separate detail row")
+		}
+		body, _, _ := strings.Cut(more, "</tr>")
+		checks, technical, found := strings.Cut(body, `<details class="technical-details">`)
+		if !found || !strings.Contains(checks, `colspan="5"`) || !strings.Contains(checks, html.EscapeString(panelText(lang, "diagnosis"))) {
+			t.Fatal("missing full-width detail, diagnosis or technical disclosure")
+		}
+		rest := checks
+		for _, class := range []string{"check-unsatisfied", "check-unknown", "check-satisfied"} {
+			_, rest, found = strings.Cut(rest, class)
+			if !found {
+				t.Fatal("missing or misplaced check", class)
+			}
+		}
+		for _, value := range []string{item.Resource, "local_requirement_not_met", "not_required_by_selected_intent", "local_requirement_observed", panelText(lang, "monitoring_component_entry_tcp")} {
+			if strings.Contains(checks, value) || !strings.Contains(technical, value) {
+				t.Fatal("expected only in technical details", value)
+			}
+		}
 	}
 }
