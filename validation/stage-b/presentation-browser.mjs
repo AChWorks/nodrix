@@ -59,6 +59,23 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     const rootStyle=getComputedStyle(document.documentElement);
                     const size=key=>parseFloat(rootStyle.getPropertyValue(key));
                     const center=el=>{const r=el.getBoundingClientRect(); return r.top+r.height/2;};
+                    for (const preview of document.querySelectorAll("[data-intent-preview]")) {
+                        const diagram = preview.querySelector(".route-diagram");
+                        if (!diagram || !visible(diagram) || !diagram.querySelector("[data-intent-a]") || !diagram.querySelector("[data-intent-b]"))
+                            geometry.push({issue:"missing route preview"});
+                    }
+                    for (const route of document.querySelectorAll(".route-diagram")) {
+                        if (!visible(route)) continue;
+                        const icons = [...route.querySelectorAll(":scope > div > svg")];
+                        if (icons.length !== 3 || icons.some(icon => !visible(icon) || Math.abs(center(icon)-center(icons[0])) > 1))
+                            geometry.push({issue:"route icon alignment"});
+                        for (const step of route.querySelectorAll(":scope > div:not(:last-child)")) {
+                            const line = getComputedStyle(step, "::after");
+                            const y = step.getBoundingClientRect().top + parseFloat(line.top);
+                            if (!parseFloat(line.width) || !parseFloat(line.borderTopWidth) || !Number.isFinite(y) || Math.abs(y-center(step.firstElementChild)) > 1)
+                                geometry.push({issue:"route connector alignment"});
+                        }
+                    }
                     for (const input of document.querySelectorAll("main label.check > input:is([type=checkbox],[type=radio])")) {
                         if (!visible(input)) continue;
                         const label=input.parentElement, firstLine=label.getBoundingClientRect().top+parseFloat(getComputedStyle(label).lineHeight)/2;
