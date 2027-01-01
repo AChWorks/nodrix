@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -120,7 +122,7 @@ func TestControllerDomainRetryBeforeTLS(t *testing.T) {
 			return read(ctx, prompt, secret)
 		}
 		got, retry, err := retryControllerDashboard(context.Background(), prior, c)
-		if err != nil || !retry || !sameControllerNonPanelSelection(prior, got) || got.ACMEDomain != strings.ToLower(valid) || !got.AcceptACMETerms || len(prompts) != len(answers) {
+		if err != nil || !retry || !sameControllerNonPanelSelection(prior, got) || got.ACMEDomain != strings.ToLower(strings.ReplaceAll(valid, "bücher", "xn--bcher-kva")) || !got.AcceptACMETerms || len(prompts) != len(answers) {
 			t.Fatalf("selection %+v retry %v err %v prompts %v", got, retry, err, prompts)
 		}
 		for _, prompt := range prompts[1 : len(prompts)-2] {
@@ -143,6 +145,37 @@ func TestControllerManualHostsRemainSelectable(t *testing.T) {
 			got, retry, err := retryControllerDashboard(context.Background(), controllerHostSelection{}, bindAnswers(t, answers...))
 			if err != nil || !retry || got.PanelURL != "https://"+net.JoinHostPort(host, "443") || got.AcceptACMETerms {
 				t.Fatalf("manual selection %+v retry %v err %v", got, retry, err)
+			}
+		}
+	}
+}
+
+func TestSetupIDNAOrigin(t *testing.T) {
+	const dns = "xn--bcher-kva.test"
+	for _, tc := range []struct{ domain, url string }{
+		{"bücher.test", ""}, {"BÜCHER.test", "https://" + dns + ":443/"}, {dns, "https://bücher.test"},
+	} {
+		selected := controllerHostSelection{ACMEDomain: tc.domain, PanelURL: tc.url, AcceptACMETerms: true}
+		if err := selectHostACME(&selected); err != nil {
+			t.Fatal(err)
+		}
+		if selected.ACMEDomain != dns {
+			t.Fatalf("noncanonical ACME domain %q", selected.ACMEDomain)
+		}
+		cfg := panelTestConfig(t, t.TempDir())
+		cfg.PublicURL, cfg.ACMEDomain, cfg.AcceptACMETerms = selected.PanelURL, selected.ACMEDomain, true
+		if err := cfg.validate(); err != nil {
+			t.Fatal(err)
+		}
+		handler, err := newPanel(t.Context(), cfg, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for host, want := range map[string]int{dns: 200, dns + ":443": 200, "other.test": 400} {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://"+host+"/login", nil))
+			if rec.Code != want {
+				t.Fatalf("Host %s returned %d, want %d", host, rec.Code, want)
 			}
 		}
 	}

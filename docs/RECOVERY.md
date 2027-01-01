@@ -62,7 +62,8 @@ for that command. An option for a different command fails before a write.
 Use `panel password -config "$PANEL" -password-file /absolute/private/file`
 for a chosen replacement. Add `-owner NEW_NAME` to change the login at
 the same time. Omitting the password file generates a new password, even
-when changing the name. Keep the one-time output private.
+when changing the name. An explicitly empty file path stops the command
+before provisioning. Keep the one-time output private.
 `panel configure` leaves an unchanged configuration file in place.
 `-state` and `-initial-ip` belong to `init`, and `-controller-config`
 selects the destination for `recovery`.

@@ -40,6 +40,30 @@ func TestPanelPasswordCommandLogin(t *testing.T) {
 			t.Fatal("failed password command changed access")
 		}
 	}
+	for _, flags := range [][]string{{"-password-file", ""}, {"-password-file="}} {
+		for _, verb := range []string{"init", "password"} {
+			target := path
+			if verb == "init" {
+				target = filepath.Join(dir, "unexpected.json")
+			}
+			args := []string{verb, "-config", target}
+			if verb == "init" {
+				args = append(args, "-state", filepath.Join(dir, "unused-state"), "-catalog", filepath.Join(dir, "unused-catalog"), "-listen", "127.0.0.1:0")
+			}
+			var out bytes.Buffer
+			err := panelCommand(t.Context(), append(args, flags...), nil, &out)
+			if err == nil || !strings.Contains(err.Error(), "omit -password-file") || out.Len() != 0 {
+				t.Fatalf("%s with empty file path must fail without generating a password", verb)
+			}
+			unchanged()
+		}
+	}
+	for _, name := range []string{"unused-state", "unused-catalog", "unexpected.json"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatal("empty selection created installation state")
+		}
+	}
+	login(active, before.Owner, panelTestPassword, 303)
 	if run() == nil {
 		t.Fatal("missing password file accepted")
 	}

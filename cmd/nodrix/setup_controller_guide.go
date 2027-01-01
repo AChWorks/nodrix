@@ -158,16 +158,13 @@ func retryControllerDashboard(ctx context.Context, p controllerHostSelection, c 
 				next.DashboardInitialIP = name
 			}
 		} else if method == "2" {
-			fallback := domain
-			if !validSetupACMEDomain(fallback) {
-				fallback = ""
-			}
+			fallback := setupACMEName(domain)
 			for {
 				name, err = ask("Dashboard domain (/back to choose another method)", fallback)
 				if err != nil {
 					return p, false, err
 				}
-				if name == "/back" || validSetupACMEDomain(name) {
+				if name == "/back" || setupACMEName(name) != "" {
 					break
 				}
 				fmt.Fprintln(c.terminal, "Enter a DNS hostname like panel.example.org, or use /back for IP access.")

@@ -517,6 +517,9 @@ func panelCommand(ctx context.Context, args []string, in io.Reader, out io.Write
 		return panelError("command", "Select the panel configuration with -config.")
 	}
 
+	if selected["password-file"] && *passwordFile == "" {
+		return panelError("password_file", "Select a password file path or omit -password-file to generate a new password.")
+	}
 	if selected["onboarding-plan"] && (*onboardingPlan == "" || selected["ssh-onboarding-catalog"] || selected["ssh-onboarding-profiles"]) {
 		return panelError("onboarding", "Select one local onboarding plan during init/configure, or the independently prepared catalog and profile paths.")
 	}
