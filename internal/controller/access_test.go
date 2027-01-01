@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -496,16 +497,18 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if len(tools.Tools) < 25 {
 		t.Fatal("MCP discovery catalog", len(tools.Tools))
 	}
-	for _, q := range []struct{ name, key, val, expected string }{
-		{"nodes", "node", "node-c", "node-c"}, {"jobs", "engine", "address", "address:one"}, {"jobs", "engine", "frp", ""},
-	} {
-		got, e := session.CallTool(ctx, &mcp.CallToolParams{Name: q.name, Arguments: map[string]string{q.key: q.val}})
-		must(e)
-		raw, e := json.Marshal(got.StructuredContent)
-		must(e)
-		if got.IsError || !bytes.Contains(raw, []byte(q.expected)) || q.name == "nodes" && bytes.Contains(raw, []byte("node-a")) || q.val == "frp" && bytes.Contains(raw, []byte("address:")) {
-			t.Fatalf("MCP filter mismatch %v", q)
-		}
+	// The HTTPS cursor must work with the same identity and query via MCP.
+	next, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "nodes", Arguments: BrowseQuery{Limit: 1, Cursor: cursor}})
+	must(err)
+	nextBody, err := json.Marshal(next.StructuredContent)
+	must(err)
+	if next.IsError || !bytes.Contains(nextBody, []byte("node-c")) || bytes.Contains(nextBody, []byte("node-a")) {
+		t.Fatal("MCP scoped continuation")
+	}
+	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "nodes", Arguments: BrowseQuery{Node: "node-b"}})
+	must(err)
+	if !denied.IsError {
+		t.Fatal("MCP accepted an unauthorized node filter")
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "job", Arguments: accessID{prepared.ID}})
 	must(err)
@@ -652,6 +655,39 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	withPath.ID = "svc-path"
 	withPath.PathRunIDs = []string{path.ID}
 	call(tokenB, "service_save", withPath, 200)
+	// Compare the result rows, excluding the per-request timestamp and ID.
+	for _, tc := range []struct {
+		name  string
+		query BrowseQuery
+		count int
+	}{
+		{"nodes", BrowseQuery{Node: "node-a", Group: "edge", Search: "node-a"}, 1},
+		{"nodes", BrowseQuery{Node: "node-c", Group: "edge"}, 0},
+		{"nodes", BrowseQuery{Role: "agent", Contact: "revoked"}, 0},
+		{"resources", BrowseQuery{Node: "node-a", Engine: "address", Limit: 1}, 1},
+		{"jobs", BrowseQuery{Node: "node-a", Engine: "address", Limit: 1}, 1},
+		{"jobs", BrowseQuery{Engine: "frp"}, 0},
+		{"jobs", BrowseQuery{State: "queued", Since: "2099-01-01T00:00:00Z"}, 0},
+		{"services", BrowseQuery{Node: "never"}, 0},
+		{"connections", BrowseQuery{Node: "never", State: "active"}, 0},
+		{"probe_definitions", BrowseQuery{Node: "never"}, 0},
+		{"path_runs", BrowseQuery{Node: "node-b", Source: "node-a", Destination: "node-b", Direction: "a_to_b", Workload: "tcp", Until: "2099-01-01T00:00:00Z"}, 1},
+		{"path_runs", BrowseQuery{Since: "2099-01-01T00:00:00Z"}, 0},
+	} {
+		var httpPage BrowsePage[any]
+		must(json.Unmarshal(call(tokenB, tc.name, tc.query, 200), &httpPage))
+		got, e := timelineSession.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.query})
+		must(e)
+		encoded, e := json.Marshal(got.StructuredContent)
+		must(e)
+		var envelope struct {
+			Result BrowsePage[any] `json:"result"`
+		}
+		must(json.Unmarshal(encoded, &envelope))
+		if got.IsError || len(httpPage.Items) != tc.count || !reflect.DeepEqual(httpPage.Items, envelope.Result.Items) {
+			t.Fatalf("%s filters %+v: HTTP %d MCP %d expected %d", tc.name, tc.query, len(httpPage.Items), len(envelope.Result.Items), tc.count)
+		}
+	}
 	var catalogGrants []AccessGrant
 	for _, id := range []string{"svc-a", "svc-cross", "svc-path"} {
 		for _, op := range []string{"services", "service", "service_save"} {
