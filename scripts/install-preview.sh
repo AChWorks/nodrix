@@ -54,6 +54,14 @@ discover_ip() {
     return 1
 }
 
+# No native binary is available before acquisition. Check dotted ASCII
+# hostnames locally, leaving IDNA and issuance checks to native setup.
+valid_dashboard_domain() {
+    local LC_ALL=C name=$1
+    local label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+    [[ ${#name} -le 253 && ! $name =~ ^[0-9.]+$ && $name =~ ^$label(\.$label)+$ ]]
+}
+
 read_choice() {
     printf '%s' "$1" >&2
     IFS= read -r "$2" </dev/tty
@@ -92,8 +100,8 @@ main() {
                 printf '\n%s\n' 'Interactive setup needs a terminal; use -ip SERVER_IP for unattended installation.' >&2
                 return 1
             fi
-            [[ -z $domain || ( $domain =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && $domain == *.* ) ]] && break
-            printf '%s\n' 'Enter a DNS hostname without https://, paths or ports.' >&2
+            if [[ -z $domain ]] || valid_dashboard_domain "$domain"; then break; fi
+            printf '%s\n' 'Enter a DNS hostname like panel.example.org, or press Enter for IP access.' >&2
         done
         if ip=$(discover_ip); then
             printf 'Detected local server IP: %s\n' "$ip" >&2

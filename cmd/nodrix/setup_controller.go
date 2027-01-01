@@ -30,6 +30,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/privatefs"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	native "github.com/AChWorks/nodrix/packaging/systemd"
+	"golang.org/x/net/idna"
 	"golang.org/x/sys/unix"
 )
 
@@ -318,6 +319,17 @@ func parseControllerHostSelection(args []string, prompts io.Writer, euid int) (p
 	return parsed, nil
 }
 
+// Match autocert's dotted server names and IDNA lookup policy, including
+// DNS length checks here so malformed names can be corrected before consent.
+// The pre-download bootstrap checks the ASCII hostname syntax locally.
+var setupACMEProfile = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.VerifyDNSLength(true))
+
+func validSetupACMEDomain(name string) bool {
+	ascii, err := setupACMEProfile.ToASCII(name)
+	return err == nil && strings.Contains(ascii, ".") && !strings.HasSuffix(ascii, ".") &&
+		strings.Trim(ascii, "0123456789.") != ""
+}
+
 // Select the existing native ACME mode before creating any installation
 // state. TLS-ALPN-01 uses public port 443; other public HTTPS ports use
 // the existing certificate or ingress path instead.
@@ -328,12 +340,10 @@ func selectHostACME(p *controllerHostSelection) error {
 		}
 		return nil
 	}
-	domain := strings.TrimSpace(p.ACMEDomain)
-	if domain != p.ACMEDomain || !p.AcceptACMETerms || p.Certificate != "" || p.Key != "" ||
-		net.ParseIP(domain) != nil || strings.ContainsAny(domain, "/:@?#*[] ") {
+	if !validSetupACMEDomain(p.ACMEDomain) || !p.AcceptACMETerms || p.Certificate != "" || p.Key != "" {
 		return setupError("host_arguments", "select a DNS hostname, accept CA terms and omit manual certificate paths for automatic TLS")
 	}
-	p.ACMEDomain = strings.ToLower(domain)
+	p.ACMEDomain = strings.ToLower(p.ACMEDomain)
 	if p.PanelURL == "" {
 		p.PanelURL = "https://" + p.ACMEDomain
 	}
