@@ -308,7 +308,7 @@ func (s *Store) ReadProbeHealthSet(ctx context.Context, q ProbeHealthSetQuery) (
 	for i, v := range q.Selections {
 		keys[i] = configuredProbeKey{v.Node, v.ID}
 	}
-	values, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(i int, c *protocol.ProbeConfiguration) bool {
+	values, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(i int, c *protocol.ProbeConfiguration, _ *probeBinding) bool {
 		state, _ := q.matchConfiguration(q.Selections[i], c)
 		return state == "declared_exact"
 	})

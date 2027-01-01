@@ -512,7 +512,7 @@ func (s *Store) readProbePolicyMembers(ctx context.Context, policies []ProbeHeal
 		}
 		selections[sel] = true
 	}
-	health, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, freshness, func(i int, c *protocol.ProbeConfiguration) bool {
+	health, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, freshness, func(i int, c *protocol.ProbeConfiguration, _ *probeBinding) bool {
 		return selections[ProbeHealthSelection{Node: keys[i].Node, ID: keys[i].ID, Origin: c.EffectiveOrigin(), Revision: c.EffectiveRevision()}]
 	})
 	if err != nil {

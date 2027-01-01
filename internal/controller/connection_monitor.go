@@ -33,10 +33,14 @@ type ConnectionCheck struct {
 
 // A check may have been explicitly rebound after creation. Never alter
 // membership or the service's original selections for other consumers.
-func probeMembers(group []CreationPairMember, binding []InspectSelection) []CreationPairMember {
-	if len(binding) == 0 {
+func probeMembers(kind string, group []CreationPairMember, selected *probeBinding) []CreationPairMember {
+	if selected == nil {
 		return group
 	}
+	if selected.Kind != kind {
+		return nil
+	}
+	binding := selected.Selections
 	if len(binding) != len(group) {
 		return nil
 	}
@@ -240,11 +244,8 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 	if len(ids) == 0 {
 		return nil
 	}
-	result, err := tx.Query(ctx, `SELECT n.id,d->>'id',d->'effective'->'spec'->'path'->>'id',j.probe_selection FROM nodes n
+	result, err := tx.Query(ctx, `SELECT n.id,d->>'id',d->'effective'->'spec'->'path'->>'id' FROM nodes n
  CROSS JOIN LATERAL jsonb_array_elements(n.probe_catalog->'definitions') d
- LEFT JOIN desired current_probe ON current_probe.node=n.id AND current_probe.resource='probe:'||(d->>'id')
- LEFT JOIN jobs j ON j.id=current_probe.operation_id AND j.state='verified'
- AND j.fingerprint=d->>'revision' AND d->>'state'='managed' AND current_probe.present
  WHERE n.id=ANY($1::text[]) AND n.writer_generation=$2 AND coalesce(n.probe_catalog->>'writer_generation','')=$2
  AND d->'effective'->'spec'->'path'->>'id'=ANY($3::text[]) ORDER BY 1,2`, nodes, s.writerGeneration, ids)
 	if err != nil {
@@ -252,12 +253,12 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 	}
 	var keys []configuredProbeKey
 	var paths []string
-	var bindings [][]InspectSelection
+
 	for result.Next() {
 		var k configuredProbeKey
 		var path string
-		var binding []InspectSelection
-		if err = result.Scan(&k.Node, &k.ID, &path, &binding); err != nil {
+
+		if err = result.Scan(&k.Node, &k.ID, &path); err != nil {
 			result.Close()
 			return err
 		}
@@ -266,18 +267,18 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 		}
 		keys = append(keys, k)
 		paths = append(paths, path)
-		bindings = append(bindings, binding)
+
 	}
 	result.Close()
 	if err = result.Err(); err != nil {
 		return err
 	}
-	reports, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(j int, c *protocol.ProbeConfiguration) bool {
+	reports, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(j int, c *protocol.ProbeConfiguration, binding *probeBinding) bool {
 		if principal != nil && principal.probeConfiguration("probe_health", keys[j].Node, c) != nil {
 			return false
 		}
 		for _, i := range byID[paths[j]] {
-			if matchesConnectionCheck(rows[i], probeMembers(groups[i], bindings[j]), keys[j].Node, c.Effective.Spec) {
+			if matchesConnectionCheck(rows[i], probeMembers(rows[i].Kind, groups[i], binding), keys[j].Node, c.Effective.Spec) {
 				return true
 			}
 		}
@@ -295,7 +296,7 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 			continue
 		}
 		for _, i := range byID[paths[j]] {
-			group := probeMembers(groups[i], bindings[j])
+			group := probeMembers(rows[i].Kind, groups[i], v.binding)
 			if matchesConnectionCheck(rows[i], group, v.Node, v.Configuration.Effective.Spec) {
 				row := &rows[i]
 				check := projectCheck(v, group)

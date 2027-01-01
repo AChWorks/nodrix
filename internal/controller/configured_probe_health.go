@@ -16,6 +16,7 @@ import (
 // measurement use one database snapshot. Report freshness is receipt
 // freshness; source freshness belongs to the measurement separately.
 type ConfiguredProbeHealth struct {
+	binding                                 *probeBinding
 	Node, Epoch, WriterGeneration, ID       string
 	AsOf                                    time.Time
 	Policy                                  DiscoveryPolicy
@@ -60,7 +61,7 @@ func (s *Store) ReadConfiguredProbeHealth(ctx context.Context, node, id string, 
 // All selected definitions, contact timestamps, dependencies and retained
 // candidates are read within the caller's single repeatable-read snapshot.
 // Never substitute a missing or ambiguous scope with an older success.
-func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at time.Time, keys []configuredProbeKey, p DiscoveryPolicy, matchesSelection func(int, *protocol.ProbeConfiguration) bool) ([]ConfiguredProbeHealth, error) {
+func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at time.Time, keys []configuredProbeKey, p DiscoveryPolicy, matchesSelection func(int, *protocol.ProbeConfiguration, *probeBinding) bool) ([]ConfiguredProbeHealth, error) {
 	out := make([]ConfiguredProbeHealth, len(keys))
 	if len(keys) == 0 {
 		return out, nil
@@ -114,7 +115,7 @@ func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at tim
 	for i, k := range keys {
 		v, exists := definitions[k]
 		m, known := management[k.Node]
-		report := ConfiguredProbeHealth{Node: k.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ID: k.ID, AsOf: at, Policy: p, Management: m, Configuration: v.Actual}
+		report := ConfiguredProbeHealth{binding: v.binding, Node: k.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ID: k.ID, AsOf: at, Policy: p, Management: m, Configuration: v.Actual}
 		if !known {
 			report.Management = evidence.ManagementHealth{Node: k.Node, Epoch: s.epoch, EvaluatedAt: at, MaxAge: p.ContactMaxAge, State: "unknown", Reason: "node_unknown"}
 		}
@@ -147,7 +148,7 @@ func (s *Store) readConfiguredProbeHealth(ctx context.Context, tx pgx.Tx, at tim
 		}
 		// A changed selection must not trigger history reads for a different
 		// configuration or unrelated declared service/native scope.
-		if matchesSelection != nil && !matchesSelection(i, v.Actual) {
+		if matchesSelection != nil && !matchesSelection(i, v.Actual, v.binding) {
 			out[i].Reason = "measurement_not_selected"
 			continue
 		}

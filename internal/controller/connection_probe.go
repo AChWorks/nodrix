@@ -22,6 +22,11 @@ type ConnectionProbePlan struct {
 	Changes                  []ProbeMemberChange
 	Selections               []InspectSelection
 }
+type probeBinding struct {
+	Kind       string             `json:"kind"`
+	Selections []InspectSelection `json:"selections"`
+}
+
 type ProbeMemberChange struct {
 	Previous, Current InspectSelection
 	Inspection        string
@@ -249,10 +254,7 @@ func (s *Store) connectionProbePlan(ctx context.Context, tx pgx.Tx, kind, id str
 // A rebind belongs to just one reviewed job, whose fingerprint identifies
 // the applied definition and its observations even on a same-spec restart.
 func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, plan ConnectionProbePlan, actor string) error {
-	if len(plan.Changes) == 0 {
-		return s.SubmitPrepared(ctx, c, actor)
-	}
-	if c.Action != "ensure" || c.Resource.Probe == nil || plan.Blocked || plan.Pending || len(plan.Selections) == 0 {
+	if c.Action != "ensure" || c.Resource.Probe == nil || plan.Blocked || plan.Pending || !validConnectionKind(plan.Kind) {
 		return ErrConflict
 	}
 	spec := c.Resource.Probe.Spec
@@ -268,7 +270,16 @@ func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, p
 		return err
 	}
 	defer tx.Rollback(ctx)
-	nodes := slices.Clone(plan.Nodes)
+	// Match the group/workflow edit lock order, including retirement
+	// with no new member references. Only lock nodes used by this check.
+	if err = lockConnectionSelection(ctx, tx, plan.Kind, plan.ID); err != nil {
+		return err
+	}
+	binding := probeBinding{Kind: plan.Kind, Selections: plan.Selections}
+	nodes := []string{c.Node}
+	for _, sel := range plan.Selections {
+		nodes = append(nodes, sel.Node)
+	}
 	slices.Sort(nodes)
 	for _, node := range slices.Compact(nodes) {
 		if err = s.lockActiveNode(ctx, tx, node); err != nil {
@@ -283,7 +294,7 @@ func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, p
 	}
 	if exists {
 		var same bool
-		if err = tx.QueryRow(ctx, "SELECT coalesce(probe_selection=$2::jsonb,false) FROM jobs WHERE id=$1", c.ID, plan.Selections).Scan(&same); err != nil {
+		if err = tx.QueryRow(ctx, "SELECT coalesce(probe_selection=$2::jsonb,false) FROM jobs WHERE id=$1", c.ID, binding).Scan(&same); err != nil {
 			return err
 		}
 		if !same {
@@ -301,7 +312,7 @@ func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, p
 	if err = s.enqueueCommandsTx(ctx, tx, prepared, plan.Selections); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "UPDATE jobs SET probe_selection=$2 WHERE id=$1", c.ID, plan.Selections); err != nil {
+	if _, err = tx.Exec(ctx, "UPDATE jobs SET probe_selection=$2 WHERE id=$1", c.ID, binding); err != nil {
 		return err
 	}
 	if err = s.checkHumanRequest(ctx, tx); err != nil {

@@ -265,6 +265,15 @@ func summarizeConnection(kind, id, name string, revision int64, retired bool, me
 	return out
 }
 
+// Serialize a reviewed selection with edits and retirement before taking node locks.
+func lockConnectionSelection(ctx context.Context, tx pgx.Tx, kind, id string) error {
+	if kind == connectionWorkflow {
+		return lockCreationWorkflow(ctx, tx, id)
+	}
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", "nodrix:connection:"+id)
+	return err
+}
+
 // Read the existing immutable workflow membership or an explicit group,
 // never a duplicate projection stored as another native authority.
 func (s *Store) connectionFrom(ctx context.Context, tx pgx.Tx, sel ConnectionSelection) (ConnectionDetail, []CreationPairMember, error) {

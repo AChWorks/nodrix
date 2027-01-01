@@ -115,7 +115,8 @@ func TestReviewedMemberRebind(t *testing.T) {
 		}
 	}
 	unknown("dependency_changed", group)
-	rebound := probeMembers(group, []InspectSelection{next, b})
+	v.binding = &probeBinding{Kind: "workflow", Selections: []InspectSelection{next, b}}
+	rebound := probeMembers("workflow", group, v.binding)
 	if len(rebound) != 2 || group[0].Selection != a {
 		t.Fatal("historical selection overwritten")
 	}
@@ -125,10 +126,28 @@ func TestReviewedMemberRebind(t *testing.T) {
 	if c := projectCheck(v, rebound); c.State != "delivery_reply" || c.ObservedAt.IsZero() {
 		t.Fatal(c)
 	}
+	qualify := func(kind, rev, want string) {
+		t.Helper()
+		member := assessProbeHealthMember(ProbeHealthSetQuery{}, ProbeHealthSelection{Node: "b", ID: "web", Origin: "managed", Revision: rev}, v)
+		path := incidentConnection{row: ConnectionSummary{Kind: kind, ID: "one", Revision: 1}, members: group}
+		path.qualify(&member)
+		if member.State != want {
+			t.Fatal(kind, rev, member.State, member.Reason)
+		}
+	}
+	obs.HTTPStatus = 503
+	v.State = "response_issue_observed"
+	qualify("workflow", "after", v.State)
+	qualify("group", "after", "unknown")
+	qualify("workflow", "before", "unknown")
+	obs.HTTPStatus = 200
+	v.State = "response_observed"
+	qualify("workflow", "after", v.State)
 	records[0].OperationID = "replacement"
+	qualify("workflow", "after", "unknown")
 	unknown("dependency_changed", rebound)
 	for _, invalid := range [][]InspectSelection{{next}, {b, b}, {next, {Node: "b", Resource: "frp:other", Epoch: "e"}}, {next, {Node: "b", Resource: b.Resource, Epoch: "foreign"}}} {
-		if probeMembers(group, invalid) != nil {
+		if probeMembers("workflow", group, &probeBinding{Kind: "workflow", Selections: invalid}) != nil {
 			t.Fatal("unrelated record matched")
 		}
 	}
