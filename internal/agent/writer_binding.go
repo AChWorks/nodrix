@@ -125,20 +125,8 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 	if current.Generation != previous {
 		return out, writerBindingConflict("selected predecessor differs from durable writer binding")
 	}
-	if !journalSchemaBound(version) {
-		if _, err := tx.ExecContext(ctx, writerBindingSchema+schemaVersionStatement(journalRecovered)); err != nil {
-			return out, sqliteFailure("agent.writer_binding.create", err)
-		}
-	}
-	var used bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM writer_bindings WHERE generation=?)", next).Scan(&used); err != nil {
-		return out, sqliteFailure("agent.writer_binding.previous_keys", err)
-	}
-	if used {
-		return out, writerBindingConflict("previously bound writer cannot be reused; select a fresh successor")
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO writer_bindings(generation,predecessor,bound_at) VALUES(?,?,?)", next, previous, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return out, sqliteFailure("agent.writer_binding.write", err)
+	if err := appendWriterBinding(ctx, tx, version, previous, next); err != nil {
+		return out, err
 	}
 	// A commit error is not proof that the binding failed. The same
 	// explicit selection can be observed again under the same lock.
@@ -146,4 +134,23 @@ func bindLockedWriterGeneration(ctx context.Context, path, node, epoch, previous
 		return out, sqliteFailure("agent.writer_binding.commit_unknown", err)
 	}
 	return WriterBinding{Generation: next, Predecessor: previous}, nil
+}
+
+func appendWriterBinding(ctx context.Context, tx *sql.Tx, version int, previous, next string) error {
+	if !journalSchemaBound(version) {
+		if _, err := tx.ExecContext(ctx, "DROP TABLE IF EXISTS initial_enrollment;"+writerBindingSchema+schemaVersionStatement(journalRecovered)); err != nil {
+			return sqliteFailure("agent.writer_binding.create", err)
+		}
+	}
+	var used bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM writer_bindings WHERE generation=?)", next).Scan(&used); err != nil {
+		return sqliteFailure("agent.writer_binding.previous_keys", err)
+	}
+	if used {
+		return writerBindingConflict("previously bound writer cannot be reused; select a fresh successor")
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO writer_bindings(generation,predecessor,bound_at) VALUES(?,?,?)", next, previous, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return sqliteFailure("agent.writer_binding.write", err)
+	}
+	return nil
 }

@@ -201,5 +201,69 @@ func TestNativeNodeRegistrationExpiry(t *testing.T) {
 	must(join(restore, selected))
 	observe(restore, selected, "enrolled")
 	checkRows(s)
+	testInitialEnrollment(t, ctx, restore)
 	t.Log("NATIVE_REGISTRATION_EXPIRY_PASS omitted API expiry, SQL NULL, finite records unchanged, exact replay/conflict, backup/restore/reopen, one-use join and revocation")
+}
+
+// The registration fixture owns this disposable restored database. Model
+// the selected writer only after the original ordinary-writer cases.
+func testInitialEnrollment(t *testing.T, ctx context.Context, s *Store) {
+	t.Helper()
+	const secret = "synthetic-initial-enrollment-test-only"
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	generation := protocol.Digest([]byte("fixture-successor"))
+	_, err := s.db.Exec(ctx, "UPDATE controller_identity SET schema_version=$2,writer_generation=$1", generation, ControllerSchemaRecovered)
+	must(err)
+	s.writerGeneration = generation
+	q := protocol.Join{Version: protocol.Version, Epoch: s.epoch, Node: "fresh", Secret: secret, FreshEnrollment: true}
+	cert := protocol.Digest([]byte("new-cert"))
+	must(s.Register(ctx, protocol.NodeRegistration{Node: q.Node, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret))}))
+	denied := func(c string, v protocol.Join) {
+		t.Helper()
+		if out, err := s.Join(ctx, c, v); !errors.Is(err, ErrDenied) || out.InitialWriter != "" {
+			t.Fatal("unexpected selection", err)
+		}
+	}
+	bad := q
+	bad.Secret += "wrong"
+	denied(cert, bad)
+	bad = q
+	bad.FreshEnrollment = false
+	denied(cert, bad)
+	bad = q
+	bad.WriterGeneration = protocol.Digest([]byte("unrelated"))
+	denied(cert, bad)
+	denied(protocol.Digest([]byte("different")), q)
+	for _, state := range []string{"revoked=true", "revoked=false, join_expires=now()-interval '1 minute'", "join_expires=NULL,writer_generation=''"} {
+		_, err = s.db.Exec(ctx, "UPDATE nodes SET "+state+" WHERE id='fresh'")
+		must(err)
+		denied(cert, q)
+	}
+	_, err = s.db.Exec(ctx, "UPDATE nodes SET writer_generation=$1 WHERE id='fresh'", generation)
+	must(err)
+	for i := 0; i < 2; i++ {
+		out, e := s.Join(ctx, cert, q)
+		must(e)
+		if out.InitialWriter != generation || out.WriterGeneration != "" || out.Node != q.Node || out.Epoch != s.epoch || out.Version != q.Version {
+			t.Fatal("missing initial selection")
+		}
+		if _, e = s.Authenticate(ctx, cert); !errors.Is(e, ErrDenied) {
+			t.Fatal("selection granted a session")
+		}
+	}
+	pinned := q
+	pinned.FreshEnrollment = false
+	pinned.WriterGeneration = generation
+	_, err = s.Join(ctx, cert, pinned)
+	must(err)
+	denied(cert, q)
+	denied(cert, pinned)
+	if id, e := s.Authenticate(ctx, cert); e != nil || id != q.Node {
+		t.Fatal("missing enrolled identity", e)
+	}
 }

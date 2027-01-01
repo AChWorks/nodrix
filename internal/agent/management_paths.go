@@ -119,6 +119,12 @@ func (s *Syncer) managementSession(ctx context.Context) (protocol.JoinResult, er
 		if err = s.verifySession(result); err != nil {
 			return result, err
 		}
+		if s.j.initialJoin != "" {
+			if _, err := s.j.db.ExecContext(ctx, "DROP TABLE IF EXISTS initial_enrollment"); err != nil {
+				return result, sqliteFailure("agent.initial_enrollment.complete", err)
+			}
+			s.j.initialJoin = ""
+		}
 		previous := s.activeRoute.Swap(int64(index))
 		s.preferredRoute = index
 		if count > 1 && previous != int64(index) {

@@ -409,6 +409,19 @@ of management availability. Recovery uses current readers and explicitly
 selected verified state, never automatic data replacement or pending-effect
 replay.
 
+### Add a new identity after recovery
+
+Use the normal Add node flow with the current Controller trust and a new
+registration. A fresh Agent verifies the management key during its first
+Join and pins it before enrollment. The same check applies to command, SSH,
+existing Agent setup with a new journal, and manual or offline preparation.
+Until contact is confirmed, installation alone shows only local readiness.
+
+For an existing Journal, even one with no current connections, follow the
+handover steps below. Keep the original Journal and credentials. If local
+work began before initial enrollment, reconcile that state explicitly.
+Never delete an existing Journal to force a fresh Join.
+
 ## 4. Migrate each Agent independently
 
 Read each node separately on the plan page. Preparation on an isolated Agent

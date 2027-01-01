@@ -5250,9 +5250,8 @@ expected_revision equal to name_revision (zero initially). Do not supply
 membership, pair or retirement changes with a rename. The Controller checks
 current authorization over the retained participants and exact writer/revision;
 identical replay returns the retained receipt. Names are searchable before
-pagination, without a parallel association. The first persisted named plan or
-rename activates Controller schema 29 (30 for a bound writer). Native database
-backup includes the name revisions; older readers cannot reopen that schema.
+pagination, without a parallel association. Name changes keep the current
+Controller schema version. Native database backup includes the revisions.
 
 For a reviewed workflow, use **Review deletion** on its detail page or
 the equivalent guided console task. Review the exact eligible native

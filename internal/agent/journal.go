@@ -33,6 +33,7 @@ type Journal struct {
 	lock             *os.File
 	node, epoch      string
 	writerGeneration string
+	initialJoin      string
 	adapters         atomic.Pointer[engine.Registry]
 	provisionMu      sync.Mutex
 	provisionEngine  EngineProvisioner
@@ -61,6 +62,12 @@ type Evidence struct {
 }
 
 func Open(ctx context.Context, path, node, epoch string, adapters engine.Registry) (*Journal, error) {
+	return OpenForEnrollment(ctx, path, node, epoch, adapters, "")
+}
+
+// OpenForEnrollment remembers the original Join credential only as a digest
+// at creation. An existing database, even an unused one, cannot opt in later.
+func OpenForEnrollment(ctx context.Context, path, node, epoch string, adapters engine.Registry, joinFile string) (*Journal, error) {
 	if !filepath.IsAbs(path) || !protocol.ValidID(node) || !protocol.ValidID(epoch) {
 		return nil, errors.New("absolute journal path, node and epoch required")
 	}
@@ -70,7 +77,7 @@ func Open(ctx context.Context, path, node, epoch string, adapters engine.Registr
 	}
 	j := &Journal{probeChanged: make(chan struct{}, 1), path: path, db: db, lock: lock, node: node, epoch: epoch, locks: map[string]*held{}}
 	j.publishAdapters(adapters)
-	if e = j.init(ctx); e != nil {
+	if e = j.init(ctx, joinFile); e != nil {
 		j.Close()
 		return nil, e
 	}
@@ -83,7 +90,7 @@ func (j *Journal) Close() {
 	j.db.Close()
 	j.lock.Close()
 }
-func (j *Journal) init(ctx context.Context) error {
+func (j *Journal) init(ctx context.Context, joinFile string) error {
 	tx, e := j.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -110,6 +117,13 @@ func (j *Journal) init(ctx context.Context) error {
 		if _, e = tx.ExecContext(ctx, "INSERT INTO identity(singleton,node,epoch) VALUES(1,?,?)", j.node, j.epoch); e != nil {
 			return e
 		}
+		if joinFile != "" {
+			if secret, err := ReadJoinCredential(joinFile); err == nil && protocol.ValidJoinSecret(secret) {
+				if _, e = tx.ExecContext(ctx, "CREATE TABLE initial_enrollment (digest text PRIMARY KEY); INSERT INTO initial_enrollment VALUES (?)", protocol.Digest([]byte(secret))); e != nil {
+					return e
+				}
+			}
+		}
 		version = journalCurrent
 	}
 	if e = validateJournalIdentity(ctx, tx, j.node, j.epoch); e != nil {
@@ -120,6 +134,11 @@ func (j *Journal) init(ctx context.Context) error {
 		return e
 	}
 	j.writerGeneration = binding.Generation
+	if j.writerGeneration == "" && joinFile != "" {
+		if j.initialJoin, e = initialCredential(ctx, tx); e != nil {
+			return e
+		}
+	}
 	if e = validateNativeMigrationState(ctx, tx); e != nil {
 		return e
 	}

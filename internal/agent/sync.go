@@ -24,6 +24,7 @@ import (
 )
 
 type SyncConfig struct {
+	DrainForInitialWriter                       context.CancelFunc
 	URL, JoinFile, PrimaryAddress               string
 	AlternateAddresses                          []string
 	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
@@ -37,6 +38,7 @@ type SyncConfig struct {
 	PathRunner                                  engine.PathRunner
 }
 type Syncer struct {
+	selectedWriter       string
 	clientMu             sync.RWMutex
 	credential           *clientCredential
 	credentialWarned     bool
@@ -241,6 +243,9 @@ func (s *Syncer) requestVia(ctx context.Context, client *http.Client, method, pa
 	}
 	if out != nil {
 		err := json.NewDecoder(resp.Body).Decode(out)
+		if v, ok := out.(*protocol.JoinResult); ok && err == nil && v.InitialWriter != "" {
+			return verifyInitialWriter(resp, *v)
+		}
 		if interruptedResponse(err) {
 			return &managementTransportFailure{diagnostic.Wrap("controller."+method+" "+path+".decode_response", err)}
 		}
@@ -269,10 +274,20 @@ func (s *Syncer) joinVia(ctx context.Context, client *http.Client, v *protocol.J
 	if err != nil {
 		return err
 	}
-	return s.requestVia(ctx, client, "POST", "/v1/join", protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: secret}, v, nil)
+	fresh := s.c.DrainForInitialWriter != nil && s.j.initialJoin == protocol.Digest([]byte(secret))
+	request := protocol.Join{Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration, Secret: secret, FreshEnrollment: fresh}
+	if err = s.requestVia(ctx, client, "POST", "/v1/join", request, v, nil); err != nil || v.InitialWriter == "" {
+		return err
+	}
+	if !fresh || v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != "" {
+		return writerBindingConflict("initial writer selection does not match fresh enrollment")
+	}
+	s.selectedWriter = v.InitialWriter
+	s.c.DrainForInitialWriter()
+	return context.Canceled
 }
 func (s *Syncer) verifySession(v protocol.JoinResult) error {
-	if v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {
+	if v.InitialWriter != "" || v.Version != protocol.Version || v.Node != s.j.node || v.Epoch != s.j.epoch || v.WriterGeneration != s.j.writerGeneration {
 		return diagnostic.Known("controller.session.verify_identity", "identity_mismatch", errors.New("controller/node identity or protocol mismatch"))
 	}
 	return nil
