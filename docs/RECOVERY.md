@@ -57,6 +57,16 @@ access path. `nodrix panel password -config "$PANEL"` provisions a replacement
 password, applied on restart. Agent credentials, TLS and listener are
 independent.
 
+On current source builds, use `nodrix panel VERB -help` to see options
+for that command. An option for a different command fails before a write.
+Use `panel password -config "$PANEL" -password-file /absolute/private/file`
+for a chosen replacement. Add `-owner NEW_NAME` to change the login at
+the same time. Omitting the password file generates a new password, even
+when changing the name. Keep the one-time output private.
+`panel configure` leaves an unchanged configuration file in place.
+`-state` and `-initial-ip` belong to `init`, and `-controller-config`
+selects the destination for `recovery`.
+
 Both the Controller panel and `nodrix panel recovery` can start with an
 unavailable backup catalog. Private configuration, service identity, panel
 state and listener checks still apply. Sign in and use **Restore** to import
