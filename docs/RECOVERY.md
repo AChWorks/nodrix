@@ -57,6 +57,22 @@ access path. `nodrix panel password -config "$PANEL"` provisions a replacement
 password, applied on restart. Agent credentials, TLS and listener are
 independent.
 
+Both the Controller panel and `nodrix panel recovery` can start with an
+unavailable backup catalog. Private configuration, service identity, panel
+state and listener checks still apply. Sign in and use **Restore** to import
+a trusted ZIP independently. The panel does not recreate a missing catalog
+at startup or switch to another one. Check the intended mount, ownership
+and access as the service account. Restore the directory and reload, or
+select another configured catalog. An explicit `panel check` still checks
+access to the default catalog.
+
+To change the panel default, select an existing trusted private directory
+as the service account. For example, after verifying the intended mount,
+run `nodrix panel configure -config "$PANEL" -catalog /mnt/recovery/backups`.
+Restart the selected Controller or standalone panel to apply the change.
+This does not move archives or change schedule or retention paths. Review
+those separately before allowing scheduled work on a replacement mount.
+
 For ordinary live management, append `-panel-config "$PANEL"` to the
 Controller's existing command. With systemd, use a local reviewed service
 override for the selected configuration and the optional panel argument;
@@ -76,7 +92,9 @@ native work. Confirm enabled scheduled delivery or cleanup deliberately. For man
 
 A maximum age accepts whole days (for example `30d`, each day is 24 hours) or an existing duration such as `168h`. The panel stores native durations. Leave an unused limit blank. An archive is selected if it is older than the cutoff **or** falls outside the newest count. Zero can select every eligible file. Review each reason and confirm another usable copy before deletion. Changing limits requires a new preview. Language changes preserve the original cutoff and recheck the selected files.
 
-For automatic cleanup, review the catalog, limits and check interval separately. An enabled policy checks immediately on startup or activation and waits after each run. Save paused to keep automatic cleanup off.
+For automatic cleanup, review the catalog, limits and check interval separately. A first activation or a change to age, count or interval can delete archives immediately. The next check waits the selected interval after each attempt, including a check that found nothing to delete. Saving other settings preserves that deadline. Save paused to stop automatic cleanup. Resuming the same policy or restarting the Controller observes the remaining delay and checks once if overdue.
+
+Keep each private `.nodrix-retention-*` timer with its catalog. A missing timer means first use. An interrupted check or a clock that moved backwards defers cleanup for a full interval when the Controller restarts. If the timer cannot be read or validated, inspect the Controller diagnostics and restore the protected catalog before the next check. Timer files do not prove deletion. Use the operation history to inspect outcomes.
 
 Backups shows observed local file sizes independently of delivery. The
 verification timestamp links to a catalog import receipt. Opening a local
@@ -377,6 +395,17 @@ engine/local/telemetry settings). The public Controller certificate and its
 independently accepted generation can be transferred offline; a public CA
 bundle is not the private signing key.
 
+Before binding, check the saved routes on the stopped Agent with
+`nodrix recovery node management-paths show -config "$ACTUAL_AGENT_CONFIG"`.
+A saved override beside the installed config can still point to the previous
+Controller. Retain a private copy. Verify that the replacement config selects
+a reachable management path, including any required relays. If replacing the
+override with those reviewed routes, run
+`nodrix recovery node management-paths inherit -config "$ACTUAL_AGENT_CONFIG"`
+while stopped. Keep the Agent stopped until the replacement is installed
+after admission. Recheck each relay target against the new Controller
+authority separately. Agent contact alone cannot prove relay readiness.
+
 ```sh
 nodrix recovery node prepare -config "$ACTUAL_AGENT_CONFIG" \
   -replacement "$REPLACEMENT_AGENT_CONFIG" -controller-cert "$DEST_PUBLIC_CERT" \
@@ -418,6 +447,13 @@ are not revived implicitly. The selected artifact is staged and verified;
 saved authority/history and the exact node's eligibility commit together.
 Exact retries are safe and return already-admitted evidence. Other nodes
 remain independent.
+
+Network Tests use the saved run, direction, role and writer identity.
+They do not need an Engine resource fence. A peer may arrive later, so a
+retired test with missing evidence remains visible as partial. Admission
+checks the available reports together and never replays the old test.
+Concurrent admissions and new test submissions may wait for the current
+handover transaction to finish.
 
 Install the explicitly selected replacement Agent configuration with the
 ordinary service manager and restart only that Agent. Use status to

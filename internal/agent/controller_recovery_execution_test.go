@@ -177,25 +177,7 @@ func testDurableRecoveryExecutionMTLS(t *testing.T, ctx context.Context, s *cont
 				if c.ID == "" {
 					t.Fatal("missing child")
 				}
-				local, remote, lp, rp := d.Sender.Address, d.Receiver.Address, uint16(48001), d.Port
-				if role == "receiver" {
-					local, remote, lp, rp = remote, local, rp, lp
-				}
-				start := map[string]any{"version": "iperf 3.18", "cookie": run.ID + ":" + d.Direction, "sock_bufsize": 0, "connected": []any{map[string]any{"local_host": local, "remote_host": remote, "local_port": lp, "remote_port": rp}}, "test_start": map[string]any{"protocol": "UDP", "num_streams": 1, "blksize": 1200, "omit": 0, "duration": 2, "bytes": 0, "blocks": 0, "reverse": 0, "bidir": 0, "target_bitrate": 1000000, "fqrate": 0, "tos": 0}}
-				if role == "receiver" {
-					start["accepted_connection"] = map[string]any{"host": remote}
-				} else {
-					start["connecting_to"] = map[string]any{"host": remote}
-				}
-				raw, e := json.Marshal(map[string]any{"start": start, "end": map[string]any{"sum_sent": map[string]any{"sender": true, "bytes": 240000, "seconds": 2}, "sum_received": map[string]any{"sender": false, "bytes": 240000, "seconds": 2, "packets": 200, "lost_packets": 0, "jitter_ms": 0.2}}})
-				must(e)
-				now := time.Now().UTC()
-				attempt := protocol.PathAttempt{StartedAt: now, ObservedAt: now, Outcome: "completed", Reason: "fixture_report", Cleanup: "reaped", Process: protocol.Digest([]byte(c.ID)), Report: raw, ReportSHA256: protocol.Digest(raw)}
-				if role == "sender" {
-					attempt.ReceiverProcess = protocol.Digest([]byte(c.Path.PeerOperationID()))
-					att := protocol.PathInterfaceObservation{Name: d.Sender.Interface, Index: 11, MTU: 1400, ObservedAt: now}
-					attempt.Native = &protocol.PathNativeContext{Before: &att, After: &att}
-				}
+				attempt := syntheticUDPAttempt(t, c)
 				receipt := protocol.NewReceipt(c, "verified", "synthetic integration fixture")
 				receipt.PathResult = &attempt
 				must(byID[c.Node].sync.request(ctx, "POST", "/v1/receipt", receipt, nil))
@@ -537,4 +519,33 @@ WHERE node=$2 AND id=$3 RETURNING received_at<(SELECT created_at FROM jobs WHERE
 		t.Fatal("old active binding reused", e)
 	}
 	t.Log("DURABLE_RECOVERY_ROUTE_MTLS_PASS exact decision/preparation, negotiated legacy deferral, atomic effects, lost ACK/reopen, pending peer, stale payload rejection, competing destination pending/resolved, causal native selection and fresh payload reconciliation, committed binding; synthetic adapter/observations")
+}
+
+// Synthetic native reports for the durable policy and writer-recovery fixtures.
+func syntheticUDPAttempt(t *testing.T, c protocol.Command) protocol.PathAttempt {
+	t.Helper()
+	d, role := c.Path.Direction, c.Path.Role
+	local, remote, lp, rp := d.Sender.Address, d.Receiver.Address, uint16(48001), d.Port
+	if role == "receiver" {
+		local, remote, lp, rp = remote, local, rp, lp
+	}
+	start := map[string]any{"version": "iperf 3.18", "cookie": c.Path.RunID + ":" + d.Direction, "sock_bufsize": 0, "connected": []any{map[string]any{"local_host": local, "remote_host": remote, "local_port": lp, "remote_port": rp}}, "test_start": map[string]any{"protocol": "UDP", "num_streams": 1, "blksize": 1200, "omit": 0, "duration": 2, "bytes": 0, "blocks": 0, "reverse": 0, "bidir": 0, "target_bitrate": 1000000, "fqrate": 0, "tos": 0}}
+	if role == "receiver" {
+		start["accepted_connection"] = map[string]any{"host": remote}
+	} else {
+		start["connecting_to"] = map[string]any{"host": remote}
+	}
+	raw, e := json.Marshal(map[string]any{"start": start, "end": map[string]any{"sum_sent": map[string]any{"sender": true, "bytes": 240000, "seconds": 2}, "sum_received": map[string]any{"sender": false, "bytes": 240000, "seconds": 2, "packets": 200, "lost_packets": 0, "jitter_ms": 0.2}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now().UTC()
+	attempt := protocol.PathAttempt{StartedAt: now, ObservedAt: now, Outcome: "completed", Reason: "fixture_report", Cleanup: "reaped", Process: protocol.Digest([]byte(c.ID)), Report: raw, ReportSHA256: protocol.Digest(raw)}
+	if role == "sender" {
+		attempt.ReceiverProcess = protocol.Digest([]byte(c.Path.PeerOperationID()))
+		att := protocol.PathInterfaceObservation{Name: d.Sender.Interface, Index: 11, MTU: 1400, ObservedAt: now}
+		attempt.Native = &protocol.PathNativeContext{Before: &att, After: &att}
+	}
+
+	return attempt
 }

@@ -78,6 +78,19 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 	if err != nil || tables != 0 {
 		t.Fatal("fixture not empty", err)
 	}
+	// A contended handover must not inherit snapshot isolation.
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		u, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		q.Set("default_transaction_isolation", "repeatable read")
+		u.RawQuery = q.Encode()
+		dsn = u.String()
+	} else {
+		dsn += " default_transaction_isolation='repeatable read'"
+	}
 	s, err := Open(ctx, dsn, "path-filter-epoch")
 	if err != nil {
 		t.Fatal(err)
@@ -188,6 +201,211 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 			t.Fatal("expected connector then later listener", len(got))
 		}
 	})
+	testRecoveredPathHistory(t, ctx, s, runFor)
+}
+
+func testRecoveredPathHistory(t *testing.T, ctx context.Context, s *Store, runFor func(string) protocol.PathRun) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each scheduled direction reserves its budget once even if the
+	// only imported member is the listener and the sender never ran.
+	rate, total := uint64(8000), uint64(1000)
+	scheduled := runFor("")
+	scheduled.Directions = scheduled.Directions[:1]
+	scheduled.Directions[0].Bitrate = &rate
+	policy := PathSchedule{ID: "restored", Interval: time.Second, Run: scheduled, TotalOfferedBytes: &total}
+	status, err := s.TickPathSchedule(ctx, policy)
+	must(err)
+	if status.State != "admitted" {
+		t.Fatal(status)
+	}
+	// Seed terminal reports from the same typed commands as admission.
+	finish := func(run protocol.PathRun) {
+		for _, c := range s.pathCommands(run, policy.actor()) {
+			r := protocol.NewReceipt(c, "rejected", "fixture")
+			must(r.ValidateFor(c, "remote"))
+			_, err := s.db.Exec(ctx, `UPDATE jobs SET state='rejected',receipt=$2,finished_at=now()-interval '1 hour',created_at=now()-interval '1 hour' WHERE id=$1`, c.ID, r)
+			must(err)
+		}
+	}
+	scheduled.ID = status.AdmittedRunID
+	finish(scheduled)
+	for _, partial := range []bool{false, true} {
+		if partial {
+			_, err = s.db.Exec(ctx, `DELETE FROM jobs WHERE command->>'actor'=$1 AND command->'path_workload'->>'role'='sender'`, policy.actor())
+			must(err)
+		}
+		for _, admit := range []bool{false, true} {
+			status, err = s.pathScheduleStatus(ctx, policy, admit)
+			must(err)
+			if status.State != "total_budget_exhausted" || status.ReservedOfferedBytes != "1000" || status.AdmittedRunID != "" {
+				t.Fatal("lost schedule reservation", partial, status)
+			}
+		}
+	}
+	unmetered := runFor("unmetered")
+	must(s.EnqueuePathRun(ctx, unmetered, policy.actor()))
+	finish(unmetered)
+	status, err = s.TickPathSchedule(ctx, policy)
+	must(err)
+	if status.ReservedOfferedBytes != "" || status.State != "historical_budget_unknown" || status.AdmittedRunID != "" {
+		t.Fatal("assumed known historical budget", status)
+	}
+	testContendedPathAdmission(t, ctx, s, runFor("queued"))
+	// The first recovered Agent can be the sender, including the
+	// listener of a one-way service. A receiver may arrive much later.
+	single := runFor("sender-only")
+	single.Directions = single.Directions[:1]
+	single.Directions[0].Service = &protocol.PathService{Entry: "192.0.2.3:8100", ConnectorRole: "receiver"}
+	must(s.EnqueuePathRun(ctx, single, "fixture-owner"))
+	_, err = s.db.Exec(ctx, `DELETE FROM jobs WHERE command->'path_workload'->>'run_id' IN ('sender-only','three') AND command->'path_workload'->>'role'='receiver'`)
+	must(err)
+	// Only a listener for one direction survived. The saved hash still
+	// commits the exact two-direction reservation from before the loss.
+	both := runFor("both-old")
+	// Empty optional lists normalize to absent on the wire.
+	both.Directions[0].Sender.Dependencies = []protocol.ProbeDependency{}
+	for i := range both.Directions {
+		both.Directions[i].Bitrate = &rate
+	}
+	limit := uint64(3000)
+	recurring := PathSchedule{ID: "split", Interval: time.Second, Run: both, TotalOfferedBytes: &limit}
+	recurring.Run.ID = ""
+	must(s.EnqueuePathRun(ctx, both, recurring.actor()))
+	_, err = s.db.Exec(ctx, `UPDATE jobs SET created_at=now()-interval '1 hour' WHERE command->>'actor'=$1`, recurring.actor())
+	must(err)
+	_, err = s.db.Exec(ctx, `DELETE FROM jobs WHERE command->>'actor'=$1 AND (command->'path_workload'->>'role'='sender' OR command->'path_workload'->'direction'->>'direction'='b_to_a')`, recurring.actor())
+	must(err)
+	peer := s.pathCommands(both, recurring.actor())[2]
+	s.writerGeneration = protocol.Digest([]byte("new writer"))
+	_, err = s.db.Exec(ctx, "UPDATE controller_identity SET writer_generation=$1", s.writerGeneration)
+	must(err)
+	_, err = s.db.Exec(ctx, "UPDATE nodes SET writer_generation=$1", s.writerGeneration)
+	must(err)
+	check := func(want, used string) {
+		t.Helper()
+		v, e := s.TickPathSchedule(ctx, recurring)
+		must(e)
+		if v.State != want || v.ReservedOfferedBytes != used || v.AdmittedRunID != "" || v.awaitingPeer != (want == "historical_budget_unknown") {
+			t.Fatal("split run budget", v)
+		}
+		if want == "total_budget_exhausted" {
+			limit = 5000
+			view, err := s.ReadPathScheduleStatus(ctx, recurring)
+			must(err)
+			if view.State != "due" || view.ReservedOfferedBytes != used {
+				t.Fatal("sufficient budget suppressed", view)
+			}
+			limit = 3000
+		}
+	}
+	check("total_budget_exhausted", "2000")
+	recurring.Run.Revision++
+	check("historical_budget_unknown", "")
+	_, err = s.db.Exec(ctx, `INSERT INTO jobs(id,node,resource,command,fingerprint,state,created_at) VALUES ($1,$2,$3,$4,$5,'dispatched',now()-interval '1 hour')`, peer.ID, peer.Node, peer.Scope(), peer, peer.Fingerprint())
+	must(err)
+	check("total_budget_exhausted", "2000")
+	q := BrowseQuery{Source: "a", Direction: "a_to_b", Limit: 1}
+	first, err := s.ListPathRuns(ctx, q)
+	must(err)
+	if len(first.Items) != 1 || first.Items[0].ID != both.ID || first.NextCursor == "" {
+		t.Fatal("lost recovered run anchor", first)
+	}
+	q.Cursor = first.NextCursor
+	partial, dirs, err := s.PathRunResults(ctx, q)
+	must(err)
+	if len(partial.Items) != 1 || partial.Items[0].ID != single.ID || len(partial.Items[0].Matches) != 1 || len(dirs[single.ID]) != 1 || dirs[single.ID][0].State != "partial" {
+		t.Fatal("missing sender-only history", partial)
+	}
+	page, err := s.ListPathRuns(ctx, BrowseQuery{Search: "three", Direction: "b_to_a"})
+	wantMatch := PathRunDirectionSummary{Direction: "b_to_a", Sender: "b", Receiver: "a", Workload: "udp"}
+	must(err)
+	if len(page.Items) != 1 || len(page.Items[0].Matches) != 1 || page.Items[0].Matches[0] != wantMatch {
+		t.Fatal("missing sender-only reverse direction", page)
+	}
+	limit = 5000
+	result, err := s.TickPathSchedule(ctx, recurring)
+	must(err)
+	if result.State != "admitted" || result.ReservedOfferedBytes != "4000" || result.AdmittedRunID == "" {
+		t.Fatal("valid repeat blocked", result)
+	}
+}
+
+func testContendedPathAdmission(t *testing.T, ctx context.Context, s *Store, pair protocol.PathRun) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An existing queued pair has no readiness token in this snapshot.
+	// Exercise the handover lock and membership check independently of
+	// the native decoder (the writer fixture exercises actual imports).
+	pair.Directions = pair.Directions[:1]
+	must(s.EnqueuePathRun(ctx, pair, "fixture-owner"))
+	cmd := s.pathCommands(pair, "fixture-owner")
+	record := func(tx pgx.Tx, c protocol.Command, peer string) error {
+		at := time.Now().UTC()
+		raw := []byte("membership-only")
+		r := protocol.NewReceipt(c, "verified", "fixture")
+		r.PathResult = &protocol.PathAttempt{Outcome: "completed", Reason: "fixture", StartedAt: at, ObservedAt: at, Cleanup: "reaped", Report: raw, ReportSHA256: protocol.Digest(raw), Process: protocol.Digest([]byte(c.ID)), ReceiverProcess: peer}
+		must(r.ValidateFor(c, "remote"))
+		_, err := tx.Exec(ctx, "UPDATE jobs SET state='verified',receipt=$2,finished_at=now() WHERE id=$1", c.ID, r)
+		must(err)
+		rows, err := tx.Query(ctx, pathRunSQL, pair.ID)
+		must(err)
+		_, _, err = s.scanPathMembers(rows, pair.ID)
+		return err
+	}
+	first, err := s.beginPathWrite(ctx, true)
+	must(err)
+	defer first.Rollback(ctx)
+	must(record(first, cmd[0], ""))
+	type acquired struct {
+		tx  pgx.Tx
+		err error
+	}
+	waiter := make(chan acquired, 1)
+	go func() {
+		tx, e := s.beginPathWrite(ctx, true)
+		waiter <- acquired{tx, e}
+	}()
+	// Continue the same waiting transaction after the peer commits.
+	for {
+		var blocked bool
+		must(first.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&blocked))
+		if blocked {
+			break
+		}
+		select {
+		case early := <-waiter:
+			if early.tx != nil {
+				early.tx.Rollback(ctx)
+			}
+			t.Fatal("peer did not wait", early.err)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	must(first.Commit(ctx))
+	next := <-waiter
+	must(next.err)
+	defer next.tx.Rollback(ctx)
+	err = record(next.tx, cmd[1], protocol.Digest([]byte("different")))
+	if err == nil || !strings.Contains(err.Error(), "inconsistent retained path process") {
+		t.Fatal("missed contradictory peer", err)
+	}
+	must(next.tx.Rollback(ctx))
+	retry, err := s.beginPathWrite(ctx, true)
+	must(err)
+	defer retry.Rollback(ctx)
+	must(record(retry, cmd[1], protocol.Digest([]byte(cmd[0].ID))))
+	must(retry.Commit(ctx))
 }
 
 func TestSenderMeanRTTRequiresSingleDirectTCPSender(t *testing.T) {

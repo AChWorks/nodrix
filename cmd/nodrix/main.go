@@ -373,9 +373,6 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 			panelCreationOwner = p.Owner
 			err = panelPrivateDir(p.State, false)
 		}
-		if err == nil {
-			err = panelCatalogDir(p.Catalog, false)
-		}
 		var h http.Handler
 		if err == nil {
 			accessDefaultCatalog = p.Catalog

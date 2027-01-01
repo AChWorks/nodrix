@@ -134,6 +134,12 @@ func (c *operatorConsole) warning(en, fa string) {
 // leaving a second prompt consuming the same terminal. EOF without a
 // choice is a clean exit; a complete last line is still a valid choice.
 func (c *operatorConsole) ask(en, fa, fallback string) (string, error) {
+	return c.readAnswer(en, fa, fallback, false)
+}
+
+// A truncated final line is never consent, including the separate
+// reconciliation prompt on a recovery resume.
+func (c *operatorConsole) readAnswer(en, fa, fallback string, confirmation bool) (string, error) {
 	if err := c.ctx.Err(); err != nil {
 		return "", err
 	}
@@ -154,7 +160,9 @@ func (c *operatorConsole) ask(en, fa, fallback string) (string, error) {
 	ch := make(chan result, 1)
 	go func() {
 		v, err := c.in.ReadString('\n')
-		if errors.Is(err, io.EOF) && len(v) != 0 && !c.requireNewline {
+		if confirmation && errors.Is(err, io.EOF) && len(v) != 0 {
+			err = io.ErrUnexpectedEOF
+		} else if errors.Is(err, io.EOF) && len(v) != 0 && !c.requireNewline {
 			err = nil
 		}
 		ch <- result{strings.TrimSpace(v), err}
@@ -194,7 +202,7 @@ func (c *operatorConsole) required(en, fa, fallback string) (string, error) {
 
 func (c *operatorConsole) yesNo(en, fa string) (bool, error) {
 	for {
-		v, err := c.ask(en+" (yes/no)", fa+" (بله/خیر یا yes/no)", "no")
+		v, err := c.readAnswer(en+" (yes/no)", fa+" (بله/خیر یا yes/no)", "no", true)
 		if err != nil {
 			return false, err
 		}

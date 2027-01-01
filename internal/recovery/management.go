@@ -91,14 +91,19 @@ func ProjectManagementOperation(key OperationIdentity, node, epoch, state string
 	if err := json.Unmarshal(command, &c); err != nil {
 		return ManagementOperation{}, diagnostic.Wrap("recovery.management.command_decode", err)
 	}
-	if c.ID != key.ID || c.Node != node || c.Epoch != epoch || (storedResource != nil && c.Resource.Key() != *storedResource) {
+	// Workloads have an immutable run/direction/role scope and no resource.
+	// Validate even an interrupted task, before there is a receipt to match.
+	if (c.IsPathWorkload() || c.Path != nil) && (key.Source != "remote" || c.Validate() != nil) {
+		return ManagementOperation{}, invalidManagement("command_identity", "invalid saved path workload")
+	}
+	if c.ID != key.ID || c.Node != node || c.Epoch != epoch || (storedResource != nil && c.Scope() != *storedResource) {
 		return ManagementOperation{}, invalidManagement("command_identity", "saved operation and command identity differ")
 	}
 	fingerprint := c.Fingerprint()
 	if storedFingerprint != nil && *storedFingerprint != fingerprint {
 		return ManagementOperation{}, invalidManagement("command_fingerprint", "saved operation fingerprint differs from command")
 	}
-	v := ManagementOperation{Identity: key, Resource: c.Resource.Key(), Fingerprint: fingerprint, State: state, Sent: sent}
+	v := ManagementOperation{Identity: key, Resource: c.Scope(), Fingerprint: fingerprint, State: state, Sent: sent}
 	if len(receipt) == 0 {
 		if state != "pending" && state != "queued" && state != "dispatched" || sent != nil && *sent {
 			return ManagementOperation{}, invalidManagement("receipt_missing", "saved operation has inconsistent missing receipt")
@@ -109,7 +114,7 @@ func ProjectManagementOperation(key OperationIdentity, node, epoch, state string
 	if err := json.Unmarshal(receipt, &r); err != nil {
 		return ManagementOperation{}, diagnostic.Wrap("recovery.management.receipt_decode", err)
 	}
-	if !r.Match(c) || r.State != state || r.Validate() != nil || (c.InstanceLifecycle != nil || c.QuickPairing != nil) && r.ValidateFor(c, key.Source) != nil {
+	if !r.Match(c) || r.State != state || r.Validate() != nil || (c.IsPathWorkload() || c.InstanceLifecycle != nil || c.QuickPairing != nil) && r.ValidateFor(c, key.Source) != nil {
 		return ManagementOperation{}, invalidManagement("receipt_identity", "saved receipt and operation evidence differ")
 	}
 	b, err := json.Marshal(r)

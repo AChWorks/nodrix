@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"github.com/jackc/pgx/v5"
@@ -69,7 +70,7 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 			return out, writerConflict("handover_registration", "explicit registration and selected client identity differ")
 		}
 	}
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginPathWrite(ctx, true)
 	if err != nil {
 		return out, diagnostic.Wrap("recovery.writer.handover.begin", err)
 	}
@@ -144,7 +145,7 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 	if err != nil {
 		return out, err
 	}
-	if err := importWriterHistory(ctx, tx, node, s.epoch, s.writerGeneration, selectedAuthority, h.Operations); err != nil {
+	if err := s.importWriterHistory(ctx, tx, h, selectedAuthority); err != nil {
 		return out, err
 	}
 	if err := reconcileWriterAuthority(ctx, tx, node, selectedAuthority); err != nil {
@@ -278,15 +279,17 @@ func checkWriterReceiptAuthority(selected map[string]recovery.ManagementAuthorit
 	}
 }
 
-func importWriterHistory(ctx context.Context, tx pgx.Tx, node, epoch, generation string, selected map[string]recovery.ManagementAuthority, ops []recovery.SavedWriterOperation) error {
+func (s *Store) importWriterHistory(ctx context.Context, tx pgx.Tx, h recovery.WriterHandover, selected map[string]recovery.ManagementAuthority) error {
+	node := h.Manifest.Node
 	seen := map[recovery.OperationIdentity]bool{}
-	for _, op := range ops {
+	runs := map[string]bool{}
+	for _, op := range h.Operations {
 		ev := op.Evidence
 		if seen[ev.Identity] {
 			return writerConflict("handover_history", "duplicate saved operation identity")
 		}
 		seen[ev.Identity] = true
-		projected, err := recovery.ProjectManagementOperation(ev.Identity, node, epoch, ev.State, &ev.Resource, &ev.Fingerprint, op.Command, op.Receipt, ev.Sent)
+		projected, err := recovery.ProjectManagementOperation(ev.Identity, node, s.epoch, ev.State, &ev.Resource, &ev.Fingerprint, op.Command, op.Receipt, ev.Sent)
 		if err != nil {
 			return err
 		}
@@ -297,7 +300,7 @@ func importWriterHistory(ctx context.Context, tx pgx.Tx, node, epoch, generation
 		if err := json.Unmarshal(op.Command, &c); err != nil {
 			return diagnostic.Wrap("recovery.writer.handover.command", err)
 		}
-		if !protocol.ValidWriterGeneration(c.WriterGeneration) || c.WriterGeneration == generation ||
+		if !protocol.ValidWriterGeneration(c.WriterGeneration) || c.WriterGeneration == s.writerGeneration ||
 			c.ValidateSource(ev.Identity.Source) != nil {
 			return writerConflict("handover_history", "selected history contains an incompatible writer generation")
 		}
@@ -310,18 +313,47 @@ func importWriterHistory(ctx context.Context, tx pgx.Tx, node, epoch, generation
 			if r.ValidateFor(c, ev.Identity.Source) != nil {
 				return writerConflict("handover_history", "saved receipt contradicts operation authority")
 			}
-			if err := checkWriterReceiptAuthority(selected, *r); err != nil {
-				return err
+			if !c.IsPathWorkload() {
+				if err := checkWriterReceiptAuthority(selected, *r); err != nil {
+					return err
+				}
 			}
 		} else if ev.State != "pending" {
 			return writerConflict("handover_history", "saved operation lacks its required receipt")
 		}
+		if c.IsPathWorkload() && !h.RetiredWriters[c.WriterGeneration] {
+			return writerConflict("handover_history", "saved workload does not belong to a previous journal writer")
+		}
 		if ev.Identity.Source == "remote" {
+			if c.IsPathWorkload() {
+				runs[c.Path.RunID] = true
+			}
 			if err := importRemoteHistory(ctx, tx, c, ev, r, op); err != nil {
 				return err
 			}
 		} else if err := importLocalHistory(ctx, tx, c, r, op); err != nil {
 			return err
+		}
+	}
+	// Compare all saved members, including a peer imported independently.
+	for id := range runs {
+		rows, err := tx.Query(ctx, pathRunSQL, id)
+		if err != nil {
+			return diagnostic.Wrap("recovery.writer.handover.path_run", err)
+		}
+		run, _, err := s.scanPathMembers(rows, id)
+		if err != nil {
+			return diagnostic.Wrap("recovery.writer.handover.path_run", err)
+		}
+		// A single saved report must pass the same native decoder as
+		// receipt intake. Peer correlation is a separate read-time proof.
+		for _, child := range run.Children {
+			r := child.Receipt
+			if r != nil && r.PathResult != nil && r.PathResult.Outcome == "completed" {
+				if _, err := evidence.DecodePathReport(*child.Command.Path, child.Command.Epoch, *r.PathResult); err != nil {
+					return writerConflict("handover_history", "invalid retained workload report")
+				}
+			}
 		}
 	}
 	rows, err := tx.Query(ctx, `SELECT 'remote',id FROM public.jobs WHERE node=$1 AND receipt IS NOT NULL
@@ -426,7 +458,7 @@ func compareImportedReceipt(c protocol.Command, source, state string, raw []byte
 	if previous.Equal(*next) {
 		return true, nil
 	}
-	if !canAdvanceReceipt(previous, *next) {
+	if c.IsPathWorkload() || !canAdvanceReceipt(previous, *next) {
 		return false, writerConflict("handover_history", "selected Agent and restored terminal receipts conflict")
 	}
 	return false, nil

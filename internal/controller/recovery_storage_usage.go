@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/protocol"
 	"github.com/AChWorks/nodrix/internal/recovery"
 	"golang.org/x/sys/unix"
 )
@@ -83,6 +84,12 @@ func storageRequestName(name, prefix, suffix string) bool {
 func backupStorageMember(dir backupStorageDirectory, name string) (backupStorageKind, backupStorageDirectory, bool) {
 	switch dir {
 	case storageCatalogDirectory:
+		if id, ok := strings.CutPrefix(name, retentionClockPrefix); ok && protocol.ValidDigest(id) {
+			return storageRecord, 0, true
+		}
+		if storageRequestName(name, recoveryEventStagingPrefix, recoveryEventStagingSuffix) {
+			return storageStaging, 0, true
+		}
 		if storageRequestName(name, backupPrefix, "") {
 			return 0, storageBackupDirectory, true
 		}

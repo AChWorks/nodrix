@@ -50,7 +50,7 @@ func savedOperationIdentity(source, id string) (recovery.OperationIdentity, erro
 	return recovery.OperationIdentity{Source: source, ID: id}, nil
 }
 
-func readOfflineManagement(ctx context.Context, path, node, epoch string, version int, collect func(recovery.SavedWriterOperation)) (out recovery.ManagementEvidence, err error) {
+func readOfflineManagement(ctx context.Context, path, node, epoch string, version int, handover *recovery.WriterHandover) (out recovery.ManagementEvidence, err error) {
 	db, err := sql.Open("sqlite", sqliteRecoveryURI(path, "ro", true))
 	if err != nil {
 		return out, sqliteFailure("agent.recovery.management.open", err)
@@ -61,7 +61,12 @@ func readOfflineManagement(ctx context.Context, path, node, epoch string, versio
 		return out, sqliteFailure("agent.recovery.management.begin", err)
 	}
 	defer tx.Rollback()
-	binding, err := readWriterBinding(ctx, tx, version)
+	var retired map[string]bool
+	if handover != nil {
+		retired = make(map[string]bool)
+		handover.RetiredWriters = retired
+	}
+	binding, err := readWriterBindingHistory(ctx, tx, version, retired)
 	if err != nil {
 		return out, err
 	}
@@ -131,8 +136,8 @@ FROM resources r LEFT JOIN operations o ON o.id=r.pending ORDER BY r.key`)
 			return out, err
 		}
 		out.Operations = append(out.Operations, v)
-		if collect != nil {
-			collect(recovery.SavedWriterOperation{Evidence: v, Command: command, Receipt: receipt})
+		if handover != nil {
+			handover.Operations = append(handover.Operations, recovery.SavedWriterOperation{Evidence: v, Command: command, Receipt: receipt})
 		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {

@@ -84,6 +84,7 @@ var panelRecoveryMessages = map[string][2]string{
 	"bk_contents":      {"Restore scope", "دامنهٔ بازیابی"},
 	"bk_activity":      {"The latest attempt and the last confirmed delivery can differ.", "آخرین تلاش و آخرین ارسال تأییدشده می‌توانند متفاوت باشند."},
 	"bk_history":       {"Recovery points", "نقاط بازیابی"},
+	"bk_unavailable":   {"Catalog unavailable. Check the mount, ownership and service access, then reload or select another catalog if available. You can still import a ZIP.", "مخزن در دسترس نیست. اتصال فضای ذخیره‌سازی، مالکیت و دسترسی سرویس را بررسی کنید و صفحه را دوباره بار بگیرید یا در صورت امکان مخزن دیگری انتخاب کنید. همچنان می‌توانید فایل ZIP وارد کنید."},
 	"bk_no_local":      {"No available archives in this catalog. Upload a ZIP or select a different catalog.", "آرشیوی در این مخزن در دسترس نیست. فایل ZIP بارگذاری کنید یا مخزن دیگری انتخاب کنید."},
 	"bk_time_hint":     {"The first run starts at the next UTC slot. Missed slots are skipped.", "اولین اجرا در نوبت بعدی به وقت UTC است. نوبت‌های از دست رفته تکرار نمی‌شوند."},
 	"bk_interval_hint": {"A new interval schedule starts immediately unless paused.", "برنامهٔ فاصله‌ای جدید در صورت فعال بودن بلافاصله اجرا می‌شود."},

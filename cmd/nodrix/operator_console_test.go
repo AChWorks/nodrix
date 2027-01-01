@@ -344,3 +344,26 @@ func TestOperatorBlockedPromptCancellation(t *testing.T) {
 		t.Fatal("console did not exit canceled prompt")
 	}
 }
+
+func TestOperatorConsentRequiresCompleteLine(t *testing.T) {
+	for _, input := range []string{"yes", "بله", "YES", "yes\r", "invalid\nyes"} {
+		c := operatorConsole{ctx: t.Context(), in: bufio.NewReader(strings.NewReader(input)), out: io.Discard}
+		if err := c.confirm("apply", "اجرا"); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("incomplete confirmation %q: %v", input, err)
+		}
+	}
+	for _, input := range []string{"yes\n", "بله\r\n", "invalid\nyes\n"} {
+		c := operatorConsole{ctx: t.Context(), in: bufio.NewReader(strings.NewReader(input)), out: io.Discard}
+		if err := c.confirm("apply", "اجرا"); err != nil {
+			t.Errorf("complete %q: %v", input, err)
+		}
+	}
+	for _, input := range []string{"2\n/archive\n/controller\n/plan\nyes", "6\n/plan\n/controller\nyes\nبله"} {
+		var out bytes.Buffer
+		c := operatorConsole{ctx: t.Context(), in: bufio.NewReader(strings.NewReader(input)), out: &out}
+		err := c.recoveryMenu()
+		if strings.Contains(out.String(), "read_config") || !strings.Contains(out.String(), "incomplete_io") && !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("incomplete recovery %v %s", err, out.String())
+		}
+	}
+}

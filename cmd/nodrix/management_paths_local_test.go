@@ -68,6 +68,24 @@ func TestLocalManagementPathsPreservePreparedIdentity(t *testing.T) {
 	if err != nil || direct.Primary != "" || len(direct.Alternates) != 0 {
 		t.Fatal("direct-only selection differs", direct, err)
 	}
+	// Preparing the writer handover against an override for another
+	// authority must stop before binding, without discarding the override.
+	artifact := filepath.Join(t.TempDir(), "handover")
+	nextPath := filepath.Join(t.TempDir(), "replacement.json")
+	var next map[string]any
+	if err := json.Unmarshal(before, &next); err != nil {
+		t.Fatal(err)
+	}
+	next["controller_url"] = "https://destination.example.invalid"
+	f.writeJSON(nextPath, next)
+	err = prepareOperatorNode(ctx, path, nextPath, "", artifact, "", "", "", true, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "management-paths") {
+		t.Fatal("missing pre-binding route diagnosis", err)
+	}
+	f.absent(artifact)
+	if _, statErr := os.Stat(managementPathsFilename(path)); statErr != nil {
+		t.Fatal(statErr)
+	}
 	// A retained route from another canonical authority cannot silently
 	// become a route for this Agent. An authorized local operator can
 	// correct a bad/stale file without recreating identity or config.

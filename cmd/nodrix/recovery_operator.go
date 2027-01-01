@@ -456,6 +456,11 @@ func prepareOperatorNode(ctx context.Context, configPath, replacement, certPath,
 	if next.Node != current.Node || next.Epoch != current.Epoch || next.Journal != current.Journal {
 		return operatorError("node_identity", "replacement configuration must select the actual same node, epoch and configured journal")
 	}
+	// Startup reads overrides next to the installed config, not the
+	// replacement proposal. Surface a mismatch before binding the journal.
+	if _, err := readLocalManagementPaths(configPath, next); err != nil {
+		return diagnostic.WithDetail("recovery.operator.node_prepare", "configuration", "Check the installed Agent routes with recovery node management-paths show. Prepare the replacement routes and explicitly select inherit before handover if the saved override belongs to the old Controller.", err)
+	}
 	if _, err := agentRegistry(next); err != nil {
 		return diagnostic.Wrap("recovery.operator.agent_registry", err)
 	}

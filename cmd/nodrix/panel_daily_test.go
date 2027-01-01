@@ -10,6 +10,7 @@ import (
 )
 
 func TestDailyStatusAndGuidance(t *testing.T) {
+	t.Setenv("NODRIX_CONTROLLER_UNIT", "nodrix-audit.service")
 	tpl, err := newPanelTemplate()
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +46,9 @@ func TestDailyStatusAndGuidance(t *testing.T) {
 					t.Fatal(err)
 				}
 				s := b.String()
+				if !strings.Contains(s, "systemctl restart nodrix-audit.service") || strings.Contains(s, "nodrix-controller.service") {
+					t.Errorf("wrong unit in %s", page.Page)
+				}
 				if strings.Contains(s, "SECRET") || !strings.Contains(s, panelText(lang, test.key)) || !strings.Contains(s, "sudoedit --") {
 					t.Fatalf("status / private files %s %s", lang, page.Page)
 				}
@@ -54,6 +58,19 @@ func TestDailyStatusAndGuidance(t *testing.T) {
 			}
 		}
 	}
+	for _, unit := range []string{"nodrix-controller.service", "_custom.service"} {
+		t.Setenv("NODRIX_CONTROLLER_UNIT", unit)
+		if !strings.Contains(configEditCommand("/file"), "systemctl is-active "+unit) {
+			t.Error("missing installed unit", unit)
+		}
+	}
+	for _, unit := range []string{"", "-wrong.service", "evil;cmd.service", "a.service\nx.service", "a.timer"} {
+		t.Setenv("NODRIX_CONTROLLER_UNIT", unit)
+		if strings.Contains(configEditCommand("/file"), "systemctl") {
+			t.Error("ambiguous restart unit", unit)
+		}
+	}
+	t.Setenv("NODRIX_CONTROLLER_UNIT", "")
 	if configEditCommand("file") != "" || configEditCommand("/file\n") != "" || configEditCommand("/test'a") != "sudoedit -- '/test'\\''a'" {
 		t.Error("invalid local guidance")
 	}

@@ -110,7 +110,7 @@
 <option value="">{{t .Lang "bk_select"}}</option>
 {{range .Overview.Catalog.Entries}}{{if archiveAvailable .ArtifactState}}<option value="{{.ID}}">{{archiveName $.Lang .}} · {{printf "%.8s" .ID}} · {{with .Completion}}{{date .At}}{{else}}{{.ID}}{{end}}{{with .ObservedBytes}} · {{bytes .}}{{end}}</option>{{end}}{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 <div class="context-actions"><button class="primary">{{t .Lang "bk_inspect"}}</button><a href="/backups?catalog={{.Catalog}}">{{t .Lang "bk_history"}}</a></div></form>
-{{else}}<p class="sub">{{if .CatalogObserved}}{{t .Lang "bk_no_local"}}{{else}}{{t .Lang "unknown"}}{{end}}</p>
+{{else}}<p class="sub">{{if .CatalogObserved}}{{t .Lang "bk_no_local"}}{{else if .Catalogs}}{{t .Lang "bk_unavailable"}}{{else}}{{t .Lang "unknown"}}{{end}}</p>
 <a href="/backups">{{t .Lang "choose_catalog_backup"}}</a>{{end}}
 
 <details class="record" {{if not $any}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "upload"}}</summary><p>{{t .Lang "ui_restore_upload_help"}}</p><form action="/restore/import" method="post" enctype="multipart/form-data" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "file_type"}}<span class="select-control"><select name="kind"><option value="ordinary">{{t .Lang "ordinary"}}</option><option value="multipart">{{t .Lang "multipart"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "files"}}<input type="file" name="files" multiple accept=".zip,application/zip" required></label><button class="primary">{{t .Lang "verify_import"}}</button></form></details>

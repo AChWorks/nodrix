@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"sort"
 	"time"
 
@@ -27,7 +28,7 @@ func (s *Store) pathCommands(run protocol.PathRun, actor string) []protocol.Comm
 // Atomic admission of all node-scoped children. A run ID is immutable
 // across retries and recovery; no partial pair can be admitted by replay.
 func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor string) error {
-	tx, err := s.db.Begin(ctx)
+	tx, err := s.beginPathWrite(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -39,6 +40,33 @@ func (s *Store) EnqueuePathRun(ctx context.Context, run protocol.PathRun, actor 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Handovers may contribute different receipts to the same queued run.
+// Serialize them before taking node locks. Normal submissions share the
+// gate and still serialize only by run ID. One gate per database keeps
+// recovery lock usage independent of the length of the saved history.
+// A waiter must observe the last commit after acquiring the lock,
+// even if the server default would pin a snapshot before the wait.
+func (s *Store) beginPathWrite(ctx context.Context, handover bool) (pgx.Tx, error) {
+	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, err
+	}
+	query := "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))"
+	if handover {
+		query = "SELECT pg_advisory_xact_lock(hashtextextended($1,0))"
+	}
+	if _, err = tx.Exec(ctx, query, "nodrix:path-history"); err != nil {
+		tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
+func lockPathRun(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:path-run:"+id)
+	return err
 }
 
 // Schedule admission and explicit submission share the same durable
@@ -58,7 +86,7 @@ func (s *Store) enqueuePathRunTx(ctx context.Context, tx pgx.Tx, run protocol.Pa
 		}
 		nodes[c.Node] = true
 	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:path-run:"+run.ID); err != nil {
+	if err := lockPathRun(ctx, tx, run.ID); err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, "SELECT id,fingerprint FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1", run.ID)
@@ -267,7 +295,7 @@ type PathRunView struct {
 	Directions []PathDirectionResult `json:"directions"`
 }
 
-const pathRunSQL = `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp()
+const pathRunSQL = `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp(),id,node,resource,fingerprint,path_ready_process
  FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`
 
 type pathRunReader interface {
@@ -292,62 +320,70 @@ func (s *Store) readPathRun(ctx context.Context, reader pathRunReader, id string
 	return s.scanPathRun(rows, id)
 }
 
-func (s *Store) scanPathRun(rows pgx.Rows, id string) (PathRunView, error) {
+func (s *Store) scanPathMembers(rows pgx.Rows, id string) (PathRunView, bool, error) {
 	var out PathRunView
 	var err error
 	defer rows.Close()
-	children := map[string]PathRunChild{}
+	processes := map[string]string{}
 	for rows.Next() {
 		var c PathRunChild
 		var raw []byte
 		var created, now time.Time
-		if err = rows.Scan(&c.Command, &c.State, &raw, &c.CancelRequested, &created, &c.FinishedAt, &now); err != nil {
-			return out, err
+		var jobID, node, resource, fp, ready string
+		if err = rows.Scan(&c.Command, &c.State, &raw, &c.CancelRequested, &created, &c.FinishedAt, &now, &jobID, &node, &resource, &fp, &ready); err != nil {
+			return out, false, err
 		}
-		if c.Command.Validate() != nil || c.Command.Path == nil {
-			return out, errors.New("invalid retained path command")
+		if c.Command.Validate() != nil || c.Command.Path == nil || c.Command.Path.RunID != id ||
+			c.Command.ID != jobID || c.Command.Node != node || c.Command.Scope() != resource || len(raw) == 0 && c.Command.Fingerprint() != fp {
+			return out, false, errors.New("invalid retained path command")
 		}
 		if len(raw) != 0 {
 			c.Receipt = &protocol.Receipt{}
 			if err = json.Unmarshal(raw, c.Receipt); err != nil {
-				return out, err
+				return out, false, err
 			}
-			if c.Receipt.ValidateFor(c.Command, "remote") != nil || c.Receipt.State != c.State {
-				return out, errors.New("invalid retained path receipt")
+			if c.Receipt.Fingerprint != fp || c.Receipt.ValidateFor(c.Command, "remote") != nil || c.Receipt.State != c.State {
+				return out, false, errors.New("invalid retained path receipt")
 			}
 		}
 		if len(raw) == 0 && c.State != "queued" && c.State != "dispatched" {
-			return out, errors.New("missing terminal path receipt")
+			return out, false, errors.New("missing terminal path receipt")
 		}
-		t := c.Command.Path
 		if len(out.Children) == 0 {
-			out.Intent = protocol.PathRun{ID: t.RunID, PlanID: t.PlanID, Revision: t.Revision, WindowSeconds: t.WindowSeconds}
 			out.CreatedAt, out.AsOf = created, now
 		}
-		if t.Role == "receiver" {
-			out.Intent.Directions = append(out.Intent.Directions, t.Direction)
-		}
+		processes[jobID] = ready
 		out.Children = append(out.Children, c)
-		children[c.Command.ID] = c
 	}
 	if err = rows.Err(); err != nil {
-		return out, err
+		return out, false, err
 	}
 	if len(out.Children) == 0 {
-		return out, pgx.ErrNoRows
+		return out, false, pgx.ErrNoRows
 	}
-	if out.Intent.Validate() != nil || len(children) != 2*len(out.Intent.Directions) {
-		return out, errors.New("incomplete retained run membership")
+	retired := out.Children[0].Command.WriterGeneration != s.writerGeneration
+	var complete bool
+	out.Intent, complete, err = retainedPathIntent(out.Children, processes, retired)
+	return out, complete, err
+}
+
+func (s *Store) scanPathRun(rows pgx.Rows, id string) (PathRunView, error) {
+	out, complete, err := s.scanPathMembers(rows, id)
+	if err != nil {
+		return out, err
 	}
-	fp := out.Intent.Fingerprint()
-	for _, c := range out.Children {
-		if c.Command.Path.RunSHA256 != fp {
-			return out, errors.New("retained run fingerprint mismatch")
+	if !complete {
+		out.State = "partial"
+		for _, d := range out.Intent.Directions {
+			out.Directions = append(out.Directions, PathDirectionResult{Direction: d.Direction, State: "partial", Reason: "incomplete_retained_run"})
 		}
+		return out, nil
 	}
 	out.State = "complete"
 	current := true
+	children := map[string]PathRunChild{}
 	for _, c := range out.Children {
+		children[c.Command.ID] = c
 		if c.Command.Epoch != s.epoch || c.Command.WriterGeneration != s.writerGeneration {
 			current = false
 		}
@@ -372,6 +408,8 @@ func (s *Store) scanPathRun(rows pgx.Rows, id string) (PathRunView, error) {
 					}
 				}
 			}
+		} else if !current {
+			dr.State, dr.Reason = "partial", "incomplete_retained_run"
 		} else if sender.CancelRequested || receiver.CancelRequested {
 			dr.State = "cancel_requested"
 		} else if sender.State == "dispatched" || receiver.State == "dispatched" {
@@ -388,6 +426,64 @@ func (s *Store) scanPathRun(rows pgx.Rows, id string) (PathRunView, error) {
 		}
 	}
 	return out, nil
+}
+
+// Each Agent can retain only its own children after the Controller
+// snapshot. Recovery may import them in either order. Check all available
+// evidence but never qualify an incomplete retired run as an observation.
+func retainedPathIntent(children []PathRunChild, processes map[string]string, retired bool) (protocol.PathRun, bool, error) {
+	first := children[0].Command
+	t := first.Path
+	run := protocol.PathRun{ID: t.RunID, PlanID: t.PlanID, Revision: t.Revision, WindowSeconds: t.WindowSeconds}
+	directions := map[string]protocol.PathDirection{}
+	for _, child := range children {
+		c := child.Command
+		p := c.Path
+		if c.WriterGeneration != first.WriterGeneration || c.Epoch != first.Epoch || c.Actor != first.Actor ||
+			p.RunSHA256 != t.RunSHA256 || p.PlanID != t.PlanID || p.Revision != t.Revision || p.WindowSeconds != t.WindowSeconds {
+			return run, false, errors.New("inconsistent retained path identity")
+		}
+		d := p.Direction
+		if other, ok := directions[d.Direction]; !ok {
+			directions[d.Direction] = d
+			run.Directions = append(run.Directions, d)
+		} else if !reflect.DeepEqual(d, other) {
+			return run, false, errors.New("inconsistent retained path endpoints")
+		}
+		if child.Receipt != nil && child.Receipt.PathResult != nil && child.Receipt.PathResult.Outcome == "completed" {
+			a := *child.Receipt.PathResult
+			listener, process := c.ID, a.Process
+			if p.IsConnector() {
+				listener, process = p.PeerOperationID(), a.ReceiverProcess
+			}
+			if known := processes[listener]; known != "" && known != process {
+				return run, false, errors.New("inconsistent retained path process")
+			}
+			processes[listener] = process
+		}
+	}
+	if err := run.Validate(); err != nil {
+		return run, false, err
+	}
+	fp := run.Fingerprint()
+	if retired && len(run.Directions) == 2 && fp != t.RunSHA256 {
+		run.Directions[0], run.Directions[1] = run.Directions[1], run.Directions[0]
+		fp = run.Fingerprint()
+	}
+	if fp != t.RunSHA256 {
+		// The other direction may never have reached either Agent.
+		if retired && len(run.Directions) == 1 {
+			return run, false, nil
+		}
+		return run, false, errors.New("retained run fingerprint mismatch")
+	}
+	if len(children) != 2*len(run.Directions) {
+		if retired {
+			return run, false, nil
+		}
+		return run, false, errors.New("incomplete retained run membership")
+	}
+	return run, true, nil
 }
 
 // Read the single stream TCP mean only after the two reports correlate.

@@ -290,6 +290,8 @@ func panelFailureGuidance(lang, stage, class string) string {
 	}
 	key := "guidance_inspect"
 	switch {
+	case strings.HasSuffix(stage, "recovery.backup_catalog.open"), strings.HasSuffix(stage, ".open_catalog"):
+		key = "bk_unavailable"
 	case strings.HasSuffix(stage, "panel.retention.age"):
 		key = "ds_bad_age"
 	case strings.HasSuffix(stage, "panel.retention.count"):

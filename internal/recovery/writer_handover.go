@@ -13,6 +13,9 @@ type WriterHandover struct {
 	Manifest           AgentStateManifest
 	Generation         string
 	PreviousGeneration string
-	Resources          []ManagementAuthority
-	Operations         []SavedWriterOperation `json:"-"`
+	// Every predecessor verified in the staged journal binding chain,
+	// including the initial unbound generation and earlier recoveries.
+	RetiredWriters map[string]bool `json:"-"`
+	Resources      []ManagementAuthority
+	Operations     []SavedWriterOperation `json:"-"`
 }

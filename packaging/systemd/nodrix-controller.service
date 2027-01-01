@@ -3,6 +3,7 @@ Description=NODRIX Controller
 After=network-online.target postgresql.service
 Wants=network-online.target
 [Service]
+Environment=NODRIX_CONTROLLER_UNIT=%n
 User=nodrix-controller
 Group=nodrix-controller
 RuntimeDirectory=nodrix-controller
