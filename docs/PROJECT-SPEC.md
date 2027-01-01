@@ -73,6 +73,7 @@ Provide an independent provider layer for [Cloudflare](https://www.cloudflare.co
 - Before the first Stable release, every NODRIX Preview is evaluated by fresh installation. Cross-Preview migration, retained installations/profiles, previous NODRIX launchers and preservation of superseded NODRIX data are not supported release requirements (Owner reaffirmed 2026-12-15). Create the complete current schema directly; remove superseded migration, feature-version ladders and unused legacy compatibility paths rather than maintaining them. Explicitly authorized clean uninstall/reinstall is acceptable; never silently delete existing data. Ordinary same-generation enrollment, configuration changes, identity/state continuity and explicit recovery remain current product workflows, not legacy-version migration. Retain required native engine compatibility/capability negotiation, independent resources and current data integrity. This decision does not by itself authorize deleting a selected live or evaluation installation.
 - Node identity, enrollment lifetime, finite TLS credential validity, management route and independently managed capabilities remain separate contracts. Default new enrollment to no deadline; retain explicitly selected finite deadlines and existing one-use/revoke behavior. Never interpret an absent enrollment deadline as infinite X.509 validity or authorization to change credentials. Evolve capabilities and supported transports through the owning typed operations and shared lifecycle, not separate installers, managers or parallel stores. Preserve accepted active identities, explicit selections and recovery across additions; add extensibility at evidenced boundaries, without speculative services or unsupported fixed limits.
 - Mirror is an artifact source, not a management authority or mandatory data-plane relay. Stable distribution uses exact release identities and verified manifests/digests from an accepted source (Koinon S2). No NODRIX-specific release signing keys, trust-root enrollment, TUF, or mandatory signing/expiry infrastructure. Support official, configured mirror and offline acquisition, independently checked upstream artifacts where acquired, and known-good rollback. Do not silently fall back to an untrusted source or mutable development channel. Protect actual runtime credentials/state and respect upstream redistribution/license obligations.
+- Support guided Controller updates from the panel and CLI and guided single or staged multi-Agent updates. Resolve trusted compatible artifacts, separate discovery from explicit installation and show affected resources, exclusions and interruption before confirmation. Track activation and authenticated reconnection across restarts. Reconcile uncertain outcomes before retrying. Recover compatible state when safe, otherwise report the required intervention. Preserve local source authority, advanced and offline acquisition and independent engine versions.
 - Independent controller, agent, CLI and engine versions, compatibility negotiation, verified selected artifacts and truthful source/integrity evidence, coherent Stable/Preview strategy, safe staged/canary updates, health checks and rollback/roll-forward. For every integrated engine (including STL, Backhaul, FRP and subsequent Paqet and other adapters), discover the currently published release from its configured authoritative source/channel and support operator-selected latest or exact compatible releases, verified acquisition, installation/update and actual use through the same Agent-managed lifecycle, including official, accepted mirror and local/offline sources. Latest resolves to the actual immutable selected artifact before effects, not a permanent version pin or forced upgrade. No source edit, fixed version allowlist, artificial release/count/size ceiling or NODRIX release merely because the upstream version number changes. Discover usable capabilities and enforce only evidenced native protocol/config/state compatibility, authorization and artifact integrity; report and isolate genuine incompatibility or unknown capability. Respect independent versions/instances and native shared-state migration/ownership boundaries. Do not claim that all future semantic changes are compatible. Selecting latest for an authorized install/update resolves only that selected operation, not background fleet-wide replacement. Expose the same supported lifecycle to software/AI, CLI and approved human interfaces (Owner clarification 2026-12-08). Updating the panel must not automatically restart or upgrade all tunnel processes. Define state/schema migrations and backups/restoration, including protected secrets and operator recovery; verify release and installed-host evidence separately.
 - Ordinary backup, restore and migration are practical operator workflows. Manual protected archive transfer, independent destination preparation, service management and per-node handover are supported first-class steps; use existing compatible prerequisites and native recovery capabilities. Planned interruption is acceptable where needed. Verify required data integrity, selected writer isolation, fencing, authenticated management, and representative recovered native services after activation; do not require zero downtime, continuous payload traffic, simultaneous recovery of all Agents, automated inter-host transfer, or automatic failover as ordinary recovery acceptance gates. Independent outage resilience and failover goals remain separate.
 - Telegram is an optional private backup delivery/storage destination, not a recovery prerequisite or restore interface. Send the ordinary native ZIP when it fits; automatically divide larger archives into independently valid, reconstructable ZIP parts. Default complete file size is 45,000,000 bytes, adjustable to the selected compatible upload route; no product-wide backup-size or part-count limit. Independently downloaded parts can be selected locally/offline or in the approved management interface, reassembled and verified to the original native ZIP, and restored through the same native workflow without a Telegram account, bot credentials or original Controller. Preserve the local original and truthful per-part delivery evidence on partial failure.
@@ -80,30 +81,43 @@ Provide an independent provider layer for [Cloudflare](https://www.cloudflare.co
 
 ### Approved panel reference
 
-On 2026-12-29 the Owner approved **NODRIX-Panel-Sidebar.html** as the single visual
-and interaction reference for implementing the 35 views. Retrieve the private
-Library item `libfile_d0cf953f4ec48191b54c280cd2cac7c5` (150052 bytes,
-SHA-256 `9e553c99ff1a19e0def411cbd4dfe02129e067ce058d9931d317a494e24b4a5d`).
-Keep it outside the repository, runtime assets and release archives. Earlier
-33-view and Overview studies retain historical evidence only. Preserve accepted
-workflow corrections and all supported operations, including nested, restricted
-and no-script paths absent from the mockup.
+The Owner approved the full panel, sign-in and Updates on 2027-01-02.
+Use one private reference for layout and interaction across all 41 views
+and their related forms. Verify **Nodrix-Panel(1).html**, Library revision 5,
+1,106,590 bytes, SHA-256
+`a81105948dedd4a822ad2b8bb4838e5389f5492dbce62b567b388435f51d4de5`.
+The private Dev Server copy must match these bytes. Keep the HTML outside
+Git, served files, test outputs intended for publication and release archives.
 
-Follow the [view map](../validation/stage-b/view-coverage.md) and
+Follow the [R1 order](ROADMAP.md#r1-delivery-order--finish-operator-outcomes),
+[view map](../validation/stage-b/view-coverage.md) and
 [implementation boundaries](ARCHITECTURE.md#operator-views-and-evidence).
-Use the accepted layout, interaction and responsive direction. The
-[Owner's sidebar decision](https://github.com/AChWorks/nodrix/issues/69#issuecomment-7801430148)
-retains side navigation on the inline-start edge and a menu toggle in the
-mobile header. Keep no-script navigation reachable.
-Sample data, labels suggesting capabilities, demo actions and default values
-do not override the [release allocation](ROADMAP.md), authorization or native
-contracts. For example, invitation expiry remains optional and defaults to
-Never where applicable. The example TTL, engine list, port conflict, probe
-locations and fleet size are illustrative. Preserve real SSH verification and
-secure sign-in. Keep bot, billing and shop workflows outside the panel.
-New product behavior, material departures from this reference and new usage
-restrictions still need Owner approval. [#69](https://github.com/AChWorks/nodrix/issues/69)
-owns the single execution checklist and installed acceptance.
+The sample opens at Settings → Updates for review. Overview remains the
+normal panel entry. Its section index, sample accounts, release numbers,
+synthetic data and simulated outcomes are inspection aids. They grant no
+authority and define no defaults. Preserve real sign-in, SSH verification,
+optional invitation expiry, all supported operations and advanced, nested,
+scoped and script-free paths. Keep shop, billing and bot workflows separate.
+
+- Use shared controls, icons, typography and spacing across English LTR
+  and Persian RTL, light and dark themes, desktop, tablet and mobile.
+  Keep side navigation at inline start with an accessible mobile menu.
+  Retain sign-in labels inside empty fields, on the border while focused
+  or filled, and associated with their controls in all states.
+- Pair country flags with readable locations and stable node IDs.
+  Use a neutral marker for unknown locations. Separate Check-Host
+  observers from targets and compare the same target and run.
+  Distinguish management contact, engine readiness and actual delivery.
+  Show missing and stale samples explicitly. Preserve scope, units,
+  time, coverage, relevant actions and drill-down evidence.
+- On Overview, Nodes and Tunnels, scroll node and tunnel rows within
+  their panel. Start at 10 with 30, 50 and 100 selectable. Use paging
+  only above 100 matching results. Search, filter and sort the full
+  authorized set and retain context when returning from a detail view.
+
+Correct defects within this direction. Get Owner approval for material
+departures, new behavior or tighter restrictions. [#69](https://github.com/AChWorks/nodrix/issues/69)
+owns installed acceptance and release decisions.
 
 ## 3. Architecture and reuse boundary
 

@@ -619,10 +619,22 @@ User-facing direction: service-centered Quick Setup with helpful defaults, capab
 
 ### Operator views and evidence
 
-Extend the current Store projections and embedded SSR components for the
-[approved views](../validation/stage-b/view-coverage.md). A view key identifies
-a workflow, not a new endpoint. Keep Controller and Agent responsibilities,
+Use the [final panel reference](PROJECT-SPEC.md#approved-panel-reference)
+and [workflow map](../validation/stage-b/view-coverage.md) to extend the
+current Store projections and embedded SSR components. A prototype route
+identifies an operator task. Use the existing native routes and grants
+where they provide that task. Keep Controller and Agent responsibilities,
 native adapters and existing job, claim, receipt and recovery paths intact.
+
+**Update boundaries.** The guided flows must share release resolution,
+authorization, durable operations and evidence with the local update
+and Agent execution paths. Controller activation must survive interruption
+of the panel. Each Agent retains control of local sources and service
+binding. A group selection expands into reviewed node identities. Recheck
+authority and eligibility before dispatch and preserve each operation ID,
+receipt and compatible recovery point. A timeout leaves an uncertain
+outcome until reconciled. See the [current installed contract](OPERATIONS.md#explicit-single-node-remote-update)
+for what is available today.
 
 **Shared panel presentation.** The embedded [panel stylesheet](../cmd/nodrix/panel_assets/panel.css)
 owns type, spacing, action icons, input sizes and chart colors. Extend the
@@ -644,8 +656,8 @@ with the reason and exercise it in the [browser checks](../validation/stage-b/RE
 - Use the same ingress and egress colors for series and keys across themes.
   Preserve chart aspect ratios, numeric labels, units, sample gaps and
   accessible alternatives. Allow space for the formatted extrema.
-- Login retains its separately approved composition. CLI and TUI do not
-  load browser styles.
+- Sign-in follows the same approved reference and accessible field
+  behavior. CLI and TUI do not load browser styles.
 
 **Read scope.** Resolve the principal before computing rows, totals, filters,
 graphs or links. The Owner overview and scoped human reads have different

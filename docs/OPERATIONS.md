@@ -1281,6 +1281,11 @@ review.
 
 ## Explicit single-node Remote Update
 
+This section describes the shipped Preview. [Guided Controller and group
+Agent updates](https://github.com/AChWorks/nodrix/issues/139) are R1 work.
+Use [fresh installations](../README.md#getting-started) for existing
+Previews. These commands do not provide cross-Preview migration.
+
 Use the Controller owner commands `agent-update` and
 `agent-update-status` below or the granted machine operations
 `agent_update` and `agent_update_status`. For a manually selected Controller update or rollback,
