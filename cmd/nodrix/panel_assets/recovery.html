@@ -1,9 +1,11 @@
+{{define "bk_artifact"}}{{with index .page.RecoveryList.Removed .entry.ID}}<a href="/storage?catalog={{$.page.Catalog}}#cleanup-{{.Operation}}">{{t $.page.Lang "bk_removed"}}</a> · <bdi dir="ltr">{{date .At}}</bdi>{{else}}<span class="status s-{{.entry.ArtifactState}}">{{status .page.Lang .entry.ArtifactState}}</span>{{end}}{{end}}
 {{define "bk_overview"}}
 <div class="page-head section-head bk-head"><div><h1>{{t .Lang "backups"}}</h1><p>{{t .Lang "backups_desc"}}</p></div>
 {{if and (not .Offline) (not .Uncertain)}}
 <a href="#create-backup" class="button primary">{{template "panel_icon" "add"}}{{t .Lang "create_backup"}}</a>
 {{end}}</div>
 {{template "tabs" .}}
+{{if .RecoveryList.HistoryUnavailable}}<p class="alert">{{t .Lang "bk_history_unavailable"}}</p>{{end}}
 {{if and (not .Offline) (not .Uncertain)}}
 <section class="card" id="create-backup" tabindex="-1"><h2>{{t .Lang "create_backup"}}</h2><form action="/backups/create" method="post" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="catalog" value="{{.Catalog}}"><input type="hidden" name="revision" value="{{.Revision}}">
 <label>{{t .Lang "scope"}}<span class="select-control"><select name="scope"><option value="full_database">{{t .Lang "full"}}</option><option value="without_telemetry_history">{{t .Lang "compact"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
@@ -14,11 +16,11 @@
 <div class="bk-metrics">
 <section class="card metric"><span>{{t .Lang "bk_latest"}}</span>
 {{with .LastBackup}}<strong><a href="/backups/{{.ID}}?catalog={{$.Catalog}}"><bdi>{{archiveName $.Lang .}} · {{printf "%.8s" .ID}}</bdi></a></strong>
-<small>{{template "backup_time" .}} · {{status $.Lang .ArtifactState}}</small>
+<small>{{template "backup_time" .}} · {{template "bk_artifact" (dict "page" $ "entry" .)}}</small>
 {{else}}<strong>{{t .Lang "unknown"}}</strong>{{end}}
 {{with .RecoveryList.LatestImport}}<small><a href="/restore/{{.ID}}">{{t $.Lang "bk_verified"}}</a> · <bdi>{{date .At}}</bdi></small>{{end}}
 {{if .RecoveryList.Partial}}<small>{{t .Lang "partial"}}</small>{{end}}</section>
-<div class="card metric"><span>{{t .Lang "bk_storage"}}</span><strong>{{if and (eq .Overview.ArchiveUsage.ObservedArchives 0) (gt .Overview.ArchiveUsage.UnobservedArchives 0)}}{{t .Lang "unknown"}}{{else}}<bdi>{{bytes .Overview.ArchiveUsage.ObservedBytes}}</bdi>{{end}}</strong><small>{{t .Lang "archive_coverage"}}: {{.Overview.ArchiveUsage.ObservedArchives}}</small><small>{{t .Lang "archive_missing"}}: {{.Overview.ArchiveUsage.MissingArchives}} · {{t .Lang "archive_unobserved"}}: {{.Overview.ArchiveUsage.UnobservedArchives}}</small></div>
+<div class="card metric"><span>{{t .Lang "bk_storage"}}</span><strong>{{if and (eq .Overview.ArchiveUsage.ObservedArchives 0) (gt .Overview.ArchiveUsage.UnobservedArchives 0)}}{{t .Lang "unknown"}}{{else}}<bdi>{{bytes .Overview.ArchiveUsage.ObservedBytes}}</bdi>{{end}}</strong><small>{{t .Lang "archive_coverage"}}: {{.Overview.ArchiveUsage.ObservedArchives}}</small><small>{{t .Lang "archive_missing"}}: {{.RecoveryList.Missing}} · {{t .Lang "bk_removed"}}: {{len .RecoveryList.Removed}} · {{t .Lang "archive_unobserved"}}: {{.Overview.ArchiveUsage.UnobservedArchives}}</small></div>
 <section class="card metric"><span>{{t .Lang "last_delivery"}}</span>
 {{with .Overview.LastDelivered}}<strong>{{status $.Lang .State}}</strong>{{with .Completion}}<small><bdi>{{date .At}}</bdi></small>{{end}}{{else}}<strong>{{t .Lang "unknown"}}</strong>{{end}}
 <small>{{t .Lang "last_attempt"}} · {{with .Overview.LastAttempt}}{{status $.Lang .State}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{end}}{{else}}{{t .Lang "unknown"}}{{end}}</small></section>
@@ -37,7 +39,7 @@
 <td data-label="{{t $.Lang "created"}}">{{template "backup_time" .}}</td>
 <td data-label="{{t $.Lang "size"}}">{{if .ObservedBytes}}<div><bdi>{{bytes .ObservedBytes}}</bdi>
 {{if and (gt $.RecoveryList.Maximum 0) (gt $.Overview.ArchiveUsage.ObservedArchives 1)}}<meter min="0" max="{{$.RecoveryList.Maximum}}" value="{{.ObservedBytes}}" aria-label="{{t $.Lang "bk_compare"}}"></meter>{{end}}</div>{{else}}—{{end}}</td>
-<td data-label="{{t $.Lang "bk_integrity"}}"><span class="status s-{{.ArtifactState}}">{{status $.Lang .ArtifactState}}</span></td>
+<td data-label="{{t $.Lang "bk_integrity"}}">{{template "bk_artifact" (dict "page" $ "entry" .)}}</td>
 <td data-label="{{t $.Lang "bk_delivery"}}">{{$d:=index $.RecoveryList.Delivery .ID}}
 {{if or $d.Failure $d.UnorderedAttempts}}{{t $.Lang "delivery_unobserved"}}{{else if $d.LastAttempt}}<span class="status s-{{$d.LastAttempt.State}}" title="{{t $.Lang "bk_activity"}}">{{status $.Lang $d.LastAttempt.State}}</span>{{else}}{{t $.Lang "no_delivery"}}{{end}}</td>
 <td><div class="context-actions"><a class="button" href="/backups/{{.ID}}?catalog={{$.Catalog}}">{{t $.Lang "details"}}</a>
@@ -50,12 +52,13 @@
 {{define "bk_detail"}}
 <div class="page-head"><div><a class="back-link" href="/backups?catalog={{.Catalog}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "backups"}}</a><h1>{{t .Lang "backup_detail"}}</h1>{{with .Backup}}<p><bdi>{{archiveName $.Lang .}} · {{printf "%.8s" .ID}}</bdi></p>{{end}}</div></div>
 {{template "tabs" .}}
+{{if .RecoveryList.HistoryUnavailable}}<p class="alert">{{t .Lang "bk_history_unavailable"}}</p>{{end}}
 <div class="network-columns bk-detail">{{with .Backup}}<section class="card"><div class="section-head"><h2>{{t $.Lang "backup_record"}}</h2><span class="status s-{{.State}}">{{status $.Lang .State}}</span></div>
-<dl><dt>{{t $.Lang "created"}}</dt><dd>{{template "backup_time" .}}</dd><dt>{{t $.Lang "archive_state"}}</dt><dd>{{status $.Lang .ArtifactState}}</dd><dt>{{t $.Lang "last_delivery_attempt"}}</dt><dd>{{if $.Deliveries}}{{with index $.Deliveries 0}}{{status $.Lang .State}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{else}} · {{t $.Lang "time_unknown"}}{{end}}{{end}}{{else if $.DeliveriesObserved}}{{t $.Lang "no_delivery"}}{{else}}{{t $.Lang "delivery_unobserved"}}{{end}}</dd><dt>{{t $.Lang "observed_archive_size"}}</dt><dd>{{with .ObservedBytes}}<bdi>{{bytes .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>{{with .Completion}}{{with .Artifact}}<dt>{{t $.Lang "recorded_archive_size"}}</dt><dd><bdi>{{bytes .Bytes}}</bdi></dd><dt>{{t $.Lang "scope"}}</dt><dd>{{scope $.Lang .DatabaseScope}}</dd>{{end}}{{end}}</dl>
-{{with stateGuide $.Lang .State}}<p class="alert">{{.}}</p>{{end}}{{with stateGuide $.Lang .ArtifactState}}<p>{{.}}</p>{{end}}
+<dl><dt>{{t $.Lang "created"}}</dt><dd>{{template "backup_time" .}}</dd><dt>{{t $.Lang "archive_state"}}</dt><dd>{{template "bk_artifact" (dict "page" $ "entry" .)}}</dd><dt>{{t $.Lang "last_delivery_attempt"}}</dt><dd>{{if $.Deliveries}}{{with index $.Deliveries 0}}{{status $.Lang .State}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{else}} · {{t $.Lang "time_unknown"}}{{end}}{{end}}{{else if $.DeliveriesObserved}}{{t $.Lang "no_delivery"}}{{else}}{{t $.Lang "delivery_unobserved"}}{{end}}</dd><dt>{{t $.Lang "observed_archive_size"}}</dt><dd>{{with .ObservedBytes}}<bdi>{{bytes .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>{{with .Completion}}{{with .Artifact}}<dt>{{t $.Lang "recorded_archive_size"}}</dt><dd><bdi>{{bytes .Bytes}}</bdi></dd><dt>{{t $.Lang "scope"}}</dt><dd>{{scope $.Lang .DatabaseScope}}</dd>{{end}}{{end}}</dl>
+{{with stateGuide $.Lang .State}}<p class="alert">{{.}}</p>{{end}}{{with index $.RecoveryList.Removed .ID}}<p>{{t $.Lang "bk_removed_help"}}</p><bdi class="mono" dir="ltr">{{.Operation}}</bdi>{{else}}{{with stateGuide $.Lang .ArtifactState}}<p>{{.}}</p>{{end}}{{end}}
 {{range backupFailures $.Lang .}}<div class="record"><strong>{{.Label}}</strong><p><bdi dir="ltr">{{.Stage}} · {{.Class}} {{.SQLState}}</bdi></p><p>{{.Guidance}}</p></div>{{end}}
 {{if .ObservedCompletion}}<p>{{t $.Lang "observed_only"}}: {{status $.Lang .ObservedCompletion.State}}</p>{{end}}
-{{if eq .ArtifactState "present_unverified"}}<p>{{t $.Lang "archive_verify_on_use"}}</p>{{else if eq .ArtifactState "verified"}}<p>{{t $.Lang "archive_reverify_on_use"}}</p>{{else}}<p>{{t $.Lang "archive_not_observed"}}</p>{{end}}
+{{if eq .ArtifactState "present_unverified"}}<p>{{t $.Lang "archive_verify_on_use"}}</p>{{else if eq .ArtifactState "verified"}}<p>{{t $.Lang "archive_reverify_on_use"}}</p>{{else if not (index $.RecoveryList.Removed .ID)}}<p>{{t $.Lang "archive_not_observed"}}</p>{{end}}
 {{$available := or (eq .ArtifactState "present_unverified") (eq .ArtifactState "verified")}}
 {{$check := or (not $available) (not $.DeliveriesObserved)}}
 {{with $.Deliveries}}{{with index . 0}}{{if or (eq .State "outcome_unknown") (eq .State "record_invalid") (eq .State "preparing")}}{{$check = true}}{{end}}{{end}}{{end}}
@@ -120,11 +123,11 @@
 {{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/settings">{{t .Lang "settings"}}</a></section>{{end}}
 <p>{{t .Lang "recovery_mode_help"}}</p>{{end}}
 {{define "bk_import"}}<h1>{{t .Lang "import_detail"}}</h1>{{template "tabs" .}}{{with .Import}}<div class="network-columns bk-detail"><section class="card"><dl><dt>{{t $.Lang "size"}}</dt><dd><bdi>{{bytes .Bytes}}</bdi></dd><dt>{{t $.Lang "scope"}}</dt><dd>{{scope $.Lang .Manifest.DatabaseScope}}</dd>{{if .SourceBackupID}}<dt>{{t $.Lang "source_backup"}}</dt><dd><a href="/backups/{{.SourceBackupID}}?catalog={{.SourceCatalogID}}"><bdi class="mono">{{.SourceBackupID}}</bdi></a></dd>{{end}}</dl><details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "technical_details"}}</summary><dl><dt>{{t $.Lang "id"}}</dt><dd><bdi class="mono">{{.ID}}</bdi></dd><dt>SHA256</dt><dd><bdi class="mono">{{.SHA256}}</bdi></dd><dt>{{t $.Lang "source_epoch"}}</dt><dd><bdi>{{.Manifest.Snapshot.Epoch}}</bdi></dd></dl></details></section>
-<section class="card"><h2>{{t $.Lang "new_plan"}}</h2><p>{{t $.Lang "manual_steps"}}</p><form method="post" action="/restore/{{.ID}}/plan" class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><label>{{t $.Lang "target_config"}}<input name="target" value="{{$.SelectedTarget}}" required dir="ltr"></label><details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "advanced"}}</summary><div class="fields"><label>{{t $.Lang "agent_config"}}<input name="agent_config" dir="ltr"></label></div></details><button class="primary">{{t $.Lang "new_plan"}}</button></form></section></div><section class="card"><h2>{{t $.Lang "plans"}}</h2>{{range $.Plans}}<div class="record section-head"><div><bdi>{{.Target}}</bdi><small class="sub"><bdi class="mono">{{.ID}}</bdi></small></div><a class="button" href="/restore/{{$.Import.ID}}/plans/{{.ID}}">{{t $.Lang "details"}}</a></div>{{end}}</section>{{end}}{{template "findings" .}}{{template "evidence" .}}{{end}}
+<section class="card"><h2>{{t $.Lang "new_plan"}}</h2><p>{{t $.Lang "manual_steps"}}</p><p>{{t $.Lang "bk_wrong_writer"}}</p><form method="post" action="/restore/{{.ID}}/plan" class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><label>{{t $.Lang "target_config"}}<input name="target" value="{{$.SelectedTarget}}" required dir="ltr"></label><details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "advanced"}}</summary><div class="fields"><label>{{t $.Lang "agent_config"}}<input name="agent_config" dir="ltr"></label></div></details><button class="primary">{{t $.Lang "new_plan"}}</button></form></section></div><section class="card"><h2>{{t $.Lang "plans"}}</h2>{{range $.Plans}}<div class="record section-head"><div><bdi>{{.Target}}</bdi> · <bdi dir="ltr">{{date .At}}</bdi><small class="sub"><bdi class="mono">{{.ID}}</bdi></small></div><a class="button" href="/restore/{{$.Import.ID}}/plans/{{.ID}}">{{t $.Lang "details"}}</a></div>{{end}}</section>{{end}}{{template "bk_preflight" .}}{{template "findings" .}}{{template "evidence" .}}{{end}}
 {{define "bk_plan"}}<h1>{{t .Lang "plan"}}</h1>{{template "tabs" .}}<div class="network-columns bk-detail">{{with .Plan}}<section class="card"><h2>{{t $.Lang "bk_target"}}</h2><dl>{{with $.Import}}<dt>{{t $.Lang "import_detail"}}</dt><dd><a href="/restore/{{.ID}}"><bdi class="mono">{{.ID}}</bdi></a></dd><dt>{{t $.Lang "scope"}}</dt><dd>{{scope $.Lang .Manifest.DatabaseScope}}</dd><dt>{{t $.Lang "size"}}</dt><dd><bdi>{{bytes .Bytes}}</bdi></dd>{{if .SourceBackupID}}<dt>{{t $.Lang "source_backup"}}</dt><dd><a href="/backups/{{.SourceBackupID}}?catalog={{.SourceCatalogID}}"><bdi class="mono">{{.SourceBackupID}}</bdi></a></dd>{{end}}{{end}}<dt>{{t $.Lang "target_config"}}</dt><dd><bdi class="mono">{{$.TargetConfig}}</bdi></dd><dt>{{t $.Lang "writer"}}</dt><dd><bdi class="mono">{{.Generation}}</bdi></dd><dt>{{t $.Lang "source_version"}}</dt><dd><bdi>{{.Report.Source.Version}} / {{.Report.Source.Snapshot.SchemaVersion}}</bdi></dd>{{with .Report.Target}}<dt>{{t $.Lang "target"}}</dt><dd><bdi>{{.Database}}</bdi></dd><dt>{{t $.Lang "target_relations"}}</dt><dd>{{.NonSystemRelations}}</dd>{{end}}</dl></section>{{end}}<section class="card"><h2>{{t .Lang "bk_contents"}}</h2>
 {{with .Import}}<p>{{scope $.Lang .Manifest.DatabaseScope}}</p>{{end}}<p>{{t .Lang "manual_steps"}}</p>
 <a href="/restore">{{t .Lang "restore_other_archive"}}</a></section></div>
-{{template "findings" .}}
+{{template "bk_preflight" .}}{{template "findings" .}}
 {{if and .Plan .Import}}
 <section class="card"><h2>{{t .Lang "restore_status"}}</h2>{{with .Restore}}<p><span class="status s-{{.State}}">{{status $.Lang .State}}</span> <bdi class="mono">{{.Start.ID}}</bdi></p>{{with .Completion}}<p><bdi>{{date .At}} · {{.FailureStage}} {{.FailureClass}} {{.FailureSQLState}}</bdi></p>{{end}}{{else}}<p>{{if .RecordPresent}}{{t .Lang "outcome_unknown"}}{{else}}{{t .Lang "planned"}}{{end}}</p>{{end}}
 <p>{{t .Lang "writer_explained"}}</p>{{with .Writer}}<p>{{t $.Lang "writer_status"}}: <span class="status s-{{.State}}">{{status $.Lang .State}}</span></p>{{with stateGuide $.Lang .State}}<p>{{.}}</p>{{end}}{{end}}
@@ -135,7 +138,52 @@
 <p>{{t .Lang "restore_impact"}}</p>
 {{with .Report}}<ul>{{range $i,$f := .Findings}}{{if and (ne .State "observed") (ne .State "observed_no_relations") (ne .State "offline_verified")}}<li><a href="#finding-{{$i}}">{{t $.Lang .Scope}} · {{status $.Lang .State}}</a></li>{{end}}{{else}}<li>{{t $.Lang "no_findings"}}</li>{{end}}</ul>{{else}}<p>{{t .Lang "unknown"}}</p>{{end}}</div>
 <form method="post" action="/restore/{{.Import.ID}}/plans/{{.PlanID}}/apply" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="{{if .RecordPresent}}resume{{else}}apply{{end}}"><label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "restore_confirm"}}</label>{{if .RecordPresent}}<label class="check"><input type="checkbox" name="reconciled" value="yes">{{t .Lang "reconciled"}}</label>{{end}}<button class="primary">{{if .RecordPresent}}{{t .Lang "resume"}}{{else}}{{t .Lang "apply"}}{{end}}</button></form></section>
-{{with .Writer}}<section class="card"><h2>{{t $.Lang "nodes"}}</h2><p>{{t $.Lang "contact_help"}}</p><div class="table-wrap"><table><thead><tr><th>{{t $.Lang "node"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "contact"}}</th></tr></thead><tbody>{{range .Nodes}}<tr><td data-label="{{t $.Lang "node"}}"><bdi>{{.Node}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{status $.Lang .State}}{{with stateGuide $.Lang .State}}<small class="sub">{{.}}</small>{{end}}</td><td data-label="{{t $.Lang "contact"}}">{{with .LastContact}}<bdi>{{date .}}</bdi>{{else}}—{{end}}</td></tr>{{end}}</tbody></table></div>
+{{with .Writer}}<section class="card"><h2>{{t $.Lang "nodes"}}</h2>
+<p>{{t $.Lang "observed_at"}} · <bdi dir="ltr">{{date .ObservedAt}}</bdi></p>
+{{if .Nodes}}{{template "bk_nodes" $}}{{else}}<p>{{status $.Lang .State}}</p>{{end}}
 {{if eq .State "prepared"}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "handover"}}</summary><form action="/restore/{{$.Import.ID}}/plans/{{$.PlanID}}/admit" method="post" class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><label>{{t $.Lang "artifact"}}<input name="artifact" required dir="ltr"></label><label>{{t $.Lang "digest"}}<input name="digest" required dir="ltr"></label><label>{{t $.Lang "client_cert"}}<input name="client_cert" required dir="ltr"></label><label>{{t $.Lang "registration"}}<input name="registration" dir="ltr"></label><label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t $.Lang "confirm_admit"}}</label><button>{{t $.Lang "admit"}}</button></form></details>{{end}}</section>{{end}}
 {{end}}
 {{template "evidence" .}}{{end}}
+
+{{define "bk_preflight"}}{{with .Report}}
+<section class="card">
+<h2>{{t $.Lang "bk_preflight"}}</h2>
+<p>{{t $.Lang "observed_at"}} · <bdi dir="ltr">{{date .ObservedAt}}</bdi></p>
+{{if and $.SourceRunning (not $.LocalSuccessor)}}<p class="alert">{{t $.Lang "bk_running"}}</p>{{end}}
+{{with .Target}}
+{{if or .ControllerIdentityRelation .NonSystemRelations}}<p class="alert">{{t $.Lang "bk_occupied"}}</p>{{end}}
+{{range .Roles}}{{if not .Present}}<p class="alert">{{t $.Lang "bk_missing_role"}} · <bdi class="mono" dir="ltr">{{.Name}}</bdi></p>{{end}}{{end}}
+{{range $.Report.ClusterComparison.Entries}}{{if and (eq .Kind "role") (eq .State "different")}}<p class="alert">{{t $.Lang "bk_change_role"}} · <bdi class="mono" dir="ltr">{{.Name}}</bdi></p>{{end}}{{end}}
+<dl>
+<dt>{{t $.Lang "effective_role"}} · {{t $.Lang "restore_source"}}</dt><dd>{{with $.Report.Source.Snapshot.Dependencies}}<bdi dir="ltr">{{.Connection.EffectiveRole}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>
+<dt>{{t $.Lang "effective_role"}} · {{t $.Lang "target"}}</dt><dd>{{with .Connection.EffectiveRole}}<bdi dir="ltr">{{.}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>
+</dl><p>{{t $.Lang "bk_role_help"}}</p>
+{{else}}<p class="alert">{{t $.Lang "bk_unobserved"}}</p>{{end}}
+<p>{{t $.Lang "bk_panel_uid"}} · <bdi dir="ltr">{{$.RecoveryUID}}</bdi> · {{t $.Lang "bk_service_check"}}</p>
+<p>{{t $.Lang "bk_snapshot"}} · <bdi dir="ltr">{{date .Source.Snapshot.StartedAt}}</bdi> · {{scope $.Lang .Source.DatabaseScope}}</p>
+{{with .Source.Snapshot.OmittedTelemetryObservations}}<p>{{t $.Lang "bk_omitted"}} · {{.}}</p>{{end}}
+<p>{{t $.Lang "bk_fate"}}</p>
+</section>{{end}}{{end}}
+
+{{define "bk_nodes"}}
+<p>{{t .Lang "contact_help"}} {{t .Lang "bk_test_help"}}</p>
+<div class="table-wrap"><table>
+<thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "bk_prepare"}}</th><th>{{t .Lang "bk_admit"}}</th><th>{{t .Lang "contact"}}</th><th>{{t .Lang "bk_payload"}}</th></tr></thead>
+<tbody>{{range .Writer.Nodes}}
+<tr>
+<td data-label="{{t $.Lang "node"}}">{{with .Name}}<bdi dir="auto">{{.}}</bdi><br>{{end}}<bdi class="mono" dir="ltr">{{.Node}}</bdi><small class="sub">{{status $.Lang .State}}</small>{{with stateGuide $.Lang .State}}<small class="sub">{{.}}</small>{{end}}</td>
+<td data-label="{{t $.Lang "bk_prepare"}}">{{if .Handover}}{{t $.Lang "bk_receipt"}}{{else}}{{t $.Lang "unknown"}}{{if eq .State "not_admitted"}} · <a href="#agent-prepare">{{t $.Lang "details"}}</a>{{end}}{{end}}</td>
+<td data-label="{{t $.Lang "bk_admit"}}">{{if .AcceptedAt}}<bdi dir="ltr">{{date .AcceptedAt}}</bdi>{{else if eq .State "not_admitted"}}{{t $.Lang "not_admitted"}}{{else}}{{t $.Lang "unknown"}}{{end}}</td>
+<td data-label="{{t $.Lang "contact"}}">{{with .LastContact}}<bdi dir="ltr">{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{if eq .State "admitted_no_contact"}} · <a href="#agent-routes">{{t $.Lang "details"}}</a>{{end}}{{end}}</td>
+<td data-label="{{t $.Lang "bk_payload"}}">{{range .Payload}}
+<bdi dir="ltr">{{.Sender}} → {{.Receiver}}</bdi> · <bdi dir="ltr">{{bytes .Bytes}}</bdi>
+<small class="sub"><bdi dir="ltr">{{date .CapturedAt}}</bdi></small>
+{{if $.LocalSuccessor}}<a href="/connectivity/path-qualification/{{.RunID}}">{{t $.Lang "details"}}</a>{{end}}
+<small class="sub"><bdi class="mono" dir="ltr">{{.RunID}}</bdi></small>
+{{else}}{{t $.Lang "unknown"}}{{end}}
+{{if $.LocalSuccessor}}<small class="sub"><a href="/connectivity/path-qualification?node={{.Node}}">{{t $.Lang "node_all_path_runs"}}</a></small>{{end}}</td>
+</tr>{{end}}</tbody></table></div>
+{{if not .LocalSuccessor}}<p>{{t .Lang "bk_test_at_target"}}</p>{{end}}
+<p id="agent-prepare">{{t .Lang "bk_prepare_help"}} <code dir="ltr">nodrix recovery node status -artifact "$BOUND_ARTIFACT"</code></p>
+<p id="agent-routes">{{t .Lang "bk_routes"}} <code dir="ltr">nodrix recovery node management-paths show -config "$ACTUAL_AGENT_CONFIG"</code></p>
+{{end}}

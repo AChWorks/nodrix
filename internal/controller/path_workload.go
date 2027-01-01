@@ -298,7 +298,7 @@ type PathRunView struct {
 }
 
 const pathRunSQL = `SELECT command,state,receipt,cancel_requested,created_at,finished_at,clock_timestamp(),id,node,resource,fingerprint,path_ready_process
- FROM jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`
+ FROM public.jobs WHERE command->>'action' IN ('path_measure','path_service_measure') AND command->'path_workload'->>'run_id'=$1 ORDER BY seq`
 
 type pathRunReader interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)

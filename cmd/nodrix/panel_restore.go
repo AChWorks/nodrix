@@ -391,6 +391,7 @@ func (p *panel) planRestore(w http.ResponseWriter, r *http.Request, s panelSessi
 	if m, ok := result.Value.(map[string]any); ok {
 		if report, ok := m["report"].(recoveryReconciliation); ok {
 			v.Report = &report
+			v.SourceRunning = p.sourceWriterRunning(report.Source.Snapshot.Epoch)
 		}
 	}
 	if e != nil {
@@ -434,6 +435,7 @@ func (p *panel) planPage(r *http.Request, s panelSession) (panelPage, string, st
 	v.PlanID = id
 	v.Plan = &native
 	v.Report = &native.Report
+	v.SourceRunning = p.sourceWriterRunning(native.Report.Source.Snapshot.Epoch)
 	v.TargetConfig = selection.Target
 	if _, e = os.Lstat(rec); e == nil {
 		v.RecordPresent = true
@@ -445,6 +447,7 @@ func (p *panel) planPage(r *http.Request, s panelSession) (panelPage, string, st
 			}
 			if writer, ok := m["writer"].(controller.RecoveryWriterStatus); ok {
 				v.Writer = &writer
+				v.LocalSuccessor = v.SourceRunning && writer.State == "prepared" && p.backup.store != nil && p.backup.store.WriterGeneration() == writer.Generation
 			}
 		}
 		if e != nil {
@@ -463,6 +466,16 @@ func (p *panel) restorePlan(w http.ResponseWriter, r *http.Request, s panelSessi
 	}
 	p.render(w, r, v, http.StatusOK)
 }
+func (p *panel) sourceWriterRunning(epoch string) bool {
+	if p.backup == nil {
+		return false
+	}
+	g, _ := p.backup.snapshot()
+	return g.config.Epoch == epoch
+}
+
+func (v panelPage) RecoveryUID() int { return os.Geteuid() }
+
 func (p *panel) applyRestore(w http.ResponseWriter, r *http.Request, s panelSession) {
 	if !panelForm(w, r, s) {
 		return
@@ -479,12 +492,9 @@ func (p *panel) applyRestore(w http.ResponseWriter, r *http.Request, s panelSess
 	// A running Controller for the source epoch is not isolated. Use
 	// the same panel's independent recovery mode after the local
 	// operator stops the old writer, as required by native recovery.
-	if p.backup != nil {
-		g, _ := p.backup.snapshot()
-		if g.config.Epoch == v.Plan.Report.Source.Snapshot.Epoch {
-			p.fail(w, r, v, "restore.writer", panelError("restore.writer", "The source epoch Controller is running here. Isolate the old writer and use the destination-local recovery panel."))
-			return
-		}
+	if p.sourceWriterRunning(v.Plan.Report.Source.Snapshot.Epoch) {
+		p.fail(w, r, v, "restore.writer", panelError("restore.writer", "The source epoch Controller is running here. Isolate the old writer and use the destination-local recovery panel."))
+		return
 	}
 	dir, e := p.restoreDir(v.Import.ID)
 	if e != nil {

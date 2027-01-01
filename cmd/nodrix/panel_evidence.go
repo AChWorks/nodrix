@@ -306,6 +306,8 @@ func panelFailureGuidance(lang, stage, class string) string {
 		key = "guidance_config_conflict"
 	case strings.Contains(stage, "delivery") && (class == "validation" || class == "conflict" || class == "configuration"):
 		key = "guidance_destination"
+	case strings.HasSuffix(stage, "recovery.operator.writer_selection"):
+		key = "bk_wrong_writer"
 	case strings.Contains(stage, "restore.source"):
 		key = "guidance_archive"
 	case class == "outcome_unknown" || class == "publication_uncertain":
