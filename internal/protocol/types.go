@@ -718,6 +718,7 @@ type NodeRegistration struct {
 	ExpiresAt         string `json:"expires_at,omitempty" jsonschema:"Optional one-use enrollment deadline in RFC3339; omit for no deadline. Independent of TLS certificate validity."`
 }
 type Join struct {
+	FreshEnrollment  bool   `json:"fresh_enrollment,omitempty"`
 	WriterGeneration string `json:"writer_generation,omitempty"`
 	Version          int    `json:"version"`
 	Node             string `json:"node"`
@@ -725,6 +726,8 @@ type Join struct {
 	Secret           string `json:"secret"`
 }
 type JoinResult struct {
+	// InitialWriter is a selection only. No enrollment or session was granted.
+	InitialWriter         string   `json:"initial_writer,omitempty"`
 	CredentialRenewal     bool     `json:"credential_renewal,omitempty"`
 	ProtectedHandoff      bool     `json:"protected_handoff,omitempty"`
 	WriterGeneration      string   `json:"writer_generation,omitempty"`

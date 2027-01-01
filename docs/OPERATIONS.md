@@ -1005,9 +1005,11 @@ provisioned client certificate trusted by that Controller, and the trusted
 Controller TLS material. Keep the client private key on the Agent. For an
 existing local-only Agent, preserve its actual node, epoch, journal, native
 configuration and telemetry spool; do not create a new journal to enroll it.
-This procedure is for an ordinary same-epoch, unbound writer. A recovered
-writer requires the independent binding and admission procedure in
-[Recovery](RECOVERY.md#4-migrate-each-agent-independently).
+A new managed Agent with a fresh Journal can also [join a recovered
+Controller](RECOVERY.md#add-a-new-identity-after-recovery). The local-only
+transition below has an existing Journal and is for an ordinary same-epoch
+writer. To move that Journal to a recovered writer use the [independent
+binding and admission procedure](RECOVERY.md#4-migrate-each-agent-independently).
 
 ### Guided transition of an existing local-only Agent
 
@@ -5250,9 +5252,8 @@ expected_revision equal to name_revision (zero initially). Do not supply
 membership, pair or retirement changes with a rename. The Controller checks
 current authorization over the retained participants and exact writer/revision;
 identical replay returns the retained receipt. Names are searchable before
-pagination, without a parallel association. The first persisted named plan or
-rename activates Controller schema 29 (30 for a bound writer). Native database
-backup includes the name revisions; older readers cannot reopen that schema.
+pagination, without a parallel association. Name changes keep the current
+Controller schema version. Native database backup includes the revisions.
 
 For a reviewed workflow, use **Review deletion** on its detail page or
 the equivalent guided console task. Review the exact eligible native

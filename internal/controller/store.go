@@ -263,10 +263,30 @@ func (s *Store) registerFrom(ctx context.Context, q pgx.Tx, r protocol.NodeRegis
 	return nil
 }
 func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protocol.JoinResult, error) {
-	if j.Version != protocol.Version || j.Epoch != s.epoch || j.WriterGeneration != s.writerGeneration || !protocol.ValidID(j.Node) || !protocol.ValidJoinSecret(j.Secret) {
+	if j.Version != protocol.Version || j.Epoch != s.epoch || !protocol.ValidID(j.Node) || !protocol.ValidJoinSecret(j.Secret) {
 		return protocol.JoinResult{}, diagnostic.Known("join.validate", "denied", ErrDenied)
 	}
-	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE id=$1 AND certificate=$2 AND join_digest=$3 AND (join_expires IS NULL OR join_expires>now()) AND NOT enrolled AND NOT revoked AND writer_generation=$4 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)", j.Node, cert, protocol.Digest([]byte(j.Secret)), s.writerGeneration)
+	const pending = `id=$1 AND certificate=$2 AND join_digest=$3 AND (join_expires IS NULL OR join_expires>now())
+ AND NOT enrolled AND NOT revoked AND writer_generation=$4
+ AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$4)`
+	digest := protocol.Digest([]byte(j.Secret))
+	if j.WriterGeneration != s.writerGeneration {
+		// A new registration on a recovered writer needs the verified key
+		// before the one-use UPDATE. Never offer this for a transferred node.
+		if j.FreshEnrollment && j.WriterGeneration == "" && s.writerGeneration != "" {
+			var eligible bool
+			err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM nodes WHERE "+pending+
+				" AND NOT EXISTS(SELECT 1 FROM writer_handover_receipts WHERE node=$1))", j.Node, cert, digest, s.writerGeneration).Scan(&eligible)
+			if err != nil {
+				return protocol.JoinResult{}, diagnostic.Wrap("join.initial_writer", err)
+			}
+			if eligible {
+				return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, InitialWriter: s.writerGeneration}, nil
+			}
+		}
+		return protocol.JoinResult{}, diagnostic.Known("join.validate", "denied", ErrDenied)
+	}
+	tag, e := s.db.Exec(ctx, "UPDATE nodes SET enrolled=true,last_seen=now(),contact_generation=$4 WHERE "+pending, j.Node, cert, digest, s.writerGeneration)
 	if e != nil {
 		return protocol.JoinResult{}, diagnostic.Wrap("join.enroll_node", e)
 	}

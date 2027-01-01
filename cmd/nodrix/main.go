@@ -496,6 +496,16 @@ func runNetworkRestore(ctx context.Context, path string) error {
 }
 
 func runAgent(ctx context.Context, path string) error {
+	err := runAgentInstance(ctx, path)
+	if errors.Is(err, errReopenAgent) && ctx.Err() == nil {
+		return runAgentInstance(ctx, path)
+	}
+	return err
+}
+
+var errReopenAgent = errors.New("reopen Agent after initial writer review")
+
+func runAgentInstance(ctx context.Context, path string) error {
 	var c agentConfig
 	if e := config(path, &c); e != nil {
 		return e
@@ -507,7 +517,11 @@ func runAgent(ctx context.Context, path string) error {
 	if e != nil {
 		return e
 	}
-	j, e := agent.Open(ctx, c.Journal, c.Node, c.Epoch, registry)
+	joinFile := ""
+	if c.ControllerURL != "" {
+		joinFile = c.JoinFile
+	}
+	j, e := agent.OpenForEnrollment(ctx, c.Journal, c.Node, c.Epoch, registry, joinFile)
 	if e != nil {
 		return e
 	}
@@ -544,6 +558,8 @@ func runAgent(ctx context.Context, path string) error {
 	telemetryStatus := agent.NewTelemetryStatus(loadedReport)
 	var syncWorker func(context.Context)
 	var telemetrySync *agent.Syncer
+	runtimeCtx, drain := context.WithCancel(ctx)
+	defer drain()
 	if c.ControllerURL == "" {
 		// An explicitly local installation must not require a fictitious
 		// remote endpoint or missing TLS/join files. The same durable
@@ -559,7 +575,7 @@ func runAgent(ctx context.Context, path string) error {
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, Telemetry: telemetryStatus, ManagementChanges: true, TelemetryChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{DrainForInitialWriter: drain, PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, Telemetry: telemetryStatus, ManagementChanges: true, TelemetryChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer
@@ -614,7 +630,21 @@ func runAgent(ctx context.Context, path string) error {
 	}
 	defer l.Close()
 	slog.Info("agent local executor ready", "node", c.Node, "epoch", c.Epoch, "local_socket", c.Socket)
-	return serve(ctx, []running{{local, l}}, syncWorker)
+	if err := serve(runtimeCtx, []running{{local, l}}, syncWorker); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if selected, err := telemetrySync.CompleteInitialWriter(ctx); errors.Is(err, agent.ErrInitialWork) {
+		slog.Warn("initial writer selection deferred", "node", c.Node, "reason", err.Error())
+		return errReopenAgent
+	} else if err != nil {
+		return err
+	} else if selected {
+		return errReopenAgent
+	}
+	return nil
 }
 
 // Opening or trimming the optional spool must not delay the local

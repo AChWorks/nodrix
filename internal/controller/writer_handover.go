@@ -124,7 +124,7 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 		if revoked {
 			return out, writerConflict("handover_revoked", "restored node is revoked; explicit identity resolution required")
 		}
-		if generation == s.writerGeneration {
+		if generation == s.writerGeneration && enrolled {
 			return out, writerConflict("handover_active", "node already enrolled in this writer; do not import stale state")
 		}
 		if !enrolled {
@@ -136,7 +136,16 @@ func (s *Store) AdmitWriterHandover(ctx context.Context, h recovery.WriterHandov
 			if err != nil {
 				return out, err
 			}
-			if _, err := tx.Exec(ctx, "UPDATE public.nodes SET join_digest=$2,join_expires=$3 WHERE id=$1", node, reg.JoinSHA256, expiry); err != nil {
+			if generation == s.writerGeneration {
+				// The ordinary registration already exists. Reconcile its
+				// exact credential and deadline under the same row lock.
+				if activeCertificate != certificate || certificate != reg.CertificateSHA256 {
+					return out, writerConflict("handover_registration", "pending client identity differs")
+				}
+				if err := s.registerFrom(ctx, tx, *reg); err != nil {
+					return out, err
+				}
+			} else if _, err := tx.Exec(ctx, "UPDATE public.nodes SET join_digest=$2,join_expires=$3 WHERE id=$1", node, reg.JoinSHA256, expiry); err != nil {
 				return out, diagnostic.Wrap("recovery.writer.handover.registration", err)
 			}
 		}

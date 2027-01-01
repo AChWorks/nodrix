@@ -505,7 +505,9 @@ func (s *Store) RemoteWithRenewal(requestTimeout time.Duration, issuer *ClientIs
 			s.sendError(w, r, e, identityAttrs(j.Node, "", "")...)
 			return
 		}
-		v.CredentialRenewal = issuer.managed(r, v.Node)
+		if v.InitialWriter == "" {
+			v.CredentialRenewal = issuer.managed(r, v.Node)
+		}
 		localapi.JSON(w, 200, v)
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {

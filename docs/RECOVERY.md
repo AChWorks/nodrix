@@ -409,6 +409,19 @@ of management availability. Recovery uses current readers and explicitly
 selected verified state, never automatic data replacement or pending-effect
 replay.
 
+### Add a new identity after recovery
+
+Use the normal Add node flow with the current Controller trust and a new
+registration. A fresh Agent verifies the management key during its first
+Join and pins it before enrollment. The same check applies to command, SSH,
+existing Agent setup with a new journal, and manual or offline preparation.
+Until contact is confirmed, installation alone shows only local readiness.
+
+For an existing Journal, even one with no current connections, follow the
+handover steps below. Keep the original Journal and credentials. If local
+work began before initial enrollment, reconcile that state explicitly.
+Never delete an existing Journal to force a fresh Join.
+
 ## 4. Migrate each Agent independently
 
 Read each node separately on the plan page. Preparation on an isolated Agent
@@ -477,7 +490,11 @@ nodrix recovery node admit -plan "$PLAN" -config "$DEST_CONFIG" \
 
 An independently selected `-registration` JSON record can enroll an absent or
 unenrolled node with its explicit registration identity, join digest and
-expiration through the existing registration contract. Existing revoked nodes
+expiration through the existing registration contract. For an already
+pending registration on this writer, supply the exact original registration
+including its deadline. This admits the verified history without replacing
+or extending the credential. Resume the Agent only after admission and
+confirm its one-use Join and subsequent contact. Existing revoked nodes
 are not revived implicitly. The selected artifact is staged and verified;
 saved authority/history and the exact node's eligibility commit together.
 Exact retries are safe and return already-admitted evidence. Other nodes
