@@ -330,22 +330,25 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             });
             if (!fits) failures.push({lang,width,issue:"engine label split or overflowing"});
         }
-        // Settings now uses the same canonical route navigation instead of
-        // duplicate, full-width links to the same administrative tasks.
+        // The six canonical tabs are independent of General's status cards.
+        const destinations = ["/settings", "/settings/updates", "/settings/alerts",
+            "/settings/management", "/settings/users", "/settings/access"];
         for (const width of [390,1440,2400]) {
             await page.setViewportSize({width,height:900});
-            for (const [name,active] of [["settings","/settings"],["settings_management","/settings/management"],["owner_users","/settings/users"],["settings_access","/settings/access"]]) {
-                await page.goto(url(name,lang));
+            for (const active of destinations) {
+                const response=await page.goto(base+active+"?lang="+lang);
+                if(!response.ok()) failures.push({active,lang,width,issue:"settings route",status:response.status()});
+                await page.evaluate(()=>document.fonts.ready);
                 const settings=await page.locator("[data-settings-navigation]").evaluateAll(es=>es.map(nav=>({
                     paths:[...nav.querySelectorAll("a")].map(a=>a.getAttribute("href")),
                     current:[...nav.querySelectorAll('[aria-current="page"]')].map(a=>a.getAttribute("href")),
                     gap:nav.nextElementSibling.getBoundingClientRect().top-nav.getBoundingClientRect().bottom,
                     scroll:document.documentElement.scrollWidth
                 })));
-                if(settings.length!==1||JSON.stringify(settings[0].paths)!==JSON.stringify(["/settings","/settings/management","/settings/users","/settings/access"])||
+                if(settings.length!==1||JSON.stringify(settings[0].paths)!==JSON.stringify(destinations)||
                     JSON.stringify(settings[0].current)!==JSON.stringify([active])||settings[0].gap<8||settings[0].scroll>width+1)
-                    failures.push({name,lang,width,issue:"settings navigation and spacing",settings});
-                if (name==="settings") {
+                    failures.push({active,lang,width,issue:"settings navigation and spacing",settings});
+                if (active==="/settings") {
                     const local=page.locator("[data-settings-theme]");
                     const toggle=page.locator("#theme");
                     const readTheme=async()=>{
@@ -366,10 +369,12 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     if (await readTheme()===before) failures.push({lang,width,issue:"settings theme"});
                     await toggle.click();
                     if (await readTheme()!==before) failures.push({lang,width,issue:"shared theme"});
-                    if (await page.locator('main a[href^="/settings"]').count()!==4)
-                        failures.push({lang,width,issue:"duplicate settings navigation"});
+                    const cards=await page.locator("[data-daily-status] a").evaluateAll(ls=>ls.map(a=>a.getAttribute("href")));
+                    if(JSON.stringify(cards)!==JSON.stringify(["/settings/updates","/settings/alerts","/settings/access"]) ||
+                        await page.locator('main a[href^="/settings"]').count()!==destinations.length+cards.length)
+                        failures.push({lang,width,issue:"missing or duplicate settings links",cards});
                 }
-                if (name==="owner_users" && width>=1440) {
+                if (active==="/settings/users" && width>=1440) {
                     const y=await page.locator('input[name=account],#account-password').evaluateAll(fields=>
                         fields.slice(0,2).map(el=>el.getBoundingClientRect().top));
                     if (y.length!==2 || Math.abs(y[0]-y[1])>1)
