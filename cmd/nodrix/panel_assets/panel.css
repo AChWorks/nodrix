@@ -1136,7 +1136,7 @@ main.focused-page > .enrollment-layout:has(> section:only-child) { max-inline-si
     display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:var(--s3);
   }
   #node-metadata [data-repeat-remove] { margin-block-start:0; min-height:var(--control-height); }
-  #node-metadata [data-repeat-row] textarea { height:var(--control-height); }
+  #node-metadata [data-repeat-row] :is(textarea,input) { height:var(--control-height); padding-block:var(--s2); }
 }
 @media (scripting:none) {
   form:has(#access-operations) :is([data-repeat-add],[data-repeat-remove]),
@@ -2177,7 +2177,9 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .ov-board [data-window="30"] .table-wrap { max-block-size:790px }
 .ov-board [data-window="50"] .table-wrap { max-block-size:980px }
 .ov-board [data-window="100"] .table-wrap { max-block-size:1180px }
-.ov-board [data-board] .table-wrap thead { position:sticky; top:0; z-index:1 }
+@media (min-width:981px) {
+  .ov-board [data-board] .table-wrap thead { position:sticky; top:0; z-index:1 }
+}
 [data-network-overview] .ov-board thead button { color:var(--muted); border:0; background:none; font:inherit; padding:0; min-height:32px }
 .ov-board thead button:after { content:"↕"; opacity:.65 }
 .ov-board thead [aria-sort=ascending] button:after { content:"↑"; color:var(--accent) }

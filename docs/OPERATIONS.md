@@ -19,11 +19,35 @@ Use matching launchers and executables on fresh hosts.
 | Supported scope | [Actual coverage](#actual-coverage-boundary), [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) |
 
 
-The optional live Controller panel starts at Overview. Use Nodes to register
-already provisioned identities, inspect enrollment and last contact, and
-navigate to node-scoped Connectivity, Monitoring and Operations. Connectivity
-groups STL links, Backhaul and FRP forwarding, logical addresses and route bindings
-without inventing separate resource ownership. Historical desired and returned
+The Controller Owner starts at Overview. Open All sections or press
+Ctrl+K (Command+K on macOS) to find an authorized workspace. Select a
+catalog to search its data. The directory does not send keystrokes to
+other catalogs. The sidebar, navigation drawer and account menu keep
+the same destination permissions.
+
+Use Nodes to add a node, inspect enrollment and last contact, and open
+management paths. Country codes and recognized names supply localized
+labels. An unknown location does not imply a country. Select Tunnels for
+connections, managed engines, diagnosis and discovery. Services groups
+logical records, bindings and endpoints. Each result retains its own
+observation scope. A working management channel does not confirm delivery.
+
+Node and tunnel lists match and sort the authorized result before paging.
+The interactive view starts with 10 rows. Choose 30, 50 or 100 or reveal more
+in the same list. Additional pages appear above 100 results. Without scripts,
+the server page remains readable. Explicit native cursor and limit requests
+retain their original paging contract. Use Back to return to the same list.
+
+Monitoring separates fleet and resource history, collection state and
+traffic from incidents. Network Tests separates internal path receipts,
+public observers, targets and schedules. Use Quality for stability, route
+comparisons and individual measurements. Check that a measured direction
+has a receiver receipt before comparing paths. Operations includes a
+follow-up view for queued, dispatched, uncertain and rejected work.
+Open Backups for schedules, delivery destinations and recovery, Storage
+for retention, and Settings for updates, alerts, management and access.
+
+Historical desired and returned
 records are independent; a different authority fence is identified explicitly.
 Inspect a selected record or use a recorded specification as a new draft.
 Creating a draft or checking its typed specification does not alter the host.
@@ -42,16 +66,16 @@ join digest; revocation does not uninstall the Agent or tear down native links.
 Overview counts non-retired connections by group/workflow namespace, current logical service revisions, and distinct
 STL/Backhaul/FRP authority keys by current-fence presence, absence or
 unqualified state. Shared membership does not multiply an instance count.
-Operation counts describe retained jobs, not data-plane health. Its bounded
-capacity preview (64 nodes by default) uses the same snapshot and evidence
-projection as Monitoring, with links to the full paginated views. No
-fleet-wide utilization or live availability is inferred. Select a retained STL
+Operation counts describe retained jobs. The Owner's Overview resource
+board reads all matching nodes, connections and service summaries in a
+single snapshot. The node and connection preview settings still bound
+secondary previews and non-board consumers. Select a retained STL
 resource on Overview to display its exact qualified ingress/egress history
 chart for the newest receipts in the selected window (25 by default), with an
 independent evaluation time and a link to full history. Connection detail
 uses the same receipt count and qualifies the selected native revision.
 
-The preview limits apply to what you see. Even with no chart selected,
+Even with no chart selected,
 Overview can read the full retained link history for eligible STL members
 of the displayed connections to calculate directional rates. Overview
 and Monitoring also read retained node observations across matching
@@ -60,12 +84,12 @@ database load before increasing refresh frequency.
 
 With no STL choices, the summary shows unavailable memory as a fraction of total memory on nodes
 with recent usable samples. The node list also shows retained disk usage.
-Search and status filters apply to the displayed preview (by default up to 64
-connections or 64 nodes). Follow the catalog links for the
-full inventory. With JavaScript enabled, Overview requests a fresh snapshot
+Overview search and sorting operate on the complete board, independently
+of the number of rows currently visible. Large inventories can increase the
+snapshot size and render time. With JavaScript enabled, Overview requests a fresh snapshot
 every minute by default while visible and idle. Use Pause or Refresh to control reads.
 A failed read keeps the previous snapshot and displays a warning. Without
-JavaScript both lists remain available together.
+JavaScript all three lists remain available together.
 
 #### Operational defaults
 
@@ -85,8 +109,8 @@ zero keep the defaults. Retain separate request, role and history policies.
 
 | Controller key | Default | Applies to |
 | --- | ---: | --- |
-| `node_preview` | 64 | Node and capacity preview |
-| `connection_preview` | 64 | Connection tiles |
+| `node_preview` | 64 | Secondary node and capacity preview |
+| `connection_preview` | 64 | Secondary connection previews |
 | `link_preview` | 8 | STL preview |
 | `job_preview` | 8 | Recent jobs |
 | `finding_preview` | 8 | Recorded active findings |
@@ -5052,8 +5076,8 @@ On Overview and the owner’s Operations page, the latest observed response
 problem on each affected preview path names the initiator, target and
 observation time. Expand the row for evidence or open Quality for the
 selected path. Operations shows current path issues for the selected node
-independently of the job history window, search and state. Both previews
-respect `operating.connection_preview`. Back restores the local Overview
+independently of the job history window, search and state. The Operations preview
+respects `operating.connection_preview`. Back restores the local Overview
 filters in browsers with history support. Job details link back to the
 filtered history. A missing reading differs from a measured zero.
 

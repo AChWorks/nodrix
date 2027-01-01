@@ -85,8 +85,8 @@
 <tr data-state="{{$contact}}"><td><a href="/monitoring?node={{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td>
 <td><span class="status s-{{$contact}}">{{if $contact}}{{t $.Lang (printf "node_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
 <td>{{with $rate}}{{percent .CPU}}{{if ne .CPU nil}} <meter aria-label="CPU" min="0" max="1" value="{{.CPU}}"></meter>{{end}}{{else}}—{{end}}</td>
-{{if and $res $res.Capacity}}<td>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
-<td>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
+{{if and $res $res.Capacity}}<td data-memory>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
+<td data-disk>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{template "fleet_rates" $rate}}
 <td class="ov-sample">{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
 {{if $ipv4}}<td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}

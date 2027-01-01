@@ -262,8 +262,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     Math.max(rect(chart).bottom,rect(contact).bottom) <= rect(capacity).top,
                 chartValues: !!document.querySelector("#overview-link-traffic .chart-values summary"),
                 navGroups: document.querySelectorAll("#navigation .nav-caption").length,
-                memoryMeters:capacity.querySelectorAll("td:nth-child(5) meter").length,
-                diskMeters:capacity.querySelectorAll("td:nth-child(6) meter").length};
+                memoryMeters:capacity.querySelectorAll("td[data-memory] meter").length,
+                diskMeters:capacity.querySelectorAll("td[data-disk] meter").length};
         });
         if (!overview.weighted || !overview.inOrder || !overview.chartValues || overview.navGroups!==3 || overview.memoryMeters!==1 || overview.diskMeters!==1)
             failures.push({lang,issue:"overview evidence hierarchy",overview});
@@ -341,11 +341,11 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.goto(url("connections_populated",lang));
         for (const width of [801,1024,1050,1280,1440]) {
             await page.setViewportSize({width,height:900});
-            const fits=await page.locator("main .network-list td > .chip").evaluateAll(chips=>{
+            const fits=await page.locator("main .network-list td .chip:visible").evaluateAll(chips=>{
                 const engine=chips.find(el=>el.textContent==="Backhaul");
                 if (!engine) return false;
                 const text=document.createRange();
-                text.selectNodeContents(engine);
+                text.selectNodeContents(engine.querySelector("bdi") || engine);
                 const wrap=engine.closest(".table-wrap");
                 return text.getClientRects().length===1 && engine.scrollWidth<=engine.clientWidth+1 &&
                     wrap.scrollWidth<=wrap.clientWidth+1;
@@ -417,7 +417,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             failures.push({lang,issue:"adaptive storage size or exact byte evidence missing"});
         await page.setViewportSize({width:390,height:844});
         await page.goto(url("nodes",lang));
-        for(const selector of ["[data-node-inventory] a","[data-node-inventory] [data-contact-state]"]) {
+        for(const selector of ["[data-node-inventory] tbody a[data-inventory-open]","[data-node-inventory] [data-contact-state]"]) {
             const box=await page.locator(selector).first().boundingBox();
             if(!box || box.y+box.height>844) failures.push({lang,issue:"first node below mobile fold",selector,box});
         }
@@ -440,7 +440,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         });
         if (!endpointHelp.text || endpointHelp.controls.some(ok => !ok))
             failures.push({lang,issue:"narrow connection endpoint help association",endpointHelp});
-        const field = page.locator("label:has(input:not([type=hidden]):not([type=checkbox]))").first();
+        const field = page.locator("main label:visible:has(input:visible:not([type=hidden]):not([type=checkbox]))").first();
         if (await field.count()) {
             const weights = await field.evaluate(el => [Number(getComputedStyle(el).fontWeight),Number(getComputedStyle(el.querySelector("input")).fontWeight)]);
             if (weights[1] >= weights[0]) failures.push({lang,issue:"label/value hierarchy",weights});
@@ -669,8 +669,16 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if (!await forward.isVisible() || !await reverse.isVisible()) failures.push({lang,issue:"both direction form visibility"});
         await page.setViewportSize({width:1024,height:720});
         await page.locator("main button.primary").last().scrollIntoViewIfNeeded();
-        const sidebar = await page.locator("#navigation").evaluate(el => ({top:el.getBoundingClientRect().top, position:getComputedStyle(el).position}));
-        if (sidebar.top < 0 || sidebar.position !== "sticky") failures.push({lang,issue:"desktop navigation lost while scrolling",sidebar});
+        const menu = page.locator("#nav-toggle");
+        if (!await menu.isVisible() || !await menu.evaluate(el=>el.getBoundingClientRect().top>=0))
+            failures.push({lang,issue:"tablet navigation lost while scrolling"});
+        await menu.click();
+        if (!await page.locator("#nav-drawer #navigation").isVisible()) failures.push({lang,issue:"tablet drawer unreachable"});
+        await page.keyboard.press("Escape");
+        await page.setViewportSize({width:1440,height:720});
+        await page.locator("main button.primary").last().scrollIntoViewIfNeeded();
+        const sidebar = await page.locator("#navigation").evaluate(el => ({top:el.getBoundingClientRect().top,position:getComputedStyle(el).position, width:el.clientWidth}));
+        if (sidebar.top < 0 || !sidebar.width || sidebar.position !== "fixed") failures.push({lang,issue:"desktop navigation lost while scrolling",sidebar});
         await page.goto(url("probe_definition_form",lang));
         const protocol = page.locator("select[name=probe_kind]");
         if (await protocol.count()) {
