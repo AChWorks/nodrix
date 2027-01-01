@@ -20,14 +20,22 @@ import (
 // data-plane inventory. They deliberately exclude credentials, raw command
 // payloads and native configuration. An absent snapshot is not "absent".
 type BrowseQuery struct {
-	Node, Engine, State, Search, Cursor, Group             string
-	Source, Destination, Direction, Workload, Since, Until string
-	// Exact declared PathRun dependency (canonical JSON); path_runs only.
-	Dependency string
-	// Contact is an advisory authenticated-contact filter, not an outage.
-	Contact string
-	Role    string
-	Limit   int64
+	Node        string `json:"node,omitempty"`
+	Engine      string `json:"engine,omitempty"`
+	State       string `json:"state,omitempty"`
+	Search      string `json:"q,omitempty"`
+	Group       string `json:"group,omitempty"`
+	Dependency  string `json:"dependency,omitempty"`
+	Contact     string `json:"contact,omitempty"`
+	Role        string `json:"role,omitempty"`
+	Source      string `json:"source,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	Direction   string `json:"direction,omitempty"`
+	Workload    string `json:"workload,omitempty"`
+	Since       string `json:"since,omitempty"`
+	Until       string `json:"until,omitempty"`
+	Cursor      string `json:"cursor,omitempty"`
+	Limit       int64  `json:"limit,omitempty"`
 	// Private authorization projection; never accepted from query/JSON input.
 	accessScope     []accessPair
 	accessBinding   string
@@ -105,11 +113,13 @@ type browsePosition struct {
 
 var ErrBrowseQuery = errors.New("invalid operational list query")
 
-func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
+// BrowseFields is the list contract for the local API, CLI and delegated
+// operation catalog. It returns a fresh slice, or nil for non-list actions.
+func BrowseFields(kind string) []string {
 	names := []string{"cursor", "limit", "q"}
 	switch kind {
 	case "nodes":
-		names = append(names, "group", "contact", "role")
+		names = append(names, "node", "group", "contact", "role")
 	case "services":
 		names = append(names, "node")
 	case "connections":
@@ -121,8 +131,16 @@ func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
 	case "resources":
 		names = append(names, "node", "engine")
 	case "jobs":
-		names = append(names, "node", "state", "since", "until")
+		names = append(names, "node", "engine", "state", "since", "until")
 	default:
+		return nil
+	}
+	return names
+}
+
+func ParseBrowseQuery(kind, raw string) (BrowseQuery, error) {
+	names := BrowseFields(kind)
+	if names == nil {
 		return BrowseQuery{}, ErrBrowseQuery
 	}
 	v, err := historyValues(raw, names...)
@@ -198,6 +216,16 @@ func BrowseStates(kind string) []string {
 	return states
 }
 
+// Both half-open bounds use the stored clock precision. Cursors retain
+// the caller's original strings, including sub-microsecond fractions.
+func browseSQLTime(value string) any {
+	if value == "" {
+		return nil
+	}
+	t, _ := time.Parse(time.RFC3339, value) // validated by browsePosition
+	return historySQLTime(t)
+}
+
 func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int64, error) {
 	// Reuse the same caller-selected pagination semantics as history.
 	parsed, err := ParseBrowseQuery(kind, q.Values().Encode())
@@ -269,12 +297,13 @@ func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q Br
            SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(configured_adapters)='array' THEN configured_adapters ELSE '[]'::jsonb END) adapter
            WHERE strpos(lower(adapter),lower($3))>0))), false)
        FROM nodes LEFT JOIN node_metadata m ON m.node=nodes.id WHERE id>$2
+       AND ($10='' OR nodes.id=$10)
        AND ($6='' OR m.groups @> ARRAY[$6]::text[])
        AND ($7='' OR CASE WHEN $7='exceptions' THEN
            (`+managementContactStateSQL("$1", "$8", "$9")+`)<>'recent'
            ELSE (`+managementContactStateSQL("$1", "$8", "$9")+`)=$7 END)
   AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
- ORDER BY id LIMIT $4`, s.writerGeneration, last, q.Search, batchSize, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
+ ORDER BY id LIMIT $4`, s.writerGeneration, last, q.Search, batchSize, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge), q.Node)
 		if err != nil {
 			return out, diagnostic.Wrap("operations.nodes.query", err)
 		}
@@ -467,11 +496,12 @@ func (s *Store) readOperationalJobs(ctx context.Context, tx pgx.Tx, q BrowseQuer
 	rows, err := tx.Query(ctx, `SELECT seq,id,node,resource,command->>'action',state,
         coalesce(command->>'writer_generation','')=$1,created_at,finished_at,coalesce(receipt->>'observed','')
         FROM jobs WHERE ($2=0 OR seq<$2) AND ($3='' OR node=$3) AND ($4='' OR state=$4 OR ($4='attention' AND state IN ('uncertain','rejected')))
-        AND ($8::text='' OR created_at >= NULLIF($8::text,'')::timestamptz)
-        AND ($9::text='' OR created_at < NULLIF($9::text,'')::timestamptz)
+        AND ($10='' OR split_part(resource,':',1)=$10)
+        AND ($8::timestamptz IS NULL OR created_at >= $8)
+        AND ($9::timestamptz IS NULL OR created_at < $9)
         AND ($5='' OR strpos(lower(id),lower($5))>0 OR strpos(lower(resource),lower($5))>0)
         AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=jobs.node) AND (g.resource='*' OR g.resource=jobs.resource)))
- ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1, accessSQLScope(q.accessScope), q.Since, q.Until)
+ ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1, accessSQLScope(q.accessScope), browseSQLTime(q.Since), browseSQLTime(q.Until), q.Engine)
 	if err != nil {
 		return out, 0, diagnostic.Wrap("operations.jobs.query", err)
 	}

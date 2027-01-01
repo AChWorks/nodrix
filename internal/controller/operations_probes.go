@@ -25,8 +25,12 @@ type ProbeQuery struct {
 	Policy  DiscoveryPolicy
 }
 
+func ProbeQueryFields() []string {
+	return []string{"node", "id", "cursor", "limit", "source_age", "receipt_age", "contact_age", "source_group", "target_group", "kind", "source_network", "target_network"}
+}
+
 func ParseProbeQuery(raw string) (ProbeQuery, error) {
-	v, err := historyValues(raw, "node", "id", "cursor", "limit", "source_age", "receipt_age", "contact_age", "source_group", "target_group", "kind", "source_network", "target_network")
+	v, err := historyValues(raw, ProbeQueryFields()...)
 	if err != nil {
 		return ProbeQuery{}, err
 	}

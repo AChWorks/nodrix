@@ -242,6 +242,39 @@ func testFRPNegotiation(t *testing.T, ctx context.Context, s *controller.Store, 
 		}
 	}
 	t.Log("FRP_DEPENDENT_PROBE_NEGOTIATION_PASS both dependency forms, exact current catalog, independent queue progress")
+
+	// A v14 command can also carry registration. When both registration
+	// and repair are missing, filtering out repair first would expose an
+	// ordinary inspection of the same resource to an incompatible peer.
+	registered := frpServerResource("mixed-codecs", "127.0.0.1:7100", "127.0.0.3")
+	registered.FRP.Server.Registration = &protocol.FRPRegistrationConfig{Bind: "127.0.0.1:7500", Credential: "observer"}
+	registered.FRP.Server.Options.TCPMux = new(false)
+	created := enqueue("mixed-codecs-setup", "ensure", registered)
+	if err = n.sync.cycle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repair := cmd("mixed-codecs-repair", "repair", registered, 0)
+	repair.Node, repair.RepairRevision = n.id, protocol.Digest([]byte("selected revision"))
+	if err = s.Enqueue(ctx, repair, repair.Actor); err != nil {
+		t.Fatal(err)
+	}
+	read := enqueue("mixed-codecs-read", "inspect", frpServerResource(registered.Instance, "127.0.0.1:7100", "127.0.0.3"))
+	other := enqueue("mixed-codecs-independent", "inspect", n.spec)
+	report.ResourceFeatures = []string{protocol.ResourceFeatureFRP, protocol.ResourceFeatureFRPOptions}
+	p, err = s.Poll(ctx, n.id, report)
+	if err != nil || created.Version != protocol.CommandFRPOptionsVersion || len(p.Commands) != 1 || p.Commands[0].ID != other.ID {
+		t.Fatal("registration gap lost behind optional repair", p.Commands, err)
+	}
+	for _, id := range []string{repair.ID, read.ID} {
+		if j, e := s.Job(ctx, id); e != nil || j.State != "queued" {
+			t.Fatal("unsupported queue changed", id, j.State, e)
+		}
+	}
+	report.NativeRepair, report.ResourceFeatures = true, protocol.ResourceFeatures()
+	p, err = s.Poll(ctx, n.id, report)
+	if err != nil || len(p.Commands) != 2 || p.Commands[0].ID != repair.ID || p.Commands[1].ID != other.ID {
+		t.Fatal("recovered peer did not receive the exact head and sibling in order", p.Commands, err)
+	}
 }
 
 func (a *frpFixtureAdapter) ObserveFRPRuntime(_ context.Context, v protocol.Resource) (engine.FRPRuntimeReading, error) {

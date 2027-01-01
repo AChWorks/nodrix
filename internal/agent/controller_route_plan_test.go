@@ -145,7 +145,7 @@ func testRoutePlanMTLS(t *testing.T, ctx context.Context, s *controller.Store, a
 	if len(v.Effects) != 2 || v.Effects[0].State != "verified" || v.Effects[1].State != "queued" {
 		t.Fatal("partial dispatch not visible", v.State)
 	}
-	a.sync.peerRouteTransition = false
+	a.sync.peerCommands.RouteTransition = false
 	must(a.sync.flush(ctx))
 	out, e := a.j.Outbox(ctx)
 	must(e)

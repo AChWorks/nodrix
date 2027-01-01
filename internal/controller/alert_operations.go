@@ -23,8 +23,12 @@ func (q AlertBrowseQuery) valid() bool {
 	return (q.Channel == "" || incidentText(q.Channel)) && (q.Policy == "" || incidentText(q.Policy)) &&
 		(q.Revision == "" || incidentText(q.Revision)) && (q.State == "" || validAlertDeliveryState(q.State)) && (q.Incident == "" || protocol.ValidDigest(q.Incident)) && q.Limit > 0 && q.Limit < math.MaxInt64
 }
+func AlertBrowseQueryFields() []string {
+	return []string{"channel", "policy", "revision", "state", "incident", "cursor", "limit"}
+}
+
 func ParseAlertBrowseQuery(raw string) (AlertBrowseQuery, error) {
-	v, err := historyValues(raw, "channel", "policy", "revision", "state", "incident", "cursor", "limit")
+	v, err := historyValues(raw, AlertBrowseQueryFields()...)
 	if err != nil {
 		return AlertBrowseQuery{}, err
 	}

@@ -184,8 +184,17 @@ func TelemetryKinds() []string {
 const TelemetryFeatureProbeDependencies = "probe_dependencies"
 const TelemetryFeatureTypedRouteAttachment = "typed_route_attachment"
 
+// A validated publication has at most one mandatory marker. Ordinary
+// kinds and probe dependency hints remain advisory.
+func (p TelemetryPublication) RequiredFeature() string {
+	if p.TypedRouteAttachment {
+		return TelemetryFeatureTypedRouteAttachment
+	}
+	return p.ResourceFeature
+}
+
 func (p TelemetryPublication) RequiresExtendedStorage() bool {
-	return p.TypedRouteAttachment || p.ResourceFeature != ""
+	return p.RequiredFeature() != ""
 }
 
 func TelemetryFeatures() []string {

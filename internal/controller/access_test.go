@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,6 +29,22 @@ func TestAccessCatalogAndScope(t *testing.T) {
 	reg, err := s.accessOperations(nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for kind, fields := range map[string][]string{
+		"nodes": {"node", "contact", "role", "group"}, "services": {"node"}, "jobs": {"node", "state", "engine", "since", "until"},
+		"resources": {"node", "engine"}, "connections": {"node", "state"}, "probe_definitions": {"node"},
+		"path_runs": {"node", "source", "destination", "direction", "workload", "dependency", "since", "until"},
+	} {
+		props := reg[kind].InputSchema.Properties
+		want := append(fields, "limit", "cursor", "q")
+		if len(props) != len(want) {
+			t.Fatalf("%s exposes %d fields, want %d", kind, len(props), len(want))
+		}
+		for _, k := range want {
+			if props[k] == nil {
+				t.Fatalf("%s missing %s", kind, k)
+			}
+		}
 	}
 	if len(reg) < 25 {
 		t.Fatal("incomplete operation catalog", len(reg))
@@ -315,27 +332,45 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	removeCatalog.Store(true)
 	call(tokenA, "recovery_catalog", recoveryBrowse{Catalog: ca}, 400)
 	removeCatalog.Store(false)
+	var exact BrowsePage[protocol.NodeInventory]
+	must(json.Unmarshal(call(tokenA, "nodes", map[string]string{"node": "node-c"}, 200), &exact))
+	if len(exact.Items) != 1 || exact.Items[0].Node != "node-c" {
+		t.Fatal("exact node filter", exact)
+	}
+	call(tokenA, "nodes", map[string]string{"node": "node-b"}, 403)
+	call(tokenA, "nodes", map[string]string{"engine": "frp"}, 400)
+	call(tokenA, "nodes", map[string]string{"engine": ""}, 400)
 	var nodes BrowsePage[protocol.NodeInventory]
-	must(json.Unmarshal(call(tokenA, "nodes", accessBrowse{Limit: 1}, 200), &nodes))
+	must(json.Unmarshal(call(tokenA, "nodes", BrowseQuery{Limit: 1}, 200), &nodes))
 	if len(nodes.Items) != 1 || nodes.Items[0].Node != "node-a" || nodes.NextCursor == "" {
 		t.Fatal("node scope or lookahead", nodes)
 	}
 	cursor := nodes.NextCursor
 	nodes = BrowsePage[protocol.NodeInventory]{}
-	must(json.Unmarshal(call(tokenA, "nodes", accessBrowse{Limit: 1, Cursor: cursor}, 200), &nodes))
+	must(json.Unmarshal(call(tokenA, "nodes", BrowseQuery{Limit: 1, Cursor: cursor}, 200), &nodes))
 	if len(nodes.Items) != 1 || nodes.Items[0].Node != "node-c" || nodes.NextCursor != "" {
 		t.Fatal("node pagination included foreign row", nodes)
 	}
-	call(tokenB, "nodes", accessBrowse{Limit: 1, Cursor: cursor}, 400)
+	call(tokenB, "nodes", BrowseQuery{Limit: 1, Cursor: cursor}, 400)
 	var resources BrowsePage[ResourceInventory]
-	must(json.Unmarshal(call(tokenA, "resources", accessBrowse{}, 200), &resources))
+	must(json.Unmarshal(call(tokenA, "resources", BrowseQuery{}, 200), &resources))
 	if len(resources.Items) != 2 || resources.Items[0].Node != "node-a" || resources.Items[0].Resource != "address:one" || resources.Items[1].Node != "node-b" || resources.Items[1].Resource != "address:two" {
 		t.Fatal("scope cross-product leak", resources)
 	}
 	var jobs BrowsePage[OperationSummary]
-	must(json.Unmarshal(call(tokenA, "jobs", accessBrowse{}, 200), &jobs))
+	must(json.Unmarshal(call(tokenA, "jobs", BrowseQuery{}, 200), &jobs))
 	if len(jobs.Items) != 2 {
 		t.Fatal("job scope leak", jobs)
+	}
+	var eng BrowsePage[OperationSummary]
+	must(json.Unmarshal(call(tokenA, "jobs", BrowseQuery{Engine: "address", Limit: 1}, 200), &eng))
+	if len(eng.Items) != 1 || eng.NextCursor == "" {
+		t.Fatal("engine pagination", eng)
+	}
+	call(tokenA, "jobs", BrowseQuery{Engine: "frp", Cursor: eng.NextCursor}, 400)
+	must(json.Unmarshal(call(tokenA, "jobs", BrowseQuery{Engine: "frp"}, 200), &eng))
+	if len(eng.Items) != 0 {
+		t.Fatal("unrelated jobs", eng)
 	}
 	call(tokenA, "job", accessID{"node-b-two"}, 403)
 	call(tokenA, "job", accessID{"nonexistent"}, 403)
@@ -462,6 +497,19 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if len(tools.Tools) < 25 {
 		t.Fatal("MCP discovery catalog", len(tools.Tools))
 	}
+	// The HTTPS cursor must work with the same identity and query via MCP.
+	next, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "nodes", Arguments: BrowseQuery{Limit: 1, Cursor: cursor}})
+	must(err)
+	nextBody, err := json.Marshal(next.StructuredContent)
+	must(err)
+	if next.IsError || !bytes.Contains(nextBody, []byte("node-c")) || bytes.Contains(nextBody, []byte("node-a")) {
+		t.Fatal("MCP scoped continuation")
+	}
+	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "nodes", Arguments: BrowseQuery{Node: "node-b"}})
+	must(err)
+	if !denied.IsError {
+		t.Fatal("MCP accepted an unauthorized node filter")
+	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "job", Arguments: accessID{prepared.ID}})
 	must(err)
 	if result.IsError {
@@ -547,13 +595,13 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	metaB.Node = "node-b"
 	call(tokenB, "node_metadata_save", metaB, 200)
 	var nodePage BrowsePage[protocol.NodeInventory]
-	must(json.Unmarshal(call(tokenB, "nodes", accessBrowse{Group: "edge", Limit: 1}, 200), &nodePage))
+	must(json.Unmarshal(call(tokenB, "nodes", BrowseQuery{Group: "edge", Limit: 1}, 200), &nodePage))
 	if len(nodePage.Items) != 1 || nodePage.Items[0].Node != "node-a" || nodePage.Items[0].Metadata.Revision != 2 || nodePage.NextCursor == "" {
 		t.Fatal("group inventory", nodePage)
 	}
-	call(tokenB, "nodes", accessBrowse{Group: "relay", Cursor: nodePage.NextCursor}, 400)
+	call(tokenB, "nodes", BrowseQuery{Group: "relay", Cursor: nodePage.NextCursor}, 400)
 	nodePage = BrowsePage[protocol.NodeInventory]{}
-	must(json.Unmarshal(call(tokenB, "nodes", accessBrowse{Search: "other"}, 200), &nodePage))
+	must(json.Unmarshal(call(tokenB, "nodes", BrowseQuery{Search: "other"}, 200), &nodePage))
 	if len(nodePage.Items) != 1 || nodePage.Items[0].Node != "node-a" {
 		t.Fatal("label search", nodePage)
 	}
@@ -607,6 +655,39 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	withPath.ID = "svc-path"
 	withPath.PathRunIDs = []string{path.ID}
 	call(tokenB, "service_save", withPath, 200)
+	// Compare the result rows, excluding the per-request timestamp and ID.
+	for _, tc := range []struct {
+		name  string
+		query BrowseQuery
+		count int
+	}{
+		{"nodes", BrowseQuery{Node: "node-a", Group: "edge", Search: "node-a"}, 1},
+		{"nodes", BrowseQuery{Node: "node-c", Group: "edge"}, 0},
+		{"nodes", BrowseQuery{Role: "agent", Contact: "revoked"}, 0},
+		{"resources", BrowseQuery{Node: "node-a", Engine: "address", Limit: 1}, 1},
+		{"jobs", BrowseQuery{Node: "node-a", Engine: "address", Limit: 1}, 1},
+		{"jobs", BrowseQuery{Engine: "frp"}, 0},
+		{"jobs", BrowseQuery{State: "queued", Since: "2099-01-01T00:00:00Z"}, 0},
+		{"services", BrowseQuery{Node: "never"}, 0},
+		{"connections", BrowseQuery{Node: "never", State: "active"}, 0},
+		{"probe_definitions", BrowseQuery{Node: "never"}, 0},
+		{"path_runs", BrowseQuery{Node: "node-b", Source: "node-a", Destination: "node-b", Direction: "a_to_b", Workload: "tcp", Until: "2099-01-01T00:00:00Z"}, 1},
+		{"path_runs", BrowseQuery{Since: "2099-01-01T00:00:00Z"}, 0},
+	} {
+		var httpPage BrowsePage[any]
+		must(json.Unmarshal(call(tokenB, tc.name, tc.query, 200), &httpPage))
+		got, e := timelineSession.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.query})
+		must(e)
+		encoded, e := json.Marshal(got.StructuredContent)
+		must(e)
+		var envelope struct {
+			Result BrowsePage[any] `json:"result"`
+		}
+		must(json.Unmarshal(encoded, &envelope))
+		if got.IsError || len(httpPage.Items) != tc.count || !reflect.DeepEqual(httpPage.Items, envelope.Result.Items) {
+			t.Fatalf("%s filters %+v: HTTP %d MCP %d expected %d", tc.name, tc.query, len(httpPage.Items), len(envelope.Result.Items), tc.count)
+		}
+	}
 	var catalogGrants []AccessGrant
 	for _, id := range []string{"svc-a", "svc-cross", "svc-path"} {
 		for _, op := range []string{"services", "service", "service_save"} {
@@ -621,12 +702,12 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	request(local, "POST", base+"/save", "", catalogClient, 200)
 	call(catalogToken, "node_metadata_save", metaB, 403)
 	nodePage = BrowsePage[protocol.NodeInventory]{}
-	must(json.Unmarshal(call(catalogToken, "nodes", accessBrowse{Group: "edge"}, 200), &nodePage))
+	must(json.Unmarshal(call(catalogToken, "nodes", BrowseQuery{Group: "edge"}, 200), &nodePage))
 	if len(nodePage.Items) != 1 || nodePage.Items[0].Node != "node-a" {
 		t.Fatal("group scoped listing leaked", nodePage)
 	}
 	var servicePage BrowsePage[ServiceSummary]
-	must(json.Unmarshal(call(catalogToken, "services", accessBrowse{Limit: 1}, 200), &servicePage))
+	must(json.Unmarshal(call(catalogToken, "services", BrowseQuery{Limit: 1}, 200), &servicePage))
 	if len(servicePage.Items) != 1 || servicePage.Items[0].ID != "svc-a" || servicePage.NextCursor != "" {
 		t.Fatal("service scope/paging leaked", servicePage)
 	}
@@ -686,7 +767,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 			var detail ConnectionDetail
 			must(json.Unmarshal(call(tok, "connection_detail", sel, 200), &detail))
 			var page BrowsePage[ConnectionSummary]
-			must(json.Unmarshal(call(tok, "connections", accessBrowse{Search: sel.ID}, 200), &page))
+			must(json.Unmarshal(call(tok, "connections", BrowseQuery{Search: sel.ID}, 200), &page))
 			if len(page.Items) != 1 {
 				t.Fatal("list")
 			}
@@ -933,7 +1014,7 @@ func TestNativeDelegatedAccess(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("stale MCP grant")
 	}
-	call(tokenA, "nodes", accessBrowse{Limit: 1, Cursor: cursor}, 400)
+	call(tokenA, "nodes", BrowseQuery{Limit: 1, Cursor: cursor}, 400)
 	// Rotation invalidates the previous bearer. Exact old change cannot
 	// replace new state, even if the old response was lost.
 	rotated, tokenNew := newChange(a.ID, grants)

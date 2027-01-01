@@ -66,9 +66,6 @@ func (m BackhaulMapping) Validate() error {
 	return nil
 }
 
-// NativePortSpecs preserves Backhaul's native compact wildcard ranges.
-// An explicitly scoped address range is represented as native individual
-// mappings, because upstream's range grammar has no address-qualified form.
 // NativeBindAt keeps the explicitly selected address family/spelling.
 // The canonical claims deliberately use conservative wildcard overlap.
 func (m BackhaulMapping) NativeBindAt(port uint16) string {
@@ -79,34 +76,45 @@ func (m BackhaulMapping) NativeBindAt(port uint16) string {
 	return net.JoinHostPort(host, strconv.Itoa(int(port)))
 }
 
-func (m BackhaulMapping) NativePortSpecs() []string {
-	a, end, err := m.Interval()
-	if err != nil {
-		return nil
-	}
-	// Only bare ports/ranges have native compact wildcard syntax.
-	// Explicit address-qualified ranges preserve each selected bind.
-	host, _, _ := net.SplitHostPort(m.NativeBindAt(a.Port()))
-	if host == "" && a.Port() != end {
-		entry := strconv.Itoa(int(a.Port())) + "-" + strconv.Itoa(int(end))
-		if m.Backend != "" {
-			entry += "=" + m.Backend
-		}
-		return []string{entry}
-	}
+// NativePortSpecs preserves Backhaul's native compact wildcard ranges.
+// An explicitly scoped address range is represented as native individual
+// mappings, because upstream's range grammar has no address-qualified form.
+func (b Backhaul) NativePortSpecs() []string {
 	var out []string
-	for n := int(a.Port()); n <= int(end); n++ {
-		port := strconv.Itoa(n)
-		entry := m.NativeBindAt(uint16(n))
-		if host == "" && m.Backend == "" {
-			out = append(out, port)
+	for _, m := range b.PortMappings() {
+		a, end, err := m.Interval()
+		if err != nil {
+			return nil
+		}
+		// Only bare ports/ranges have native compact wildcard syntax.
+		// Explicit address-qualified ranges preserve each selected bind.
+		host, _, _ := net.SplitHostPort(m.NativeBindAt(a.Port()))
+		if host == "" && a.Port() != end {
+			entry := strconv.Itoa(int(a.Port())) + "-" + strconv.Itoa(int(end))
+			if m.Backend != "" {
+				entry += "=" + m.Backend
+			}
+			out = append(out, entry)
 			continue
 		}
-		backend := m.Backend
-		if backend == "" {
-			backend = port
+		for n := int(a.Port()); n <= int(end); n++ {
+			port := strconv.Itoa(n)
+			// Retained single-entry snapshots compare the original TOML byte
+			// for byte on edits, including bare or zero-padded bind ports.
+			entry := m.Bind
+			if b.Native != nil {
+				entry = m.NativeBindAt(uint16(n))
+			}
+			if host == "" && m.Backend == "" {
+				out = append(out, port)
+				continue
+			}
+			backend := m.Backend
+			if backend == "" {
+				backend = port
+			}
+			out = append(out, entry+"="+backend)
 		}
-		out = append(out, entry+"="+backend)
 	}
 	return out
 }

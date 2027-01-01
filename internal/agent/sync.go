@@ -60,44 +60,31 @@ type Syncer struct {
 	telemetryAllowed atomic.Bool
 	// Advisory peer capabilities from the authenticated poll. A missing
 	// advertisement is not a new admission rule or a version lock.
-	telemetryCapabilities          atomic.Pointer[telemetryPeerCapabilities]
-	peerAgentRuntime               bool
-	peerTelemetryRuntime           bool
-	peerTelemetryChanges           bool
-	peerManagementPaths            bool
-	peerManagementChanges          bool
-	managementPaths                protocol.ManagementPathSelection
-	peerAgentUpdate                bool
-	peerAgentUpdateResolution      bool
-	updateReady                    chan agentUpdateTicket
-	runtimeIdentity                *protocol.AgentRuntimeIdentity
-	runtimeFailure                 string
-	peerProbeControl               bool
-	peerProbeCatalog               bool
-	peerLinkDiagnosis              bool
-	peerPathWorkload               bool
-	peerPathService                bool
-	peerNativeRepair               bool
-	peerRouteTransition            bool
-	peerRouteCancellation          bool
-	peerRouteRecovery              bool
-	peerTypedRouteAttachment       bool
-	peerResourceFeatures           []string
-	typedRouteCommandDeferred      bool
-	repairCommandDeferred          bool
-	routeTransitionDeferred        bool
-	peerPathSTLNativeReport        bool
-	catalogReady                   chan probeCatalogTicket
-	catalogTicket                  probeCatalogTicket
-	catalogProof                   atomic.Pointer[probeCatalogProof]
-	measurementReceiptDeferred     bool
-	nativeDiagnosisCommandDeferred bool
-	preparationMu                  sync.Mutex
-	preparation                    *activeEnginePreparation
-	preparationWG                  sync.WaitGroup
-	measureMu                      sync.Mutex
-	measureWG                      sync.WaitGroup
-	measurements                   map[string]activeMeasurement
+	telemetryCapabilities     atomic.Pointer[telemetryPeerCapabilities]
+	peerAgentRuntime          bool
+	peerTelemetryRuntime      bool
+	peerTelemetryChanges      bool
+	peerManagementPaths       bool
+	peerManagementChanges     bool
+	managementPaths           protocol.ManagementPathSelection
+	peerAgentUpdate           bool
+	peerAgentUpdateResolution bool
+	updateReady               chan agentUpdateTicket
+	runtimeIdentity           *protocol.AgentRuntimeIdentity
+	runtimeFailure            string
+	peerCommands              protocol.PollRequest
+	commandDeferred           bool
+	peerPathSTLNativeReport   bool
+	catalogReady              chan probeCatalogTicket
+	catalogTicket             probeCatalogTicket
+	catalogProof              atomic.Pointer[probeCatalogProof]
+	receiptDeferred           bool
+	preparationMu             sync.Mutex
+	preparation               *activeEnginePreparation
+	preparationWG             sync.WaitGroup
+	measureMu                 sync.Mutex
+	measureWG                 sync.WaitGroup
+	measurements              map[string]activeMeasurement
 }
 
 func NewSyncer(j *Journal, c SyncConfig) (*Syncer, error) {
@@ -308,31 +295,9 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerManagementChanges = v.AgentUpdate && v.ManagementChanges
 	s.peerAgentUpdate = v.AgentUpdate
 	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
-	s.peerProbeControl = v.ProbeControl
-	s.peerProbeCatalog = v.ProbeCatalog
-	s.peerLinkDiagnosis = v.LinkDiagnosis
-	s.peerPathWorkload = v.PathWorkload
-	s.peerPathService = v.PathWorkload && v.PathService
-	s.peerNativeRepair = v.NativeRepair
-	s.peerRouteTransition = v.RouteTransition
-	s.peerRouteCancellation = v.RouteTransition && v.RouteCancellation
-	s.peerRouteRecovery = v.RouteTransition && v.RouteCancellation && v.RouteRecovery
-	s.peerTypedRouteAttachment = v.TypedRouteAttachment
-	s.peerResourceFeatures = protocol.SharedResourceFeatures(v.ResourceFeatures)
+	s.peerCommands = v.CommandPoll()
 	s.peerPathSTLNativeReport = v.PathWorkload && v.PathSTLNativeReport
 	return nil
-}
-
-// Report-format negotiation does not authorize native execution.
-func (s *Syncer) acceptsPathReceipt(v Evidence) bool {
-	if !v.Command.IsPathWorkload() {
-		return true
-	}
-	if !s.peerPathWorkload || (v.Command.Action == protocol.PathServiceAction && !s.peerPathService) {
-		return false
-	}
-	p := v.Receipt.PathResult
-	return p == nil || p.Native == nil || p.Native.Executor != protocol.PathSTLExecutor || s.peerPathSTLNativeReport
 }
 
 func (s *Syncer) flushReceipts(ctx context.Context, oversized map[string]bool) error {
@@ -348,10 +313,7 @@ func (s *Syncer) flushReceipts(ctx context.Context, oversized map[string]bool) e
 		if oversized[scope] {
 			continue
 		}
-		// An older strict peer cannot admit the new typed configuration
-		// receipts. Preserve them and continue independent native receipts.
-		if (v.Command.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !v.Command.ResourceFeatureSupported(s.peerResourceFeatures) || (v.Command.IsRouteTransition() && (!s.peerRouteTransition || v.Command.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery)) || (v.Command.Action == "repair" && !s.peerNativeRepair) || (v.Command.Resource.Engine == "probe" && !s.peerProbeControl) ||
-			(v.Command.Action == "measure" && v.Command.Resource.Engine == "stl" && !s.peerLinkDiagnosis) || !s.acceptsPathReceipt(v) || (v.Receipt.CreationNativeIdentity != "" && !slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup)) || (v.Receipt.EnsureContinuity != "" && !slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureEnsureContinuity)) {
+		if !v.Command.ReceiptSupported(s.peerCommands, v.Receipt, s.peerPathSTLNativeReport) {
 			deferred = true
 			continue
 		}
@@ -364,7 +326,7 @@ func (s *Syncer) flushReceipts(ctx context.Context, oversized map[string]bool) e
 		if e = s.request(ctx, "POST", path, payload, nil); e != nil {
 			if v.Command.RequiresExtendedStorage() && (errors.Is(e, httpStatus(400)) || errors.Is(e, httpStatus(422))) {
 				deferred = true
-				slog.WarnContext(ctx, "extended resource receipt rejected; retained", append([]any{"operation", v.Command.ID, "resource", v.Command.Resource.Key()}, syncFailureAttrs(e)...)...)
+				slog.WarnContext(ctx, "extended resource receipt rejected; retained", append([]any{"operation", v.Command.ID, "resource", scope}, syncFailureAttrs(e)...)...)
 				continue
 			}
 			if errors.Is(e, httpStatus(http.StatusRequestEntityTooLarge)) {
@@ -377,7 +339,7 @@ func (s *Syncer) flushReceipts(ctx context.Context, oversized map[string]bool) e
 				continue
 			}
 			if errors.Is(e, httpStatus(409)) {
-				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "resource", v.Command.Resource.Key()}
+				attrs := []any{"node", s.j.node, "epoch", s.j.epoch, "operation", v.Command.ID, "resource", scope}
 				slog.ErrorContext(ctx, "receipt conflict retained", append(attrs, syncFailureAttrs(e)...)...)
 				continue
 			}
@@ -387,10 +349,10 @@ func (s *Syncer) flushReceipts(ctx context.Context, oversized map[string]bool) e
 			return sqliteFailure("sync.mark_receipt_sent", e)
 		}
 	}
-	if deferred && !s.measurementReceiptDeferred {
+	if deferred && !s.receiptDeferred {
 		slog.WarnContext(ctx, "typed operation receipts retained; Controller does not advertise the corresponding capability", "node", s.j.node)
 	}
-	s.measurementReceiptDeferred = deferred
+	s.receiptDeferred = deferred
 	return nil
 }
 func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
@@ -413,26 +375,17 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 		return e
 	}
 	var p protocol.PollResult
-	report := protocol.PollRequest{
-		Version: protocol.Version, Node: s.j.node, Epoch: s.j.epoch, WriterGeneration: s.j.writerGeneration,
-		ConfiguredAdapters: s.j.adapterRegistry().Configured(), ProbeControl: s.peerProbeControl && s.j.SupportsProbeControl(),
-	}
+	report := s.peerCommands
+	report.ConfiguredAdapters = s.j.adapterRegistry().Configured()
+	probes := s.j.SupportsProbeControl()
+	report.ProbeControl = report.ProbeControl && probes
+	report.ProbeCatalog = report.ProbeCatalog && probes
 	report.ProtectedHandoff = s.peerProtectedHandoff && s.j.supportsHandoffDelivery()
 	report.Runtime = s.runtimeReport(ctx)
 	report.ManagementChanges = s.peerManagementChanges && s.c.ManagementChanges && s.c.HandleUpdate != nil
 	report.TelemetryChanges = s.peerTelemetryChanges && s.c.TelemetryChanges && s.c.HandleUpdate != nil
 	report.AgentUpdate = s.peerAgentUpdate && s.c.HandleUpdate != nil && report.Runtime != nil
 	report.AgentUpdateResolution = s.peerAgentUpdateResolution && s.c.HandleUpdate != nil && report.Runtime == nil
-	report.ProbeCatalog = s.peerProbeCatalog && s.j.SupportsProbeControl()
-	report.LinkDiagnosis = s.peerLinkDiagnosis
-	report.PathWorkload = s.peerPathWorkload
-	report.PathService = s.peerPathService
-	report.NativeRepair = s.peerNativeRepair
-	report.RouteTransition = s.peerRouteTransition
-	report.RouteCancellation = s.peerRouteCancellation
-	report.RouteRecovery = s.peerRouteRecovery
-	report.TypedRouteAttachment = s.peerTypedRouteAttachment
-	report.ResourceFeatures = s.peerResourceFeatures
 	supportsFRP := slices.Contains(report.ResourceFeatures, protocol.ResourceFeatureFRP)
 	if report.PathWorkload {
 		report.PathReady = s.pathReadiness()
@@ -470,53 +423,30 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	for _, id := range p.CancelRouteTransitions {
 		canceled[id] = true
 	}
-	deferredNative, deferredRepair, deferredRoute, deferredTypedRoute := false, false, false, false
+	deferred := false
 	for _, c := range p.Commands {
-		if (c.UsesTypedAttachment() && !s.peerTypedRouteAttachment) || !c.ResourceFeatureSupported(s.peerResourceFeatures) {
-			if !deferredTypedRoute && !s.typedRouteCommandDeferred {
-				slog.WarnContext(ctx, "extended resource command deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)
-			}
-			deferredTypedRoute = true
-			continue
-		}
-		// Decode success is not semantic validation. Reject malformed
-		// negotiated route commands before reading their typed fields;
-		// the journal must never receive an invalid effect or receipt.
 		if c.IsRouteTransition() && c.Validate() != nil {
 			slog.WarnContext(ctx, "invalid remote route command", "node", s.j.node, "operation", c.ID)
 			continue
 		}
-		if c.IsRouteTransition() && (!s.peerRouteTransition || c.RouteTransition.RecoverySHA256 != "" && !s.peerRouteRecovery) {
-			if !deferredRoute && !s.routeTransitionDeferred {
-				slog.WarnContext(ctx, "route transition deferred; compatible Controller required", "node", s.j.node, "operation", c.ID)
+		compatible := c.Dispatch(report, canceled[c.ID]) == protocol.DispatchReady
+		if !compatible {
+			if !deferred && !s.commandDeferred {
+				slog.WarnContext(ctx, "command deferred; compatible peer required", "node", s.j.node, "operation", c.ID, "resource", c.Scope(), "action", c.Action)
 			}
-			deferredRoute = true
-			continue
+			deferred = true
 		}
-		if c.Action == "repair" && !s.peerNativeRepair {
-			if !deferredRepair && !s.repairCommandDeferred {
-				slog.WarnContext(ctx, "repair deferred; compatible Controller required for retained operation", "node", s.j.node, "operation", c.ID, "resource", c.Resource.Key())
-			}
-			deferredRepair = true
-			continue
-		}
+		// An exact cancellation of an already running measurement must
+		// still reach its worker, even when a new attempt cannot start.
 		if c.IsPathWorkload() {
-			s.dispatchPath(ctx, c, p.PathDispatch[c.ID], pollStart, canceled[c.ID], s.peerPathWorkload && (c.Action != protocol.PathServiceAction || s.peerPathService))
+			s.dispatchPath(ctx, c, p.PathDispatch[c.ID], pollStart, canceled[c.ID], compatible)
 			continue
 		}
 		if c.Action == "measure" {
-			// A legacy Controller may dispatch an already retained new
-			// measurement after an ordinary rollback. Do not launch it
-			// while the authenticated peer cannot accept its receipt.
-			// An admitted attempt may finish, or receive its exact cancel.
-			compatible := c.Resource.Engine != "stl" || s.peerLinkDiagnosis
-			if !compatible {
-				if !deferredNative && !s.nativeDiagnosisCommandDeferred {
-					slog.WarnContext(ctx, "native diagnosis command deferred; compatible Controller required for retained operation", "node", s.j.node, "operation", c.ID, "resource", c.Resource.Key())
-				}
-				deferredNative = true
-			}
 			s.dispatchMeasurement(ctx, c, canceled[c.ID], compatible)
+			continue
+		}
+		if !compatible {
 			continue
 		}
 		if activePreparation.blocks(c) {
@@ -534,7 +464,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			defer func() { <-sem }()
 			op, cancel := context.WithTimeout(ctx, s.c.EffectTimeout)
 			defer cancel()
-			r, e := s.j.executeWithPreparation(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID], slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureCreationCleanup), slices.Contains(s.peerResourceFeatures, protocol.ResourceFeatureEnsureContinuity), prepareDeferred, p.CreationMaterials[c.ID])
+			r, e := s.j.executeWithPreparation(op, c, "remote", nil, false, c.IsRouteTransition() && canceled[c.ID], slices.Contains(report.ResourceFeatures, protocol.ResourceFeatureCreationCleanup), slices.Contains(report.ResourceFeatures, protocol.ResourceFeatureEnsureContinuity), prepareDeferred, p.CreationMaterials[c.ID])
 			if errors.Is(e, errEnginePreparationDeferred) {
 				deferredMu.Lock()
 				deferredPreparation[c.ID] = true
@@ -548,10 +478,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 			slog.Info("local operation result", "operation", r.ID, "resource", r.Resource, "state", r.State, "detail", r.Detail)
 		}(c)
 	}
-	s.nativeDiagnosisCommandDeferred = deferredNative
-	s.repairCommandDeferred = deferredRepair
-	s.routeTransitionDeferred = deferredRoute
-	s.typedRouteCommandDeferred = deferredTypedRoute
+	s.commandDeferred = deferred
 	wg.Wait()
 	if err := s.flushReceipts(ctx, oversized); err != nil {
 		return err

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -243,5 +245,89 @@ func TestBackhaulDiagnosticReadbackSeparateFromActivation(t *testing.T) {
 	r, ok, _ = readBackhaulListeners(web+"tcp LISTEN 0 8 0.0.0.0:6061 *:* users:((\"backhaul\",pid=123,fd=5))\n", v, 123)
 	if !ok || r.Control.State != "not_applicable" || r.Diagnostics[1].Listener.State != "verified" {
 		t.Fatal("client diagnostic projection", r, ok)
+	}
+}
+
+func TestBackhaulActivationDetailTracksListenerEvidence(t *testing.T) {
+	const control = "tcp LISTEN 0 8 127.0.0.1:19000 *:* users:((\"backhaul\",pid=123,fd=3))\n"
+	const tunnel = "udp UNCONN 0 0 127.0.0.1:19000 *:* users:((\"backhaul\",pid=123,fd=4))\n"
+	const first = "tcp LISTEN 0 8 127.0.0.1:19001 *:* users:((\"backhaul\",pid=123,fd=5))\n"
+	for _, tc := range []struct {
+		name, transport, raw, want string
+		mapped, exact              bool
+	}{
+		{"control only", "tcp", control, "control listener verified; no entry mappings configured", false, true},
+		{"tunnel only", "udp", control + tunnel, "control and UDP tunnel listeners verified; no entry mappings configured", false, true},
+		{"waiting for tunnel", "udp", control, "UDP tunnel listener absent", false, true},
+		{"partial range", "tcp", control + first, "entry listener coverage partial", true, true},
+		{"unreliable inventory", "tcp", control + "malformed\n", "listener inventory incomplete", false, true},
+		{"missing control unknown", "tcp", "malformed\n", "listener inventory incomplete", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := backhaulRuntimeSpec()
+			v.Backhaul.Transport, v.Backhaul.Entry, v.Backhaul.Backend, v.Backhaul.UDP = tc.transport, "", "", false
+			v.Backhaul.Native = &protocol.BackhaulNativeConfig{}
+			if tc.mapped {
+				v.Backhaul.Native.Mappings = []protocol.BackhaulMapping{{Bind: "127.0.0.1:19001", EndPort: 19002}}
+			}
+			f := &runtimeReadbackFixture{props: map[string]string{"ActiveState": "active", "UnitFileState": "enabled", "MainPID": "123"}, exists: true, raw: tc.raw}
+			o, r, err := readBackhaulRuntime(context.Background(), v, "fixture", "fixture", f, false, func() error { return nil })
+			if err != nil || o.Exact != tc.exact || !strings.Contains(o.Detail, tc.want) || strings.Contains(o.Detail, "entry listeners verified") || !strings.Contains(o.Detail, "not measured") {
+				t.Fatalf("observation=%+v listeners=%+v error=%v", o, r.Listeners, err)
+			}
+		})
+	}
+}
+
+func TestBackhaulEffectiveMappingRendering(t *testing.T) {
+	v := backhaulRuntimeSpec()
+	v.Backhaul.Entry = "127.0.0.1:019001"
+	cfg, err := renderBackhaul(v, "fixture", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Editing an owned snapshot compares the previous TOML byte for byte.
+	const retained = `[server]
+transport = "tcp"
+token = "fixture"
+skip_optz = true
+log_level = "info"
+bind_addr = "127.0.0.1:19000"
+accept_udp = true
+ports = ["127.0.0.1:019001=localhost:19002"]
+pprof = false
+sniffer = false
+web_port = 0
+`
+	if string(cfg) != retained {
+		t.Fatal("retained single-mapping rendering changed")
+	}
+	v.Backhaul.Native = &protocol.BackhaulNativeConfig{Mappings: v.Backhaul.PortMappings(), Options: protocol.BackhaulOptions{SkipOptz: bhFixturePtr(false), WebPort: bhFixturePtr(uint16(0))}}
+	v.Backhaul.Entry, v.Backhaul.Backend = "", ""
+	for _, tc := range []struct {
+		mode     string
+		udp      bool
+		mappings []protocol.BackhaulMapping
+		ports    string
+	}{
+		{"tcp", true, v.Backhaul.Native.Mappings, "\"127.0.0.1:19001=localhost:19002\""},
+		{"tcp", false, nil, ""},
+		{"udp", false, []protocol.BackhaulMapping{{Bind: "127.0.0.1:19001", EndPort: 19002}, {Bind: "20000", EndPort: 20002, Backend: "9100"}}, "\"127.0.0.1:19001=19001\", \"127.0.0.1:19002=19002\", \"20000-20002=9100\""},
+	} {
+		v.Backhaul.Transport, v.Backhaul.UDP, v.Backhaul.Native.Mappings = tc.mode, tc.udp, tc.mappings
+		cfg, err = renderBackhaul(v, "fixture", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(cfg)
+		if !strings.Contains(text, "ports = ["+tc.ports+"]\n") {
+			t.Fatalf("incorrect native mappings, want %s", tc.ports)
+		}
+		if !strings.Contains(text, "skip_optz = false\n") || !strings.Contains(text, "web_port = 0\n") || strings.Contains(text, "log_level") {
+			t.Fatal("omitted and explicit zero/false options must remain distinct")
+		}
+		if strings.Contains(text, "accept_udp = ") != (tc.mode == "tcp") || tc.mode == "tcp" && !strings.Contains(text, "accept_udp = "+strconv.FormatBool(tc.udp)+"\n") {
+			t.Fatalf("incorrect native mapping or option rendering for %s, UDP forwarding %t", tc.mode, tc.udp)
+		}
 	}
 }

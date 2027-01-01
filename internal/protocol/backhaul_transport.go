@@ -1,8 +1,10 @@
 package protocol
 
 import (
+	"cmp"
 	"errors"
 	"net/netip"
+	"slices"
 )
 
 const (
@@ -196,7 +198,7 @@ func (b Backhaul) Validate() error {
 		addr    netip.AddrPort
 		end     uint16
 	}
-	var parsed []interval
+	parsed := make([]interval, 0, len(bindings))
 	for _, bind := range bindings {
 		endpoint, err := ParseBindEndpoint(bind.Endpoint)
 		if err != nil {
@@ -206,13 +208,32 @@ func (b Backhaul) Validate() error {
 		if end == 0 {
 			end = endpoint.Port()
 		}
-		for _, other := range parsed {
-			if bind.Network == other.network && endpoint.Port() <= other.end && other.addr.Port() <= end &&
-				(endpoint.Addr().IsUnspecified() || other.addr.Addr().IsUnspecified() || endpoint.Addr() == other.addr.Addr()) {
-				return errors.New("Backhaul native listener binds overlap")
-			}
-		}
 		parsed = append(parsed, interval{bind.Network, endpoint, end})
+	}
+	// Sweep an independent projection so rendering and evidence retain
+	// mapping order. At each start, a wildcard intersects any active bind;
+	// a specific address intersects only itself or an active wildcard.
+	slices.SortFunc(parsed, func(a, b interval) int {
+		return cmp.Or(cmp.Compare(a.network, b.network), cmp.Compare(a.addr.Port(), b.addr.Port()))
+	})
+	var network string
+	var anyEnd, wildcardEnd uint16
+	specific := make(map[netip.Addr]uint16)
+	for _, x := range parsed {
+		if network != x.network {
+			network, anyEnd, wildcardEnd = x.network, 0, 0
+			clear(specific)
+		}
+		addr, start := x.addr.Addr(), x.addr.Port()
+		if start <= wildcardEnd || start <= specific[addr] || addr.IsUnspecified() && start <= anyEnd {
+			return errors.New("Backhaul native listener binds overlap")
+		}
+		anyEnd = max(anyEnd, x.end)
+		if addr.IsUnspecified() {
+			wildcardEnd = x.end
+		} else {
+			specific[addr] = x.end
+		}
 	}
 	return nil
 }

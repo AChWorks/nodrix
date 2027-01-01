@@ -219,7 +219,7 @@ func testDelegatedCreationWorkflow(t *testing.T, ctx context.Context, s *Store, 
 		_, e = s.SaveAccessClient(ctx, c, owner)
 		must(e)
 		var page BrowsePage[ConnectionSummary]
-		must(json.Unmarshal(call(tok, "connections", accessBrowse{Search: d.WorkflowID}, 200), &page))
+		must(json.Unmarshal(call(tok, "connections", BrowseQuery{Search: d.WorkflowID}, 200), &page))
 		if len(page.Items) != 1 || page.Items[0].Kind != "workflow" || page.Items[0].ManageAllowed != tc.manage {
 			t.Fatalf("%s: incorrect workflow destination projection: %+v", tc.name, page.Items)
 		}
@@ -628,17 +628,17 @@ func testDelegatedConnections(t *testing.T, ctx context.Context, s *Store, call 
 	_, err := s.SaveAccessClient(ctx, client, "fixture-owner")
 	must(err)
 	var page BrowsePage[ConnectionSummary]
-	must(json.Unmarshal(call(token, "connections", accessBrowse{Search: "catalog-conn", Limit: 1}, 200), &page))
+	must(json.Unmarshal(call(token, "connections", BrowseQuery{Search: "catalog-conn", Limit: 1}, 200), &page))
 	if len(page.Items) != 1 || page.Items[0].ID != "catalog-conn-a" || page.NextCursor == "" {
 		t.Fatal("scoped first page", page)
 	}
 	cursor := page.NextCursor
 	page = BrowsePage[ConnectionSummary]{}
-	must(json.Unmarshal(call(token, "connections", accessBrowse{Search: "catalog-conn", Limit: 1, Cursor: cursor}, 200), &page))
+	must(json.Unmarshal(call(token, "connections", BrowseQuery{Search: "catalog-conn", Limit: 1, Cursor: cursor}, 200), &page))
 	if len(page.Items) != 1 || page.Items[0].ID != "catalog-conn-c" || page.NextCursor != "" {
 		t.Fatal("foreign row consumed lookahead", page)
 	}
-	call(ownerToken, "connections", accessBrowse{Search: "catalog-conn", Limit: 1, Cursor: cursor}, 400)
+	call(ownerToken, "connections", BrowseQuery{Search: "catalog-conn", Limit: 1, Cursor: cursor}, 400)
 	call(token, "connection_detail", ConnectionSelection{Kind: "group", ID: "catalog-conn-b"}, 403)
 	call(token, "connection_detail", ConnectionSelection{Kind: "group", ID: "catalog-conn-a"}, 200)
 	// Listing and detail are independently granted over every member, not
@@ -659,7 +659,7 @@ func testDelegatedConnections(t *testing.T, ctx context.Context, s *Store, call 
 		_, err = s.SaveAccessClient(ctx, c, "fixture-owner")
 		must(err)
 		var result BrowsePage[ConnectionSummary]
-		must(json.Unmarshal(call(tok, "connections", accessBrowse{Search: "catalog-conn-b"}, 200), &result))
+		must(json.Unmarshal(call(tok, "connections", BrowseQuery{Search: "catalog-conn-b"}, 200), &result))
 		if len(result.Items) != 1 || result.Items[0].ID != "catalog-conn-b" || result.Items[0].ManageAllowed != tc.allowed {
 			t.Fatalf("%s: incorrect list/detail grant projection: %+v", tc.id, result.Items)
 		}
@@ -692,7 +692,7 @@ func testDelegatedConnections(t *testing.T, ctx context.Context, s *Store, call 
 		t.Fatal("direct metadata update", saved)
 	}
 	page = BrowsePage[ConnectionSummary]{}
-	must(json.Unmarshal(call(dt, "connections", accessBrowse{Search: "catalog-conn", Limit: 1}, 200), &page))
+	must(json.Unmarshal(call(dt, "connections", BrowseQuery{Search: "catalog-conn", Limit: 1}, 200), &page))
 	if len(page.Items) != 1 || page.Items[0].ID != direct.ID || page.NextCursor != "" {
 		t.Fatal("direct scope", page)
 	}

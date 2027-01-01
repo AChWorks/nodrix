@@ -37,7 +37,7 @@ func (c *operatorConsole) operationSummary(action string, raw []byte) bool {
 			return false
 		}
 		c.line("Recorded operation:", "عملیات ثبت‌شده:")
-		fmt.Fprintf(c.out, "%s · %s · %s / %s · %s\n", safe(job.Command.Action), safe(job.Command.ID), safe(job.Command.Node), safe(job.Command.Resource.Key()), safe(job.State))
+		fmt.Fprintf(c.out, "%s · %s · %s / %s · %s\n", safe(job.Command.Action), safe(job.Command.ID), safe(job.Command.Node), safe(job.Command.Scope()), safe(job.State))
 		if job.Receipt == nil {
 			c.line("No Agent receipt recorded; state alone does not establish a native effect.", "رسید Agent ثبت نشده است؛ وضعیت به‌تنهایی اجرای بومی را ثابت نمی‌کند.")
 		} else {

@@ -121,6 +121,26 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 	_, err = s.db.Exec(ctx, `UPDATE jobs SET created_at=CASE command->'path_workload'->>'run_id' WHEN 'one' THEN '2026-01-01T00:00:00Z'::timestamptz WHEN 'two' THEN '2026-01-02T00:00:00Z'::timestamptz ELSE '2026-01-03T00:00:00Z'::timestamptz END WHERE command->'path_workload' IS NOT NULL`)
 	must(err)
 	q := BrowseQuery{Source: "b", Destination: "a", Direction: "b_to_a", Workload: "udp", Since: "2026-01-01T00:00:00Z", Until: "2026-01-03T00:00:00Z", Limit: 1}
+	// PostgreSQL stores microseconds. Both half-open comparisons must
+	// preserve the caller's intent even one nanosecond after a stored key.
+	const boundary = "2026-01-02T00:00:00.000000001Z"
+	for _, tc := range []struct {
+		q          BrowseQuery
+		runs, jobs int
+	}{
+		{BrowseQuery{Since: "2026-01-02T00:00:00Z"}, 2, 8},
+		{BrowseQuery{Until: "2026-01-02T00:00:00Z"}, 1, 4},
+		{BrowseQuery{Since: boundary}, 1, 4},
+		{BrowseQuery{Until: boundary}, 2, 8},
+	} {
+		runs, e := s.ListPathRuns(ctx, tc.q)
+		must(e)
+		jobs, e := s.ListJobs(ctx, tc.q)
+		must(e)
+		if len(runs.Items) != tc.runs || len(jobs.Items) != tc.jobs {
+			t.Errorf("bounds %+v: runs=%d jobs=%d, want %d and %d", tc.q, len(runs.Items), len(jobs.Items), tc.runs, tc.jobs)
+		}
+	}
 	batch, results, err := s.PathRunResults(ctx, BrowseQuery{Limit: 2})
 	must(err)
 	if len(batch.Items) != 2 || len(results) != 2 {

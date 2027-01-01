@@ -108,7 +108,7 @@ func testRepairMTLS(t *testing.T, ctx context.Context, s *controller.Store, n *f
 	// The repair was committed on the Controller but the Agent retained
 	// its exact receipt. A legacy capability session must defer it.
 	job(c.ID, "verified")
-	n.sync.peerNativeRepair = false
+	n.sync.peerCommands.NativeRepair = false
 	must(n.sync.flush(ctx))
 	outbox, err := n.j.Outbox(ctx)
 	must(err)

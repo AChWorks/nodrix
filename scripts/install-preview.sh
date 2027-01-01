@@ -71,9 +71,6 @@ main() {
     local version='v1.0.0-preview.5'
     local digest='276490ea08000dbb9ce7eef86516e219b1a4e9fe8dbdf310c2df118317ab47f3'
     local asset='install-controller-linux-amd64.sh'
-    # This verified release supports native first-install domain ACME.
-    # Keep capability selection bound to the exact published pin.
-    local native_domain_setup=true
     local ip stage observed domain port origin answer method cert key
     local -a admin=()
     if [[ ${1:-} == --help ]]; then
@@ -82,11 +79,7 @@ main() {
             'For unattended or NAT/custom endpoints, supply -ip SERVER_IP and native options.' \
             'Use -- -help for native setup options (no installation).' \
             'For Agent installation and existing deployments, see the Operations guide.'
-        if [[ $native_domain_setup == true ]]; then
-            printf '%s\n' 'Domain HTTPS supports automatic TLS on public port 443, an existing HTTPS ingress, or an existing certificate.'
-        else
-            printf '%s\n' 'An optional domain uses an existing HTTPS ingress or certificate in this published Preview.'
-        fi
+        printf '%s\n' 'Domain HTTPS supports automatic TLS on public port 443, an existing HTTPS ingress, or an existing certificate.'
         return
     fi
     if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
@@ -126,16 +119,16 @@ main() {
             if [[ $port != 443 ]]; then origin="$origin:$port"; fi
             printf '\nSelected dashboard URL: %s\n' "$origin" >&2
             printf '%s\n' 'Choose how HTTPS is provided:' >&2
-            if [[ $native_domain_setup == true && $port == 443 ]]; then
+            if [[ $port == 443 ]]; then
                 printf '%s\n' '  1. Automatic TLS (recommended): NODRIX obtains a certificate; DNS and public TCP 443 must reach this server.' >&2
             else
-                printf '%s\n' '  Automatic TLS is unavailable for the selected release/public port. Use public 443 with a supported release, or choose an existing certificate/ingress.' >&2
+                printf '%s\n' '  Automatic TLS is unavailable on the selected public port. Use public 443, or choose an existing certificate/ingress.' >&2
             fi
             printf '%s\n' \
                 '  2. Existing HTTPS ingress: an already configured same-host reverse proxy handles public TLS.' \
                 '  3. Existing certificate: NODRIX serves HTTPS directly using your certificate and key.' >&2
             while true; do
-                if [[ $native_domain_setup == true && $port == 443 ]]; then
+                if [[ $port == 443 ]]; then
                     read_choice 'HTTPS method [1]: ' method || return 1
                     method=${method:-1}
                 else
@@ -143,8 +136,8 @@ main() {
                 fi
                 case "$method" in
                     1)
-                        [[ $native_domain_setup == true && $port == 443 ]] && break
-                        printf '%s\n' 'Automatic TLS requires public TCP 443 and a supporting release. No installation applied.' >&2
+                        [[ $port == 443 ]] && break
+                        printf '%s\n' 'Automatic TLS requires public TCP 443. No installation applied.' >&2
                         ;;
                     2|3) break ;;
                     *) printf '%s\n' 'Select a listed HTTPS method. No installation applied.' >&2 ;;

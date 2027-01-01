@@ -6,8 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/AChWorks/nodrix/internal/diagnostic"
-	"github.com/AChWorks/nodrix/internal/localapi"
 	"io"
 	"net"
 	"net/http"
@@ -16,19 +14,17 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
 )
 
 type opsOptions struct {
-	rollup, maxGap                                                                             string
-	address, replacement                                                                       string
-	group, serviceRevision                                                                     string
-	runID                                                                                      string
-	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
-	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                          string
-	sourceAge, receiptAge, contactAge                                                          string
-	policyID, policyRevision, incidentDomain, afterSequence, channel, afterAttempt, incidentID string
-	limit                                                                                      int64
-	timeout                                                                                    time.Duration
+	socket, node, id string
+	filters          url.Values
+	limit            int64
+	timeout          time.Duration
 }
 
 // The route and its input and outcome contract also drive ops -help.
@@ -182,6 +178,12 @@ func printOpsUsage(w io.Writer) {
 			if strings.Contains(path, "{id}") {
 				b.WriteString("  (-id)")
 			}
+			if fields := opsQueryFields(name); len(fields) > 0 {
+				for i, key := range fields {
+					fields[i] = "-" + opsFilterFlag(name, key)
+				}
+				b.WriteString("  [" + strings.Join(fields, " ") + "]")
+			}
 			switch name {
 			case "address-review":
 				b.WriteString("  (-address)")
@@ -202,6 +204,108 @@ func printOpsUsage(w io.Writer) {
 	fmt.Fprintln(w, "Revoke selected node:", names(revokes), "- use -node before action")
 }
 
+func opsListKind(action string) string {
+	if action == "connection-credential-references" {
+		return "resources"
+	}
+	return strings.ReplaceAll(action, "-", "_")
+}
+
+// Query keys serve both help and request construction. Path identities
+// are consumed separately and never copied into unrelated query strings.
+func opsQueryFields(action string) []string {
+	switch action {
+	case "access-list", "human-accounts", "human-connections", "streams":
+		return []string{"cursor", "limit"}
+	case "address-review":
+		return []string{"address", "replacement", "cursor", "limit"}
+	case "service":
+		return []string{"revision"}
+	case "authority", "path-dependency":
+		return []string{"node", "resource"}
+	case "probes":
+		return controller.ProbeQueryFields()
+	case "probe", "probe-health", "capabilities":
+		return []string{"source_age", "receipt_age", "contact_age"}
+	case "route-plan":
+		return []string{"run_id"}
+	case "incidents":
+		return controller.IncidentBrowseQueryFields()
+	case "incident-transitions":
+		return controller.IncidentTimelineQueryFields()
+	case "alert-deliveries":
+		return controller.AlertBrowseQueryFields()
+	case "alert-delivery":
+		return []string{"after_attempt", "limit"}
+	case "capacity":
+		return []string{"from", "until", "order", "cursor", "limit"}
+	case "history":
+		return []string{"resource", "stream", "basis", "from", "until", "order", "rollup", "max_gap", "cursor", "limit"}
+	case "local-resource":
+		return []string{"key"}
+	}
+	return controller.BrowseFields(opsListKind(action))
+}
+
+func opsFilterFlag(action, key string) string {
+	switch key {
+	case "since":
+		return "from"
+	case "key":
+		return "resource"
+	case "kind":
+		return "probe-kind"
+	case "revision":
+		if action == "service" {
+			return "service-revision"
+		}
+	}
+	return strings.ReplaceAll(key, "_", "-")
+}
+
+// Use only explicitly supplied flags. Unknown filters must not broaden a
+// request silently. Keep the existing -from spelling for the since field.
+func opsQueryValues(action string, f *flag.FlagSet) (url.Values, error) {
+	kind := opsListKind(action)
+	cmd, ok := opsCommands[action]
+	if !ok {
+		return nil, errors.New("unknown operation; see nodrix ops -help")
+	}
+	// POST operations use path identities and typed input, not list
+	// filters. Keep their existing submission and failure semantics.
+	if cmd.kind.method != http.MethodGet {
+		return nil, nil
+	}
+	fields := opsQueryFields(action)
+	values := url.Values{}
+	var err error
+	f.Visit(func(flag *flag.Flag) {
+		if err != nil || flag.Name == "socket" || flag.Name == "timeout" || strings.Contains(cmd.path, "{"+flag.Name+"}") {
+			return
+		}
+		for _, key := range fields {
+			if flag.Name != opsFilterFlag(action, key) {
+				continue
+			}
+			value := flag.Value.String()
+			if key != "limit" || value != "0" {
+				values.Set(key, value)
+			}
+			return
+		}
+		err = fmt.Errorf("-%s is not a filter for %s; see nodrix ops -help", flag.Name, action)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if controller.BrowseFields(kind) != nil {
+		if _, err := controller.ParseBrowseQuery(kind, values.Encode()); err != nil {
+			return nil, fmt.Errorf("invalid %s filter; see nodrix ops -help", action)
+		}
+	}
+	return values, nil
+}
+
 func (o opsOptions) request(action string) (string, string, error) {
 	cmd, ok := opsCommands[action]
 	path := cmd.path
@@ -216,122 +320,24 @@ func (o opsOptions) request(action string) (string, string, error) {
 	}
 	path = strings.ReplaceAll(path, "{node}", url.PathEscape(o.node))
 	path = strings.ReplaceAll(path, "{id}", url.PathEscape(o.id))
-	q := url.Values{}
-	add := func(k, v string) {
-		if v != "" {
-			q.Set(k, v)
-		}
-	}
-	pageSize := func() {
-		if o.limit > 0 {
-			q.Set("limit", fmt.Sprint(o.limit))
-		}
-	}
-	page := func() {
-		add("cursor", o.cursor)
-		pageSize()
-	}
-	list := func() {
-		add("q", o.search)
-		page()
-	}
+	q := o.filters
 	switch action {
-	case "access-list", "human-accounts", "human-connections":
-		page()
-	case "nodes":
-		list()
-		add("group", o.group)
 	case "address-review":
-		if o.address == "" {
+		if q.Get("address") == "" {
 			return "", "", errors.New("supply -address before the action")
 		}
-		add("address", o.address)
-		add("replacement", o.replacement)
-		page()
-	case "services":
-		list()
-	case "service":
-		add("revision", o.serviceRevision)
-	case "resources", "connection-credential-references":
-		list()
-		add("node", o.node)
-		add("engine", o.engine)
-	case "jobs", "connections":
-		if action == "jobs" {
-			add("since", o.from)
-			add("until", o.until)
-		}
-		list()
-		add("node", o.node)
-		add("state", o.state)
 	case "authority", "path-dependency":
-		if o.node == "" || o.resource == "" {
+		if q.Get("node") == "" || q.Get("resource") == "" {
 			return "", "", errors.New("supply -node and -resource before the action")
 		}
-		add("node", o.node)
-		add("resource", o.resource)
-	case "probe-definitions", "path-runs", "creation-pairs":
-		list()
-		add("node", o.node)
-	case "probes", "probe", "probe-health", "capabilities":
-		add("source_age", o.sourceAge)
-		add("receipt_age", o.receiptAge)
-		add("contact_age", o.contactAge)
-		if action == "probes" {
-			add("source_group", o.sourceGroup)
-			add("target_group", o.targetGroup)
-			add("kind", o.probeKind)
-			add("source_network", o.sourceNetwork)
-			add("target_network", o.targetNetwork)
-			add("node", o.node)
-			add("id", o.id)
-			page()
-		}
-	case "route-plan":
-		add("run_id", o.runID)
-	case "incidents", "incident-transitions":
-		add("policy", o.policyID)
-		add("revision", o.policyRevision)
-		if action == "incidents" {
-			add("node", o.node)
-			add("resource", o.resource)
-			page()
-		} else {
-			if o.policyID == "" || o.policyRevision == "" || o.incidentDomain == "" {
-				return "", "", errors.New("supply -policy, -revision and -domain before the action")
-			}
-			add("domain", o.incidentDomain)
-			add("after_sequence", o.afterSequence)
-			pageSize()
-		}
-	case "alert-deliveries":
-		add("channel", o.channel)
-		add("incident", o.incidentID)
-		add("policy", o.policyID)
-		add("revision", o.policyRevision)
-		add("state", o.state)
-		page()
-	case "alert-delivery":
-		add("after_attempt", o.afterAttempt)
-		pageSize()
-	case "streams", "history", "capacity":
-		page()
-		if action != "streams" {
-			add("from", o.from)
-			add("until", o.until)
-		}
-		if action == "history" {
-			add("resource", o.resource)
-			add("stream", o.stream)
-			add("basis", o.basis)
-			add("rollup", o.rollup)
-			add("max_gap", o.maxGap)
+	case "incident-transitions":
+		if q.Get("policy") == "" || q.Get("revision") == "" || q.Get("domain") == "" {
+			return "", "", errors.New("supply -policy, -revision and -domain before the action")
 		}
 	case "local-resource":
-		if o.resource == "" {
+		if q.Get("key") == "" {
 			return "", "", errors.New("supply -resource before local-resource")
 		}
-		add("key", o.resource)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
@@ -345,38 +351,46 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	var o opsOptions
 	f.StringVar(&o.socket, "socket", "", "absolute Controller or Agent owner socket")
 	f.StringVar(&o.node, "node", "", "node ID")
-	f.StringVar(&o.address, "address", "", "literal host or IP to review")
-	f.StringVar(&o.replacement, "replacement", "", "optional proposed host or IP")
-	f.StringVar(&o.resource, "resource", "", "exact resource key")
-	f.StringVar(&o.engine, "engine", "", "native engine")
-	f.StringVar(&o.state, "state", "", "job state (attention for uncertain/rejected) or connection filter (active/retired/all)")
-	f.StringVar(&o.search, "q", "", "identity search")
-	f.StringVar(&o.group, "group", "", "node group ID")
-	f.StringVar(&o.serviceRevision, "service-revision", "", "exact historical service revision")
-	f.StringVar(&o.cursor, "cursor", "", "continuation cursor")
+	f.String("address", "", "literal host or IP to review")
+	f.String("replacement", "", "optional proposed host or IP")
+	f.String("resource", "", "exact resource key")
+	f.String("engine", "", "native engine")
+	f.String("state", "", "job state (attention for uncertain/rejected), connection state, active incidents or alert delivery state")
+	f.String("q", "", "identity search")
+	f.String("group", "", "node group ID")
+	f.String("role", "", "node role")
+	f.String("contact", "", "authenticated contact state")
+	f.String("dependency", "", "exact path dependency JSON")
+	f.String("source", "", "sender node ID")
+	f.String("destination", "", "receiver node ID")
+	f.String("direction", "", "a_to_b or b_to_a")
+	f.String("workload", "", "tcp or udp")
+	f.String("service-revision", "", "exact historical service revision")
+	f.String("cursor", "", "continuation cursor")
 	f.StringVar(&o.id, "id", "", "operation ID")
-	f.StringVar(&o.runID, "run-id", "", "optional exact route plan verification workload ID")
-	f.StringVar(&o.from, "from", "", "RFC3339 inclusive start")
-	f.StringVar(&o.until, "until", "", "RFC3339 exclusive end")
-	f.StringVar(&o.stream, "stream", "", "telemetry stream")
-	f.StringVar(&o.rollup, "rollup", "", "history: hour for scoped hourly summaries")
-	f.StringVar(&o.maxGap, "max-gap", "", "history rollup: maximum interval qualifying consecutive samples")
-	f.StringVar(&o.basis, "basis", "", "received or observed")
-	f.StringVar(&o.sourceGroup, "source-group", "", "retained source group")
-	f.StringVar(&o.targetGroup, "target-group", "", "retained target group")
-	f.StringVar(&o.probeKind, "probe-kind", "", "retained probe protocol")
-	f.StringVar(&o.sourceNetwork, "source-network", "", "retained source network")
-	f.StringVar(&o.targetNetwork, "target-network", "", "retained target network")
-	f.StringVar(&o.sourceAge, "source-age", "", "capability source freshness window (duration)")
-	f.StringVar(&o.receiptAge, "receipt-age", "", "capability receipt freshness window (duration)")
-	f.StringVar(&o.contactAge, "contact-age", "", "management contact freshness window (duration)")
-	f.StringVar(&o.policyID, "policy", "", "incident policy ID")
-	f.StringVar(&o.policyRevision, "revision", "", "incident policy revision")
-	f.StringVar(&o.incidentDomain, "domain", "", "incident native domain digest")
-	f.StringVar(&o.afterSequence, "after-sequence", "", "incident transition continuation sequence")
-	f.StringVar(&o.channel, "channel", "", "notification channel ID")
-	f.StringVar(&o.afterAttempt, "after-attempt", "", "notification attempt continuation sequence")
-	f.StringVar(&o.incidentID, "incident", "", "notification incident ID")
+	f.String("run-id", "", "optional exact route plan verification workload ID")
+	f.String("from", "", "RFC3339 inclusive start")
+	f.String("until", "", "RFC3339 exclusive end")
+	f.String("order", "", "history or capacity order: asc or desc")
+	f.String("stream", "", "telemetry stream")
+	f.String("rollup", "", "history: hour for scoped hourly summaries")
+	f.String("max-gap", "", "history rollup: maximum interval qualifying consecutive samples")
+	f.String("basis", "", "received or observed")
+	f.String("source-group", "", "retained source group")
+	f.String("target-group", "", "retained target group")
+	f.String("probe-kind", "", "retained probe protocol")
+	f.String("source-network", "", "retained source network")
+	f.String("target-network", "", "retained target network")
+	f.String("source-age", "", "capability source freshness window (duration)")
+	f.String("receipt-age", "", "capability receipt freshness window (duration)")
+	f.String("contact-age", "", "management contact freshness window (duration)")
+	f.String("policy", "", "incident policy ID")
+	f.String("revision", "", "incident policy revision")
+	f.String("domain", "", "incident native domain digest")
+	f.String("after-sequence", "", "incident transition continuation sequence")
+	f.String("channel", "", "notification channel ID")
+	f.String("after-attempt", "", "notification attempt continuation sequence")
+	f.String("incident", "", "notification incident ID")
 	f.Int64Var(&o.limit, "limit", 0, "page size (default: server choice)")
 	f.DurationVar(&o.timeout, "timeout", 0, "optional request deadline (0: caller cancellation)")
 	f.Usage = func() {} // Keep parser diagnostics separate from explicit help.
@@ -412,6 +426,11 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		return diagnostic.Known("ops.arguments", "validation", errors.New(problem))
 	}
 	action := f.Arg(0)
+	filters, err := opsQueryValues(action, f)
+	if err != nil {
+		return diagnostic.Known("ops.arguments", "validation", err)
+	}
+	o.filters = filters
 	method, path, err := o.request(action)
 	if err != nil {
 		return diagnostic.Known("ops.arguments", "validation", err)

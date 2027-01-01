@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
 	"net/netip"
 	"regexp"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -167,9 +170,10 @@ func listenerOwner(line string, pid int) string {
 func readOwnedListeners(raw string, expected map[string]*ListenerEvidence, pid int) (complete bool, firstConflict string) {
 	complete = true
 	type expectation struct {
-		interval BindInterval
-		ev       *ListenerEvidence
-		seen     map[uint16]struct{}
+		interval  BindInterval
+		prefixEnd uint16
+		ev        *ListenerEvidence
+		seen      map[uint16]struct{}
 	}
 	groups := map[string][]*expectation{}
 	for claim, ev := range expected {
@@ -184,6 +188,17 @@ func readOwnedListeners(raw string, expected map[string]*ListenerEvidence, pid i
 			ev.ExpectedPorts = uint32(b.End) - uint32(b.Start) + 1
 		}
 		groups[b.Network] = append(groups[b.Network], x)
+	}
+	// Ranges on different addresses may nest. The furthest inclusive
+	// end through each position lets a point lookup skip only a prefix
+	// guaranteed not to overlap, without expanding ports or reordering ss.
+	for _, group := range groups {
+		slices.SortFunc(group, func(a, b *expectation) int { return cmp.Compare(a.interval.Start, b.interval.Start) })
+		var end uint16
+		for _, x := range group {
+			end = max(end, x.interval.End)
+			x.prefixEnd = end
+		}
 	}
 	for _, line := range strings.Split(raw, "\n") {
 		f := strings.Fields(line)
@@ -200,9 +215,14 @@ func readOwnedListeners(raw string, expected map[string]*ListenerEvidence, pid i
 			complete = false
 			continue
 		}
-		for _, x := range groups[b.Network] {
+		group := groups[b.Network]
+		first := sort.Search(len(group), func(i int) bool { return group[i].prefixEnd >= b.Start })
+		for _, x := range group[first:] {
+			if x.interval.Start > b.Start {
+				break
+			}
 			want, ev := x.interval, x.ev
-			if b.Start < want.Start || b.Start > want.End ||
+			if b.Start > want.End ||
 				!(want.Address.IsUnspecified() || b.Address.IsUnspecified() || want.Address == b.Address) {
 				continue
 			}

@@ -183,72 +183,74 @@ func (c Command) WireVersion() int {
 	return Version
 }
 
-func (c Command) ResourceFeatureSupported(features []string) bool {
-	if c.usesFRPRouting() && (!slices.Contains(features, ResourceFeatureFRPRouting) || !slices.Contains(features, ResourceFeatureFRPOptions)) {
-		return false
-	}
-	if c.usesFRPOptions() && !slices.Contains(features, ResourceFeatureFRPOptions) {
-		return false
-	}
-	f := c.RequiredResourceFeature()
-	base := c.Resource.RequiredResourceFeature()
-	extended := c.Resource.FRP != nil && c.Resource.FRP.UsesRegistrationOptions()
-	versioned := c.Version > Version || c.WireVersion() > Version
-	if target := c.ConfigurationTarget(); target != nil {
-		if required := target.RequiredResourceFeature(); required != "" && !slices.Contains(features, required) {
-			return false
-		}
-		if target.FRP != nil && target.FRP.UsesRegistrationOptions() && !slices.Contains(features, ResourceFeatureFRPRegistration) {
-			return false
+// RequiredResourceFeatures includes the operation and all codecs needed
+// for both sides of a native replacement. Wire versions identify shapes,
+// not a monotonic feature level.
+func (c Command) RequiredResourceFeatures() []string {
+	var required []string
+	add := func(feature string) {
+		if feature != "" && !slices.Contains(required, feature) {
+			required = append(required, feature)
 		}
 	}
-	if c.QuickPairing != nil {
-		if c.QuickPairing.Selection.Handoff.Mode == STLModeSpoof && !slices.Contains(features, ResourceFeatureSTLSpoofSetup) {
-			return false
+	add(c.RequiredResourceFeature())
+	for _, r := range []*Resource{&c.Resource, c.ConfigurationTarget()} {
+		if r == nil {
+			continue
 		}
-		if c.QuickPairing.UsesHistoricalSource() && !slices.Contains(features, ResourceFeatureSTLPairingWriterRecovery) {
-			return false
-		}
-		if !slices.Contains(features, ResourceFeatureSTLQuickPairing) {
-			return false
-		}
-		if carrier := c.QuickPairing.Selection.Carrier; carrier != nil && carrier.ListenerCertificateGeneration != "" && !slices.Contains(features, ResourceFeatureSTLCarrierCertificate) {
-			return false
+		add(r.RequiredResourceFeature())
+		if r.FRP != nil && r.FRP.UsesRegistrationOptions() {
+			add(ResourceFeatureFRPRegistration)
 		}
 	}
-	// Carrier extends the same unpublished protected wire/storage family,
-	// but advertises a distinct mode codec for mixed development peers.
-	if base == ResourceFeatureSTLSpoof && !slices.Contains(features, ResourceFeatureSTLCarrier) {
-		return false
+	if c.usesFRPRouting() {
+		add(ResourceFeatureFRPRouting)
+		add(ResourceFeatureFRPOptions)
+	} else if c.usesFRPOptions() {
+		add(ResourceFeatureFRPOptions)
 	}
-	if c.Version == CommandSTLProtectedVersion && !slices.Contains(features, ResourceFeatureSTLProtected) {
-		return false
-	}
-	if c.Version == CommandSTLTuningVersion {
-		if !slices.Contains(features, ResourceFeatureSTLTuning) || !slices.Contains(features, ResourceFeatureSTLPlain) {
-			return false
+	if q := c.QuickPairing; q != nil {
+		add(ResourceFeatureSTLQuickPairing)
+		if q.Selection.Handoff.Mode == STLModeSpoof {
+			add(ResourceFeatureSTLSpoofSetup)
 		}
-		if c.Resource.Link != nil {
-			switch c.Resource.Link.Backend {
-			case STLModeWireGuard:
-				if !slices.Contains(features, ResourceFeatureSTLWireGuard) {
-					return false
-				}
-			case STLModeGREFou:
-				if !slices.Contains(features, ResourceFeatureGREFou) {
-					return false
-				}
-			}
+		if q.UsesHistoricalSource() {
+			add(ResourceFeatureSTLPairingWriterRecovery)
+		}
+		if carrier := q.Selection.Carrier; carrier != nil && carrier.ListenerCertificateGeneration != "" {
+			add(ResourceFeatureSTLCarrierCertificate)
 		}
 	}
-	return (f == "" || slices.Contains(features, f)) && (base == "" || slices.Contains(features, base)) &&
-		(!extended || slices.Contains(features, ResourceFeatureFRPRegistration)) && (!versioned || c.Version == c.WireVersion())
+	if slices.Contains(required, ResourceFeatureSTLSpoof) {
+		add(ResourceFeatureSTLCarrier)
+	}
+	switch c.Version {
+	case CommandSTLProtectedVersion:
+		add(ResourceFeatureSTLProtected)
+	case CommandSTLTuningVersion:
+		add(ResourceFeatureSTLTuning)
+		add(ResourceFeatureSTLPlain)
+		if l := c.Resource.Link; l != nil && (l.Backend == STLModeWireGuard || l.Backend == STLModeGREFou) {
+			add(STLResourceFeature(l.Backend))
+		}
+	}
+	return required
 }
 
-// This development package shares the same activation boundary for
-// additional incompatible persisted representations.
+func (c Command) ResourceFeatureSupported(features []string) bool {
+	if c.Version != c.WireVersion() {
+		return false
+	}
+	for _, f := range c.RequiredResourceFeatures() {
+		if !slices.Contains(features, f) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c Command) RequiresExtendedStorage() bool {
-	return c.UsesTypedAttachment() || c.RequiredResourceFeature() != ""
+	return c.UsesTypedAttachment() || len(c.RequiredResourceFeatures()) != 0
 }
 
 // Map the NODRIX typed mode to the upstream STL native contract.

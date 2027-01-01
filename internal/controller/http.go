@@ -510,7 +510,9 @@ func (s *Store) RemoteWithRenewal(requestTimeout time.Duration, issuer *ClientIs
 	})
 	m.HandleFunc("GET /v1/session", func(w http.ResponseWriter, r *http.Request) {
 		if n, ok := auth(w, r); ok {
-			localapi.JSON(w, 200, protocol.JoinResult{CredentialRenewal: issuer.managed(r, n), Version: protocol.Version, Node: n, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true})
+			v := s.sessionResult(n)
+			v.CredentialRenewal = issuer.managed(r, n)
+			localapi.JSON(w, 200, v)
 		}
 	})
 	s.registerHandoffRemote(m, requestTimeout, auth)

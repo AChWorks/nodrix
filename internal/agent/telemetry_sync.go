@@ -74,15 +74,10 @@ func (s *Syncer) publishTelemetry(ctx context.Context, spool *TelemetrySpool, pr
 		return previous, err
 	}
 	peer := s.telemetryCapabilities.Load()
-	// Older Controllers may accept the unknown route field while
-	// decoding an empty historical LinkID. Do not silently downgrade
-	// a typed route observation or acknowledge it as legacy evidence.
-	// Preserve the prepared FIFO snapshot until a compatible peer polls.
-	if p.TypedRouteAttachment && (peer == nil || !slices.Contains(peer.features, protocol.TelemetryFeatureTypedRouteAttachment)) {
-		return previous, publicationFailure(p.TelemetryPosition, fmt.Errorf("typed route telemetry retained; Controller did not advertise %s (sha256=%s); restore compatible Controller to drain exact FIFO snapshot", protocol.TelemetryFeatureTypedRouteAttachment, p.PayloadSHA256))
-	}
-	if p.ResourceFeature != "" && (peer == nil || !slices.Contains(peer.features, p.ResourceFeature)) {
-		return previous, publicationFailure(p.TelemetryPosition, fmt.Errorf("resource telemetry retained; Controller did not advertise %s (sha256=%s); restore compatible Controller to drain exact FIFO snapshot", p.ResourceFeature, p.PayloadSHA256))
+	// A missing mandatory marker could cause a lossy acknowledgment.
+	// Keep the prepared snapshot intact until the next compatible poll.
+	if f := p.RequiredFeature(); f != "" && (peer == nil || !slices.Contains(peer.features, f)) {
+		return previous, publicationFailure(p.TelemetryPosition, fmt.Errorf("resource telemetry retained; Controller did not advertise %s (sha256=%s); restore compatible Controller to drain exact FIFO snapshot", f, p.PayloadSHA256))
 	}
 	var ack protocol.TelemetryPosition
 	err = s.requestAdmitted(ctx, "POST", "/v1/telemetry", p, &ack, s.telemetryAllowed.Load)

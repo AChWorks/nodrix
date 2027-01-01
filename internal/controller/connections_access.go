@@ -22,8 +22,8 @@ func (p accessPrincipal) connectionListHistoryAllowed(sel InspectSelection) bool
 func (s *Store) registerAccessConnections(reg accessRegistry) error {
 	return errors.Join(
 		s.registerExternalAccess(reg),
-		addAccess(reg, "connections", "Browse fully scoped retained logical and reviewed connections.", "all selected participants", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ConnectionSummary], error) {
-			q, err := p.browse("connections", v.browse(), false)
+		addAccess(reg, "connections", "Browse fully scoped retained logical and reviewed connections.", "all selected participants", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[ConnectionSummary], error) {
+			q, err := p.browse("connections", v, false)
 			if err != nil {
 				return BrowsePage[ConnectionSummary]{}, err
 			}

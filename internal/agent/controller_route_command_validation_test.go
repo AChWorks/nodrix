@@ -35,7 +35,7 @@ func testMalformedNegotiatedRoutePoll(t *testing.T, ctx context.Context, n *fixt
 	if err := n.sync.cycle(ctx); err != nil {
 		t.Fatal("negotiated malformed route lifecycle", err)
 	}
-	if !injected || !n.sync.peerRouteTransition || recovery && !n.sync.peerRouteRecovery {
+	if !injected || !n.sync.peerCommands.RouteTransition || recovery && !n.sync.peerCommands.RouteRecovery {
 		t.Fatal("fixture did not exercise negotiated route command", injected, recovery)
 	}
 	var count int

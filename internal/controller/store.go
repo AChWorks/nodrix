@@ -265,8 +265,25 @@ func (s *Store) Join(ctx context.Context, cert string, j protocol.Join) (protoco
 	if tag.RowsAffected() != 1 {
 		return protocol.JoinResult{}, diagnostic.Known("join.admit", "denied", ErrDenied)
 	}
-	return protocol.JoinResult{Version: protocol.Version, Node: j.Node, Epoch: s.epoch, WriterGeneration: s.writerGeneration, ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true, PathWorkload: true, PathService: true, PathSTLNativeReport: true, NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true, TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(), AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true, ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, AgentUpdateResolution: true, ProtectedHandoff: true}, nil
+	return s.sessionResult(j.Node), nil
 }
+
+// Join and subsequent authenticated sessions must advertise the same
+// command and receipt contracts. Credential renewal depends on the
+// certificate presented on the actual connection.
+func (s *Store) sessionResult(node string) protocol.JoinResult {
+	return protocol.JoinResult{
+		Version: protocol.Version, Node: node, Epoch: s.epoch, WriterGeneration: s.writerGeneration,
+		ProbeControl: true, ProbeCatalog: true, LinkDiagnosis: true,
+		PathWorkload: true, PathService: true, PathSTLNativeReport: true,
+		NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true,
+		TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(),
+		AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true,
+		ManagementPaths: true, ManagementChanges: true, AgentUpdate: true,
+		AgentUpdateResolution: true, ProtectedHandoff: true,
+	}
+}
+
 func (s *Store) Authenticate(ctx context.Context, cert string) (string, error) {
 	var node string
 	e := s.db.QueryRow(ctx, "SELECT id FROM nodes WHERE coalesce(active_certificate,certificate)=$1 AND enrolled AND NOT revoked AND writer_generation=$2 AND EXISTS(SELECT 1 FROM controller_identity WHERE singleton AND writer_generation=$2)", cert, s.writerGeneration).Scan(&node)
@@ -639,46 +656,39 @@ func (s *Store) Poll(ctx context.Context, node string, report protocol.PollReque
 			return result, diagnostic.Wrap("poll.probe_catalog_ticket", e)
 		}
 	}
-	rows, e := tx.Query(ctx, `SELECT command,cancel_requested FROM jobs WHERE id IN (
- SELECT DISTINCT ON(resource) j.id FROM jobs j WHERE node=$1 AND state IN ('queued','dispatched') AND command->>'action' NOT IN ('path_measure','path_service_measure') AND coalesce(command->>'writer_generation','')=$2 AND (resource NOT LIKE 'probe:%' OR $3) AND (command->>'action'<>'measure' OR resource LIKE 'probe:%' OR $4) AND (command->>'action'<>'repair' OR $5) AND (command->>'action' NOT IN ('route_prepare','route_switch') OR $6) AND (coalesce(command->'route_transition'->>'recovery_sha256','')='' OR $8)
- AND (($9 AND $11=ANY($12::text[]) AND $13=ANY($12::text[]) AND $15=ANY($12::text[]) AND $16=ANY($12::text[]) AND $18=ANY($12::text[]) AND $19=ANY($12::text[]) AND $20=ANY($12::text[]) AND $21=ANY($12::text[]) AND $22=ANY($12::text[]) AND $23=ANY($12::text[]) AND $24=ANY($12::text[]) AND $25=ANY($12::text[]) AND $26=ANY($12::text[]) AND $27=ANY($12::text[]) AND $28=ANY($12::text[]) AND $29=ANY($12::text[])) OR NOT EXISTS (SELECT 1 FROM jobs earlier WHERE earlier.node=j.node AND earlier.resource=j.resource AND earlier.seq<j.seq
-   AND earlier.state IN ('queued','dispatched') AND coalesce(earlier.command->>'writer_generation','')=$2
-   AND ((NOT $9 AND (earlier.command#>'{resource,route,attachment}' IS NOT NULL OR earlier.command#>'{route_transition,guard,route,attachment}' IS NOT NULL))
-     OR (earlier.command#>>'{resource,link,backend}'=$10 AND NOT ($11=ANY($12::text[])))
-     OR (earlier.command#>>'{resource,engine}'='frp' AND NOT ($13=ANY($12::text[])))
-     OR (earlier.command#>>'{resource,link,backend}'=$14 AND NOT ($15=ANY($12::text[])))
-     OR (earlier.command->>'version'=$17 AND NOT ($16=ANY($12::text[])))
- OR (earlier.command->>'version'='3' AND NOT ($18=ANY($12::text[])))
- OR (earlier.command->>'version'='4' AND (NOT ($19=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
- OR (earlier.command->>'version'='9' AND (NOT ($25=ANY($12::text[])) OR (earlier.command#>>'{resource,link,backend}'=$14 AND NOT ($15=ANY($12::text[]))) OR (earlier.command#>>'{resource,link,backend}' IN ('ipsec-esp','ipsec-nat-t') AND NOT ($23=ANY($12::text[])))))
- OR (earlier.command#>>'{resource,link,backend}'='spoof' AND NOT ($26=ANY($12::text[])))
- OR (earlier.command->>'version'='15' AND (NOT ($28=ANY($12::text[])) OR NOT ($27=ANY($12::text[]))))
- OR (earlier.command#>>'{quick_pairing,selection,handoff,mode}'='spoof' AND NOT ($29=ANY($12::text[])))
- OR (earlier.command->>'version'='14' AND NOT ($27=ANY($12::text[])))
- OR (earlier.command->>'version'='8' AND (NOT ($23=ANY($12::text[])) OR (earlier.command#>'{resource,link,carrier}' IS NOT NULL AND NOT ($24=ANY($12::text[]))) OR (earlier.command#>'{stl_tuning}' IS NOT NULL AND NOT ($22=ANY($12::text[]))) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
- OR (earlier.command->>'version'='7' AND (NOT ($22=ANY($12::text[])) OR NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
- OR (earlier.command->>'version'='6' AND (NOT ($21=ANY($12::text[])) OR (earlier.command#>'{instance_lifecycle}' IS NOT NULL AND NOT ($18=ANY($12::text[])))))
- OR (earlier.command->>'version'='5' AND (NOT ($20=ANY($12::text[]))
-   OR (earlier.command#>>'{resource,engine}'='backhaul' AND NOT ($19=ANY($12::text[])))
-   OR (earlier.command#>>'{resource,engine}'='frp' AND NOT ($16=ANY($12::text[]))
-      AND (earlier.command#>'{resource,frp,server,registration}' IS NOT NULL
-        OR coalesce(earlier.command#>>'{resource,frp,client,client_id}','')<>''
-        OR coalesce(earlier.command#>>'{resource,frp,client,user}','')<>'')))))))
- ORDER BY resource,seq
- ) AND (NOT cancel_requested OR command->>'action'<>'route_switch' OR $7) ORDER BY seq`, node, s.writerGeneration, report.ProbeControl, report.LinkDiagnosis, report.NativeRepair, report.RouteTransition, report.RouteCancellation, report.RouteRecovery, report.TypedRouteAttachment, protocol.STLModeGREFou, protocol.ResourceFeatureGREFou, append([]string{}, report.ResourceFeatures...), protocol.ResourceFeatureFRP, protocol.STLModeWireGuard, protocol.ResourceFeatureSTLWireGuard, protocol.ResourceFeatureFRPRegistration, "2", protocol.ResourceFeatureInstanceLifecycle, protocol.ResourceFeatureBackhaulTransports, protocol.ResourceFeatureCertificateApplication, protocol.ResourceFeatureSTLPlain, protocol.ResourceFeatureSTLTuning, protocol.ResourceFeatureSTLProtected, protocol.ResourceFeatureSTLCarrier, protocol.ResourceFeatureSTLQuickPairing, protocol.ResourceFeatureSTLSpoof, protocol.ResourceFeatureFRPOptions, protocol.ResourceFeatureFRPRouting, protocol.ResourceFeatureSTLSpoofSetup)
+	// Read only the prefix through the first non-skippable action in
+	// each resource queue. With full capabilities this is one head per
+	// resource. Keep engine fields and version interpretation in Command.
+	rows, e := tx.Query(ctx, `SELECT resource,command,cancel_requested FROM jobs WHERE id IN (
+ SELECT id FROM (
+   SELECT id,seq,min(seq) FILTER (WHERE command->>'action' <> ALL($3::text[]))
+     OVER (PARTITION BY resource) AS last_candidate
+   FROM jobs WHERE node=$1 AND state IN ('queued','dispatched')
+     AND command->>'action' NOT IN ('path_measure','path_service_measure')
+     AND coalesce(command->>'writer_generation','')=$2
+ ) candidates WHERE last_candidate IS NULL OR seq<=last_candidate
+ ) ORDER BY seq`, node, s.writerGeneration, report.QueueLookahead())
 	if e != nil {
 		return result, diagnostic.Wrap("poll.read_commands", e)
 	}
+	held := make(map[string]bool)
 	for rows.Next() {
 		var c protocol.Command
+		var scope string
 		var canceled bool
-		if e = rows.Scan(&c, &canceled); e != nil {
+		if e = rows.Scan(&scope, &c, &canceled); e != nil {
 			rows.Close()
 			return result, diagnostic.Wrap("poll.decode_command", e)
 		}
-		// Filter after selecting the head of each resource queue: an
-		// incompatible typed command must not be overtaken on that resource.
-		if (c.UsesTypedAttachment() && !report.TypedRouteAttachment) || !c.ResourceFeatureSupported(report.ResourceFeatures) {
+		if held[scope] {
+			continue
+		}
+		decision := c.Dispatch(report, canceled)
+		if decision == protocol.DispatchSkipAction {
+			continue
+		}
+		held[scope] = true
+		if decision != protocol.DispatchReady {
 			continue
 		}
 		result.Commands = append(result.Commands, c)
@@ -806,7 +816,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 	if e != nil {
 		return diagnostic.Wrap("receipt.read_job", e)
 	}
-	if !r.Match(c) || state == "queued" || r.ValidateFor(c, "remote") != nil {
+	if state == "queued" || r.ValidateFor(c, "remote") != nil {
 		return diagnostic.Known("receipt.match_job", "conflict", ErrConflict)
 	}
 	if len(old) > 0 {
@@ -886,7 +896,7 @@ func (s *Store) AcceptReceipt(ctx context.Context, node string, r protocol.Recei
 }
 func (s *Store) AcceptLocal(ctx context.Context, node string, v protocol.LocalEvidence) error {
 	c, r := v.Command, v.Receipt
-	if node != c.Node || c.Epoch != s.epoch || c.Validate() != nil || r.ValidateFor(c, "local") != nil || !r.Match(c) {
+	if node != c.Node || c.Epoch != s.epoch || c.Validate() != nil || r.ValidateFor(c, "local") != nil {
 		return diagnostic.Known("local_evidence.validate", "denied", ErrDenied)
 	}
 	raw, e := json.Marshal(c)

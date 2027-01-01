@@ -92,7 +92,7 @@ func testCoordinatedPathRecoveryMTLS(t *testing.T, ctx context.Context, s *contr
 	stop := start()
 	cycle(a)
 	cycle(b)
-	if !a.sync.peerPathWorkload || !b.sync.peerPathWorkload {
+	if !a.sync.peerCommands.PathWorkload || !b.sync.peerCommands.PathWorkload {
 		t.Fatal("current executable did not advertise path workload")
 	}
 	first := run("path-recovery-partition")
