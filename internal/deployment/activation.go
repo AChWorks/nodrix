@@ -324,6 +324,13 @@ func (s VersionStore) Activate(ctx context.Context, p ActivationRequest, runtime
 		return ActivationRecord{}, err
 	}
 	defer lock.Close()
+	return s.activateLocked(ctx, root, p, runtime)
+}
+
+// Caller holds the role lock and has validated the request. Guided
+// recovery keeps this same lock across observation and a compatible
+// reverse transition so a competing selection cannot interleave.
+func (s VersionStore) activateLocked(ctx context.Context, root *os.Root, p ActivationRequest, runtime ActivationRuntime) (ActivationRecord, error) {
 	name := activationName(p)
 	executable, _ := s.Executable(p.Role)
 	if runtime.Executable != executable {
