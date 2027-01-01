@@ -104,7 +104,9 @@ func TestPanelReleaseUpdatePostgres(t *testing.T) {
 	if poll() != nil {
 		t.Fatal("unexpected pending update")
 	}
-	owner := openPanelTestClient(t, ctx, panelTestConfig(t, t.TempDir()), &backupManager{store: s, requestTimeout: 5 * time.Second}, "")
+	panelConfig := panelTestConfig(t, t.TempDir())
+	s.SetUpdateOwner(panelConfig.Owner)
+	owner := openPanelTestClient(t, ctx, panelConfig, &backupManager{store: s, requestTimeout: 5 * time.Second}, "")
 	const base = "/settings/updates"
 	const detail = base + "?node=" + node
 	owner.get(base, 303)
