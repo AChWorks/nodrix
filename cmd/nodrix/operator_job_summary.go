@@ -98,7 +98,7 @@ func (c *operatorConsole) readSummary(action string, raw []byte) bool {
 		}
 		for _, n := range page.Items {
 			state := panelText(c.lang, panelNodeState(n))
-			if contact := panelNodeContact(n, page.Epoch, page.AsOf); contact != "" {
+			if contact := nodePageContact(page, n); contact != "" {
 				state += " · " + panelText(c.lang, "node_contact_"+contact)
 			}
 			fmt.Fprintln(c.out, safe(n.Node), "·", state)

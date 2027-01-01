@@ -47,7 +47,7 @@ func (p *panel) operationalProbes(w http.ResponseWriter, r *http.Request, s pane
 			values.Set("limit", "25")
 		}
 		var q controller.ProbeQuery
-		q, err = controller.ParseProbeQuery(values.Encode())
+		q, err = p.backup.store.ParseProbeQuery(values.Encode())
 		if err == nil {
 			for k, x := range q.Values() {
 				v.Ops.Form[k] = x[0]
@@ -82,7 +82,7 @@ func (p *panel) operationalProbe(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.Form["node"], v.Ops.Form["id"] = r.PathValue("node"), r.PathValue("id")
 	values, err := probePageQuery(r, v.Ops, probePolicyFields, nil)
 	if err == nil {
-		policy, policyErr := controller.ParseDiscoveryPolicy(values.Encode())
+		policy, policyErr := p.backup.store.ParseDiscoveryPolicy(values.Encode())
 		if policyErr != nil {
 			err = controller.ErrBrowseQuery
 		} else {
@@ -151,7 +151,7 @@ var doctorIdentityFields = []string{"node", "resource", "source", "operation", "
 func doctorQueryFields() []string {
 	return append(append(append([]string{}, doctorIdentityFields...), probePolicyFields...), "diagnosis_operation_id")
 }
-func doctorQuery(r *http.Request, ops *panelOperations) (controller.DoctorQuery, error) {
+func doctorQuery(r *http.Request, ops *panelOperations, store *controller.Store) (controller.DoctorQuery, error) {
 	fields := doctorQueryFields()
 	values, err := probePageQuery(r, ops, fields, nil)
 	if err != nil {
@@ -178,7 +178,7 @@ func doctorQuery(r *http.Request, ops *panelOperations) (controller.DoctorQuery,
 	}
 	diagnosisID := values.Get("diagnosis_operation_id")
 	values.Del("diagnosis_operation_id")
-	policy, err := controller.ParseDiscoveryPolicy(values.Encode())
+	policy, err := store.ParseDiscoveryPolicy(values.Encode())
 	if err != nil {
 		return controller.DoctorQuery{}, controller.ErrBrowseQuery
 	}
@@ -206,7 +206,7 @@ func (p *panel) operationalDoctor(w http.ResponseWriter, r *http.Request, s pane
 	if !ok {
 		return
 	}
-	q, err := doctorQuery(r, v.Ops)
+	q, err := doctorQuery(r, v.Ops, p.backup.store)
 	if err != nil {
 		p.fail(w, r, v, "doctor.query", err)
 		return

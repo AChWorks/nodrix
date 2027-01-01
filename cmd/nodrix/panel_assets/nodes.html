@@ -53,7 +53,7 @@
 <div><strong data-node-summary-count="unknown"><bdi>{{.Unknown}}</bdi></strong><small class="sub"><a href="{{if $p.Human}}/human{{end}}/nodes?contact=unknown">{{t $p.Lang "monitoring_contact_unknown"}}</a></small></div>
 <div><strong data-node-summary-count="not_enrolled"><bdi>{{.NotEnrolled}}</bdi></strong><small class="sub"><a href="{{if $p.Human}}/human{{end}}/nodes?contact=not_enrolled">{{t $p.Lang "not_enrolled"}}</a></small></div>
 </div></div>{{end}}
-{{if .nodes}}<details class="inventory-guide"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "node_metrics_guide"}}</summary><p>{{t $p.Lang "node_metrics_note"}}</p>{{if not $p.Human}}<p>{{t $p.Lang "inventory_notice"}}</p>{{end}}{{if $p.NodeFleet}}{{template "node_fleet_scope" $p}}{{end}}<p class="sub">{{t $p.Lang "node_contact_notice"}} <bdi>{{nodeContactWindow}}</bdi>.</p></details>{{end}}
+{{if .nodes}}<details class="inventory-guide"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "node_metrics_guide"}}</summary><p>{{t $p.Lang "node_metrics_note"}}</p>{{if not $p.Human}}<p>{{t $p.Lang "inventory_notice"}}</p>{{end}}{{if $p.NodeFleet}}{{template "node_fleet_scope" $p}}{{end}}<p class="sub">{{template "node_contact_help" $p.Lang}}</p></details>{{end}}
 {{end}}
 {{define "node_overview_metric"}}
 <div><dt>{{.label}}</dt><dd>{{if .value}}{{template "node_fraction_meter" .}}{{else}}{{t .lang "unavailable"}}{{end}}</dd></div>
@@ -273,3 +273,5 @@
 {{define "node_fraction_meter"}}<div class="capacity-reading"><strong>{{percent .value}}</strong><meter min="0" max="1" value="{{.value}}" aria-label="{{.label}}"></meter></div>{{end}}
 
 {{define "inventory_sample"}}{{if .ob.Fresh}}<bdi title="{{date .ob.ObservedAt}}">{{sampleAge .page.NodeFleet.AsOf .ob.ObservedAt}}</bdi>{{else}}{{template "node_sample_summary" .}}{{if not .ob.ObservedAt.IsZero}}<small>{{date .ob.ObservedAt}}</small>{{end}}{{end}}{{end}}
+
+{{define "node_contact_help"}}{{t . "node_contact_notice"}} <bdi dir="ltr">{{nodeContactWindow}}</bdi> (<bdi dir="ltr">operating.contact_age_seconds</bdi>). {{t . "node_contact_cadence"}}{{end}}

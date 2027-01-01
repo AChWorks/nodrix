@@ -7,7 +7,7 @@ var panelCapabilityMessages = map[string][2]string{
 	"source_age":                        {"Source age (duration)", "سن مشاهده (مدت)"},
 	"receipt_age":                       {"Receipt age (duration)", "سن دریافت (مدت)"},
 	"contact_age":                       {"Contact age (duration)", "سن ارتباط (مدت)"},
-	"capability_windows_help":           {"For example 15m or 2h. These settings classify this read only; they do not change the Agent, stored history or operation admission.", "برای مثال 15m یا 2h؛ این بازه‌ها فقط ارزیابی همین مشاهده را تغییر می‌دهند، نه Agent، سوابق یا پذیرش عملیات."},
+	"capability_windows_help":           {"Use durations such as 15m or 2h. Changes apply only to this view and leave relay choices unchanged.", "مدت را مانند 15m یا 2h وارد کنید. تغییرات فقط برای همین مشاهده است و بر انتخاب رله اثری ندارد."},
 	"capability_contact":                {"Management contact", "ارتباط مدیریتی"},
 	"capability_selection":              {"Retained selection", "انتخاب از شواهد ثبت‌شده"},
 	"capability_count":                  {"Retained reports", "گزارش‌های ثبت‌شده"},

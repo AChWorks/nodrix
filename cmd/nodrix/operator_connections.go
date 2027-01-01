@@ -70,7 +70,7 @@ func (c *operatorConsole) connectionNode(key string) (string, string, error) {
 		}
 		for _, n := range page.Items {
 			fmt.Fprintf(c.out, "  %s (%s", strconv.Quote(n.Node), panelText(c.lang, panelNodeState(n)))
-			if contact := panelNodeContact(n, page.Epoch, page.AsOf); contact != "" {
+			if contact := nodePageContact(page, n); contact != "" {
 				fmt.Fprintf(c.out, " · %s", panelText(c.lang, "node_contact_"+contact))
 			}
 			fmt.Fprint(c.out, ")")

@@ -50,6 +50,8 @@ type BrowsePage[T any] struct {
 	AsOf             time.Time `json:"as_of"`
 	Items            []T       `json:"items"`
 	NextCursor       string    `json:"next_cursor,omitempty"`
+	// Node pages expose the same window used to filter authenticated contact.
+	ContactAgeSeconds int64 `json:"contact_age_seconds,omitempty"`
 }
 
 type ResourceSnapshot struct {
@@ -275,7 +277,7 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 }
 
 func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
-	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, AsOf: at, Items: []protocol.NodeInventory{}}
+	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, AsOf: at, Items: []protocol.NodeInventory{}, ContactAgeSeconds: s.operatingDefaults().ContactAgeSeconds}
 	p, limit, err := s.browsePosition("nodes", q)
 	if err != nil {
 		return out, err
@@ -303,7 +305,7 @@ func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q Br
            (`+managementContactStateSQL("$1", "$8", "$9")+`)<>'recent'
            ELSE (`+managementContactStateSQL("$1", "$8", "$9")+`)=$7 END)
   AND ($5::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($5::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=nodes.id) AND g.resource='*'))
- ORDER BY id LIMIT $4`, s.writerGeneration, last, q.Search, batchSize, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge), q.Node)
+ ORDER BY id LIMIT $4`, s.writerGeneration, last, q.Search, batchSize, accessSQLScope(q.accessScope), q.Group, q.Contact, at, at.Add(-time.Duration(out.ContactAgeSeconds)*time.Second), q.Node)
 		if err != nil {
 			return out, diagnostic.Wrap("operations.nodes.query", err)
 		}

@@ -83,7 +83,7 @@ func (p *panel) operationalFRPRegistration(w http.ResponseWriter, r *http.Reques
 			ages.Set(k, f[k])
 		}
 	}
-	policy, err := controller.ParseDiscoveryPolicy(ages.Encode())
+	policy, err := p.backup.store.ParseDiscoveryPolicy(ages.Encode())
 	if err != nil {
 		bad("Invalid advisory age window.")
 		return

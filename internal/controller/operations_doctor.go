@@ -55,7 +55,7 @@ func (s *Store) readDoctor(ctx context.Context, q DoctorQuery, allowHistory func
 	if q.Selection.Epoch == "" || q.Selection.Epoch != s.epoch || q.Selection.WriterGeneration != s.writerGeneration {
 		return out, diagnostic.Known("doctor.selection", "conflict", ErrConflict)
 	}
-	p := DefaultDiscoveryPolicy()
+	p := s.DiscoveryPolicy()
 	if q.Policy != nil {
 		p = *q.Policy
 	}

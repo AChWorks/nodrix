@@ -52,7 +52,7 @@ func (s *Store) readCreationEvidence(ctx context.Context, q CreationEvidenceQuer
 	if (q.WorkflowID == "") == (len(q.Members) == 0) || q.WorkflowID != "" && !protocol.ValidID(q.WorkflowID) {
 		return out, diagnostic.Known("creation.evidence.selection", "validation", errors.New("select a retained workflow or explicit native records"))
 	}
-	p := DefaultDiscoveryPolicy()
+	p := s.DiscoveryPolicy()
 	if q.Policy != nil {
 		p = *q.Policy
 	}

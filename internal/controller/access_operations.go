@@ -351,7 +351,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		if e := p.require("capabilities", v.Node, "*", ""); e != nil {
 			return NodeDiscovery{}, e
 		}
-		policy, e := ParseDiscoveryPolicy(v.Query)
+		policy, e := s.ParseDiscoveryPolicy(v.Query)
 		if e != nil {
 			return NodeDiscovery{}, e
 		}
@@ -432,7 +432,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		if e := p.require("probe", v.Node, protocol.TelemetryProbePrefix+v.ID, ""); e != nil {
 			return ProbeReport{}, e
 		}
-		policy, e := ParseDiscoveryPolicy(v.Query)
+		policy, e := s.ParseDiscoveryPolicy(v.Query)
 		if e != nil {
 			return ProbeReport{}, e
 		}
@@ -465,7 +465,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		if e := p.require("probes", "*", "*", ""); e != nil {
 			return ProbePage{}, e
 		}
-		q, e := ParseProbeQuery(v.Query)
+		q, e := s.ParseProbeQuery(v.Query)
 		if e != nil {
 			return ProbePage{}, e
 		}
@@ -475,7 +475,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		if e := p.require("probe_health", v.Node, protocol.TelemetryProbePrefix+v.ID, ""); e != nil {
 			return ConfiguredProbeHealth{}, e
 		}
-		policy, e := ParseDiscoveryPolicy(v.Query)
+		policy, e := s.ParseDiscoveryPolicy(v.Query)
 		if e != nil {
 			return ConfiguredProbeHealth{}, e
 		}

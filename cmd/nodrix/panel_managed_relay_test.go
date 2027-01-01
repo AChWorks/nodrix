@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 )
@@ -62,7 +63,7 @@ func TestManagedRelayReview(t *testing.T) {
 	if err := p.relayAction(context.Background(), d, f, s); err != nil {
 		t.Fatal(err)
 	}
-	tpl, e := newPanelTemplate()
+	tpl, e := newPanelTemplateWithContact(180 * time.Second)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -73,7 +74,7 @@ func TestManagedRelayReview(t *testing.T) {
 		if e = tpl.ExecuteTemplate(&b, "relay_panel", v); e != nil {
 			t.Fatal(e)
 		}
-		for _, part := range []string{"controller.invalid:7790", "192.0.2.1:17790", "relay_apply", d.Relay.Signature} {
+		for _, part := range []string{"controller.invalid:7790", "192.0.2.1:17790", "relay_apply", d.Relay.Signature, "3m0s", "poll_interval"} {
 			requirePanelText(t, b.Bytes(), part)
 		}
 	}

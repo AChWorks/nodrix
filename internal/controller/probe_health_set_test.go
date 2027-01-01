@@ -24,7 +24,7 @@ func TestProbeHealthSetQueryValidation(t *testing.T) {
 		{"service revision", ProbeHealthSetQuery{Selections: []ProbeHealthSelection{good}, Service: &protocol.ProbeObjectRef{ID: "a"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := tc.q.validate()
+			_, err := tc.q.validate(DefaultDiscoveryPolicy())
 			if (err == nil) != tc.valid {
 				t.Fatal(err)
 			}

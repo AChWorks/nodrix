@@ -34,7 +34,7 @@ type ProbeHealthRule struct {
 }
 
 func (r ProbeHealthRule) Validate() error {
-	_, err := (ProbeHealthSetQuery{Selections: []ProbeHealthSelection{r.Selection}, Policy: &r.Freshness}).validate()
+	_, err := (ProbeHealthSetQuery{Selections: []ProbeHealthSelection{r.Selection}}).validate(r.Freshness)
 	if r.Connection != nil && !r.Connection.valid() {
 		return diagnostic.Known("probe_policy.connection", "validation", errors.New("connection kind, ID and positive revision required"))
 	}

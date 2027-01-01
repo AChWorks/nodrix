@@ -56,7 +56,7 @@ type QualityCheck struct {
 
 func (s *Store) qualityStability(ctx context.Context, tx pgx.Tx, at time.Time, sel ConnectionSelection, q QualityQuery, principal *accessPrincipal) (QualityStability, error) {
 	var empty QualityStability
-	policy := DefaultDiscoveryPolicy()
+	policy := s.DiscoveryPolicy()
 	from, until, maxGap := q.From, q.Until, q.MaxGap
 	d, members, err := s.connectionFrom(ctx, tx, sel)
 	if err != nil {

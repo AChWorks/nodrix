@@ -166,7 +166,7 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 	m.HandleFunc("GET /v1/nodes/{node}/capabilities", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
-		policy, err := ParseDiscoveryPolicy(r.URL.RawQuery)
+		policy, err := s.ParseDiscoveryPolicy(r.URL.RawQuery)
 		var result NodeDiscovery
 		if err == nil {
 			result, err = s.ReadNodeDiscovery(ctx, r.PathValue("node"), policy)
@@ -176,7 +176,7 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 	m.HandleFunc("GET /v1/monitoring/probes", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
-		q, err := ParseProbeQuery(r.URL.RawQuery)
+		q, err := s.ParseProbeQuery(r.URL.RawQuery)
 		var result ProbePage
 		if err == nil {
 			result, err = s.ListProbes(ctx, q)
@@ -186,7 +186,7 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 	m.HandleFunc("GET /v1/nodes/{node}/probes/{id}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
-		policy, err := ParseDiscoveryPolicy(r.URL.RawQuery)
+		policy, err := s.ParseDiscoveryPolicy(r.URL.RawQuery)
 		var result ProbeReport
 		if err == nil {
 			result, err = s.ReadProbe(ctx, r.PathValue("node"), r.PathValue("id"), policy)
@@ -196,7 +196,7 @@ func (s *Store) registerOperationalReads(m *http.ServeMux, timeout time.Duration
 	m.HandleFunc("GET /v1/nodes/{node}/probes/{id}/health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
-		policy, err := ParseDiscoveryPolicy(r.URL.RawQuery)
+		policy, err := s.ParseDiscoveryPolicy(r.URL.RawQuery)
 		var result ConfiguredProbeHealth
 		if err == nil {
 			result, err = s.ReadConfiguredProbeHealth(ctx, r.PathValue("node"), r.PathValue("id"), policy)

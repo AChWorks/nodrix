@@ -272,7 +272,7 @@ func (p *panel) fillConnectionDraft(ctx context.Context, d *panelConnectionDraft
 		if node == "" || !protocol.ValidID(node) {
 			continue
 		}
-		r, err := p.backup.store.ReadNodeDiscovery(ctx, node, controller.DefaultDiscoveryPolicy())
+		r, err := p.backup.store.ReadNodeDiscovery(ctx, node, p.backup.store.DiscoveryPolicy())
 		if err != nil {
 			d.Capabilities = append(d.Capabilities, connectionCapability(node, nil))
 		} else {
