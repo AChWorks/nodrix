@@ -96,8 +96,8 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // Both current schema modes share the same complete layout. The recovered
 // mode binds an explicitly selected writer; it is not a feature migration.
 const (
-	ControllerSchemaCurrent   = 41
-	ControllerSchemaRecovered = 42
+	ControllerSchemaCurrent   = 43
+	ControllerSchemaRecovered = 44
 )
 
 func SupportsControllerSchema(version int) bool {
