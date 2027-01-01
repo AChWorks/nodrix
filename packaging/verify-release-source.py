@@ -18,6 +18,7 @@ import tarfile
 import tempfile
 # Do not create untracked bytecode in an exact source checkout.
 sys.dont_write_bytecode = True
+from release_identity import release_flags, update_generation
 from release_installer import installer_assets, release_installer
 
 
@@ -154,6 +155,8 @@ def main():
         count = verify_source_tree(work, source_files, manifest["tree"])
         print("RELEASE_SOURCE_TREE_PASS", manifest["tree"], "files=" + str(count), flush=True)
         verify_installers(root, work / "nodrix", manifest)
+        require(manifest["update_generation"] == update_generation(work / "nodrix"),
+                "update generation differs from archived source")
         archive = unpack(root / source["artifact"], work / "modules")
         inventory = read_json(work / "modules" / "module-source.json")
         require(inventory["schema"] == 2 and len(inventory["modules"]) == source["modules"] and
@@ -214,6 +217,7 @@ def main():
         original_sum = (cwd / "go.sum").read_bytes()
         subprocess.check_call([go, "mod", "verify"], cwd=cwd, env=env)
         subprocess.check_call([go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                               release_flags(manifest["release"]["version"], manifest["intended_channel"]),
                                "-o", rebuilt, "./cmd/nodrix"], cwd=cwd, env=env)
         subprocess.check_call([go, "mod", "verify"], cwd=cwd, env=env)
         require((cwd / "go.mod").read_bytes() == original_mod and

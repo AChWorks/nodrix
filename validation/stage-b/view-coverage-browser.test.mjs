@@ -12,6 +12,10 @@ test("approved reference and fixture mapping reject drift", () => {
     assert.equal(keys.length, 41);
     assert.equal(views.updates.route, "settings/1");
     assert.equal(views.updates.case, "settings_updates");
+    assert.equal(views.updates.gaps, undefined);
+    assert.deepEqual(views.updates.facets.slice(1).map(f => f.name),
+        ["search/filter control","Controller update","Agent selection"]);
+    for (const f of views.updates.facets.slice(1)) assert.ok(f.native);
     assert.equal(views.login.route, "login");
     assert.equal(views.observers.case, null);
     assert.equal(views.tunnel.case, "operation_tuning");
@@ -159,6 +163,19 @@ test("live snapshots distinguish visible workflow controls, real charts, unmeasu
         const capacity = facets.find(f => f.name === "node status preview");
         for (const lang of ["en","fa"]) for (const width of [1440,390]) {
             await page.setViewportSize({width,height:900});
+            const updates = views.updates.facets.slice(1);
+            await page.goto(`${reference}?audit=${lang}-${width}#settings/1`);
+            await prepareReference(page, "updates", lang);
+            const expected = await snapshot(page, updates.map(f => f.reference));
+            await page.goto(`${base}/?case=settings_updates&lang=${lang}`);
+            const actual = await snapshot(page, updates.map(f => f.native));
+            for (const item of compareFacets(updates, expected.facets, actual.facets))
+                assert.equal(item.result, "present-on-both", `${lang} ${width} ${item.name}`);
+            for (const f of updates) {
+                await page.locator(f.native).evaluateAll(items => items.forEach(el => el.style.display = "none"));
+                const hidden = await snapshot(page, [f.native]);
+                assert.equal(compareFacets([f], expected.facets, hidden.facets)[0].result, "native-unrepresented");
+            }
             for (const kind of ["monitoring_fleet","human_monitoring_fleet"]) {
                 await page.goto(`${base}/?case=${kind}&lang=${lang}`);
                 assert.equal(await page.locator("[data-fleet-scope]").count(), 0);

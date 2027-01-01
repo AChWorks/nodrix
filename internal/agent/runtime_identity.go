@@ -33,6 +33,9 @@ func (s *Syncer) runtimeReport(ctx context.Context) *protocol.AgentRuntimeReport
 		s.runtimeFailure = ""
 	}
 	r := &protocol.AgentRuntimeReport{Identity: *s.runtimeIdentity, ManagementPath: int(s.activeRoute.Load())}
+	if s.peerGuidedUpdates && s.c.ObserveUpdates != nil && s.c.HandleUpdate != nil {
+		r.ReleaseVersion, r.ReleaseGeneration, r.UpdateSources = s.c.ObserveUpdates()
+	}
 	if s.peerPathToolReport {
 		available := s.c.PathRunner.IPerf3Available()
 		r.IPerf3Available = &available

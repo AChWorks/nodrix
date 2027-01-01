@@ -71,6 +71,8 @@ var controllerBuild = sync.OnceValue(func() *protocol.AgentRuntimeIdentity {
 })
 
 type panelUpdates struct {
+	Guided             *guidedPanel
+	CheckURL           string
 	Controller         *protocol.AgentRuntimeIdentity
 	Operation          *controller.AgentUpdateStatus
 	Review             *protocol.AgentUpdateSelection
@@ -97,6 +99,10 @@ func (p *panel) updatesPage(w http.ResponseWriter, r *http.Request, s panelSessi
 	v.Ops.Updates = d
 	fail := func(e error) { p.fail(w, r, v, "agent_update", e) }
 	node, id := r.URL.Query().Get("node"), r.URL.Query().Get("operation")
+	if (!post && node == "" && guidedUpdates != nil) || (post && (r.PostForm.Has("guided") || r.PostForm.Has("one"))) {
+		p.guidedPage(ctx, w, r, s, v)
+		return
+	}
 	if post {
 		node, id = r.PostForm.Get("node"), ""
 	} else if node == "" {

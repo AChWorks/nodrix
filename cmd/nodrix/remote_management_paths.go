@@ -49,21 +49,9 @@ func prepareRemoteConfigurationChange(ctx context.Context, configPath string, re
 	}
 	local, localDigest, err := readRemoteUpdateLocal(configPath)
 	if errors.Is(err, os.ErrNotExist) {
-		local.Store = deployment.OrdinaryStore
-		store, err = deployment.OpenVersionStore(ctx, local.Store)
-		if err != nil {
-			return store, p, err
-		}
-		fragment := "/etc/systemd/system/nodrix-agent.service"
-		unit, binding, selected, e := store.ObserveOwnedApplicationBinding(ctx, fragment, deployment.SystemdBinding{Role: deployment.AgentRole, Unit: filepath.Base(fragment), Config: configPath})
-		if e != nil {
-			return store, p, e
-		}
-		if selected != current.Artifact {
-			return store, p, remoteUpdateError("management_paths", "selected installed executable differs from the running Agent")
-		}
-		local.Binding, local.OwnedUnit = binding, &unit
-	} else if err != nil {
+		local, err = ordinaryAgentBinding(ctx, configPath, current)
+	}
+	if err != nil {
 		return store, p, err
 	}
 	if local.Binding.Role != deployment.AgentRole || local.Binding.Config != configPath ||
@@ -109,4 +97,22 @@ func prepareRemoteConfigurationChange(ctx context.Context, configPath string, re
 	}
 	p.ExpectedRequest = &request
 	return store, p, nil
+}
+
+func ordinaryAgentBinding(ctx context.Context, configPath string, current protocol.AgentRuntimeIdentity) (local remoteUpdateLocal, err error) {
+	local.Store = deployment.OrdinaryStore
+	store, err := deployment.OpenVersionStore(ctx, local.Store)
+	if err != nil {
+		return local, err
+	}
+	fragment := "/etc/systemd/system/nodrix-agent.service"
+	unit, binding, selected, e := store.ObserveOwnedApplicationBinding(ctx, fragment, deployment.SystemdBinding{Role: deployment.AgentRole, Unit: filepath.Base(fragment), Config: configPath})
+	if e != nil {
+		return local, e
+	}
+	if selected != current.Artifact {
+		return local, remoteUpdateError("management_paths", "selected installed executable differs from the running Agent")
+	}
+	local.Binding, local.OwnedUnit = binding, &unit
+	return local, nil
 }

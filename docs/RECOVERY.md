@@ -395,7 +395,7 @@ a trusted local issuer explicitly before expecting automated [Agent client
 renewal](AGENT-RENEWAL.md). Preserve each Agent’s protected credential state
 with its journal and keep the original identity material available.
 
-Controller schema 41/42 and Agent Journal 28/29 encode the ordinary/recovered
+Controller schema 43/44 and Agent Journal 28/29 encode the ordinary/recovered
 writer distinction, with complete current layouts. Telemetry uses schema 5.
 Path incident scope and pending Telegram evidence belong to this
 Controller generation. Keep earlier Preview binaries with their matching

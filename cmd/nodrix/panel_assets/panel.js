@@ -851,6 +851,7 @@ function bindPanelView() {
   bindNodePickers(listen, viewBindings.signal);
   bindDetailViews(listen);
   bindNodeInventory(listen);
+  bindGuidedUpdates(listen, viewBindings.signal);
   for(const filters of document.querySelectorAll(".node-filters")) {
     const group=filters.querySelector("[name=group]");
     const role=filters.querySelector("[name=role]");
@@ -2598,4 +2599,312 @@ function waitForMonitorTargets(signal) {
   }
   let timer=setTimeout(retry,delay);
   signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
+}
+// The server owns every review and effect. The enhanced list only refines
+// the authorized rows already on the page; hiding a row does not deselect it.
+function bindGuidedUpdates(listen, signal) {
+  const root = document.querySelector("[data-guided-updates]");
+  if (!root) return;
+  const current = root.querySelector(".tabs [aria-current=page]");
+  if (current && current.parentElement.scrollWidth > current.parentElement.clientWidth)
+    current.scrollIntoView({block:"nearest", inline:"nearest"});
+  if (typeof HTMLDialogElement !== "undefined" && HTMLDialogElement.prototype.showModal) {
+    // Keep native POST reviews and direct, resumable operation URLs. Their
+    // server-rendered content is also the non-script version of this sheet.
+    const task = root.querySelector(".gu-decision");
+    if (task) {
+      const modal = document.createElement("dialog");
+      const close = document.createElement("button");
+      modal.className = "gu-dialog gu-task";
+      modal.setAttribute("aria-label",task.querySelector("h2").textContent);
+      close.type = "button";
+      close.className = "gu-dismiss";
+      close.textContent = "×";
+      close.setAttribute("aria-label",root.dataset.close);
+      const dismiss = () => task.querySelector("[data-gu-return]").click();
+      listen(close,"click",dismiss);
+      listen(modal,"cancel",event => {event.preventDefault(); dismiss();});
+      task.prepend(close);
+      modal.append(task);
+      root.append(modal);
+      modal.showModal();
+      const background = root.querySelector("[data-gu-backdrop]");
+      if (background) background.hidden = false;
+    }
+    listen(root, "click", event => {
+      const summary = event.target.closest("[data-gu-drawer] > summary");
+      if (!summary || event.defaultPrevented || event.button !== 0) return;
+      const body = summary.nextElementSibling;
+      if (!body) return;
+      event.preventDefault();
+      const dialog = document.createElement("dialog");
+      const head = document.createElement("header");
+      const title = document.createElement("h2");
+      const close = document.createElement("button");
+      title.textContent = summary.textContent.trim();
+      close.textContent = root.dataset.close;
+      close.type = "button";
+      close.addEventListener("click", () => dialog.close());
+      dialog.className = "gu-dialog";
+      dialog.setAttribute("aria-label", title.textContent);
+      head.append(title, close);
+      dialog.append(head, body);
+      root.append(dialog);
+      dialog.addEventListener("close", () => {
+        summary.after(body);
+        dialog.remove();
+        if (summary.isConnected) summary.focus({preventScroll:true});
+      }, {once:true});
+      dialog.showModal();
+    });
+  }
+  const source = root.querySelector("[data-gu-source]");
+  if (source) {
+    const auto = source.form.elements.namedItem("auto");
+    const sync = () => {
+      auto.disabled = source.selectedOptions[0]?.hasAttribute("data-offline") || false;
+      if (auto.disabled) auto.checked = false;
+    };
+    listen(source, "change", sync);
+    sync();
+  }
+  const agents = root.querySelector("#gu-agents");
+  if (agents?.querySelector(".gu-scroll")) bindGuidedInventory(root, agents, listen);
+  const review = root.querySelector("[data-gu-confirm]");
+  if (review && window.fetch && window.DOMParser) {
+    listen(review, "submit", async event => {
+      if (event.defaultPrevented || event.submitter?.value !== "apply") return;
+      const values = new URLSearchParams(new FormData(review));
+      values.set("guided", "apply");
+      event.preventDefault();
+      if (review.dataset.submitted) return;
+      review.dataset.submitted = "true";
+      // Mark the submitted value as committed so the draft guard cannot
+      // block a return to the same operation after a lost response.
+      const batch = review.elements.namedItem("batch");
+      if (batch) batch.replaceWith(document.createTextNode(batch.value));
+      event.submitter.disabled = true;
+      const decision = review.closest(".gu-decision");
+      decision.querySelector("[data-gu-reconnect]").hidden = false;
+      const url = review.dataset.guConfirm;
+      try {
+        // Send exactly once. If the Controller exits before its redirect,
+        // only inspect the operation ID already present in the review.
+        const response = await fetch("/settings/updates", {
+          method:"POST", body:values, credentials:"same-origin", redirect:"manual", signal
+        });
+        if (signal.aborted || !root.isConnected) return;
+        if (response.status === 401) {
+          location.replace(url);
+          return;
+        }
+        if (response.status >= 400 && response.status < 500) {
+          const doc = parsePanelHTML(await response.text());
+          const issue = doc.querySelector("#panel-error");
+          if (issue) {
+            decision.prepend(document.importNode(issue,true));
+            decision.querySelector("#panel-error").focus();
+          }
+          // A rejected POST must never be reissued automatically.
+          return;
+        }
+      } catch (_) { /* a dropped connection cannot tell us the outcome */ }
+      if (!signal.aborted && root.isConnected) pollGuidedUpdate(decision, url, signal, true);
+    });
+  }
+  const job = root.querySelector(".gu-decision[data-gu-follow]");
+  if (job && window.fetch && window.DOMParser) pollGuidedUpdate(job, job.dataset.guFollow, signal, false);
+}
+
+// Poll one exact operation. Replacing the whole page on each observation
+// would erase scroll, keyboard focus and in-progress operator actions.
+function pollGuidedUpdate(job, url, signal, opening) {
+  const expected = new URL(url,location.href).searchParams.get("update");
+  const reconnect = job.querySelector("[data-gu-reconnect]");
+  const refresh = Number(document.getElementById("main")?.dataset.connectionRefreshMs) || 2500;
+  let delay = refresh;
+  let timer;
+  const stop = () => clearTimeout(timer);
+  signal.addEventListener("abort", stop, {once:true});
+  const tick = async () => {
+    if (!job.isConnected || signal.aborted) return;
+    try {
+      const response = await fetch(url, {credentials:"same-origin",cache:"no-store",signal});
+      if (signal.aborted || !job.isConnected) return;
+      if (response.redirected || response.status === 401 || response.status === 403) {
+        location.replace(url);
+        return;
+      }
+      const doc = parsePanelHTML(await response.text());
+      const next = doc.querySelector(".gu-decision[data-update-run]");
+      if (signal.aborted || !job.isConnected) return;
+      if (response.status >= 400 && response.status < 500 && doc.querySelector("#panel-error")) {
+        // A completed validation error needs operator intervention.
+        reconnect.hidden = false;
+        job.prepend(document.importNode(doc.querySelector("#panel-error"),true));
+        return;
+      }
+      if (!response.ok || next?.dataset.updateRun !== expected) throw Error("unconfirmed");
+      if (opening || !next.hasAttribute("data-gu-follow") ||
+          doc.documentElement.lang !== document.documentElement.lang ||
+          !doc.querySelector('form[action="/logout"] [name=csrf]') ||
+          doc.querySelector('form[action="/logout"] [name=csrf]')?.value !==
+          document.querySelector('form[action="/logout"] [name=csrf]')?.value) {
+        location.replace(url);
+        return;
+      }
+      reconnect.hidden = true;
+      for (const selector of ["[data-gu-results]", "[data-gu-controls]"]) {
+        const prior = job.querySelector(selector), incoming = next.querySelector(selector);
+        if (!prior || !incoming || prior.isEqualNode(incoming)) continue;
+        const y = prior.querySelector(".gu-targets")?.scrollTop || 0;
+        const focus = prior.contains(document.activeElement) ? document.activeElement : null;
+        const replacement = document.importNode(incoming,true);
+        prior.replaceWith(replacement);
+        const list = replacement.querySelector(".gu-targets");
+        if (list) list.scrollTop = y;
+        if (focus) {
+          const button = [...replacement.querySelectorAll("button")].find(x => x.value === focus.value);
+          (button || list || job.querySelector("[data-native-navigation]"))?.focus({preventScroll:true});
+        }
+      }
+      delay = refresh;
+    } catch (_) {
+      if (signal.aborted) return;
+      reconnect.hidden = false;
+      delay = Math.min(Math.max(30000,refresh),delay*2);
+    }
+    timer = setTimeout(tick,delay);
+  };
+  timer = setTimeout(tick,opening ? 0 : refresh);
+}
+
+function bindGuidedInventory(root, form, listen) {
+  const scroll = form.querySelector(".gu-scroll");
+  const find = selector => form.querySelector(selector);
+  const group = find("[name=group]"), category = find("[name=filter]"), search = find("[name=search]");
+  const size = find("[name=rows]"), master = find("[data-gu-master]");
+  const command = action => find("button[name=guided][value="+action+"]");
+  const mark = command("mark"), clear = command("clear"), batch = command("review-agents");
+  const more = find("[data-gu-more]");
+  const pages = [...form.querySelectorAll("[data-gu-page]")];
+  const rows = [...scroll.querySelectorAll(".gu-row")].map(row => ({
+    row, input:row.querySelector("[name=picked]"), key:row.dataset.search.toLowerCase(),
+    groups:[...row.querySelectorAll(".gu-col-group bdi")].map(e => e.textContent)
+  }));
+  const pageSize = 100;
+  let page = 0, shown = Number(size.value), matches = [], order = "", reverse = false;
+  const select = () => {
+    const total = rows.filter(r => r.input.checked).length;
+    const ready = matches.filter(r => !r.input.disabled);
+    const count = ready.filter(r => r.input.checked).length;
+    master.disabled = !ready.length;
+    master.checked = count > 0 && count === ready.length;
+    master.indeterminate = count > 0 && count < ready.length;
+    mark.disabled = count === ready.length;
+    clear.hidden = total === 0;
+    batch.disabled = !total && !ready.length;
+    batch.classList.toggle("primary", total > 0);
+    batch.querySelector("span").textContent = total ? batch.dataset.chosen+" ("+total+")" : batch.dataset.group;
+  };
+  const paint = () => {
+    const start = page * pageSize;
+    const visible = matches.slice(start,start + Math.min(pageSize,shown));
+    const current = new Set(visible);
+    for (const row of rows) row.row.hidden = !current.has(row);
+    more.hidden = visible.length >= Math.min(pageSize, matches.length - start);
+    find("[data-gu-empty]").hidden = matches.length > 0;
+    find(".gu-lower").hidden = !matches.length;
+    find("[data-gu-range]").textContent = (start+1)+"–"+(start+visible.length);
+    find("[data-gu-total]").textContent = String(matches.length);
+    pages.forEach((button,i) => {
+      button.hidden = matches.length <= pageSize;
+      button.disabled = i ? start+pageSize >= matches.length : !start;
+    });
+    select();
+  };
+  const filter = () => {
+    const needle = search.value.trim().toLowerCase();
+    matches = rows.filter(r => (!group.value || r.groups.includes(group.value)) &&
+      (!category.value || r.row.dataset.category === category.value) && r.key.includes(needle));
+    page = 0;
+    shown = Number(size.value);
+    scroll.scrollTop = 0;
+    paint();
+  };
+  const markReady = value => {
+    for (const r of matches) if (!r.input.disabled) r.input.checked = value;
+    select();
+  };
+  const reset = value => {
+    search.value = group.value = "";
+    category.value = value;
+    filter();
+    form.scrollIntoView({block:"start"});
+    category.focus({preventScroll:true});
+  };
+  master.hidden = size.hidden = false;
+  command("filter").hidden = true;
+  listen(master,"change",() => markReady(master.checked));
+  listen(mark,"click",event => {event.preventDefault(); markReady(true); batch.focus();});
+  listen(clear,"click",event => {
+    event.preventDefault();
+    for (const r of rows) r.input.checked = false;
+    select();
+    master.focus();
+  });
+  listen(search,"input",filter);
+  listen(search,"keydown",event => {if (event.key === "Enter") event.preventDefault();});
+  for (const field of [size,group,category]) listen(field,"change",filter);
+  listen(scroll,"change",select);
+  listen(window,"pageshow",filter);
+  listen(scroll,"click",event => {
+    const details = event.target.closest("[data-gu-details]");
+    if (details && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      event.preventDefault();
+      details.closest(".gu-row").querySelector("summary").click();
+    }
+  });
+  for (const button of root.querySelectorAll("[data-gu-filter]")) {
+    button.disabled = false;
+    listen(button,"click",() => reset(button.dataset.guFilter));
+  }
+  listen(find("[data-gu-empty] a"),"click",event => {event.preventDefault(); reset("");});
+  for (const button of pages) listen(button,"click",() => {
+    page += Number(button.dataset.guPage);
+    shown = Number(size.value);
+    scroll.scrollTop = 0;
+    paint();
+    scroll.focus();
+  });
+  const expand = () => {shown += Number(size.value); paint();};
+  listen(more,"click",() => {expand(); scroll.focus({preventScroll:true});});
+  listen(scroll,"scroll",() => {
+    if (!more.hidden && scroll.scrollTop+scroll.clientHeight >= scroll.scrollHeight-15) expand();
+  });
+  const sort = {
+    node:r=>r.row.dataset.name, group:r=>r.groups.join(" "),
+    version:r=>r.row.dataset.version, contact:r=>Number(r.row.dataset.time),
+    status:r=>r.row.dataset.category
+  };
+  const collator = new Intl.Collator(document.documentElement.lang,{numeric:true});
+  const sortBy = button => {
+    const key = button.dataset.guSort;
+    reverse = order === key && !reverse;
+    order = key;
+    for (const cell of form.querySelectorAll("[aria-sort]")) cell.removeAttribute("aria-sort");
+    button.parentElement.setAttribute("aria-sort",reverse ? "descending" : "ascending");
+    const value = sort[key];
+    rows.sort((a,b) => {
+      const cmp = key === "contact" ? value(a) - value(b) : collator.compare(value(a),value(b));
+      return (reverse ? -cmp : cmp) || collator.compare(a.input.value,b.input.value);
+    });
+    scroll.replaceChildren(...rows.map(r=>r.row));
+    filter();
+  };
+  for (const button of form.querySelectorAll("[data-gu-sort]")) {
+    button.disabled = false;
+    listen(button,"click",() => sortBy(button));
+  }
+  filter();
 }

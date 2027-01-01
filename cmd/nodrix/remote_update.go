@@ -71,6 +71,9 @@ func remoteUpdateSelection(profile remoteUpdateSource, req protocol.AgentUpdateR
 		(plan.ExpectedIdentity != (artifact.Identity{}) && plan.ExpectedIdentity != req.Artifact) {
 		return p, remoteUpdateError("release", "selected release differs from the locally accepted metadata profile")
 	}
+	if req.Guided != nil && plan.Channel != req.Guided.Channel {
+		return p, remoteUpdateError("release", "selected channel differs from the locally accepted metadata profile")
+	}
 	plan.Request.Version = req.Release
 	plan.ExpectedIdentity = req.Artifact
 	plan.MetadataSources = slices.Clone(plan.MetadataSources)
@@ -146,7 +149,11 @@ func observeRemoteUpdate(ctx context.Context, req protocol.AgentUpdateRequest, a
 	var plan localDeploymentPlan
 	if decodeConfig(bytes.NewReader(raw), &plan) != nil || plan.Store != a.Store || plan.Operation != a.Operation ||
 		plan.Binding.Role != deployment.AgentRole || plan.ExpectedRequest == nil || plan.Target != req.Artifact ||
-		plan.ExpectedRunning != worker || plan.RemoteRequestSHA256 != req.Fingerprint() {
+		plan.ExpectedRunning != worker || plan.RemoteRequestSHA256 != req.Fingerprint() ||
+		plan.GuidedAgent != (req.Guided != nil) || (req.Guided != nil && (!plan.Quiesce || plan.Previous != req.Guided.Previous || worker != plan.Previous ||
+		plan.ExpectedRequest.ID != a.Operation || plan.ExpectedRequest.Role != deployment.AgentRole ||
+		plan.ExpectedRequest.Previous != plan.Previous || plan.ExpectedRequest.Target != req.Artifact ||
+		!plan.ExpectedRequest.Quiesce || plan.ExpectedRequest.ExpectedRunning != worker)) {
 		out.Failure = "plan_conflict"
 		return out, nil
 	}
@@ -178,6 +185,27 @@ func observeRemoteUpdate(ctx context.Context, req protocol.AgentUpdateRequest, a
 		out.Failure = "activation_unavailable"
 		return out, nil
 	}
+	expected, phase := req.Artifact, protocol.UpdateActivated
+	if req.Guided != nil {
+		// No attempt to resume from here. Only a matching durable native
+		// reverse receipt can turn an uncertain failure into a rollback.
+		reverse, e := store.ActivationStatus(ctx, deployment.GuidedRollbackOperation(a.Operation))
+		if e == nil {
+			undo, ok := deployment.GuidedRollbackRequest(record)
+			if !ok || undo != reverse.Request {
+				out.Failure = "recovery_conflict"
+				return out, nil
+			}
+			if reverse.Phase != "verified" {
+				out.Failure = "recovery_unconfirmed"
+				return out, nil
+			}
+			record, expected, phase = reverse, req.Guided.Previous, protocol.UpdateRolledBack
+		} else if !errors.Is(e, os.ErrNotExist) {
+			out.Failure = "recovery_unconfirmed"
+			return out, nil
+		}
+	}
 	switch record.Phase {
 	case "preparing", "prepared", "restart_requested":
 		out.Phase = record.Phase
@@ -188,11 +216,11 @@ func observeRemoteUpdate(ctx context.Context, req protocol.AgentUpdateRequest, a
 			return out, nil
 		}
 		identity := protocol.AgentRuntimeIdentity{Artifact: p.File.Identity, PID: p.PID, BootID: p.BootID, StartTicks: p.StartTicks, OS: req.OS, Arch: req.Arch}
-		if identity.Validate() != nil || identity.Artifact != req.Artifact {
+		if identity.Validate() != nil || identity.Artifact != expected {
 			out.Failure = "activation_conflict"
 			return out, nil
 		}
-		out.Phase, out.Activated = protocol.UpdateActivated, &identity
+		out.Phase, out.Activated = phase, &identity
 	default:
 		out.Failure = "activation_unavailable"
 	}
@@ -225,11 +253,49 @@ func makeRemoteUpdateHandler(j *agent.Journal, configPath string) func(context.C
 				}
 				return reject(reason, err)
 			}
-			return admitRemoteDeployment(ctx, j, req, store, plan, current.Artifact, reject)
+			return admitRemoteDeployment(ctx, j, req, store, plan, current.Artifact, nil, reject)
 		}
-		local, localDigest, err := readRemoteUpdateLocal(configPath)
+		if req.Guided != nil {
+			if err := checkGuidedAgent(configPath, req, current); err != nil {
+				return reject("predecessor_conflict", err)
+			}
+		}
+		authority, err := readAgentAuthority(configPath, updateHome, req.Guided != nil)
 		if err != nil {
 			return reject("local_selection_unavailable", err)
+		}
+		local := authority.local
+		var input localLifecyclePlan
+		var client *http.Client
+		if authority.profiles != nil {
+			if _, ok := authority.profiles[req.Source]; !ok {
+				return reject("source_unavailable", remoteUpdateError("source", "selected source is not locally configured"))
+			}
+			local, err = ordinaryAgentBinding(ctx, configPath, current)
+			if err != nil {
+				return reject("native_binding", err)
+			}
+			d, e := openUpdateDirectory(updateHome)
+			if e != nil {
+				return reject("preparation_failed", e)
+			}
+			local.Preparation.BackupDirectory = string(d)
+			local.Preparation.ReadinessTimeout, err = setupReadinessTimeout()
+			if err != nil {
+				return reject("preparation_failed", err)
+			}
+		} else {
+			source, ok := local.Sources[req.Source]
+			if !ok {
+				return reject("source_unavailable", remoteUpdateError("source", "selected source is not locally configured"))
+			}
+			input, err = remoteUpdateSelection(source, req)
+			if err != nil {
+				return reject("release_selection", err)
+			}
+			if input.SourceTimeout > 0 {
+				client = &http.Client{Timeout: time.Duration(input.SourceTimeout)}
+			}
 		}
 		// This is the actual running Agent service, never an arbitrary
 		// locally configured unit that happens to be reachable.
@@ -238,18 +304,10 @@ func makeRemoteUpdateHandler(j *agent.Journal, configPath string) func(context.C
 			current.Validate() != nil || current.PID != os.Getpid() {
 			return reject("own_service_required", remoteUpdateError("binding", "selected local binding differs from the running Agent"))
 		}
-		source, ok := local.Sources[req.Source]
-		if !ok {
-			return reject("source_unavailable", remoteUpdateError("source", "selected source is not locally configured"))
-		}
-		input, err := remoteUpdateSelection(source, req)
-		if err != nil {
-			return reject("release_selection", err)
-		}
 		p := localDeploymentPlan{Store: local.Store, Operation: req.NativeOperation(), Binding: local.Binding,
 			Previous: current.Artifact, ExpectedRunning: current.Artifact, Target: req.Artifact,
 			Preparation: local.Preparation, Quiesce: current.Artifact != req.Artifact,
-			OwnedUnit: local.OwnedUnit, RemoteRequestSHA256: req.Fingerprint()}
+			OwnedUnit: local.OwnedUnit, RemoteRequestSHA256: req.Fingerprint(), GuidedAgent: req.Guided != nil}
 		if !p.Quiesce {
 			// Already selected bytes need no native snapshot or stop.
 			p.Preparation.BackupDirectory = ""
@@ -272,11 +330,14 @@ func makeRemoteUpdateHandler(j *agent.Journal, configPath string) func(context.C
 			}
 			return reject("predecessor_conflict", err)
 		}
-		input.Store, input.Activation = local.Store, &p
-		var client *http.Client
-		if input.SourceTimeout > 0 {
-			client = &http.Client{Timeout: time.Duration(input.SourceTimeout)}
+		if authority.profiles != nil {
+			client = deployment.UpdateClient(updateHTTPClient())
+			input, err = guidedAgentSelection(ctx, authority.profiles[req.Source], req, client)
+			if err != nil {
+				return reject("release_selection", err)
+			}
 		}
+		input.Store, input.Activation = local.Store, &p
 		prepared, err := prepareLocalUpdate(ctx, store, input, client)
 		if err != nil {
 			return reject("preparation_failed", err)
@@ -296,26 +357,36 @@ func makeRemoteUpdateHandler(j *agent.Journal, configPath string) func(context.C
 		// A local authority change during a long acquisition must not
 		// silently admit the obsolete selection. Once the journal commits,
 		// the selected operation is durable and needs reconciliation.
-		_, latestDigest, err := readRemoteUpdateLocal(configPath)
-		if err != nil || latestDigest != localDigest {
-			if err == nil {
-				err = remoteUpdateError("local_selection", "local update authority changed during preparation")
+		recheck := func() error {
+			if req.Guided != nil {
+				selected, e := store.Selected(ctx, deployment.AgentRole)
+				if e != nil {
+					return e
+				}
+				if selected != current.Artifact.SHA256 {
+					return remoteUpdateError("binding", "Agent predecessor changed during preparation")
+				}
 			}
-			return reject("local_selection_changed", err)
+			return authority.recheck(configPath, updateHome, req, current)
 		}
-		return admitRemoteDeployment(ctx, j, req, store, *prepared.Plan, current.Artifact, reject)
+		return admitRemoteDeployment(ctx, j, req, store, *prepared.Plan, current.Artifact, recheck, reject)
 	}
 }
 
 // Both typed maintenance operations share the protected immutable plan,
 // journal admission and one native worker submission/reconciliation.
-func admitRemoteDeployment(ctx context.Context, j *agent.Journal, req protocol.AgentUpdateRequest, store deployment.VersionStore, p localDeploymentPlan, worker artifact.Identity, reject func(string, error) (protocol.AgentUpdateReport, error)) (protocol.AgentUpdateReport, error) {
+func admitRemoteDeployment(ctx context.Context, j *agent.Journal, req protocol.AgentUpdateRequest, store deployment.VersionStore, p localDeploymentPlan, worker artifact.Identity, recheck func() error, reject func(string, error) (protocol.AgentUpdateReport, error)) (protocol.AgentUpdateReport, error) {
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return reject("plan_encoding", err)
 	}
 	if _, err = store.PrepareWorkerPlan(ctx, p.Operation, worker, raw); err != nil {
 		return reject("plan_preparation", err)
+	}
+	if recheck != nil {
+		if err = recheck(); err != nil {
+			return reject("local_selection_changed", err)
+		}
 	}
 	first, err := j.AdmitUpdate(ctx, req, p.Store, protocol.Digest(raw))
 	if err != nil {

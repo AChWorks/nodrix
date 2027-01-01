@@ -1,6 +1,6 @@
 CREATE TABLE controller_identity (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
- epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (41,42)),
+ epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (43,44)),
  -- Optional durable clock proof seed, not an enrollment credential.
  source_clock_seed bytea,
  writer_generation text NOT NULL DEFAULT ''
@@ -244,6 +244,16 @@ CREATE INDEX agent_updates_pending ON agent_updates(node,writer_generation,seq)
 CREATE INDEX agent_updates_management_latest ON agent_updates(node,seq DESC)
  WHERE request ? 'management_change';
 CREATE INDEX agent_updates_telemetry_latest ON agent_updates(node,seq DESC) WHERE request ? 'telemetry_change';
+
+-- A staged rollout is an admission schedule only. Each effect and its
+-- authenticated reconnect stay in agent_updates, including past retries.
+CREATE TABLE agent_rollouts (
+ id text PRIMARY KEY, writer_generation text NOT NULL, actor text NOT NULL,
+ review_digest text NOT NULL, revision bigint NOT NULL,
+ plan jsonb NOT NULL, running boolean NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX agent_rollouts_running ON agent_rollouts(writer_generation,id) WHERE running;
 
 -- Optional, explicitly saved SSH bootstrap/recovery credentials. The
 -- application-encryption key is independently selected outside PostgreSQL.

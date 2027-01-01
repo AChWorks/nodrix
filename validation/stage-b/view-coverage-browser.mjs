@@ -80,10 +80,11 @@ export const views = {
     storage: scope("storage","storage","/storage",[facet("storage categories","main .pack","main table")],{variants:["storage_empty","storage_zero","storage_comparison"]}),
     retention: scope("storage/1","monitoring_retention","Retention",[facet("retention policies",'main [data-a^="start:retention:"]','main form[action="/monitoring/retention"].fields')]),
     settings: scope("settings","settings","/settings",[tabs,facet("panel settings","main .kv","main dl")]),
-    updates: scope("settings/1","settings_updates","/settings/updates",[tabs,search,
-        facet("Controller update",'main [data-a="up:review:-1"]',null),
-        facet("Agent selection",'main [data-up-node]',null)
-    ],{gaps:"Current SSR offers instructions and a single target. Map guided Controller and staged Agent controls when implemented under #139."}),
+    updates: scope("settings/1","settings_updates","/settings/updates",[tabs,
+        {...search, native:"main input[type=search][name=search]"},
+        facet("Controller update",'main [data-a="up:review:-1"]',"main .gu-controller button[name=guided][value=review-controller]"),
+        facet("Agent selection",'main [data-up-node]',"main input[name=picked]")
+    ]),
     alerts: scope("settings/2","settings_alerts","/settings/alerts",[tabs,
         facet("alert rules",'main [data-a^="start:alert:"]',"main #rules > div.record"),
         facet("add rule",'main [data-a="start:alert"]',"main #rules > details.record > summary")

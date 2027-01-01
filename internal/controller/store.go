@@ -27,6 +27,7 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
+	updateOwner              string
 	lastAPI, lastMCP         atomic.Pointer[AccessCall]
 	operating                OperatingOptions
 	publicSource             publicSource
@@ -96,8 +97,8 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // Both current schema modes share the same complete layout. The recovered
 // mode binds an explicitly selected writer; it is not a feature migration.
 const (
-	ControllerSchemaCurrent   = 41
-	ControllerSchemaRecovered = 42
+	ControllerSchemaCurrent   = 43
+	ControllerSchemaRecovered = 44
 )
 
 func SupportsControllerSchema(version int) bool {
@@ -307,7 +308,7 @@ func (s *Store) sessionResult(node string) protocol.JoinResult {
 		NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true,
 		TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(),
 		AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true,
-		ManagementPaths: true, ManagementChanges: true, AgentUpdate: true,
+		ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, GuidedUpdates: true,
 		AgentUpdateResolution: true, ProtectedHandoff: true,
 	}
 }

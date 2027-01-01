@@ -73,7 +73,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			},
 		})
 	case "settings_updates":
-		v.Ops.ReadComplete, v.Ops.Updates, v.Ops.Node = true, &panelUpdates{}, nil
+		v.Ops.ReadComplete, v.Ops.Updates, v.Ops.Node = true, &panelUpdates{Guided: guidedPresentationFixture(2, "")}, nil
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 	case "settings_alerts":
 		v.Ops = nil
@@ -884,6 +884,20 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 			return
 		}
 		v := panelPresentationFixture(lang, page)
+		if page == "settings_updates" {
+			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
+			if size != 0 && size != 30 && size != 100 && size != 120 {
+				size = 2
+			}
+			if r.URL.Query().Get("inventory") == "" {
+				size = 2
+			}
+			scene := r.URL.Query().Get("scene")
+			if size < 4 && scene != "" && scene != "failure" {
+				size = 30
+			}
+			v.Ops.Updates.Guided = guidedPresentationFixture(size, scene)
+		}
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
 			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))

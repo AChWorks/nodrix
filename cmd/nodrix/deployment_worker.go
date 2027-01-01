@@ -40,6 +40,7 @@ type localDeploymentPlan struct {
 	EnableOnBoot                 bool                                   `json:"enable_on_boot,omitempty"`
 	ExpectedRequest              *deployment.ActivationRequest          `json:"expected_request,omitempty"`
 	OwnedUnit                    *deployment.NativeUnitPlan             `json:"owned_unit,omitempty"`
+	GuidedAgent                  bool                                   `json:"guided_agent,omitempty"`
 	RemoteRequestSHA256          string                                 `json:"remote_request_sha256,omitempty"`
 }
 
@@ -176,7 +177,17 @@ func executeLocalDeployment(ctx context.Context, p localDeploymentPlan) (deploym
 			return restart(ctx, expected)
 		}
 	}
-	record, err := store.Activate(ctx, request, runtime)
+	var record deployment.ActivationRecord
+	if p.GuidedAgent {
+		if p.Binding.Role != deployment.AgentRole || p.ExpectedRequest == nil || !protocol.ValidDigest(p.RemoteRequestSHA256) ||
+			p.ManagementChange != nil || p.TelemetryChange != nil {
+			return record, lifecycleArgument("guided recovery requires an admitted Agent release")
+		}
+		result, e := store.ActivateWithRecovery(ctx, request, runtime, nil)
+		record, err = result.Update, e
+	} else {
+		record, err = store.Activate(ctx, request, runtime)
+	}
 	// PATH publication is separate from the historical activation receipt.
 	// Repair it on successful native updates, including upgrades from an
 	// older installation that had no command link.

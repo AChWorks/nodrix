@@ -866,6 +866,11 @@ func setupControllerHost(ctx context.Context, p *controllerHostSelection, source
 	}
 	out.PanelState = panelState.State
 	out.panelServiceUID = uid
+	if p.Instance == "nodrix-controller" {
+		if e := installUpdateService(ctx); e != nil {
+			fmt.Fprintln(prompts, "Controller ready. Local updates need attention. Run nodrix update -enable to retry.", diagnostic.Describe(e).String())
+		}
+	}
 	return out, nil
 }
 

@@ -74,9 +74,10 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
-	DailyAlerts *dailyAlertView
-	Timers      panelTimers
-	Daily       *dailySettings
+	UpdateReturn string
+	DailyAlerts  *dailyAlertView
+	Timers       panelTimers
+	Daily        *dailySettings
 
 	EntryRow                                               missingBackhaulEntry
 	SessionDuration, SessionInput                          string
@@ -182,6 +183,7 @@ func newPanelTemplateWithContact(window time.Duration) (*template.Template, erro
 		return panelNodeContact(n, epoch, at, window)
 	}
 	funcs := template.FuncMap{
+		"updateLabel":                  guidedLabel,
 		"dateOptions":                  panelDateOptions,
 		"registrationExpiryForm":       registrationExpiryForm,
 		"sshEndpointView":              sshEndpointView,
@@ -410,7 +412,7 @@ func newPanelTemplateWithContact(window time.Duration) (*template.Template, erro
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
-	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/settings.html", "panel_assets/daily_updates.html", "panel_assets/daily_alerts.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/quality.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
+	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/settings.html", "panel_assets/daily_updates.html", "panel_assets/guided_updates.html", "panel_assets/daily_alerts.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/quality.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
 func newPanel(ctx context.Context, c panelConfig, b *backupManager, target string) (http.Handler, error) {
@@ -604,7 +606,13 @@ func (p *panel) page(r *http.Request, s panelSession, name string) panelPage {
 	if s.Human != nil {
 		actor = s.HumanID
 	}
-	return panelPage{LanguageEN: en, LanguageFA: fa, Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: actor, Human: s.Human != nil, Offline: p.backup == nil, SelectedTarget: p.target}
+	var updateReturn string
+	if name == "login" {
+		if id := r.URL.Query().Get("update"); protocol.ValidID(id) {
+			updateReturn = id
+		}
+	}
+	return panelPage{UpdateReturn: updateReturn, LanguageEN: en, LanguageFA: fa, Lang: lang, Dir: dir, Page: name, CSRF: s.CSRF, Owner: actor, Human: s.Human != nil, Offline: p.backup == nil, SelectedTarget: p.target}
 }
 func (p *panel) render(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
 	if status == http.StatusOK && r.Method == "GET" {
@@ -793,6 +801,10 @@ func (p *panel) login(w http.ResponseWriter, r *http.Request) {
 		cookie.MaxAge = int(time.Until(s.Expires)/time.Second) + 1
 	}
 	http.SetCookie(w, cookie)
+	if human == nil && v.UpdateReturn != "" {
+		p.redirect(w, r, guidedOperationURL(v.UpdateReturn))
+		return
+	}
 	p.redirect(w, r, "/")
 }
 
@@ -814,6 +826,10 @@ func (p *panel) withSession(h ownerHandler) http.HandlerFunc {
 		s, ok := p.session(r)
 		if !ok {
 			if r.Method == "GET" {
+				if id := r.URL.Query().Get("update"); r.URL.Path == guidedPath && protocol.ValidID(id) {
+					p.redirect(w, r, "/login?update="+id)
+					return
+				}
 				p.redirect(w, r, "/login")
 			} else {
 				http.Error(w, "Owner session expired; sign in and review the action before retrying.", http.StatusUnauthorized)

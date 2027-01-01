@@ -752,6 +752,7 @@ type JoinResult struct {
 	ManagementChanges     bool     `json:"management_changes,omitempty"`
 	AgentUpdate           bool     `json:"agent_update,omitempty"`
 	AgentUpdateResolution bool     `json:"agent_update_resolution,omitempty"`
+	GuidedUpdates         bool     `json:"guided_updates,omitempty"`
 	PathSTLNativeReport   bool     `json:"path_stl_native_report,omitempty"`
 	PathToolReport        bool     `json:"path_tool_report,omitempty"`
 }

@@ -11,6 +11,7 @@ Use matching launchers and executables on fresh hosts.
 | Task | Section |
 | --- | --- |
 | Local setup / dashboard | [Controller](#fresh-controller-host-setup), [launcher](#release-bound-controller-launcher), [console](#local-interactive-console) |
+| Updates | [Guided Controller and Agent updates](#guided-controller-and-agent-updates), [advanced single-node update](#explicit-single-node-remote-update) |
 | Node setup / management | [Agent](#local-agent-host-installation), [Add node](#controller-panel-add-node), [manual enrollment](#manual-enrollment-of-a-new-or-existing-local-only-agent), [management paths](#alternate-authenticated-management-paths) |
 | Native resources | [Engine discovery](#engine-discovery), [deployment](#local-deployment-preparation-and-activation-r1-development-contract), [Connections](#connections-in-web-and-interactive-console-r1-development), [lifecycle](#independent-engine-instance-lifecycle-r1) |
 | Diagnose / operate | [Reachability](#directional-reachability-and-contextual-diagnosis), [logs and retention](#operational-logs-and-native-retention), [recovery](RECOVERY.md) |
@@ -1169,6 +1170,115 @@ credential. Verify enrollment before disposing of the used secret according
 to the local credential-management procedure. Preserve the original journal
 and queued publications across disconnected operation and reconnection.
 
+## Guided Controller and Agent updates
+
+This section applies to builds with guided updates. The public Preview 6
+remains a fresh install. Never start a newer Preview on an older database
+or Journal. Use compatible same-generation builds for an in-place test.
+Packaging records the exact release version, channel, platform, byte count,
+digest and update generation. Change the generation before shipping an
+incompatible stored format, reader, activation or rollback contract.
+
+### Check and choose a release
+
+Open **Settings → Updates** as the Controller Owner. Check the source,
+channel, last check time, running version, compatibility and release notes.
+GitHub is the initial source. Ordinary installations check automatically
+once a day while running. Use the settings on this page to change the source
+or channel, switch automatic checks off or refresh now. Local directories
+are checked manually. A failed refresh can retain the last observed target
+for context. Refresh successfully before approving an update. Checking a
+release never starts installation.
+
+On a Controller host as the local administrator, these commands use the
+same settings and operation history as the panel.
+
+```sh
+nodrix update -check
+nodrix update
+```
+
+Pass `-lang fa` for Persian. To select and check a trusted source without
+installing, run `nodrix update -source github -channel stable -check` or
+choose the selected profile and channel in the panel. If the release has
+no matching platform asset, compatibility declaration or accepted digest,
+resolve that condition first. Published Previews require fresh installs.
+Do not infer compatibility from a higher version number.
+
+### Controller operation
+
+Review the exact target, backup location and brief interruption. Confirm
+once. Keep the operation ID. The local systemd socket starts a worker
+outside the running Controller. It checks the source again, verifies the
+bytes, captures a database backup under
+`/var/lib/nodrix-controller/backups` and switches the selected executable.
+It checks the actual process, database readiness and local panel sign-in
+endpoint. Verify external ingress separately when using a reverse proxy.
+Agent and tunnel-engine versions stay unchanged.
+
+The browser follows the same operation after reconnect or sign-in. Reopen
+it in history if interrupted. The local administrator can also inspect the
+operation when the panel is unavailable.
+
+```sh
+nodrix update -status "$OPERATION"
+nodrix update -resume "$OPERATION"
+```
+
+Use `-resume` only for an interrupted attempt. It reconciles the recorded
+request. A failed health check can automatically switch back to the
+verified predecessor if it still accepts the current state. A verified
+rollback is a failed update. The worker never replaces live data with an
+older backup. For an unresolved recovery, preserve both executables, the
+operation IDs and backup. Inspect `systemctl status nodrix-controller`
+and `journalctl -u 'nodrix-update@*'` on the host. Resolve the reported
+configuration, service or compatibility condition before reconciling the
+same operation. Use the [explicit local procedure](#local-deployment-preparation-and-activation-r1-development-contract)
+if the worker cannot start. New ordinary installations enable
+`nodrix-update.socket`. To enable it on an existing compatible ordinary
+Controller run `nodrix update -enable` locally with the installed build.
+
+### Agent selection and recovery
+
+New and existing compatible ordinary Agents advertise locally accepted
+source names on authenticated contact. GitHub needs no additional setup.
+For a trusted offline directory or HTTPS mirror, register the same name
+on the Controller and participating Agents once, each with its own path
+or URL. For example, choose one of these local administrator commands.
+
+```sh
+nodrix update -add-source site -directory /srv/nodrix/release
+nodrix update -add-source site -mirror https://mirror.example.org/nodrix/release
+```
+
+Serve or place the release's own `candidate.json` and matching
+`nodrix-linux-amd64` together. Keep local files and parent directories
+under trusted ownership. Repository metadata and digest matching protect
+against changed bytes. Select the publisher or mirror independently.
+A protected custom `.remote-update.json` remains authoritative on its
+Agent. Neither the browser nor the Controller supplies that host's local
+path, credentials or command. Use the [advanced per-node workflow](#explicit-single-node-remote-update)
+for existing custom bindings and older peers without guided support.
+
+Choose one Agent, checked rows, a group, or all eligible Agents.
+Review the actual IDs, versions, exclusions and any selected IDs outside
+the current filter. Confirm the batch size. The reviewed membership is
+fixed. The Controller rechecks authority and eligibility before dispatch,
+starts one Agent, waits for its activation and matching authenticated
+contact, then admits bounded batches. Each Agent makes its own local
+backup and keeps its identity, configuration and engine versions.
+
+Pause or stop affects queued members. An in-flight operation may still
+complete. Review the per-node reason on failure. Reconcile uncertain
+results by their original operation IDs. Use the per-node details for
+local recovery when the Agent cannot reconnect. An activation receipt
+alone cannot verify an update or a rollback. After correcting the cause,
+choose **Retry and continue** to retry the affected IDs first and then
+continue automatically on success. Choose **Continue without failed
+Agents** to skip them. With no remaining queue, retry only the affected
+Agents. Verified nodes are never submitted again. A changed target needs a new
+review.
+
 ## Explicit single-node Remote Update
 
 This section describes the shipped Preview. [Guided Controller and group
@@ -1178,12 +1288,12 @@ Previews. These commands do not provide cross-Preview migration.
 
 Use the Controller owner commands `agent-update` and
 `agent-update-status` below or the granted machine operations
-`agent_update` and `agent_update_status`. Controller updates and rollback
+`agent_update` and `agent_update_status`. For a manually selected Controller update or rollback,
 use the [local deployment procedure](#local-deployment-preparation-and-activation-r1-development-contract).
 
 The owner can also use **Settings → Updates** to compare the running
 Controller executable with each Agent's last authenticated observation.
-Choose the node, enter the exact target and local source name, review the
+Open the advanced node details, enter the exact target and local source name, review the
 impact and confirm. The same request ID follows the operation through
 activation and reconnect. A runtime observation cannot establish that a
 source is installed on that Agent. If the result is unclear, look up the
