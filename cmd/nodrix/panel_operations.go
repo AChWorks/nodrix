@@ -316,7 +316,7 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 func (p *panel) renderOverview(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	x, err := p.backup.store.ReadMonitoringOverview(ctx)
+	x, err := p.backup.store.ReadPanelOverview(ctx)
 	if err != nil {
 		p.fail(w, r, v, "overview", err)
 		return

@@ -1,0 +1,112 @@
+// Exercise only the local read-only panel fixture. Never submit credentials.
+import {strict as assert} from "node:assert";
+
+export async function checkApprovedShell(browser, base) {
+    const errors=[];
+    let runs=0;
+    for (const lang of ["en","fa"]) for (const theme of ["light","dark"]) {
+        const page = await browser.newPage({hasTouch:true, colorScheme:theme});
+        page.setDefaultTimeout(5000);
+        page.on("pageerror",e=>errors.push(e.message));
+        try {
+            const go = name => page.goto(base+"/?case="+name+"&lang="+lang);
+            await go("login");
+            for(const width of [320,390,768,1080,1440,1920]) {
+                await page.setViewportSize({width,height:900});
+                const input=page.locator("#user");
+                await input.fill("");
+                await input.blur();
+                const pos=()=>page.locator("label[for=user]").evaluate(el=>el.getBoundingClientRect().top);
+                await page.evaluate(()=>document.fonts.ready);
+                const waitLabel=()=>page.locator("label[for=user]").evaluate(async el=>{
+                    await Promise.allSettled(el.getAnimations().map(a=>a.finished));
+                });
+                await waitLabel();
+                const rest=await pos();
+                await input.focus();
+                await waitLabel();
+                assert.ok(await pos()<rest-8);
+                await input.fill("operator");
+                await input.blur();
+                assert.ok(await pos()<rest-8);
+                assert.equal(await page.locator("#pw").getAttribute("type"),"password");
+                await page.locator("#eye").press("Space");
+                assert.equal(await page.locator("#pw").getAttribute("type"),"text");
+                await page.locator("#eye").press("Space");
+                assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+                runs++;
+            }
+            await go("overview");
+            assert.equal(await page.locator("#navigation nav > a").count(),11);
+            assert.equal(await page.locator("#nx-directory section a").count(),40);
+            await page.keyboard.press("Control+k");
+            const search=page.locator("#nx-directory input");
+            assert.ok(await search.evaluate(el=>document.activeElement===el));
+            await search.fill("10.10.0.1");
+            assert.equal(await page.locator(".nx-results a").count(),3);
+            assert.equal(await page.locator(".nx-results a").first().getAttribute("href"),new URL("/nodes?q=10.10.0.1",base).href);
+            await page.keyboard.press("Escape");
+            assert.equal(await page.locator("#nx-directory").isVisible(),false);
+            await page.locator("#nav-toggle").click();
+            assert.equal(await page.locator("#nav-toggle").getAttribute("aria-expanded"),"false");
+            await page.locator("#nav-toggle").click();
+            await page.locator("[data-check-view=tcp]").click();
+            await page.locator("[data-check-set=tcp] button").first().click();
+            assert.ok(await page.locator("[data-automatic-targets]").evaluate(el=>el.open));
+            assert.ok(await page.locator("[data-automatic-targets] tbody tr").nth(1).evaluate(el=>document.activeElement===el));
+            await page.locator(".nx-period [value='15']").click();
+            assert.equal(await page.locator("[data-period]").first().inputValue(),"15");
+            await page.locator("[data-view=services]").tap();
+            assert.equal(await page.locator("[data-board=services] tbody tr:visible").count(),3);
+            await page.locator("[data-board=services] th button").first().press("Enter");
+            assert.equal(await page.locator("[data-board=services] th").first().getAttribute("aria-sort"),"ascending");
+            await page.setViewportSize({width:390,height:844});
+            await page.locator("#nav-toggle").tap();
+            assert.ok(await page.locator("#navigation nav").isVisible());
+            await page.keyboard.press("Escape");
+            assert.equal(await page.locator("#navigation").isVisible(),false);
+            await go("human_nodes");
+            await page.locator("[data-directory=all]").tap();
+            const hrefs=await page.locator("#nx-directory a[href]").evaluateAll(xs=>xs.map(a=>a.pathname));
+            assert.ok(hrefs.length && hrefs.every(path=>path.startsWith("/human/")));
+        } finally { await page.close(); }
+    }
+    assert.deepEqual(errors,[]);
+    return {runs,errors:errors.length};
+}
+
+// The last matching member must be discoverable before any paging. All reads
+// here are isolated synthetic cases, with no access to a live installation.
+export async function checkLargeOverview(page,base) {
+    for(const lang of ["en","fa"]) {
+        await page.setViewportSize({width:1440,height:910});
+        await page.goto(base+"?case=overview&lang="+lang+"&inventory=300");
+        for(const tab of ["connections","fleet"]) {
+            await page.locator("[data-view="+tab+"]").click();
+            const board=page.locator("[data-board="+tab+"]");
+            const count=()=>board.locator("tbody tr:visible").count();
+            const search=page.locator(".ov-controls input[type=search]");
+            const size=page.locator(".ov-controls select[data-window]");
+            assert.equal(await count(),10);
+            assert.equal(await board.locator("tbody tr").count(),300);
+            for(const n of [30,50,100]) {
+                await size.selectOption(String(n));
+                assert.equal(await count(),n);
+            }
+            await page.locator("[data-ov-next]").click();
+            assert.equal(await count(),100);
+            assert.match(await board.locator("tbody tr:visible").first().innerText(),/example-101/);
+            await search.fill("example-300");
+            assert.equal(await count(),1);
+            assert.equal(await page.locator("[data-board-step]").isVisible(),false);
+            await search.fill("");
+            const first=board.locator("thead button").first();
+            await first.click();
+            await first.click();
+            assert.match(await board.locator("tbody tr:visible").first().innerText(),/example-300/);
+            await page.setViewportSize({width:320,height:790});
+            assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+            await page.setViewportSize({width:1440,height:910});
+        }
+    }
+}

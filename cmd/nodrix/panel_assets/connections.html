@@ -427,9 +427,10 @@
 {{if not (or $p.Human $p.Offline)}}
 <section class="card automatic-checks" data-automatic-checks id="automatic-checks"{{with .connection}} data-connection-live="automatic-{{.Kind}}-{{.ID}}-{{.Revision}}"{{end}}>
 <div class="section-head">
-<h2>{{t $lang "auto_title"}}</h2>
-{{if .overview}}<a href="/monitoring?view=connections">{{t $lang "external_select"}}{{template "panel_icon" "chevron-right"}}</a>
-{{else}}<a href="/overview#automatic-checks">{{t $lang "auto_schedule"}}</a>{{end}}
+{{if .overview}}<h2>Check-Host</h2>
+{{if and $p.Ops.Automatic $p.Ops.Automatic.Targets}}<div class="nx-choice" hidden role="group" aria-label="{{t $lang "auto_targets"}}">
+<button data-check-view="ping" type="button">{{t $lang "nx_nodes"}}</button><button data-check-view="tcp" type="button">{{t $lang "nx_services"}}</button></div>{{end}}
+{{else}}<h2>{{t $lang "auto_title"}}</h2><a href="/overview#automatic-checks">{{t $lang "auto_schedule"}}</a>{{end}}
 </div>
 {{with $p.Ops.Automatic}}
 <div class="mt-links">
@@ -438,12 +439,15 @@
 <span class="sub">{{t $lang "auto_last"}} · {{if .Last.IsZero}}{{t $lang "path_result_unmeasured"}}{{else}}<bdi>{{date .Last}}</bdi>{{end}}</span>
 </div>
 {{if .Targets}}
+{{if $.overview}}{{template "check_columns" $p}}{{end}}
+{{if $.overview}}<details data-automatic-targets><summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_results"}}</summary>{{end}}
 <div class="auto-regions">
 {{template "automatic_counts" (dict "label" "external_iran" "lang" $lang "counts" .Iran)}}
 {{template "automatic_counts" (dict "label" "external_other" "lang" $lang "counts" .Other)}}
 </div>
-<details data-automatic-targets>
-<summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_results"}}</summary>
+{{if not $.overview}}<details data-automatic-targets>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_results"}}</summary>{{end}}
+{{if $.overview}}<a href="/monitoring?view=connections">{{t $lang "external_select"}}{{template "panel_icon" "chevron-right"}}</a>{{end}}
 <p class="sub">{{t $lang "external_scope"}}</p>
 <div class="table-wrap"><table data-adaptive>
 <thead><tr>{{range connectionOptions "auto_target" "external_method" "external_iran" "external_other" "external_result" "auto_next"}}<th>{{t $lang .}}</th>{{end}}</tr></thead><tbody>
@@ -463,9 +467,9 @@
 </details>
 {{else}}<p class="sub">{{t $lang "auto_empty"}}</p>{{end}}
 {{if $.overview}}
-<p class="sub">{{t $lang "auto_disclosure"}}</p>
 <details data-automatic-policy{{if $p.Error}} open{{end}}>
 <summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_schedule"}}</summary>
+<p class="sub">{{t $lang "auto_disclosure"}}</p>
 <form class="fields" method="post" action="/overview/automatic-checks" autocomplete="off">
 {{template "automatic_revision" $p}}
 <input type="hidden" name="action" value="enable">

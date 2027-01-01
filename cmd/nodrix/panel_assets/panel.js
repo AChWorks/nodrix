@@ -538,7 +538,9 @@ function bindNodePickers(listen, signal) {
           const button = document.createElement("button");
           button.type = "button";
           button.dataset.nodeChoice = id;
-          button.textContent = typeof item === "string" ? id : id+" — "+item.resource;
+          button.textContent = typeof item === "string"
+            ? (page.labels && Object.hasOwn(page.labels,id) ? page.labels[id] : id)
+            : id+" — "+item.resource;
           button.dir = "auto";
           if (id === value.value) button.setAttribute("aria-current","true");
           if (single) {
@@ -837,10 +839,97 @@ function bindDurationChoices(listen) {
   }
 }
 
+function bindSectionDirectory(listen) {
+  const dialog = document.getElementById("nx-directory");
+  if (!dialog || typeof dialog.showModal !== "function") return;
+  const query = dialog.querySelector("input");
+  const heading = dialog.querySelector("h2");
+  const results = dialog.querySelector(".nx-results");
+  const sections = [...dialog.querySelectorAll("section")];
+  const scopes = [...dialog.querySelectorAll("[data-search-scope]")];
+  const fold = text => text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک").replace(/[\s\u200c]+/g," ");
+  function filter() {
+    const term = query.value.trim(), pattern = fold(term);
+    for (const section of sections) {
+      const all = fold(section.querySelector("h3").textContent).includes(pattern);
+      for (const a of section.querySelectorAll(":scope > a"))
+        a.hidden = !all && !fold(a.textContent).includes(pattern);
+      section.hidden = !all && !section.querySelector(":scope > a:not([hidden])");
+    }
+    dialog.querySelector(".empty").hidden = sections.some(s=>!s.hidden);
+    // Submit only to the chosen authorized inventory. Do not broadcast
+    // keystrokes or put an unsubmitted search term in persistent storage.
+    results.replaceChildren();
+    if (term) for (const link of scopes) {
+      const url = new URL(link.href);
+      url.searchParams.set("q",term);
+      const choice = document.createElement("a");
+      choice.href = url.href;
+      const value = document.createElement("bdi");
+      value.textContent = term;
+      choice.append(link.textContent.trim()+" · ",value);
+      results.append(choice);
+    }
+  }
+  function open(mode) {
+    if (dialog.open || document.querySelector("dialog[open]")) return;
+    query.value="";
+    heading.textContent=heading.dataset[mode];
+    filter();
+    dialog.showModal();
+    dialog.scrollTop=0;
+    query.focus({preventScroll:true});
+  }
+  for (const b of document.querySelectorAll("[data-directory]")) {
+    b.hidden=false;
+    listen(b,"click",()=>open(b.dataset.directory));
+  }
+  listen(document,"keydown",event=>{
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="k" && !event.isComposing) {
+      event.preventDefault();
+      open("search");
+    }
+  });
+  listen(dialog,"click",event=>{
+    if (event.target.closest("a,[data-close-directory]")) dialog.close();
+    if (event.target!==dialog) return;
+    const box=dialog.getBoundingClientRect();
+    if (event.clientX<box.left || event.clientX>box.right || event.clientY<box.top || event.clientY>box.bottom) dialog.close();
+  });
+  listen(dialog,"close",()=>{ query.value=""; results.replaceChildren(); });
+  listen(query,"input",filter);
+  listen(query,"keydown",event=>{
+    if (event.key==="Escape" && !event.isComposing) {
+      event.preventDefault();
+      dialog.close();
+      return;
+    }
+    if (event.key==="ArrowDown" || event.key==="Enter") {
+      const first=dialog.querySelector("section:not([hidden]) a:not([hidden])") || results.firstChild;
+      if (first) {
+        event.preventDefault();
+        if (event.key==="Enter") first.click();
+        else first.focus();
+      }
+    }
+  });
+}
+
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
+  bindSectionDirectory(listen);
+  const main = document.getElementById("main");
+  window.nxInventory?.(main, viewBindings.signal);
+  window.nxAdmin?.(main, viewBindings.signal);
+  window.nxMonitor?.(main, viewBindings.signal);
+  for (const active of main.querySelectorAll("nav.tabs [aria-current=page]")) {
+    const tablist = active.closest("nav.tabs");
+    if (tablist.scrollWidth > tablist.clientWidth)
+      tablist.scrollLeft += active.getBoundingClientRect().left - tablist.getBoundingClientRect().left - (tablist.clientWidth-active.offsetWidth)/2;
+  }
   bindDurationChoices(listen);
   bindFieldDescriptions(document);
   bindConnectionUpdates(viewBindings.signal);
@@ -883,7 +972,9 @@ function bindPanelView() {
     root.dataset.theme = dark ? "light" : "dark";
     try { localStorage.setItem("nodrix-theme", root.dataset.theme); } catch (_) {}
   };
-  listen(document.getElementById("theme"), "click", changeTheme);
+  const theme = document.getElementById("theme");
+  if (theme) theme.hidden = false;
+  listen(theme, "click", changeTheme);
   const localTheme = document.querySelector("[data-settings-theme]");
   if (localTheme) {
     localTheme.hidden = false;
@@ -895,15 +986,32 @@ function bindPanelView() {
   // Move the same authorized links into the modal. With no dialog support
   // (or no script) the ordinary inline navigation stays available.
   if (nav && toggle && drawer && typeof drawer.showModal === "function") {
-    const mobile = matchMedia("(max-width: 800px)");
+    const mobile = matchMedia("(max-width: 1080px)");
+    const menuLabel = drawer.getAttribute("aria-label");
+    let compact = false;
+    try { compact = localStorage.getItem("nodrix-compact") === "true"; } catch (_) {}
+    function syncMenu() {
+      document.documentElement.dataset.compact=String(compact);
+      toggle.setAttribute("aria-expanded",String(mobile.matches ? drawer.open : !compact));
+      toggle.setAttribute("aria-controls",mobile.matches?"nav-drawer":"navigation");
+      toggle.setAttribute("aria-label",mobile.matches?menuLabel:compact?toggle.dataset.expand:toggle.dataset.collapse);
+      if (mobile.matches) toggle.setAttribute("aria-haspopup","dialog");
+      else toggle.removeAttribute("aria-haspopup");
+    }
     function dismiss() {
       if (drawer.open) drawer.close();
       if (nav.parentElement === drawer) drawer.after(nav);
       nav.dataset.open = "false";
-      toggle.setAttribute("aria-expanded","false");
+      syncMenu();
     }
     listen(toggle,"click", () => {
-      if (!mobile.matches || drawer.open) return;
+      if (!mobile.matches) {
+        compact = !compact;
+        try { localStorage.setItem("nodrix-compact",String(compact)); } catch (_) {}
+        syncMenu();
+        return;
+      }
+      if (drawer.open) return;
       drawer.append(nav);
       nav.dataset.open = "true";
       toggle.setAttribute("aria-expanded","true");
@@ -918,8 +1026,7 @@ function bindPanelView() {
     });
     listen(mobile,"change",dismiss);
     viewBindings.signal.addEventListener("abort",dismiss,{once:true});
-    toggle.setAttribute("aria-haspopup","dialog");
-    toggle.setAttribute("aria-controls","nav-drawer");
+    syncMenu();
     toggle.hidden = false;
     nav.dataset.navEnhanced = "true";
   }
@@ -2286,9 +2393,22 @@ function bindRateChart(root, signal) {
     const interval = root.querySelector("[data-period]");
     if (interval) {
       interval.value = String(period);
-      interval.hidden = false;
+      const group=interval.closest("[data-overview-traffic]")?.querySelector(".nx-period");
+      interval.hidden=!!group;
+      if(group){
+        group.hidden=false;
+        for(const button of group.querySelectorAll("button")){
+          button.setAttribute("aria-pressed",String(button.value===interval.value));
+          button.onclick=()=>{
+            interval.value=button.value;
+            interval.dispatchEvent(new Event("change"));
+          };
+        }
+      }
       interval.onchange = () => {
         period = Number(interval.value);
+        if(group) for(const button of group.querySelectorAll("button"))
+          button.setAttribute("aria-pressed",String(button.value===interval.value));
         overviewPlot(plot, period);
       };
     }
@@ -2296,22 +2416,118 @@ function bindRateChart(root, signal) {
   };
 }
 
+// All controls address a snapshot. Paused, stale and missing readings retain
+// their own semantics even when the active board or time window changes.
+function bindNetworkPanels(root, signal) {
+  const controls = [...root.querySelectorAll("[data-widget]")];
+  const panels = {directory:".ov-board",traffic:"[data-overview-traffic]",check:"[data-automatic-checks]"};
+  const display = () => {
+    for (const input of controls) {
+      const target=root.querySelector(panels[input.dataset.widget]);
+      input.closest("label").hidden = !target;
+      if (target) target.hidden = !input.checked;
+    }
+  };
+  for (const input of controls) {
+    const key="nodrix-show-"+input.dataset.widget;
+    try { input.checked=localStorage.getItem(key)!=="false"; } catch (_) {}
+    // An actionable server error must remain visible.
+    if (document.getElementById("panel-error") || location.hash==="#automatic-checks") input.checked=true;
+    input.onchange=()=>{
+      try { localStorage.setItem(key,String(input.checked)); } catch (_) {}
+      display();
+    };
+  }
+  const menus=[...root.querySelectorAll(".nx-menu")];
+  const closeMenus = except => {
+    for (const menu of menus) if(menu!==except) menu.open=false;
+  };
+  document.addEventListener("click",evt=>{
+    const menu=evt.target.closest(".nx-menu");
+    closeMenus(evt.target.closest("a")?null:menu);
+    if(evt.target.closest('a[href="#automatic-checks"]')) {
+      const toggle=root.querySelector('[data-widget=check]');
+      if(toggle) { toggle.checked=true; display(); }
+    }
+  },{signal});
+  root.addEventListener("keydown",evt=>{
+    const menu=evt.target.closest(".nx-menu");
+    if (evt.key==="Escape" && menu?.open) { closeMenus(); menu.querySelector("summary").focus(); }
+  },{signal});
+  let kind="ping",offset=0;
+  const narrow=matchMedia("(max-width:680px)");
+  let board;
+  function render() {
+    if(!board) return;
+    const size=narrow.matches?6:12;
+    const active=board.querySelector('[data-check-set="'+kind+'"]');
+    const columns=[...active.querySelectorAll("button")];
+    for (const button of root.querySelectorAll("[data-check-view]")) {
+      button.closest(".nx-choice").hidden=false;
+      button.setAttribute("aria-pressed",String(button.dataset.checkView===kind));
+      button.onclick=()=>{kind=button.dataset.checkView;offset=0;render();};
+    }
+    for (const set of board.querySelectorAll("[data-check-set]")) set.hidden=set!==active;
+    offset=columns.length ? Math.min(Math.floor(offset/size),Math.floor((columns.length-1)/size))*size : 0;
+    columns.forEach((column,i)=>column.hidden=i<offset || i>=offset+size);
+    board.querySelector(".nx-matrix-labels").hidden=!columns.length;
+    board.querySelector(".nx-step").hidden=columns.length<=size;
+    board.querySelector("output").textContent=(offset+1)+"–"+Math.min(offset+size,columns.length)+" / "+columns.length;
+    board.querySelector("[data-previous]").disabled=!offset;
+    board.querySelector("[data-next]").disabled=offset+size>=columns.length;
+  }
+  narrow.addEventListener("change",render,{signal});
+  return () => {
+    display();
+    board=root.querySelector(".nx-check-board");
+    if (!board) return;
+    board.hidden=false;
+    board.onclick=evt=>{
+      const button=evt.target.closest("button");
+      if(!button) return;
+      if (button.hasAttribute("data-target")) {
+        const details=root.querySelector("[data-automatic-targets]");
+        const row=details?.querySelectorAll("tbody tr")[Number(button.dataset.target)];
+        if (row) {
+          details.open=true;
+          row.tabIndex=-1;
+          row.focus();
+          row.scrollIntoView({block:"center"});
+        }
+        return;
+      }
+      offset=Math.max(0,offset+(button.hasAttribute("data-next")?1:-1)*(narrow.matches?6:12));
+      render();
+    };
+    render();
+  };
+}
+
+
 function bindOverview(root, signal) {
   if (!root) return;
-  let current = "connections", paused = false, loading = false;
+  let current = "fleet", paused = false, loading = false;
+  const setupPanels=bindNetworkPanels(root,signal);
+
   const setupChart = bindRateChart(root, signal);
   const saved = history.state?.overview;
-  if (saved?.current==="fleet") current="fleet";
+  if (["fleet","services","connections"].includes(saved?.current)) current=saved.current;
   const exceptions = new Set(saved?.exceptions);
   let searchOpen = saved?.searchOpen ?? !matchMedia("(max-width: 760px)").matches;
   const filters = new Map(saved?.filters);
+  const sizes=new Map(saved?.sizes),sortBy=new Map(saved?.sortBy);
+  const shown=new Map(saved?.shown),pageBy=new Map(saved?.pageBy),positions=new Map(saved?.positions);
+  const editor=root.querySelector("#customize-overview");
+  if (location.hash==="#customize-overview" && editor) editor.open=true;
   function remember() {
     if (!root.isConnected || signal.aborted) return;
     try {
-      history.replaceState({...history.state,overview:{current,searchOpen,exceptions:[...exceptions],filters:[...filters]}},"");
+      history.replaceState({...history.state,overview:{current,searchOpen,exceptions:[...exceptions],filters:[...filters],sizes:[...sizes],sortBy:[...sortBy],shown:[...shown],pageBy:[...pageBy],positions:[...positions]}},"");
     } catch { /* Native navigation and local filtering still work. */ }
   }
+  root.addEventListener("click",event=>{if(event.target.closest("a[href]")) remember();},{capture:true,signal});
   const setup = () => {
+    setupPanels();
     setupChart();
     const tools = root.querySelector(".ov-tools");
     if (!tools) return;
@@ -2328,21 +2544,87 @@ function bindOverview(root, signal) {
     };
     const search = tools.querySelector("input");
     const states = tools.querySelector("select");
-    let rows = [];
+    const size=tools.querySelector("[data-window]");
+    const collator=new Intl.Collator(document.documentElement.lang,{numeric:true,sensitivity:"base"});
+    const step=root.querySelector("[data-board-step]");
+    const previous=step.querySelector("[data-ov-prev]");
+    const next=step.querySelector("[data-ov-next]");
+    const more=step.querySelector("[data-ov-more]");
+    let rows=[], activeBoard, matches=[];
     const status = row => row.querySelector(current==="connections"?"[data-recorded]":".status")?.textContent.trim() || "";
-    function filter() {
-      const text = search.value.trim().toLowerCase();
-      filters.set(current, [search.value, states.value]);
-      remember();
-      for (const row of rows) {
-        row.hidden = !row.textContent.toLowerCase().includes(text) ||
-          Boolean(states.value && status(row) !== states.value) ||
-          (exceptions.has(current) && (current==="fleet" ? row.dataset.state==="recent" : row.dataset.state==="running" && row.dataset.delivery==="observed" && row.dataset.localReady==="true"));
+    const normalize=text=>text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک");
+    function renderWindow(resetScroll=false) {
+      const page=Math.min(pageBy.get(current)||0, Math.max(0,Math.ceil(matches.length/100)-1));
+      pageBy.set(current,page);
+      const start=page*100, end=Math.min(matches.length,start+100);
+      const count=Math.min(100,shown.get(current)||Number(size.value));
+      const visible=new Set(matches.slice(start,start+count));
+      for (const row of rows) row.hidden=!visible.has(row);
+      const last=start+visible.size;
+      step.hidden=!matches.length || (last===end && matches.length<=100);
+      previous.hidden=next.hidden=matches.length<=100;
+      previous.disabled=!page;
+      next.disabled=end===matches.length;
+      more.hidden=last===end;
+      step.querySelector("output").textContent=(start+1)+"–"+last+" / "+matches.length;
+      if(resetScroll) {
+        positions.set(current,0);
+        const wrap=activeBoard.querySelector(".table-wrap");
+        if (wrap) wrap.scrollTop=0;
       }
-      except.setAttribute("aria-pressed",String(exceptions.has(current)));
-      tools.querySelector("output").textContent = rows.filter(row=>!row.hidden).length+" / "+rows.length;
-      root.querySelector("[data-empty]").hidden = !rows.length || rows.some(row => !row.hidden);
+      remember();
     }
+    function reveal() {
+      const unit=Number(size.value);
+      shown.set(current,Math.min(100,(shown.get(current)||unit)+unit));
+      renderWindow();
+    }
+    previous.onclick=()=>move(-1);
+    next.onclick=()=>move(1);
+    more.onclick=reveal;
+    function move(change) {
+      pageBy.set(current,(pageBy.get(current)||0)+change);
+      shown.delete(current);
+      renderWindow(true);
+      activeBoard.querySelector(".table-wrap")?.focus({preventScroll:true});
+    }
+    function sort(board,idx,asc) {
+      sortBy.set(current,[idx,asc]);
+      const headers=[...board.querySelectorAll("thead th")];
+      headers.forEach(h=>h.removeAttribute("aria-sort"));
+      headers[idx].setAttribute("aria-sort",asc?"ascending":"descending");
+      const values = new Map(rows.map(row=>{
+        const cell=row.cells[idx];
+        const meter=cell.querySelector("meter");
+        return [row,meter?meter.value:cell.textContent.trim()];
+      }));
+      rows.sort((a,b)=>{
+        const x=values.get(a),y=values.get(b);
+        if(typeof x!==typeof y) return typeof x==="number"?-1:1;
+        return (typeof x==="number"?x-y:collator.compare(x,y))*(asc?1:-1);
+      });
+      board.querySelector("tbody").append(...rows);
+    }
+    function filter(reset=true) {
+      const text = normalize(search.value.trim());
+      filters.set(current,[search.value,states.value]);
+      if (reset) {
+        pageBy.delete(current);
+        shown.delete(current);
+      }
+      matches=rows.filter(row=>{
+        if (!normalize(row.textContent).includes(text) || (states.value && status(row)!==states.value)) return false;
+        if (!exceptions.has(current)) return true;
+        if (current==="fleet") return row.dataset.state!=="recent";
+        if (current==="services") return row.dataset.state!=="active";
+        return row.dataset.state!=="running" || row.dataset.delivery!=="observed" || row.dataset.localReady!=="true";
+      });
+      except.setAttribute("aria-pressed",String(exceptions.has(current)));
+      tools.querySelector("output").textContent=matches.length+" / "+rows.length;
+      root.querySelector("[data-empty]").hidden=!rows.length || !!matches.length;
+      renderWindow(reset);
+    }
+
     function show(view) {
       current = view;
       for (const button of tools.querySelectorAll("[data-view]"))
@@ -2350,12 +2632,40 @@ function bindOverview(root, signal) {
       for (const board of root.querySelectorAll("[data-board]")) {
         board.hidden = board.dataset.board !== view;
         if (!board.hidden) {
-          rows = [...board.querySelectorAll("tbody tr")];
+          activeBoard=board;
+          rows = [...board.querySelectorAll(":scope > .table-wrap > table > tbody > tr")];
           const headers = [...board.querySelectorAll("thead th")];
           for (const row of rows) {
             for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
           }
           board.classList.add("ov-labelled");
+          size.value=sizes.get(current)||"10";
+          board.dataset.window=size.value;
+          size.onchange=()=>{
+            sizes.set(view,size.value);
+            board.dataset.window=size.value;
+            shown.delete(view);
+            renderWindow(true);
+          };
+          const viewport=board.querySelector(".table-wrap");
+          if(viewport) {
+            viewport.tabIndex=0;
+            viewport.onscroll=()=>{
+              if (current!==view || signal.aborted) return;
+              positions.set(view,viewport.scrollTop);
+              if (!more.hidden && viewport.scrollTop>0 && viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-8) reveal();
+            };
+          }
+          headers.forEach((h,index)=>{
+            if (h.querySelector("button") || !h.textContent.trim()) return;
+            const button=document.createElement("button");
+            button.type="button";
+            button.textContent=h.textContent;
+            button.onclick=()=>{sort(board,index,h.getAttribute("aria-sort")!=="ascending");filter();};
+            h.replaceChildren(button);
+          });
+          const order=sortBy.get(view);
+          if (order && rows.length && order[0]<headers.length) sort(board,...order);
         }
       }
       drawer.hidden = !rows.length;
@@ -2365,7 +2675,9 @@ function bindOverview(root, signal) {
       for (const name of new Set([...rows.map(status), state].filter(Boolean))) states.add(new Option(name, name));
       states.value = state;
       if (!states.value) states.selectedIndex = 0;
-      filter();
+      filter(false);
+      const viewport=activeBoard.querySelector(".table-wrap");
+      if(viewport) viewport.scrollTop=positions.get(view)||0;
     }
     for (const button of tools.querySelectorAll("[data-view]"))
       button.onclick = () => show(button.dataset.view);
@@ -2385,7 +2697,7 @@ function bindOverview(root, signal) {
   // Do not take focus from a reader or interfere with a pending selection.
   const busy = () => paused || document.hidden ||
     root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,.path-evidence[open],[data-overview-recent-operations] details[open]") ||
-    document.querySelector("#nav-drawer[open]");
+    document.querySelector("#nav-drawer[open],#nx-directory[open],.nx-menu[open],.nx-widgets :focus,.ov-board :focus");
   async function update(manual) {
     if (loading || signal.aborted || (!manual && busy())) return;
     loading = true;
@@ -2433,7 +2745,7 @@ function bindOverview(root, signal) {
           }
         }
       }
-      for (const selector of ["#overview-link-traffic", ".ov-extra", "[data-overview-management]",
+      for (const selector of ["#overview-link-traffic", ".ov-extra", ".nx-summary", "[data-overview-management]",
           "[data-overview-connections]", "[data-overview-findings]", "[data-overview-capacity]"]) {
         const previous = root.querySelectorAll(selector + " details");
         incoming.querySelectorAll(selector + " details").forEach((item, i) => {
@@ -2442,6 +2754,7 @@ function bindOverview(root, signal) {
             item.open = old.open;
         });
       }
+      if (incoming.querySelector(".nx-summary")) incoming.querySelector(".nx-summary").open = root.querySelector(".nx-summary")?.open || false;
       if (incoming.querySelector(".ov-extra")) incoming.querySelector(".ov-extra").open = root.querySelector(".ov-extra").open;
       if (root.querySelector("[data-automatic-targets][open]")) {
         const results = incoming.querySelector("[data-automatic-targets]");

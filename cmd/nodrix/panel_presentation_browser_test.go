@@ -95,6 +95,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			ConnectionLifecycle: []controller.OperationalCount{{State: "running", Count: 1}, {State: "unknown", Count: 1}},
 			ConnectionPreview:   []controller.OverviewConnectionTile{{Kind: "group", ID: "fixture", Name: "Group", State: "running", Delivery: "issue", Samples: []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "web"}, Outcomes: []string{"response_observed", "response_issue_observed"}, Successful: 1}}}, {Kind: "workflow", ID: "draft", Name: "Workflow", State: "unknown", Delivery: "unmeasured"}},
 			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
+			ServicePreview:      []controller.ServiceSummary{{ID: "svc-1", Name: "Fixture HTTPS", Revision: 2, Endpoints: 2, Bindings: 1}, {ID: "svc-2", Name: "Fixture DNS", Revision: 3, Endpoints: 1, Bindings: 1}, {ID: "svc-3", Name: "Retired", Revision: 4, Retired: true}},
 			Contacts:            []controller.OperationalCount{{State: "recent", Count: 3}, {State: "unknown", Count: 1}, {State: "stale", Count: 2}},
 			IncidentDomains:     2,
 			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
@@ -901,14 +902,14 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
 			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
-			if size == 1 || size == 2 || size == 20 || size == 50 || size == 100 {
+			if size == 1 || size == 2 || size == 20 || size == 50 || size == 100 || size == 300 {
 				o := v.Ops.MonitoringOverview
 				o.Contacts = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
 				o.Connections = []controller.OperationalCount{{State: "group", Count: int64(size)}}
 				o.ConnectionLifecycle = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
 				o.Fleet.Nodes.Items = nil
 				o.ConnectionPreview = nil
-				for i := 1; i <= min(size, 64); i++ {
+				for i := 1; i <= size; i++ {
 					id := fmt.Sprintf("example-%03d", i)
 					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, protocol.NodeInventory{Node: id, Enrolled: true})
 					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown"})
@@ -918,7 +919,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 					failed.Delivery = "issue"
 					failed.Samples = []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "http", Node: "example-001", Target: "[2001:db8:ffff:1:2:3:4:5]:8443", Layer: "application", State: "delivery_issue", ObservedAt: o.AsOf, HTTPStatus: 503}}}
 				}
-				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items}
+				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items[:min(size, 64)]}
 				v.Ops.MonitoringRates = nil
 				v.Ops.OverviewLink = ""
 			}

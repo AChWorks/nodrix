@@ -237,8 +237,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
-        // Findings and path evidence lead, with the full contact and traffic
-        // cards below the switchable path and capacity table.
+        // Findings and the four summaries precede traffic and Check-Host.
+        // Detailed lifecycle evidence remains reachable below the board.
         await page.setViewportSize({width:1440,height:900});
         const tiles=page.locator("[data-overview-connections] [data-lifecycle]");
         if (await tiles.count()!==2 || await tiles.first().getAttribute("href")!=="/connectivity/connections/group/fixture" ||
@@ -247,18 +247,19 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.locator("[data-view=fleet]").click();
         const overview = await page.evaluate(() => {
             const chart = document.querySelector("[data-overview-traffic]");
-            const contact = document.querySelector("[data-overview-contact]");
+            const contact = document.querySelector("[data-automatic-checks]");
             const capacity = document.querySelector("[data-overview-node-capacity]");
             const rect = el => el.getBoundingClientRect();
-            return {weighted: rect(chart).width > rect(contact).width && Math.abs(rect(chart).top-rect(contact).top) < 2,
-                boardFirst: rect(document.querySelector("[data-overview-findings]")).bottom <= rect(capacity).top &&
-                    rect(capacity).bottom <= Math.min(rect(chart).top,rect(contact).top),
+            return {weighted: rect(contact).width > rect(chart).width && Math.abs(rect(chart).top-rect(contact).top) < 2,
+                inOrder: rect(document.querySelector("[data-overview-findings]")).bottom <= rect(document.querySelector(".nx-stats")).top &&
+                    rect(document.querySelector(".nx-stats")).bottom <= Math.min(rect(chart).top,rect(contact).top) &&
+                    Math.max(rect(chart).bottom,rect(contact).bottom) <= rect(capacity).top,
                 chartValues: !!document.querySelector("#overview-link-traffic .chart-values summary"),
-                navGroups: document.querySelectorAll("#navigation .nav-group").length,
+                navGroups: document.querySelectorAll("#navigation .nav-caption").length,
                 memoryMeters:capacity.querySelectorAll("td:nth-child(5) meter").length,
                 diskMeters:capacity.querySelectorAll("td:nth-child(6) meter").length};
         });
-        if (!overview.weighted || !overview.boardFirst || !overview.chartValues || overview.navGroups!==1 || overview.memoryMeters!==1 || overview.diskMeters!==1)
+        if (!overview.weighted || !overview.inOrder || !overview.chartValues || overview.navGroups!==3 || overview.memoryMeters!==1 || overview.diskMeters!==1)
             failures.push({lang,issue:"overview evidence hierarchy",overview});
         await page.locator(".chart-values summary").click();
         if (!await page.locator(".chart-values tbody tr").first().isVisible())
@@ -269,7 +270,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.locator("[data-view=connections]").click();
         if (await exceptions.getAttribute("aria-pressed") !== "false")
             failures.push({lang, issue:"node filter leaked into connections"});
-        for (const view of ["connections","fleet"]) {
+        for (const view of ["connections","fleet","services"]) {
             await page.locator("[data-view="+view+"]").click();
             if (view==="fleet" && await exceptions.getAttribute("aria-pressed") !== "true")
                 failures.push({lang,issue:"node filter not restored"});
@@ -279,7 +280,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }
         const stacked = await page.evaluate(() => {
             const c=document.querySelector("[data-overview-traffic]").getBoundingClientRect();
-            const d=document.querySelector("[data-overview-contact]").getBoundingClientRect();
+            const d=document.querySelector("[data-automatic-checks]").getBoundingClientRect();
             return c.top>=d.bottom && Math.abs(c.width-d.width)<2;
         });
         if(!stacked) failures.push({lang,issue:"narrow overview layout"});
@@ -296,29 +297,24 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         for (const width of [1024,1440]) {
             await page.setViewportSize({width,height:720});
             await page.goto(url("overview",lang));
-            const summaryCards = await page.locator(".overview-grid .summary-card").evaluateAll(xs => xs.map(x => {
+            const summaryCards = await page.locator(".nx-stats > a").evaluateAll(xs => xs.map(x => {
                 const r=x.getBoundingClientRect();
                 return {top:Math.round(r.top),bottom:Math.round(r.bottom),width:r.width,
                     overflow:x.scrollWidth>x.clientWidth+1};
             }));
-            if (summaryCards.length !== 3 || summaryCards[0].top !== summaryCards[1].top ||
-                (width <= 1270
-                  ? summaryCards[2].top < Math.max(summaryCards[0].bottom,summaryCards[1].bottom) ||
-                    summaryCards[2].width < summaryCards[0].width + summaryCards[1].width
-                  : summaryCards[2].top !== summaryCards[0].top) ||
-                summaryCards.some(x=>x.overflow) ||
+            if (summaryCards.length!==4 || summaryCards.some(x=>x.top!==summaryCards[0].top || x.overflow) ||
                 await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))
                 failures.push({lang,width,issue:"overview desktop KPI row or overflow",summaryCards});
         }
         await page.setViewportSize({width:390,height:844});
-        const narrowCards = await page.locator(".overview-grid .summary-card").evaluateAll(xs => xs.map(x => {
+        const narrowCards = await page.locator(".nx-stats > a").evaluateAll(xs => xs.map(x => {
             const r=x.getBoundingClientRect();
             return {top:r.top,bottom:r.bottom,overflow:x.scrollWidth>x.clientWidth+1};
         }));
-        if (narrowCards.length!==3 || narrowCards.some((x,i)=>x.overflow || (i>0 && x.top<narrowCards[i-1].bottom-1)) ||
+        if (narrowCards.length!==4 || narrowCards.some((x,i)=>x.overflow || x.top!==narrowCards[i-i%2].top || (i>=2 && x.top<narrowCards[i-2].bottom-1)) ||
             await page.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))
             failures.push({lang,issue:"overview narrow KPI reflow or overflow",narrowCards});
-        if (await page.locator("#navigation nav a svg.panel-icon").count() !== 8)
+        if (await page.locator("#navigation nav a svg.panel-icon").count() !== 11)
             failures.push({lang,issue:"owner navigation icon consistency"});
         // Check wide data composition and task-focused form bounds.
         await page.setViewportSize({width:2400,height:1000});
@@ -697,7 +693,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         const nav = page.locator("#nav-toggle");
         await nav.focus();
         await nav.press("Enter");
-        if (await nav.getAttribute("aria-expanded") !== "true" || !await page.locator("#navigation a").first().isVisible())
+        if (await nav.getAttribute("aria-expanded") !== "true" || !await page.locator("#navigation nav a").first().isVisible())
             failures.push({lang,issue:"keyboard navigation opening"});
         await page.locator("#nav-drawer [data-close-nav]").press("Enter");
         if (await nav.getAttribute("aria-expanded") !== "false")
@@ -1330,6 +1326,7 @@ export async function checkOverviewReturn(browser, base) {
                 if (touch) await element.tap();
                 else { await element.focus(); await element.press("Enter"); }
             };
+            await act(page.locator("[data-view=connections]"));
             const drawer = page.locator(".ov-tools details");
             if (!await drawer.evaluate(x=>x.open)) await act(drawer.locator("summary"));
             const name = "example-"+String(size).padStart(3,"0");
@@ -1374,7 +1371,8 @@ export async function checkOverviewDensity(page, base) {
                 const tiles = await page.locator(tab === "fleet" ? ".overview-grid [data-contact]" : ".overview-grid [data-lifecycle]").count();
                 const overflow = await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth+1 ||
                     [...document.querySelectorAll(".overview-grid .summary-card")].some(c=>c.scrollWidth>c.clientWidth+1));
-                if (overflow || rows!==shown || tiles!==shown || scope!==Number(size>shown))
+                const visible=await board.locator("tbody tr:visible").count();
+                if (overflow || rows!==size || visible!==Math.min(10,size) || tiles!==(tab==="fleet"?shown:size) || scope!==0)
                     throw Error(JSON.stringify({size,width,tab,overflow,rows,tiles,scope}));
             }
         }

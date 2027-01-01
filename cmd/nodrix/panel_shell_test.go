@@ -15,20 +15,23 @@ func TestPanelShellNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	groups := map[string][]string{
-		"/overview":                 {"overview", "overview_empty"},
-		"/nodes":                    {"nodes", "node", "node_management", "capabilities", "register", "node_add", "onboarding_new", "onboarding_create", "onboarding_identity_requested"},
-		"/connectivity/connections": {"connectivity", "connections", "connection_new", "connection_detail", "services", "service_edit", "path_runs", "path_new", "path_detail", "frp_registration"},
-		"/monitoring":               {"monitoring", "diagnosis", "monitoring_fleet", "monitoring_collection", "monitoring_retention", "reachability", "probe_detail", "probe_definitions", "probe_definition", "probe_definition_form"},
-		"/operations":               {"operations", "job", "operation_new"},
-		"/backups":                  {"backups", "backup", "schedules", "restore", "import", "plan"},
-		"/storage":                  {"storage", "storage_empty"},
-		"/settings":                 {"settings", "settings_access", "owner_users"},
-		"/human/nodes":              {"human_nodes", "human_node", "human_node_limited"},
-		"/human/connections/new":    {"human_resources"},
-		"/human/connections":        {"human_connection_detail"},
-		"/human/monitoring":         {"human_monitoring_fleet"},
-		"/human/jobs":               {"human_jobs", "human_job"},
-		"/human/settings":           {"human_settings"},
+		"/overview":                        {"overview", "overview_empty"},
+		"/nodes":                           {"nodes", "node", "node_management", "register", "node_add", "onboarding_new", "onboarding_create", "onboarding_identity_requested"},
+		"/connectivity/connections":        {"connectivity", "connections", "connection_new", "connection_detail", "capabilities", "diagnosis", "frp_registration"},
+		"/monitoring":                      {"monitoring", "monitoring_fleet", "monitoring_collection", "reachability", "probe_detail", "probe_definitions", "probe_definition", "probe_definition_form"},
+		"/connectivity/services":           {"services", "service_edit"},
+		"/connectivity/path-qualification": {"path_runs", "path_new", "path_detail"},
+		"/monitoring?view=quality":         {"monitoring_quality"},
+		"/operations":                      {"operations", "job", "operation_new"},
+		"/backups":                         {"backups", "backup", "schedules", "restore", "import", "plan"},
+		"/storage":                         {"storage", "storage_empty", "monitoring_retention"},
+		"/settings":                        {"settings", "settings_access", "owner_users"},
+		"/human/nodes":                     {"human_nodes", "human_node", "human_node_limited"},
+		"/human/connections/new":           {"human_resources"},
+		"/human/connections":               {"human_connection_detail"},
+		"/human/monitoring":                {"human_monitoring_fleet"},
+		"/human/jobs":                      {"human_jobs", "human_job"},
+		"/human/settings":                  {"human_settings"},
 	}
 	for _, lang := range []string{"en", "fa"} {
 		for href, pages := range groups {
@@ -58,5 +61,59 @@ func TestPanelShellNavigation(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestShellDirectoryMatchesSessionGrants(t *testing.T) {
+	for _, lang := range []string{"en", "fa"} {
+		owner := panelPage{Lang: lang}
+		count := 0
+		seen := map[string]bool{}
+		for _, section := range owner.ShellSections() {
+			for _, link := range append([]shellLink{section.shellLink}, section.Children...) {
+				if !strings.HasPrefix(link.URL, "/") || seen[link.URL] || link.Title == "" || strings.HasPrefix(link.Title, "nx_") {
+					t.Fatalf("invalid %s directory destination %#v", lang, link)
+				}
+				seen[link.URL] = true
+				count++
+			}
+		}
+		// The forty approved authenticated destinations plus sign-in.
+		if count != 40 || len(owner.ShellSections()) != 11 {
+			t.Fatalf("directory %d, sections %d", count, len(owner.ShellSections()))
+		}
+		owner.Offline = true
+		for _, s := range owner.ShellSections() {
+			if s.Searchable || len(s.Children) > 0 || s.URL != "/restore" && s.URL != "/settings" && s.URL != "/storage" {
+				t.Fatal(s)
+			}
+		}
+		human := panelPage{Human: true, Lang: lang, HumanView: &panelHumanView{CanMonitoring: true, CanNodes: true, CanServiceSave: true}}
+		for _, s := range human.ShellSections() {
+			if !strings.HasPrefix(s.URL, "/human/") || len(s.Children) > 0 || s.Searchable != (s.Icon == "nodes") || s.Icon == "chart" || s.Icon == "gauge" {
+				t.Fatal(s)
+			}
+		}
+	}
+}
+
+func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
+	view := panelPresentationFixture("en", "overview")
+	nodes, services := view.OverviewColumns("ping"), view.OverviewColumns("tcp")
+	if len(nodes) != 3 || len(services) != 1 || nodes[0].Iran.Class != "mixed" || nodes[0].Other.Class != "unconfirmed" ||
+		nodes[1].Index != 2 || services[0].Index != 1 || view.OverviewPingCount() != 0 {
+		t.Fatalf("misattribution: %+v %+v", nodes, services)
+	}
+	view.Ops.Automatic.Targets[1].Report.Iran = "observed"
+	if view.OverviewColumns("tcp")[0].Iran.Class != "unmeasured" {
+		t.Fatal("stale result promoted")
+	}
+	view.Ops.Automatic.Targets[0].Report.Iran = "observed"
+	if view.OverviewPingCount() != 1 {
+		t.Fatal("current result lost")
+	}
+	view.Human = true
+	if len(view.OverviewColumns("ping")) > 0 {
+		t.Fatal("owner-only columns rendered")
 	}
 }

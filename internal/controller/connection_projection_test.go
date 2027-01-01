@@ -31,7 +31,7 @@ func projectionQueryCounts(t *testing.T, ctx context.Context, s *Store, node, re
 	}
 	defer tx.Rollback(ctx)
 	counted := &projectionCountingTx{Tx: tx}
-	if err = s.overviewConnectionCounts(ctx, counted, &MonitoringOverview{}); err != nil {
+	if err = s.overviewConnectionCounts(ctx, counted, &MonitoringOverview{}, false); err != nil {
 		t.Fatal(err)
 	}
 	overview := counted.queries
@@ -101,7 +101,7 @@ func assertWorkflowProjectionParity(t *testing.T, ctx context.Context, s *Store,
 		}
 	}
 	var snapshot MonitoringOverview
-	err = s.overviewConnectionCounts(ctx, tx, &snapshot)
+	err = s.overviewConnectionCounts(ctx, tx, &snapshot, false)
 	kinds, progress := snapshot.Connections, snapshot.WorkflowProgress
 	if err != nil {
 		t.Fatal(err)

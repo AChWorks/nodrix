@@ -25,11 +25,11 @@ export const views = {
     overview: scope("overview", "overview", "/overview", [
         facet("traffic card", "main .chart", "main [data-overview-traffic]"),
         facet("traffic plot", "main .plot svg", "main [data-overview-traffic] .ov-plot svg"),
-        facet("node status preview", 'main .snap[data-a="table:0"]', "main [data-overview-management] .fleet-tiles"),
-        facet("connection summary", 'main .snap[data-a="table:1"]', "main [data-overview-connections] .fleet-tiles"),
+        facet("node status preview", 'main .snap[data-a="table:0"]', "main .nx-stats [data-overview-stat=nodes] strong"),
+        facet("connection summary", 'main .snap[data-a="table:1"]', "main .nx-stats [data-overview-stat=tunnels] strong"),
         facet("operations entry", 'main .events [data-a="go:7"]', 'main [data-overview-recent-operations] a[href="/operations"]')
-    ], {variants:["overview_empty"], gaps:"Native preview tiles and selected link rates have different scope from sample fleet totals.",
-        layout:{name:"traffic and adjacent summary", reference:["main .grid .chart","main .grid #public"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}}),
+    ], {variants:["overview_empty"], gaps:"Delivery uses actual recent evidence for the displayed tunnels. Fleet and installed qualification remain separate.",
+        layout:{name:"traffic and Check-Host", reference:["main .grid .chart","main .grid #public"], native:["main [data-overview-traffic]","main [data-automatic-checks]"]}}),
     nodes: scope("nodes", "nodes", "/nodes", [search, inventory,
         facet("add node",'main [data-a="new:0"]','main a[href="/node-onboarding"]')]),
     nodePaths: scope("nodes/1", "node_management", "Node management", [catalog],
