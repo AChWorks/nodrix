@@ -324,3 +324,30 @@ func testRemoteUpdatePostgresTLS(t *testing.T, ctx context.Context, s *controlle
 	t.Log("REMOTE_UPDATE_LOCAL_RESOLUTION_MTLS_PASS exact authenticated closure, prior report retained, terminal immutable, successor dispatched, revoked/foreign/undispatched rejected")
 	t.Log("REMOTE_UPDATE_POSTGRES_MTLS_PASS: negotiated dispatch, exact replay/conflict, node isolation, pending ordering, activation and matching reconnect, immutable terminal evidence, revocation")
 }
+
+func TestGuidedAgentRuntimeNegotiation(t *testing.T) {
+	identity := protocol.AgentRuntimeIdentity{OS: "linux", Arch: "amd64", BootID: "boot", StartTicks: "100", PID: 123, Artifact: updateSelection("op", "node").Artifact}
+	polls := 0
+	s := Syncer{j: &Journal{}, peerAgentRuntime: true, c: SyncConfig{
+		ObserveRuntime: func(context.Context) (protocol.AgentRuntimeIdentity, error) { return identity, nil },
+		ObserveUpdates: func() (string, string, []string) { polls++; return "fixture-v2", "gen", []string{"offline"} },
+		HandleUpdate: func(context.Context, protocol.AgentUpdateRequest, protocol.AgentRuntimeIdentity) (protocol.AgentUpdateReport, error) {
+			panic("runtime observation admitted an update")
+		},
+	}}
+	if r := s.runtimeReport(t.Context()); r == nil || r.ReleaseGeneration != "" || r.ReleaseVersion != "" || r.UpdateSources != nil || polls != 0 {
+		t.Fatal("legacy peer received guided fields", r)
+	}
+	s.peerGuidedUpdates = true
+	if r := s.runtimeReport(t.Context()); r == nil || r.Validate() != nil || r.ReleaseGeneration != "gen" || r.ReleaseVersion != "fixture-v2" || len(r.UpdateSources) != 1 || r.UpdateSources[0] != "offline" || polls != 1 {
+		t.Fatal("missing local capabilities", r)
+	}
+	r := s.runtimeReport(t.Context())
+	if polls != 2 {
+		t.Fatal("kept stale authority")
+	}
+	r.UpdateSources = []string{"https://invalid.example"}
+	if r.Validate() == nil {
+		t.Fatal("profile locator accepted as runtime label")
+	}
+}

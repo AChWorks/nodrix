@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/diagnostic"
@@ -53,6 +54,9 @@ func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 	}
 	if out.Report != nil {
 		out.State = out.Report.Phase
+		if out.State == protocol.UpdateRolledBack {
+			out.State = "rollback_waiting_reconnect"
+		}
 		if out.State == protocol.UpdateActivated {
 			out.State = "activated_waiting_reconnect"
 		}
@@ -71,6 +75,9 @@ func scanAgentUpdate(row pgx.Row) (out AgentUpdateStatus, err error) {
 			out.State = "rejected"
 		case out.Report != nil && out.ReconnectKind != "" && out.Report.Reconnect(out.Request, out.Reconnect, out.ReconnectManagementSHA256, out.ReconnectTelemetrySHA256) == out.ReconnectKind:
 			out.State = "verified"
+			if out.Report.Phase == protocol.UpdateRolledBack {
+				out.State = "rolled_back"
+			}
 		default:
 			return out, diagnostic.Known("agent_update.read", "integrity", errors.New("invalid terminal Agent update evidence"))
 		}
@@ -251,8 +258,8 @@ func (s *Store) ExchangeAgentUpdate(ctx context.Context, node string, x protocol
 			if saved.Report != nil && x.Report.Phase == protocol.UpdateRejected && saved.Report.Phase != protocol.UpdateRejected {
 				return out, diagnostic.Known("agent_update.report_transition", "conflict", ErrConflict)
 			}
-			if saved.Report != nil && saved.Report.Phase == protocol.UpdateActivated {
-				if x.Report.Phase != protocol.UpdateActivated || *saved.Report.Activated != *x.Report.Activated {
+			if saved.Report != nil && (saved.Report.Phase == protocol.UpdateActivated || saved.Report.Phase == protocol.UpdateRolledBack) {
+				if x.Report.Phase != saved.Report.Phase || *saved.Report.Activated != *x.Report.Activated {
 					return out, diagnostic.Known("agent_update.activation_receipt", "conflict", ErrConflict)
 				}
 			}
@@ -313,6 +320,24 @@ func (s *Store) pollAgentUpdate(ctx context.Context, tx pgx.Tx, node string, man
 		}
 		if err = requireReplicatedCommit(ctx, tx); err != nil {
 			return nil, err
+		}
+		if g := request.Guided; g != nil {
+			runtime, e := s.maintenanceRuntime(ctx, tx, node)
+			if e != nil {
+				return nil, e
+			}
+			// An older peer must never interpret a guided request as an
+			// ordinary unguarded update. A dispatched operation can only
+			// be reconciled by a peer which understands its receipt.
+			supported := runtime != nil && runtime.ReleaseGeneration == g.Generation
+			if dispatched != nil && !supported {
+				return nil, nil
+			}
+			if dispatched == nil && (!supported || request.Actor != s.rolloutActor() || runtime.Identity.Artifact != g.Previous || runtime.Identity.OS != request.OS || runtime.Identity.Arch != request.Arch || !slices.Contains(runtime.UpdateSources, request.Source)) {
+				report := protocol.AgentUpdateReport{Operation: id, Fingerprint: fingerprint, Phase: protocol.UpdateRejected, Failure: "stale_selection"}
+				_, e = tx.Exec(ctx, "UPDATE agent_updates SET report=$2,finished_at=now() WHERE id=$1", id, report)
+				return nil, e
+			}
 		}
 		if dispatched == nil {
 			if _, err = tx.Exec(ctx, "UPDATE agent_updates SET dispatched_at=now() WHERE id=$1", request.ID); err != nil {

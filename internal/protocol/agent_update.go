@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
@@ -48,12 +49,22 @@ func (s AgentUpdateSelection) Validate() error {
 	return nil
 }
 
+// GuidedAgentUpdate is added by the authorized guided workflow, never by
+// decoding a delegated AgentUpdateSelection. Its predecessor and generation
+// qualify the exact release and the recovery allowed for that operation.
+type GuidedAgentUpdate struct {
+	Previous   artifact.Identity `json:"previous"`
+	Channel    string            `json:"channel"`
+	Generation string            `json:"generation"`
+}
+
 type AgentUpdateRequest struct {
 	AgentUpdateSelection
-	Version          int    `json:"version"`
-	Epoch            string `json:"epoch"`
-	WriterGeneration string `json:"writer_generation,omitempty"`
-	Actor            string `json:"actor"`
+	Guided           *GuidedAgentUpdate `json:"guided,omitempty"`
+	Version          int                `json:"version"`
+	Epoch            string             `json:"epoch"`
+	WriterGeneration string             `json:"writer_generation,omitempty"`
+	Actor            string             `json:"actor"`
 }
 
 func (r AgentUpdateRequest) Validate() error {
@@ -65,6 +76,13 @@ func (r AgentUpdateRequest) Validate() error {
 	}
 	if r.TelemetryChange != nil && r.TelemetryChange.Desired.Epoch != r.Epoch {
 		return errors.New("telemetry configuration change belongs to another epoch")
+	}
+	if g := r.Guided; g != nil {
+		if r.ManagementChange != nil || r.TelemetryChange != nil || !ValidID(g.Generation) ||
+			(g.Channel != "stable" && g.Channel != "preview") || g.Previous.Bytes <= 0 || !ValidDigest(g.Previous.SHA256) ||
+			g.Previous.SHA256 == r.Artifact.SHA256 {
+			return errors.New("guided release requires a channel, generation and exact different predecessor")
+		}
 	}
 	return r.AgentUpdateSelection.Validate()
 }
@@ -89,6 +107,7 @@ const (
 	UpdatePrepared         = "prepared"
 	UpdateRestartRequested = "restart_requested"
 	UpdateActivated        = "activated"
+	UpdateRolledBack       = "rolled_back"
 )
 
 // Activated is a redacted projection of the durable native activation
@@ -112,8 +131,15 @@ func (r AgentUpdateReport) ValidateFor(req AgentUpdateRequest) error {
 		if r.Activated != nil {
 			return errors.New("unverified phase has activation evidence")
 		}
-	case UpdateActivated:
-		if r.Activated == nil || r.Activated.Validate() != nil || r.Activated.Artifact != req.Artifact ||
+	case UpdateActivated, UpdateRolledBack:
+		expected := req.Artifact
+		if r.Phase == UpdateRolledBack {
+			if req.Guided == nil || req.Validate() != nil {
+				return errors.New("rollback requires an exact guided release request")
+			}
+			expected = req.Guided.Previous
+		}
+		if r.Activated == nil || r.Activated.Validate() != nil || r.Activated.Artifact != expected ||
 			r.Activated.OS != req.OS || r.Activated.Arch != req.Arch {
 			return errors.New("exact verified native activation evidence required")
 		}
@@ -178,8 +204,8 @@ func (x AgentUpdateExchange) Validate() error {
 // bytes on an authenticated request. A later process (including after a
 // reboot) is distinguished from the exact originally verified incarnation.
 func (r AgentUpdateReport) Reconnect(req AgentUpdateRequest, runtime *AgentRuntimeIdentity, managementSHA256, telemetrySHA256 string) string {
-	if r.Phase != UpdateActivated || r.ValidateFor(req) != nil || runtime == nil ||
-		runtime.Validate() != nil || runtime.Artifact != req.Artifact ||
+	if (r.Phase != UpdateActivated && r.Phase != UpdateRolledBack) || r.ValidateFor(req) != nil || runtime == nil ||
+		runtime.Validate() != nil || runtime.Artifact != r.Activated.Artifact ||
 		runtime.OS != req.OS || runtime.Arch != req.Arch {
 		return ""
 	}
@@ -191,6 +217,15 @@ func (r AgentUpdateReport) Reconnect(req AgentUpdateRequest, runtime *AgentRunti
 	}
 	if *runtime == *r.Activated {
 		return "activation_incarnation"
+	}
+	if req.Guided != nil && runtime.BootID == r.Activated.BootID {
+		// A previous poll of the old executable cannot establish a new
+		// authenticated reconnect after the rollback receipt.
+		seen, _ := strconv.ParseUint(runtime.StartTicks, 10, 64)
+		activated, _ := strconv.ParseUint(r.Activated.StartTicks, 10, 64)
+		if seen <= activated {
+			return ""
+		}
 	}
 	return "subsequent_incarnation"
 }

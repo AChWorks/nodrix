@@ -28,6 +28,7 @@ type SyncConfig struct {
 	URL, JoinFile, PrimaryAddress               string
 	AlternateAddresses                          []string
 	ObserveRuntime                              func(context.Context) (protocol.AgentRuntimeIdentity, error)
+	ObserveUpdates                              func() (version, generation string, sources []string)
 	Telemetry                                   *TelemetryStatus
 	ManagementChanges                           bool
 	TelemetryChanges                            bool
@@ -64,6 +65,7 @@ type Syncer struct {
 	// advertisement is not a new admission rule or a version lock.
 	telemetryCapabilities     atomic.Pointer[telemetryPeerCapabilities]
 	peerAgentRuntime          bool
+	peerGuidedUpdates         bool
 	peerTelemetryRuntime      bool
 	peerTelemetryChanges      bool
 	peerManagementPaths       bool
@@ -312,6 +314,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.renewCredential(ctx, v.CredentialRenewal)
 	s.peerProtectedHandoff = v.ProtectedHandoff
 	s.peerAgentRuntime = v.AgentRuntime
+	s.peerGuidedUpdates = v.AgentRuntime && v.AgentUpdate && v.GuidedUpdates
 	s.peerTelemetryRuntime = v.AgentRuntime && v.TelemetryRuntime
 	s.peerTelemetryChanges = v.AgentUpdate && v.TelemetryRuntime && v.TelemetryChanges
 	s.peerManagementPaths = v.AgentRuntime && v.ManagementPaths
@@ -522,7 +525,7 @@ func (s *Syncer) cycle(ctx context.Context) (resultErr error) {
 	// No separate idle network poll; slow acquisition does not block
 	// ordinary management or telemetry. Never queue stale opportunities.
 	if (report.AgentUpdate || report.AgentUpdateResolution) && p.AgentUpdate != nil {
-		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil || (p.AgentUpdate.ManagementChange != nil && !report.ManagementChanges) || (p.AgentUpdate.TelemetryChange != nil && !report.TelemetryChanges) {
+		if err := s.j.checkUpdateRequest(*p.AgentUpdate); err != nil || (p.AgentUpdate.Guided != nil && !s.peerGuidedUpdates) || (p.AgentUpdate.ManagementChange != nil && !report.ManagementChanges) || (p.AgentUpdate.TelemetryChange != nil && !report.TelemetryChanges) {
 			slog.WarnContext(ctx, "invalid Agent update scope", "node", s.j.node)
 		} else {
 			var runtime *protocol.AgentRuntimeIdentity

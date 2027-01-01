@@ -27,6 +27,7 @@ var ErrDenied = errors.New("not authorized")
 var ErrConflict = errors.New("operation identity or resource authority conflict")
 
 type Store struct {
+	updateOwner              string
 	lastAPI, lastMCP         atomic.Pointer[AccessCall]
 	operating                OperatingOptions
 	publicSource             publicSource
@@ -307,7 +308,7 @@ func (s *Store) sessionResult(node string) protocol.JoinResult {
 		NativeRepair: true, RouteTransition: true, RouteCancellation: true, RouteRecovery: true,
 		TypedRouteAttachment: true, ResourceFeatures: protocol.ResourceFeatures(),
 		AgentRuntime: true, TelemetryRuntime: true, TelemetryChanges: true,
-		ManagementPaths: true, ManagementChanges: true, AgentUpdate: true,
+		ManagementPaths: true, ManagementChanges: true, AgentUpdate: true, GuidedUpdates: true,
 		AgentUpdateResolution: true, ProtectedHandoff: true,
 	}
 }

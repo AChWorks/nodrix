@@ -3,7 +3,9 @@ package protocol
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AChWorks/nodrix/internal/artifact"
 )
@@ -31,6 +33,12 @@ func (v AgentRuntimeIdentity) Validate() error {
 }
 
 type AgentRuntimeReport struct {
+	// Sent only to a peer advertising guided updates. Source names are
+	// local capabilities, never URLs, credentials or acquisition grants.
+	ReleaseVersion    string   `json:"release_version,omitempty"`
+	ReleaseGeneration string   `json:"release_generation,omitempty"`
+	UpdateSources     []string `json:"update_sources,omitempty"`
+
 	// Local executable lookup at this poll. Absent means unobserved. No
 	// path, invocation, route health or permission to start a test.
 	IPerf3Available *bool `json:"iperf3_available,omitempty"`
@@ -52,6 +60,16 @@ type AgentRuntimeReport struct {
 }
 
 func (v AgentRuntimeReport) Validate() error {
+	if v.ReleaseGeneration != "" && !ValidID(v.ReleaseGeneration) || strings.IndexFunc(v.ReleaseVersion, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+	}) != -1 {
+		return errors.New("invalid reported Agent release")
+	}
+	for _, name := range v.UpdateSources {
+		if !ValidID(name) || v.ReleaseGeneration == "" {
+			return errors.New("invalid reported Agent source")
+		}
+	}
 	if v.ManagementPath < 0 {
 		return errors.New("invalid management path index")
 	}

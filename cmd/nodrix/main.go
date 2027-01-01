@@ -400,6 +400,8 @@ func runControllerWithPanel(ctx context.Context, path, panelPath string) error {
 			})
 		}
 	}
+	s.SetUpdateOwner(panelCreationOwner)
+	workers = append(workers, func(ctx context.Context) { s.RunAgentRollouts(ctx, time.Duration(c.RequestTimeout)) })
 	if c.RemoteAccess != nil && c.RemoteAccess.Enabled {
 		selected, err := openRemoteAccess(*c.RemoteAccess, s, time.Duration(c.RequestTimeout), c.RequestBytes, func() []string { return manager.catalogPaths(accessDefaultCatalog) })
 		if err != nil {
@@ -578,7 +580,7 @@ func runAgentInstance(ctx context.Context, path string) error {
 			if c.PathWorkload != nil {
 				pathRunner = *c.PathWorkload
 			}
-			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{DrainForInitialWriter: drain, PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, Telemetry: telemetryStatus, ManagementChanges: true, TelemetryChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
+			syncer, syncErr := agent.NewSyncer(j, agent.SyncConfig{DrainForInitialWriter: drain, PathRunner: pathRunner, URL: c.ControllerURL, PrimaryAddress: routes.Primary, AlternateAddresses: routes.Alternates, ObserveRuntime: observeAgentRuntime, ObserveUpdates: observeAgentUpdates(path), Telemetry: telemetryStatus, ManagementChanges: true, TelemetryChanges: true, HandleUpdate: makeRemoteUpdateHandler(j, path), JoinFile: c.JoinFile, TLS: t, RequestTimeout: time.Duration(c.RequestTimeout), PollInterval: time.Duration(c.PollInterval), EffectTimeout: time.Duration(c.EffectTimeout), Parallelism: c.Parallelism})
 			if syncErr == nil {
 				syncWorker = syncer.Run
 				telemetrySync = syncer

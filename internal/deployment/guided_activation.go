@@ -21,6 +21,24 @@ func GuidedRollbackOperation(operation string) string {
 	return "rollback-" + protocol.Digest([]byte(operation))
 }
 
+// GuidedRollbackRequest binds a recovery receipt to its exact primary
+// intent, including the unchanged binary restart after a stopped Agent's
+// backup failed. Only these two cases can authorize a reverse activation.
+func GuidedRollbackRequest(original ActivationRecord) (ActivationRequest, bool) {
+	p := original.Request
+	undo := ActivationRequest{ID: GuidedRollbackOperation(p.ID), Role: p.Role, Service: p.Service,
+		Previous: p.Target, Target: p.Previous, Preparation: p.Preparation, Quiesce: p.Quiesce}
+	if original.Phase == "restart_requested" {
+		return undo, original.Backup != nil
+	}
+	if !p.Quiesce || !original.StopRequested || (original.Phase != "preparing" && original.Phase != "prepared") {
+		return ActivationRequest{}, false
+	}
+	undo.Previous, undo.Preparation, undo.Quiesce = p.Previous, "", false
+	undo.Service = protocol.Digest([]byte(p.Service + ":" + p.Preparation))
+	return undo, true
+}
+
 // ActivateWithRecovery is for trusted, explicitly confirmed, same-generation
 // release updates. Acquisition and admission are the caller's responsibility.
 // Unlike a manual activation, the accepted update also authorizes recovery
@@ -55,8 +73,6 @@ func (s VersionStore) ActivateWithRecovery(ctx context.Context, p ActivationRequ
 
 	// Once there is a reverse intent, only reconcile the reverse operation.
 	// Never resume a rejected target while recovering its predecessor.
-	undo := ActivationRequest{ID: GuidedRollbackOperation(p.ID), Role: p.Role, Service: p.Service,
-		Previous: p.Target, Target: p.Previous, Preparation: p.Preparation, Quiesce: p.Quiesce}
 	prior, readErr := readActivation(root, activationName(p))
 	if readErr == nil && prior.Request != p {
 		return out, activationError("guided", "conflict", "native update operation belongs to another request")
@@ -64,7 +80,7 @@ func (s VersionStore) ActivateWithRecovery(ctx context.Context, p ActivationRequ
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return out, readErr
 	}
-	reverse, reverseErr := readActivation(root, activationName(undo))
+	reverse, reverseErr := readActivation(root, activationName(ActivationRequest{ID: GuidedRollbackOperation(p.ID)}))
 	if reverseErr != nil && !errors.Is(reverseErr, os.ErrNotExist) {
 		return out, reverseErr
 	}
@@ -107,23 +123,19 @@ func (s VersionStore) ActivateWithRecovery(ctx context.Context, p ActivationRequ
 		return out, errors.Join(err, e)
 	}
 	original := out.Update
+	undo, ok := GuidedRollbackRequest(original)
+	if !ok {
+		if !p.Quiesce && original.Phase == "preparing" {
+			out.State = "rejected"
+		}
+		return out, err
+	}
 	if original.Phase != "restart_requested" {
 		// No restart was requested. A failed online backup has changed
 		// nothing. Only a positively stopped Agent needs to start its
 		// unchanged binary; no second backup is needed for the same build.
-		if !p.Quiesce {
-			if original.Phase == "preparing" {
-				out.State = "rejected"
-			}
-			return out, err
-		}
-		if !original.StopRequested {
-			return out, err
-		}
-		undo.Previous, undo.Preparation, undo.Quiesce = p.Previous, "", false
 		runtime.Preparation = ""
-		runtime.Service = protocol.Digest([]byte(p.Service + ":" + p.Preparation))
-		undo.Service = runtime.Service
+		runtime.Service = undo.Service
 		check := runtime.Preflight
 		runtime.Preflight = func(ctx context.Context, _ ActivationRequest, o Observation) error {
 			if o.Running != nil {
@@ -135,9 +147,6 @@ func (s VersionStore) ActivateWithRecovery(ctx context.Context, p ActivationRequ
 		// An unavailable manager, another process, or a changed backup
 		// leaves the operation uncertain. A manager with a pending job is
 		// rejected by MainPID. Never repeat an uncertain native restart.
-		if original.Backup == nil {
-			return out, err
-		}
 		if e := runtime.VerifyPreparedState(ctx, *original.Backup); e != nil {
 			return out, errors.Join(err, e)
 		}
