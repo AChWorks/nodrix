@@ -163,25 +163,7 @@ func (p *panel) operationalConnections(w http.ResponseWriter, r *http.Request, s
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "connections")
-	if q.State == "" {
-		q.State = "active"
-	}
-	v.Ops.Query = q
-	if err != nil {
-		p.fail(w, r, v, "connections.query", err)
-		return
-	}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
-	page, err := p.backup.store.ListConnections(ctx, q)
-	if err != nil {
-		p.fail(w, r, v, "connections", err)
-		return
-	}
-	v.Ops.Connections, v.Ops.AsOf, v.Ops.ReadComplete = page.Items, page.AsOf, true
-	v.Ops.Next = nextBrowse(q, page.NextCursor)
-	p.render(w, r, v, 200)
+	p.renderTunnelInventory(w, r, s, v)
 }
 func (p *panel) connectionDetail(ctx context.Context, v *panelPage, kind, id string, revision int64) error {
 	x, status, err := p.backup.store.ReadPanelConnectionDetail(ctx, controller.ConnectionSelection{Kind: kind, ID: id, Revision: revision}, p.cfg.Owner)
@@ -216,6 +198,9 @@ func (p *panel) operationalConnectionDetail(w http.ResponseWriter, r *http.Reque
 	if err := p.connectionDetail(ctx, &v, r.PathValue("kind"), r.PathValue("id"), revision); err != nil {
 		p.fail(w, r, v, "connections.detail", err)
 		return
+	}
+	if v.Ops.Connection != nil {
+		p.loadInventoryLabels(ctx, &v, s, slices.Clone(v.Ops.Connection.Nodes))
 	}
 	p.fillConnectionTraffic(ctx, r, s, &v)
 	p.fillConnectionCorrection(ctx, s, &v)
@@ -379,13 +364,24 @@ func (p *panel) connectionNodeOptions(w http.ResponseWriter, r *http.Request, s 
 	// Owner grant pickers can display a name beside the authoritative ID.
 	// Keep human pickers ID-only and omit all other inventory and labels.
 	result := struct {
+		Labels     map[string]string `json:"labels,omitempty"`
 		Names      map[string]string `json:"names,omitempty"`
 		Items      []string          `json:"items"`
 		NextCursor string            `json:"next_cursor,omitempty"`
 	}{Items: make([]string, 0, len(page.Items)), NextCursor: page.NextCursor}
+	locale := panelPage{Lang: panelLang(r)}
 	for _, n := range page.Items {
 		result.Items = append(result.Items, n.Node)
 		if s.Human == nil {
+			if result.Labels == nil {
+				result.Labels = make(map[string]string)
+			}
+			place := locale.NodePlace(n)
+			label := n.Node
+			if name := panelNodeName(n); name != n.Node {
+				label += " · " + name
+			}
+			result.Labels[n.Node] = strings.TrimSpace(place.Flag + " " + label + " · " + place.Location)
 			if name := panelNodeName(n); name != n.Node {
 				if result.Names == nil {
 					result.Names = make(map[string]string)

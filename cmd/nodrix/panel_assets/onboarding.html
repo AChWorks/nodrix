@@ -95,7 +95,8 @@
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
 <div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
-{{if not .Offline}}<div class="workspace-grid task-split"><section class="card node-methods"><h2>{{t .Lang "node_method_heading"}}</h2>
+{{template "node_tabs" .}}
+{{if not .Offline}}<div class="workspace-grid task-split nx-enroll"><section class="card node-methods"><h2>{{t .Lang "node_method_heading"}}</h2>
 <a class="method-choice" href="/node-onboarding/command">{{template "panel_icon" "operations"}}<span><strong>{{t .Lang "node_method_operations"}}</strong><small>{{t .Lang "onboarding_command"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
 <a class="method-choice" href="/node-onboarding/ssh">{{template "panel_icon" "connectivity"}}<span><strong>{{t .Lang "node_method_connectivity"}}</strong><small>{{t .Lang "onboarding_ssh"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
 <a class="method-choice" href="/nodes/register">{{template "panel_icon" "nodes"}}<span><strong>{{t .Lang "node_method_nodes"}}</strong><small>{{t .Lang "onboarding_existing"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
@@ -108,14 +109,39 @@
 {{else if or (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline")}}
 {{template "onboarding_independent" .}}
 {{else if eq .Page "onboarding_catalog"}}
-<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang "onboarding_catalog"}}</h1><p>{{t .Lang "onboarding_catalog_help"}}</p></div>
-{{if not .Offline}}{{if .Onboarding.ProfileConfigured}}{{template "onboarding_profile_create" .}}{{end}}<section class="card"><h2>{{t .Lang "onboarding_existing_bundles"}}</h2>
+<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang "nx_enrollment_history"}}</h1><p>{{t .Lang "nx_enrollment_help"}}</p></div>
+{{template "node_tabs" .}}
+{{if not .Offline}}
+<section class="card nx-history">
+{{if .Onboarding.HistoryPartial}}<p class="alert" role="status">{{t .Lang "nx_enrollment_partial"}}</p>{{end}}
+{{if .Onboarding.History}}
+<div class="table-wrap nx-window" role="region" tabindex="0" aria-label="{{t .Lang "nx_enrollment_history"}}">
+<table data-adaptive><thead><tr>
+<th>{{t .Lang "node"}}</th><th>{{t .Lang "nx_method"}}</th><th>{{t .Lang "onboarding_version"}}</th>
+<th>{{t .Lang "nx_enrollment_expiry"}}</th><th>{{t .Lang "state"}}</th><th>{{t .Lang "nx_contact"}}</th><th>{{t .Lang "details"}}</th>
+</tr></thead><tbody>{{range .Onboarding.History}}<tr>
+<td data-label="{{t $.Lang "node"}}">{{template "inventory_identity" (dict "page" $ "node" .NodeLabel)}}</td>
+<td data-label="{{t $.Lang "nx_method"}}">{{t $.Lang (printf "onboarding_%s" .Mode)}}</td>
+<td data-label="{{t $.Lang "onboarding_version"}}"><bdi>{{.Version}}</bdi></td>
+<td data-label="{{t $.Lang "nx_enrollment_expiry"}}">{{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</td>
+<td data-label="{{t $.Lang "state"}}"><span class="status s-{{.State}}">{{t $.Lang .State}}</span>{{if and .Cancelled (ne .State "onboarding_cancelled")}}<small class="sub">{{t $.Lang "onboarding_invitation_cancelled"}}</small>{{end}}</td>
+<td data-label="{{t $.Lang "nx_contact"}}">{{if .Contact}}<span class="status s-{{.Contact}}">{{t $.Lang (printf "monitoring_contact_%s" .Contact)}}</span>{{else}}—{{end}}</td>
+<td data-label="{{t $.Lang "details"}}"><a class="button" href="/node-onboarding/{{.Mode}}/{{.ID}}">{{t $.Lang "details"}} · <bdi>{{.ID}}</bdi></a></td>
+</tr>{{end}}</tbody></table></div>
+{{else if not .Onboarding.HistoryPartial}}<p class="empty">{{t .Lang "no_operational_records"}}</p>{{end}}
+<div class="context-actions"><a href="/nodes?contact=not_enrolled">{{t .Lang "not_enrolled"}}</a>
+<a href="/nodes?contact=revoked">{{t .Lang "monitoring_contact_revoked"}}</a></div></section>
+<details class="card nx-advanced" {{if or .Error .Onboarding.Create}}open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "nx_advanced_ssh"}}</summary>
+<h2>{{t .Lang "onboarding_catalog"}}</h2><p class="sub">{{t .Lang "onboarding_catalog_help"}}</p>
+{{if .Onboarding.ProfileConfigured}}{{template "onboarding_profile_create" .}}{{end}}<section class="card"><h2>{{t .Lang "onboarding_existing_bundles"}}</h2>
 {{if not .Onboarding.CatalogConfigured}}<p class="alert">{{t .Lang "onboarding_catalog_not_configured"}}</p>
 {{else if .Onboarding.Entries}}{{range .Onboarding.Entries}}<div class="record section-head"><div><strong><bdi>{{if .Node}}{{.Node}}{{else}}{{.ID}}{{end}}</bdi></strong><small class="sub"><bdi>{{.ID}} · {{.Target.Address}} · {{.Version}}</bdi></small><span class="status">{{t $.Lang .Phase}}</span></div><a class="button" href="/node-onboarding/bundles/{{.ID}}">{{t $.Lang "details"}}</a></div>{{end}}
 {{else}}<p class="empty">{{t .Lang "onboarding_catalog_empty"}}</p>{{end}}
-</section><a class="context-link" href="/nodes/register">{{t .Lang "onboarding_manual"}}</a>{{end}}
+</section></details><a class="context-link" href="/nodes/register">{{t .Lang "onboarding_manual"}}</a>{{end}}
 {{else if eq .Page "onboarding_detail"}}
 <div class="page-head"><a class="back-link" href="/node-onboarding/bundles">{{template "panel_icon" "chevron-right"}}{{t .Lang "onboarding_catalog"}}</a><h1>{{t .Lang "onboarding_detail"}}{{with .Onboarding.Selected}} · <bdi>{{.Node}}</bdi>{{end}}</h1><p>{{t .Lang "onboarding_detail_help"}}</p></div>
+{{template "node_tabs" .}}
 {{if and (not .Offline) .Onboarding.Selected}}
 {{with .Onboarding}}
 <section class="card">
@@ -193,6 +219,7 @@
 
 {{define "onboarding_independent"}}
 <div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang .Page}}</h1><p>{{if eq .Page "onboarding_command"}}{{t .Lang "node_command_steps"}}{{else if eq .Page "onboarding_ssh"}}{{t .Lang "onboarding_ssh_help"}}{{else}}{{t .Lang "onboarding_offline_help"}}{{end}}</p></div>
+{{template "node_tabs" .}}
 {{if and (not .Offline) .Onboarding.Independent}}
 {{$i := .Onboarding.Independent}}
 {{if not $i.State}}
@@ -244,6 +271,7 @@
 <li>{{t .Lang "onboarding_confirm_contact"}}</li>
 </ol></section>{{end}}
 </div>
+{{if .Onboarding.HistoryPartial}}<p role="status">{{t .Lang "nx_enrollment_partial"}}</p>{{end}}
 {{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
 <section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}>

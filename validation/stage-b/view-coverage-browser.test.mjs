@@ -17,10 +17,11 @@ test("approved reference and fixture mapping reject drift", () => {
         ["search/filter control","Controller update","Agent selection"]);
     for (const f of views.updates.facets.slice(1)) assert.ok(f.native);
     assert.equal(views.login.route, "login");
-    assert.equal(views.observers.case, null);
+    assert.equal(views.observers.case, "report_observers");
+    for (const spec of Object.values(views)) assert.ok(spec.case, spec.route);
     assert.equal(views.tunnel.case, "operation_tuning");
     assert.equal(views.nativeActions.case, "operations");
-    assert.deepEqual([views.traffic.case, ...views.traffic.variants], ["monitoring_link_rates","monitoring_rates"]);
+    assert.deepEqual([views.traffic.case, ...views.traffic.variants], ["report_traffic","monitoring_link_rates","monitoring_rates"]);
     assert.equal(views.editTunnel.case, "native_edit");
     const cases = Object.values(views).flatMap(v => [v.case, ...(v.variants || [])].filter(Boolean));
     assert.doesNotThrow(() => validateMapping(keys, cases));
@@ -134,7 +135,8 @@ async function checkWorkflowFacets(page, base, reference, lang, width) {
     await page.goto(`${base}/?case=settings_alerts&lang=${lang}`);
     const [, rules, addRule] = views.alerts.facets;
     assert.equal(await page.locator(addRule.native).isVisible(), true);
-    assert.equal(await page.locator(rules.native).count(), 0);
+    assert.equal(await page.locator(rules.native).count(), 1);
+    assert.ok((await page.locator(rules.native).innerText()).includes("check"));
     await page.goto(`${base}/?case=restore&lang=${lang}`);
     for (const sel of views.restore.layout.native)
         assert.equal(await page.locator(sel).isVisible(), true, sel);

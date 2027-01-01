@@ -298,6 +298,8 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	}
 	p.get("/operations/"+op.ID+"?lang=en", 200)
 	filtered := p.get("/operations?engine=address", 200)
+	requirePanelText(t, filtered, `href="/operations?engine=address&amp;state=follow_up"`)
+	requirePanelText(t, p.get("/operations?engine=address&state=follow_up", 200), op.ID)
 	requirePanelText(t, filtered, "/operations/"+op.ID+"?history=engine%3daddress")
 	back := p.get("/operations/"+op.ID+"?history=engine%3daddress", 200)
 	requirePanelText(t, back, "/operations?engine=address")
@@ -325,6 +327,9 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	rec := protocol.NewReceipt(sent.Commands[0], "verified", "synthetic fixture verified")
 	rec.Observed = "present"
 	must(store.AcceptReceipt(ctx, node, rec))
+	if bytes.Contains(p.get("/operations?engine=address&state=follow_up", 200), []byte(op.ID)) {
+		t.Fatal("verified job still requires follow-up")
+	}
 	a, e := store.ListResources(ctx, controller.BrowseQuery{Node: node, Engine: "address"})
 	must(e)
 	if len(a.Items) != 1 || a.Items[0].CentralDesired == nil || !a.Items[0].CentralDesired.Present || a.Items[0].ReturnedState != nil {

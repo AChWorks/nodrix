@@ -17,10 +17,10 @@ import (
 // record. It does not establish a new association, launch a test, or grant
 // the independent history/detail read.
 type panelMonitoringCatalog struct {
-	View, ID, Kind, Compare string
-	CanList                 bool
-	Dependency              *protocol.ProbeDependency
-	PathMatches             []string
+	View, ID, Kind, Compare, Method string
+	CanList                         bool
+	Dependency                      *protocol.ProbeDependency
+	PathMatches                     []string
 }
 
 func monitoringBase(human bool) string {
@@ -41,6 +41,46 @@ func monitoringCatalogQuery(r *http.Request, ops *panelOperations) (bool, error)
 	c := ops.MonitoringCatalog
 	if err != nil || len(values["view"]) != 1 {
 		return true, controller.ErrBrowseQuery
+	}
+	if view == "observers" || view == "targets" {
+		for k, v := range values {
+			switch k {
+			case "view":
+			case "lang":
+				if len(v) != 1 || v[0] != "en" && v[0] != "fa" {
+					return true, controller.ErrBrowseQuery
+				}
+			case "method":
+				if len(v) != 1 || v[0] != "" && v[0] != "ping" && v[0] != "tcp" {
+					return true, controller.ErrBrowseQuery
+				}
+			case "q":
+				if len(v) != 1 {
+					return true, controller.ErrBrowseQuery
+				}
+			default:
+				return true, controller.ErrBrowseQuery
+			}
+		}
+		c.Method = values.Get("method")
+		ops.Query.Search = values.Get("q")
+		return true, nil
+	}
+	if view == "traffic" || view == "collection" {
+		values.Del("view")
+		// Use the same query and principal as the inventory behind Monitoring.
+		// These two projections are always lists, never exact-history requests.
+		for key := range values {
+			switch key {
+			case "q", "group", "contact", "cursor", "limit", "lang":
+			default:
+				return true, controller.ErrBrowseQuery
+			}
+		}
+		cp := r.Clone(r.Context())
+		cp.URL.RawQuery = values.Encode()
+		_, err = monitoringQuery(cp, ops)
+		return true, err
 	}
 	if view == "quality" {
 		ops.Quality, err = qualityQuery(values)
@@ -206,6 +246,26 @@ func (p *panel) renderMonitoringCatalog(w http.ResponseWriter, r *http.Request, 
 	var failure *humanCatalogFailure
 	var next string
 	switch c.View {
+	case "observers", "targets":
+		// The shared public policy, including target identities, is Owner-only.
+		if s.Human != nil || v.Human || v.Offline {
+			failure = monitoringReadFailure(w, controller.ErrDenied)
+			break
+		}
+		overview, err := store.ReadAutomaticChecks(ctx)
+		if err != nil {
+			failure = monitoringReadFailure(w, err)
+			break
+		}
+		ops.Automatic, ops.AsOf = automaticSummary(overview), overview.AsOf
+		c.CanList = true
+	case "collection", "traffic":
+		if e := p.loadMonitoringFleet(ctx, &v, s); e != nil {
+			failure = monitoringReadFailure(w, e)
+			break
+		}
+		c.CanList = true
+		next = ops.MonitoringFleet.Nodes.NextCursor
 	case "incidents", "quality":
 		if c.View == "quality" {
 			failure = p.loadQuality(w, ctx, s, &v)

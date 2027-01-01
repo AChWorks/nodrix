@@ -1,14 +1,55 @@
-{{define "monitoring_tabs"}}
-{{$base := monitoringBase .Human}}{{$view := "nodes"}}{{with .Ops.MonitoringCatalog}}{{$view = .View}}{{end}}
-<nav class="tabs" aria-label="{{t .Lang "monitoring"}}">
-<a href="{{$base}}" {{if eq $view "nodes"}}aria-current="page"{{end}}>{{t .Lang "fleet_nodes"}}</a>
-{{if or (not .Human) .HumanView.CanResources .HumanView.CanEngineDiscovery}}<a href="{{$base}}?view=engines" {{if eq $view "engines"}}aria-current="page"{{end}}>{{t .Lang "native_resources"}}</a>{{end}}
-{{if or (not .Human) .HumanView.CanMonitorConnections}}<a href="{{$base}}?view=connections" {{if eq $view "connections"}}aria-current="page"{{end}}>{{t .Lang "connections"}}</a>{{end}}
-{{if or (not .Human) .HumanView.CanMonitorServices}}<a href="{{$base}}?view=services" {{if eq $view "services"}}aria-current="page"{{end}}>{{t .Lang "services"}}</a>{{end}}
-{{if or (not .Human) .HumanView.CanMonitorPaths}}<a href="{{$base}}?view=paths" {{if eq $view "paths"}}aria-current="page"{{end}}>{{t .Lang "mt_measurements"}}</a>{{end}}
-{{if or (not .Human) .HumanView.CanQuality}}<a href="{{$base}}?view=quality" {{if eq $view "quality"}}aria-current="page"{{end}}>{{t .Lang "qt_title"}}</a>{{end}}
-{{if or (not .Human) .HumanView.CanMonitorIncidents}}<a href="{{$base}}?view=incidents" {{if eq $view "incidents"}}aria-current="page"{{end}}>{{t .Lang "monitoring_incidents"}}</a>{{end}}
-</nav>
+{{define "monitoring_page"}}
+{{template "monitoring_header" .}}
+{{template "monitoring_tabs" .}}
+{{if .Ops.MonitoringCatalog}}{{template "monitoring_catalog" .}}{{else}}
+{{template "monitor_history_search" .}}
+{{if .Ops.MonitoringFleet}}{{template "monitoring_fleet" .}}{{end}}
+{{with .Ops.MonitoringNode}}{{template "monitoring_runtime_detail" (dict "lang" $.Lang "node" .Node "epoch" .Epoch "at" .AsOf "owner" (not $.Human) "page" $)}}{{else}}{{if and .Ops.Monitoring .Ops.Monitoring.Collection}}<section class="card"><h2>{{t .Lang "telemetry_runtime_title"}}</h2>{{template "human_monitoring_failure" (dict "page" . "failure" .Ops.Monitoring.Collection)}}</section>{{end}}{{end}}
+{{if and (not .Ops.MonitoringNode) .Ops.Node .Ops.ReadComplete}}<section class="card"><div class="section-head"><h2><a href="/nodes/{{.Ops.Node.Node}}"><bdi>{{.Ops.Node.Node}}</bdi></a></h2><a href="/connectivity?node={{.Ops.Node.Node}}">{{t .Lang "connectivity"}}</a></div>{{template "node_inventory" .}}</section>{{end}}
+{{if or (and .Ops.Node .Ops.ReadComplete) .Ops.Monitoring}}{{if and .Ops.Monitoring (not .Ops.ReadComplete)}}<p class="sub">{{t .Lang "partial"}}</p>{{end}}
+<section class="card sample-panel" id="sample-capacity"><div class="section-head"><h2>{{t .Lang "capacity_history"}}</h2></div>{{if and .Ops.Monitoring .Ops.Monitoring.Capacity}}{{template "human_monitoring_failure" (dict "page" . "failure" .Ops.Monitoring.Capacity)}}{{else}}{{template "monitoring_capacity_trends" .}}{{if .Ops.Capacity}}<details class="technical-details mt-history"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "mt_reports"}} · <bdi>{{len .Ops.Capacity}}</bdi></summary>
+<p class="sub">{{t .Lang "capacity_notice"}}</p>
+<div class="table-wrap"><table class="sample-table"><thead><tr>
+<th>{{t .Lang "observed_at"}}</th><th>RAM</th><th>{{t .Lang "fleet_root"}}</th><th>{{t .Lang "details"}}</th></tr></thead><tbody>
+{{range $ob := .Ops.Capacity}}<tr>
+<td data-label="{{t $.Lang "observed_at"}}"><bdi>{{date .ObservedAt}}</bdi></td>
+<td data-label="RAM"><bdi>{{percent .Capacity.MemoryUnavailable.UsedFraction}}</bdi></td>
+<td data-label="{{t $.Lang "fleet_root"}}"><bdi>{{percent .RootUsage}}</bdi></td>
+<td data-label="{{t $.Lang "details"}}"><details class="sample-record"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "node_technical"}}</summary>
+<div class="section-head"><small>{{t $.Lang "received_at"}} <bdi>{{date .ReceivedAt}}</bdi> · <bdi>#{{.Sequence}}</bdi></small></div><div class="sample-measures">{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" .Capacity.MemoryUnavailable)}}{{if .Capacity.SwapUsed.UsedFraction}}{{template "ops_capacity" (dict "lang" $.Lang "title" "swap_used" "value" .Capacity.SwapUsed)}}{{end}}{{template "disk_capacity" (dict "lang" $.Lang "capacity" $ob)}}</div>{{template "mount_details" (dict "lang" $.Lang "paths" $ob.Filesystems)}}<small class="sub">{{t $.Lang "memory_sample"}}: {{t $.Lang .MemoryState}} · CPU: {{t $.Lang .CPUState}} · {{t $.Lang "network"}}: {{t $.Lang .NetworkState}}</small></details></td></tr>{{end}}
+</tbody></table></div></details>{{else}}<p class="empty">{{t .Lang "unknown"}}</p>{{end}}{{if .Ops.CapacityNext}}<a class="button" href="{{.Ops.CapacityNext}}#sample-capacity">{{t .Lang "older_samples"}}</a>{{end}}{{end}}</section>
+<section class="card" id="sample-streams">{{if or .Ops.Streams .Ops.StreamNext}}<details class="stream-list" {{if or .Ops.StreamNext .Ops.MonitoringStreamCursor}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "telemetry_streams"}} · {{len .Ops.Streams}}</summary>{{else}}<h2>{{t .Lang "telemetry_streams"}}</h2>{{end}}{{if and .Ops.Monitoring .Ops.Monitoring.Streams}}{{template "human_monitoring_failure" (dict "page" . "failure" .Ops.Monitoring.Streams)}}{{else}}<p>{{t .Lang "stream_notice"}}</p>{{range .Ops.Streams}}<div class="record"><strong><bdi>{{.Stream}}</bdi></strong><dl><dt>{{t $.Lang "accepted_sequence"}}</dt><dd><bdi>{{.AcceptedSequence}} / {{.LastSequence}}</bdi></dd><dt>{{t $.Lang "dropped_count"}}</dt><dd>{{.Dropped}}</dd><dt>{{t $.Lang "pruned_count"}}</dt><dd>{{.PrunedCount}}</dd><dt>{{t $.Lang "reported_at"}}</dt><dd><bdi>{{date .ReportedAt}}</bdi></dd></dl></div>{{else}}<p class="empty">{{t .Lang "unknown"}}</p>{{end}}{{if .Ops.StreamNext}}<a class="button" href="{{.Ops.StreamNext}}#sample-streams">{{t .Lang "next_page"}}</a>{{end}}{{end}}{{if or .Ops.Streams .Ops.StreamNext}}</details>{{end}}</section>
+{{if .Ops.MonitoringRates}}{{template "monitoring_rates" .}}{{end}}
+<section class="card" id="sample-history"><div class="section-head"><h2>{{t .Lang "observation_history"}}</h2>{{if and (not .Ops.MonitoringRatesEnabled) (monitoringRateResource .Ops.Resource) (not (and .Ops.Monitoring .Ops.Monitoring.History))}}<a class="button" href="{{monitoringRateURL . .Ops.Resource "" true}}">{{t .Lang "monitoring_analyze_rates"}}</a>{{end}}</div>{{if and .Ops.Monitoring .Ops.Monitoring.History}}{{template "human_monitoring_failure" (dict "page" . "failure" .Ops.Monitoring.History)}}{{else}}{{if .Ops.History}}
+<details class="technical-details sample-history" {{if .Ops.MonitoringHistoryCursor}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "page_records"}} · <bdi>{{len .Ops.History}}</bdi></summary>
+<div class="table-wrap"><table class="sample-table"><thead><tr>
+<th>{{t .Lang "resource"}}</th><th>{{t .Lang "observed_at"}}</th><th>{{t .Lang "received_at"}}</th><th>{{t .Lang "details"}}</th></tr></thead><tbody>
+{{range .Ops.History}}<tr>
+<td data-label="{{t $.Lang "resource"}}"><bdi>{{if eq .Resource "node:resources"}}{{t $.Lang "node_resource_sample"}}{{else if eq .Resource "node:capabilities"}}{{t $.Lang "node_capability_sample"}}{{else}}{{.Resource}}{{end}}</bdi></td>
+<td data-label="{{t $.Lang "observed_at"}}"><bdi>{{date .ObservedAt}}</bdi></td>
+<td data-label="{{t $.Lang "received_at"}}"><bdi>{{date .ReceivedAt}}</bdi></td>
+<td data-label="{{t $.Lang "details"}}"><details class="sample-record"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "node_technical"}}</summary>
+<bdi class="mono">{{.Resource}}</bdi>
+{{if monitoringRateResource .Resource}}{{if eq $.Ops.Resource .Resource}}{{if $.Ops.MonitoringRates}}{{if eq $.Ops.MonitoringRates.Anchor (monitoringRateAnchor .)}}<small class="sub">{{t $.Lang "monitoring_rate_anchor"}}</small>{{else}}<a href="{{monitoringRateURL $ .Resource (monitoringRateAnchor .) true}}">{{t $.Lang "monitoring_select_domain"}}</a>{{end}}{{end}}{{else}}<a href="{{monitoringRateURL $ .Resource "" false}}">{{t $.Lang "monitoring_analyze_rates"}}</a>{{end}}{{end}}<dl><dt>{{t $.Lang "telemetry_streams"}}</dt><dd><bdi>{{.Stream}}</bdi> · <bdi>#{{.Sequence}}</bdi></dd><dt>SHA256</dt><dd><bdi class="mono">{{.PayloadSHA256}}</bdi></dd></dl><pre dir="ltr">{{payloadText .Payload}}</pre></details></td></tr>{{end}}
+</tbody></table></div></details>{{else}}<p class="empty">{{t .Lang "unknown"}}</p>{{end}}{{if .Ops.HistoryNext}}<a class="button" href="{{.Ops.HistoryNext}}#sample-history">{{t .Lang "older_records"}}</a>{{end}}{{end}}</section>{{else if .Error}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}
+{{with .Ops.MonitoringIncidents}}
+<div class="pulse-alerts"><a href="{{monitoringBase $.Human}}?view=incidents&amp;state=active">{{t $.Lang "qt_active"}}
+{{with .Domains}}<strong>{{len .Items}}{{if .NextCursor}}+{{end}}</strong></a>
+{{range .Items}}<span class="pulse-state" data-signal="issue"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi> · {{t $.Lang (printf "monitoring_incident_state_%s" .Checkpoint.ActiveState)}}</span>{{end}}
+{{else}}</a><span>{{t $.Lang "read_unavailable"}}</span>{{end}}</div>
+{{end}}
+{{if .Ops.Quality}}{{template "pulse_report" .}}{{end}}
+{{end}}
+{{end}}
+
+{{define "monitor_history_search"}}
+<section class="card nx-report-history" data-monitor-history>
+<div class="section-head"><h2>{{template "panel_icon" "monitoring"}} {{t .Lang "nx_report_history"}}</h2>{{if .Ops.MonitoringFleet}}<small class="sub">{{t .Lang "monitoring_exact"}}</small>{{end}}</div>
+<form method="get" action="{{if .Human}}/human/monitoring{{else}}/monitoring{{end}}" class="fields sample-filters"><div class="two-col">{{if or (not .Human) .HumanView.CanNodes}}
+{{template "connection_node_picker" (dict "page" . "key" "node" "value" .Ops.Query.Node)}}
+<datalist id="connection-node-list">{{with .Ops.MonitoringFleet}}{{range .Nodes.Items}}<option value="{{.Node}}">{{nodeName .}}</option>{{end}}{{end}}</datalist><small class="sub" hidden id="connection-node-help">{{t .Lang "connection_node_suggestions"}}</small>
+{{else}}<label>{{t .Lang "node"}}<input name="node" required value="{{.Ops.Query.Node}}" dir="ltr"></label>{{end}}
+<label>{{t .Lang "resource"}}<input name="resource" value="{{.Ops.Resource}}" dir="ltr"></label></div><div class="two-col">{{template "history_dates" .}}</div><p class="sub">{{t .Lang "monitoring_time_notice"}}</p><div class="context-actions"><button>{{t .Lang "show"}}</button>{{if and .Ops.MonitoringRatesEnabled (monitoringRateResource .Ops.Resource)}}<button class="secondary" name="rates" value="1">{{t .Lang "monitoring_analyze_rates"}}</button>{{end}}{{if or (and .Human (not .Ops.Query.Node)) (and (not .Human) (not .Ops.Node))}}{{if .Human}}{{if .HumanView.CanNodes}}<a class="button" href="/human/nodes">{{t .Lang "fleet_nodes"}}</a>{{end}}{{else}}<a class="button" href="/nodes">{{t .Lang "ui_view_nodes"}}</a><a class="button" href="/node-onboarding">{{t .Lang "node_add"}}</a>{{end}}{{end}}</div></form></section>
 {{end}}
 
 {{define "runtime_components"}}
@@ -37,7 +78,11 @@
 {{define "monitoring_catalog"}}
 {{$p := .}}{{$c := .Ops.MonitoringCatalog}}{{$base := monitoringBase .Human}}
 {{if and (eq $c.View "connections") (or .Ops.Connection .Ops.Connections)}}<p hidden data-check-error role="status">{{t .Lang "monitor_retry"}}</p>{{end}}
-{{if eq $c.View "engines"}}
+{{if or (eq $c.View "observers") (eq $c.View "targets")}}
+{{template "monitor_public" .}}
+{{else if eq $c.View "traffic"}}{{template "monitor_traffic" .}}
+{{else if eq $c.View "collection"}}{{template "monitor_collection" .}}
+{{else if eq $c.View "engines"}}
 {{template "monitoring_instances" .}}
 {{else if eq $c.View "quality"}}
 {{if .Ops.Quality}}{{template "quality" .}}{{end}}
@@ -84,8 +129,10 @@
 <p class="sub">{{t $p.Lang "monitoring_service_notice"}}</p>
 <p>{{t $p.Lang "record_revision"}}: <bdi>{{.Record.Revision}} / {{.CurrentRevision}}</bdi> · {{if .Record.Retired}}{{t $p.Lang "service_retired"}}{{else}}{{t $p.Lang "service_catalog_active"}}{{end}}</p>
 <h3>{{t $p.Lang "logical_endpoints"}}</h3>
-{{range .Record.Endpoints}}<p><bdi>{{.ID}} · {{.Address}} · {{.Protocol}}{{if .Port}} :{{.Port}}{{end}}</bdi></p>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}
-<h3>{{t $p.Lang "service_bindings"}}</h3>
+<div class="nx-links">{{range .Record.Endpoints}}
+<div><strong>{{t $p.Lang (printf "service_role_%s" (or .Role "unspecified"))}}</strong> <bdi>{{.ID}}</bdi>
+<small class="sub"><bdi dir="ltr">{{.Protocol}} · {{serviceSocket .Address .Port}}</bdi></small></div>{{else}}<p class="empty">{{t $p.Lang "no_operational_records"}}</p>{{end}}
+</div><h3>{{t $p.Lang "service_bindings"}}</h3>
 <p class="sub">{{t $p.Lang "monitoring_service_runtime_notice"}}</p>
 {{range monitoringServiceBindings .}}{{$b := .Record}}{{$state := .State}}
 <div class="record mt-binding" data-service-monitoring-binding><div class="section-head"><strong><bdi>{{$state.Node}} · {{$state.Resource}}</bdi></strong><span class="status s-{{$state.State}}">{{t $p.Lang $state.State}}</span></div>
@@ -104,7 +151,7 @@
 {{with .Ops.PathRun}}{{if $c.Dependency}}<section class="card">{{template "monitoring_dependency_context" $p}}<p>{{if $c.PathMatches}}{{t $p.Lang "monitoring_dependency_match"}}: {{range $c.PathMatches}}{{t $p.Lang .}} {{end}}{{else}}{{t $p.Lang "monitoring_dependency_no_match"}}{{end}}</p></section>{{end}}{{template "path_named_directions" (dict "lang" $p.Lang "run" .Intent "names" $p.Ops.PathNodeNames)}}{{template "path_results" (dict "lang" $p.Lang "view" .)}}<section class="card"><h2>{{t $p.Lang "path_compare"}}</h2><p>{{t $p.Lang "path_compare_help"}}</p><form method="get" action="{{$base}}" class="inline-form"><input type="hidden" name="view" value="paths"><input type="hidden" name="id" value="{{$c.ID}}">{{range $key,$values:=$p.Ops.Query.Values}}{{range $values}}<input type="hidden" name="{{$key}}" value="{{.}}">{{end}}{{end}}<label>{{t $p.Lang "path_run_id"}}<input name="compare" required dir="ltr" value="{{$c.Compare}}"></label><button>{{t $p.Lang "show"}}</button></form></section>{{end}}
 {{with .Ops.PathCompare}}{{template "path_named_directions" (dict "lang" $p.Lang "run" .Intent "names" $p.Ops.PathNodeNames)}}{{template "path_comparison" (dict "lang" $p.Lang "first" $p.Ops.PathRun "second" .)}}{{template "path_results" (dict "lang" $p.Lang "view" .)}}{{end}}
 {{else}}
-<section class="card network-list mt-list"><div class="section-head"><h2>{{if eq $c.View "connections"}}{{t .Lang "connections"}}{{else if eq $c.View "services"}}{{t .Lang "services"}}{{else}}{{t .Lang "path_history"}}{{end}}</h2>{{if eq $c.View "connections"}}<div data-connection-live="catalog-asof">{{template "ops_asof" .}}</div>{{else}}{{template "ops_asof" .}}{{end}}</div>
+<section class="card network-list mt-list"><div class="section-head"><h2>{{if eq $c.View "connections"}}{{t .Lang "connections"}}{{else if eq $c.View "services"}}{{t .Lang "nx_report_bindings"}}{{else}}{{t .Lang "path_history"}}{{end}}</h2>{{if eq $c.View "connections"}}<div data-connection-live="catalog-asof">{{template "ops_asof" .}}</div>{{else}}{{template "ops_asof" .}}{{end}}</div>
 {{if $c.CanList}}
 {{template "monitoring_dependency_context" .}}
 <form method="get" action="{{$base}}" class="inline-form network-filters mt-filters"><input type="hidden" name="view" value="{{$c.View}}">{{if $c.Dependency}}<input type="hidden" name="dependency" value="{{.Ops.Query.Dependency}}">{{end}}
@@ -122,9 +169,24 @@
 <td data-label="{{t $p.Lang "delivery_application"}}"><div data-connection-live="list-{{.Kind}}-{{.ID}}-{{.Revision}}">{{template "connection_check_list" (dict "page" $p "row" . "empty" true)}}</div></td>
 <td data-label="{{t $p.Lang "mt_setup"}}">{{if .Retired}}{{t $p.Lang "connection_retired"}}{{else}}{{with .Progress}}{{if eq .State "complete"}}{{t $p.Lang "connection_setup_done"}}{{else}}{{t $p.Lang .State}}{{end}}{{else}}{{t $p.Lang "connection_group"}}{{end}}{{end}}{{if $link}}<small class="sub"><a href="{{$link}}">{{if and $p.Human (eq .Kind "workflow")}}{{t $p.Lang "details"}}{{else}}{{t $p.Lang "monitoring_view_evidence"}}{{end}}</a></small>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{t .Lang "mt_no_connection"}}</p>{{end}}
-{{else if eq $c.View "services"}}<p class="sub">{{t .Lang "monitoring_service_notice"}}</p>
-{{if .Ops.Services}}<div class="table-wrap"><table data-monitoring-services><thead><tr><th>{{t .Lang "name"}}</th><th>{{t .Lang "logical_endpoints"}}</th><th>{{t .Lang "service_bindings"}}</th><th>{{t .Lang "state"}}</th></tr></thead><tbody>
-{{range .Ops.Services}}<tr><td data-label="{{t $p.Lang "name"}}">{{if or (not $p.Human) .CanDetail}}<a href="{{monitoringCatalogURL $p "" .ID}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}<details class="mt-key"><summary>{{template "panel_icon" "chevron-right"}}ID</summary><bdi class="mono">{{.ID}}</bdi></details></td><td data-label="{{t $p.Lang "logical_endpoints"}}"><bdi>{{.Endpoints}}</bdi></td><td data-label="{{t $p.Lang "service_bindings"}}"><bdi>{{.Bindings}}</bdi></td><td data-label="{{t $p.Lang "state"}}">{{if .Retired}}{{t $p.Lang "service_retired"}}{{else}}{{t $p.Lang "service_catalog_active"}}{{end}}<small class="sub">{{t $p.Lang "monitoring_detail_for_health"}}</small></td></tr>{{end}}
+{{else if eq $c.View "services"}}<p class="sub">{{t .Lang "nx_binding_help"}}</p>
+{{if .Ops.Services}}<div class="table-wrap"><table data-monitoring-services>
+<thead><tr>{{range connectionOptions "name" "logical_endpoints" "service_binding_column" "service_path_run" "state"}}<th scope="col">{{t $p.Lang .}}</th>{{end}}</tr></thead>
+<tbody>{{range .Ops.Services}}
+{{$detail:=or (not $p.Human) .CanDetail}}
+<tr>
+<td data-label="{{t $p.Lang "name"}}"><div>{{if $detail}}<a href="{{monitoringCatalogURL $p "" .ID}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}<small class="sub"><bdi dir="ltr">{{.ID}} · r{{.Revision}}</bdi></small></div></td>
+{{if and $detail .Detail}}
+<td data-label="{{t $p.Lang "logical_endpoints"}}"><div>{{range .Detail.Endpoints}}
+<div>{{t $p.Lang (printf "service_role_%s" (or .Role "unspecified"))}} · <bdi>{{.ID}}</bdi><small class="sub"><bdi dir="ltr">{{.Protocol}} · {{serviceSocket .Address .Port}}</bdi></small></div>{{else}}—{{end}}</div></td>
+<td data-label="{{t $p.Lang "service_binding_column"}}"><div>{{range .Detail.Bindings}}<div><bdi>{{.Selection.Node}}</bdi> · <bdi dir="ltr">{{.Selection.Resource}}</bdi><small class="sub">{{if .Endpoints}}{{range .Endpoints}}<bdi>{{.}}</bdi> {{end}}{{else}}{{t $p.Lang "service_dependency_all"}}{{end}}</small></div>{{else}}—{{end}}</div></td>
+<td data-label="{{t $p.Lang "service_path_run"}}"><div>{{range .Detail.Paths}}<div><bdi>{{.RunID}}</bdi></div>{{else}}—{{end}}</div></td>
+{{else}}
+<td data-label="{{t $p.Lang "logical_endpoints"}}">{{.Endpoints}}</td><td data-label="{{t $p.Lang "service_binding_column"}}">{{.Bindings}}</td><td data-label="{{t $p.Lang "service_path_run"}}">—</td>
+{{end}}
+<td data-label="{{t $p.Lang "state"}}"><div>{{if .Retired}}{{t $p.Lang "service_retired"}}{{else}}{{t $p.Lang "service_catalog_active"}}{{end}}
+{{if $detail}}<small class="sub"><a href="{{monitoringCatalogURL $p "" .ID}}">{{t $p.Lang "monitoring_view_evidence"}}</a></small>{{else}}<small class="sub">{{t $p.Lang "service_health_unknown"}}</small>{{end}}</div></td>
+</tr>{{end}}
 </tbody></table></div>{{else if .Ops.ReadComplete}}<div class="empty"><p>{{t .Lang "mt_no_service"}}</p>{{if not .Human}}<a class="button" href="/connectivity/services">{{t .Lang "services"}}</a>{{end}}</div>{{end}}
 {{else if eq $c.View "paths"}}{{template "monitoring_guide" (dict "lang" .Lang "key" "monitoring_path_notice" "paths" true)}}
 {{if .Ops.PathRuns}}<div class="table-wrap"><table data-monitoring-paths><thead><tr><th>{{t .Lang "path_run_id"}}</th><th>{{t .Lang "monitoring_anchor_direction"}}</th><th>{{t .Lang "path_matching_direction"}}</th><th>{{t .Lang "path_matching_workload"}}</th><th>{{t .Lang "created"}}</th><th>{{t .Lang "monitoring_job_progress"}}</th></tr></thead><tbody>
@@ -134,5 +196,64 @@
 {{else if not .Error}}<p class="empty">{{t .Lang "monitoring_catalog_scope"}}</p>{{end}}
 {{if not .Error}}<details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "mt_exact"}}</summary><form method="get" action="{{$base}}" class="inline-form"><input type="hidden" name="view" value="{{$c.View}}">{{if eq $c.View "connections"}}<label>{{t .Lang "connection_detail"}}<span class="select-control"><select name="kind"><option value="group">{{t .Lang "connection_group"}}</option><option value="workflow">{{t .Lang "monitoring_workflow"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}<label>{{t .Lang "id"}}<input name="id" required dir="ltr"></label><button>{{t .Lang "monitoring_view_evidence"}}</button></form></details>{{end}}
 </section>
+{{end}}
+{{end}}
+
+{{define "monitoring_header"}}
+{{$view := monitorView .}}
+<div class="page-head section-head monitoring-head"><div>
+<h1>{{if eq $view "quality"}}{{t .Lang "nx_report_quality"}}{{else if or (eq $view "paths") (eq $view "schedules") (eq $view "targets") (eq $view "observers")}}{{t .Lang "nx_tests"}}{{else if eq $view "services"}}{{t .Lang "services"}}{{else if eq $view "connections"}}{{t .Lang "nx_report_connections"}}{{else}}{{t .Lang "monitoring"}}{{if .Ops.Query.Node}} · <bdi>{{.Ops.Query.Node}}</bdi>{{end}}{{end}}</h1>
+{{if or .Ops.MonitoringFleet .Ops.Automatic}}{{template "ops_asof" .}}{{end}}
+</div>
+<div class="context-actions">
+{{if eq $view "quality"}}
+{{if not .Human}}<a class="button" href="/connectivity/path-qualification">{{template "panel_icon" "clock"}}{{t .Lang "path_test_list"}}</a>{{else if .HumanView.CanMonitorPaths}}<a class="button" href="/human/monitoring?view=paths">{{t .Lang "nx_report_paths"}}</a>{{end}}
+{{else if or (eq $view "observers") (eq $view "targets")}}
+{{if not .Human}}<a class="button" href="/overview#automatic-checks">{{template "panel_icon" "clock"}}{{t .Lang "auto_schedule"}}</a>{{end}}
+{{else if or (eq $view "paths") (eq $view "schedules")}}
+{{if not .Human}}<a class="button primary" href="/connectivity/path-qualification/new?node={{.Ops.Query.Node}}">{{template "panel_icon" "add"}}{{if eq $view "schedules"}}{{t .Lang "nx_new_schedule"}}{{else}}{{t .Lang "nt_new"}}{{end}}</a>{{end}}
+{{else if eq $view "connections"}}
+{{if or (not .Human) .HumanView.CanConnectionNew}}<a class="button primary" href="{{connectionBase .Human}}/new">{{template "panel_icon" "add"}}{{t .Lang "connection_new"}}</a>{{end}}
+{{else if eq $view "services"}}
+{{if or (not .Human) .HumanView.CanServiceSave}}<a class="button primary" href="{{if .Human}}/human/services/edit{{else}}/connectivity/services/edit{{end}}">{{template "panel_icon" "add"}}{{t .Lang "service_new"}}</a>{{end}}
+{{else if and (not .Human) (eq $view "traffic")}}<a class="button" href="/overview">{{template "panel_icon" "overview"}}{{t .Lang "overview"}}</a>
+{{else if not .Human}}<a class="button" href="/monitoring?view=observers">{{template "panel_icon" "globe"}}<bdi>Check-Host</bdi></a>
+{{end}}
+</div></div>
+{{end}}
+
+{{define "monitoring_tabs"}}
+{{$base:=monitoringBase .Human}}{{$v:=monitorView .}}
+{{if eq $v "services"}}
+{{template "service_tabs" .}}
+{{else if eq $v "connections"}}
+{{template "connection_tabs" .}}
+{{else if eq $v "quality"}}
+{{$q:=.Ops.Quality}}
+{{if and $q (or (not .Human) .HumanView.CanQuality)}}
+<nav class="tabs" aria-label="{{t .Lang "nx_report_quality"}}" data-quality-tabs>
+<a href="{{$q.URL .Human "" $q.Engine}}" {{if not $q.Tab}}aria-current="page"{{end}}>{{t .Lang "nx_stability"}}</a>
+<a href="{{$q.URL .Human "comparison" ""}}" {{if eq $q.Tab "comparison"}}aria-current="page"{{end}}>{{t .Lang "nx_report_compare"}}</a>
+<a href="{{$q.URL .Human "measurements" ""}}" {{if eq $q.Tab "measurements"}}aria-current="page"{{end}}>{{t .Lang "nx_quality_measurements"}}</a>
+</nav>
+{{end}}
+{{else if or (eq $v "paths") (eq $v "schedules") (eq $v "observers") (eq $v "targets")}}
+<nav class="tabs" aria-label="{{t .Lang "nx_tests"}}">
+{{if .Human}}{{if .HumanView.CanMonitorPaths}}<a href="{{$base}}?view=paths" aria-current="page">{{t .Lang "nx_report_paths"}}</a>{{end}}
+{{else}}
+<a href="/connectivity/path-qualification" {{if eq $v "paths"}}aria-current="page"{{end}}>{{t .Lang "nx_report_paths"}}</a>
+<a href="{{$base}}?view=observers" {{if eq $v "observers"}}aria-current="page"{{end}}><bdi>Check-Host</bdi></a>
+<a href="{{$base}}?view=targets" {{if eq $v "targets"}}aria-current="page"{{end}}>{{t .Lang "nx_targets"}}</a>
+<a href="/connectivity/path-qualification?tab=schedules" {{if eq $v "schedules"}}aria-current="page"{{end}}>{{t .Lang "nx_schedule"}}</a>
+{{end}}</nav>
+{{else}}
+<nav class="tabs" aria-label="{{t .Lang "monitoring"}}">
+<a href="{{$base}}" {{if eq $v "nodes"}}aria-current="page"{{end}}>{{t .Lang "nx_resources"}}</a>
+{{if or (not .Human) .HumanView.CanMonitorIncidents}}<a href="{{$base}}?view=incidents" {{if eq $v "incidents"}}aria-current="page"{{end}}>{{t .Lang "nx_incidents"}}</a>{{end}}
+{{if not .Human}}<a href="/monitoring/reachability/definitions" {{if eq $v "probes"}}aria-current="page"{{end}}>{{t .Lang "nx_report_probes"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanNodes}}<a href="{{$base}}?view=collection" {{if eq $v "collection"}}aria-current="page"{{end}}>{{t .Lang "nx_collection"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanResources .HumanView.CanEngineDiscovery}}<a href="{{$base}}?view=engines" {{if eq $v "engines"}}aria-current="page"{{end}}>{{t .Lang "nx_engines"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanNodes}}<a href="{{$base}}?view=traffic" {{if eq $v "traffic"}}aria-current="page"{{end}}>{{t .Lang "nx_traffic"}}</a>{{end}}
+</nav>
 {{end}}
 {{end}}

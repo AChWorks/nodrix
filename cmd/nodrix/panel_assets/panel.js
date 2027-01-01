@@ -654,6 +654,11 @@ function fragmentTarget(hash) {
   try { return document.getElementById(decodeURIComponent(hash.slice(1))); }
   catch (_) { return null; }
 }
+function revealCurrentTab(active) {
+  const tablist = active.closest("nav.tabs");
+  if (tablist && tablist.scrollWidth > tablist.clientWidth)
+    tablist.scrollLeft += active.getBoundingClientRect().left - tablist.getBoundingClientRect().left - (tablist.clientWidth-active.offsetWidth)/2;
+}
 function bindDetailViews(listen) {
   const views=[];
   for (const root of document.querySelectorAll("[data-detail-views]")) {
@@ -668,7 +673,10 @@ function bindDetailViews(listen) {
     const activate=panel=>{
       for(const p of panels) p.hidden=!!panel && p!==panel;
       for(const a of links) {
-        if(panel && panelFor(a.hash)===panel) a.setAttribute("aria-current","location");
+        if(panel && panelFor(a.hash)===panel) {
+          a.setAttribute("aria-current","location");
+          revealCurrentTab(a);
+        }
         else a.removeAttribute("aria-current");
       }
     };
@@ -925,11 +933,7 @@ function bindPanelView() {
   window.nxInventory?.(main, viewBindings.signal);
   window.nxAdmin?.(main, viewBindings.signal);
   window.nxMonitor?.(main, viewBindings.signal);
-  for (const active of main.querySelectorAll("nav.tabs [aria-current=page]")) {
-    const tablist = active.closest("nav.tabs");
-    if (tablist.scrollWidth > tablist.clientWidth)
-      tablist.scrollLeft += active.getBoundingClientRect().left - tablist.getBoundingClientRect().left - (tablist.clientWidth-active.offsetWidth)/2;
-  }
+  for (const active of main.querySelectorAll("nav.tabs [aria-current=page]")) revealCurrentTab(active);
   bindDurationChoices(listen);
   bindFieldDescriptions(document);
   bindConnectionUpdates(viewBindings.signal);
@@ -2471,7 +2475,7 @@ function bindNetworkPanels(root, signal) {
     offset=columns.length ? Math.min(Math.floor(offset/size),Math.floor((columns.length-1)/size))*size : 0;
     columns.forEach((column,i)=>column.hidden=i<offset || i>=offset+size);
     board.querySelector(".nx-matrix-labels").hidden=!columns.length;
-    board.querySelector(".nx-step").hidden=columns.length<=size;
+    board.querySelector(".ov-step").hidden=columns.length<=size;
     board.querySelector("output").textContent=(offset+1)+"–"+Math.min(offset+size,columns.length)+" / "+columns.length;
     board.querySelector("[data-previous]").disabled=!offset;
     board.querySelector("[data-next]").disabled=offset+size>=columns.length;

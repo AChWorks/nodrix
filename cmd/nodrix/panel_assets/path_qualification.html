@@ -1,10 +1,19 @@
 {{define "path_runs"}}
-<div class="page-head section-head"><div><a class="back-link" href="/connectivity">{{template "panel_icon" "chevron-right"}}{{t .Lang "connectivity"}}</a><h1>{{t .Lang "path_qualification"}}</h1><p>{{t .Lang "path_history_help"}}</p></div><div class="context-actions"><a class="button" href="/monitoring/reachability?node={{.Ops.Query.Node}}">{{t .Lang "reachability"}}</a><a class="button primary" href="/connectivity/path-qualification/new?node={{.Ops.Query.Node}}">{{template "panel_icon" "add"}}{{t .Lang "nt_new"}}</a></div></div>{{template "owner_connectivity_tabs" .}}
-<section class="card network-list"><form method="get" action="/connectivity/path-qualification" class="inline-form network-filters">{{if .Ops.Query.Dependency}}<input type="hidden" name="dependency" value="{{.Ops.Query.Dependency}}">{{end}}{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_measurements")}}<details {{if or .Error .Ops.Query.Source .Ops.Query.Destination .Ops.Query.Direction .Ops.Query.Workload .Ops.Query.Since .Ops.Query.Until}}open{{end}}><summary>{{t .Lang "ops_more_filters"}}</summary><div class="two-col">{{template "path_filters" .}}</div><p class="sub">{{t .Lang "path_filter_help"}}</p><p class="sub">{{t .Lang "path_filter_suggestions"}}</p><p class="sub">{{t .Lang "path_anchor_notice"}}</p></details><button>{{t .Lang "ui_filter"}}</button>{{if .Ops.ReadComplete}}<small class="inventory-size">{{t .Lang "node_page_count"}} <bdi>{{len .Ops.PathRuns}}</bdi></small>{{end}}<a class="clear-filters" href="/connectivity/path-qualification">{{t .Lang "monitoring_clear_filters"}}</a></form>{{template "ops_asof" .}}
+{{template "monitoring_header" .}}
+{{template "monitoring_tabs" .}}
+{{if eq (monitorView .) "schedules"}}
+{{template "path_schedules" .}}
+{{else}}
+<section class="card network-list">
+<div class="section-head"><h2>{{t .Lang "nx_measurements"}}</h2><a href="/monitoring/reachability?node={{.Ops.Query.Node}}">{{t .Lang "reachability"}}</a></div>
+<p class="sub">{{t .Lang "path_history_help"}}</p>
+<form method="get" action="/connectivity/path-qualification" class="inline-form network-filters">{{if .Ops.Query.Dependency}}<input type="hidden" name="dependency" value="{{.Ops.Query.Dependency}}">{{end}}{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_measurements")}}<details {{if or .Error .Ops.Query.Source .Ops.Query.Destination .Ops.Query.Direction .Ops.Query.Workload .Ops.Query.Since .Ops.Query.Until}}open{{end}}><summary>{{t .Lang "ops_more_filters"}}</summary><div class="two-col">{{template "path_filters" .}}</div><p class="sub">{{t .Lang "path_filter_help"}}</p><p class="sub">{{t .Lang "path_filter_suggestions"}}</p><p class="sub">{{t .Lang "path_anchor_notice"}}</p></details><button>{{t .Lang "ui_filter"}}</button>{{if .Ops.ReadComplete}}<small class="inventory-size">{{t .Lang "node_page_count"}} <bdi>{{len .Ops.PathRuns}}</bdi></small>{{end}}<a class="clear-filters" href="/connectivity/path-qualification">{{t .Lang "monitoring_clear_filters"}}</a></form>{{template "ops_asof" .}}
 {{if .Ops.PathRuns}}{{template "nt_history" .}}{{else if .Ops.ReadComplete}}<p class="empty">{{if or .Human .Ops.Query.Node .Ops.Query.Search .Ops.Query.Cursor .Ops.Query.Dependency .Ops.Query.Source .Ops.Query.Destination .Ops.Query.Direction .Ops.Query.Workload .Ops.Query.Since .Ops.Query.Until}}{{t .Lang "no_operational_records"}}{{else}}{{t .Lang "net_no_test"}}{{end}}</p>{{else}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{template "ops_pagination" .}}</section>{{template "nt_latency" .}}
 {{if .Ops.PathLatest}}<details class="card"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "path_latest_readings"}}</summary>
 {{range .Ops.PathLatest}}<div class="section-head"><a href="/connectivity/path-qualification/{{.ID}}"><bdi dir="ltr">{{pathNodeName $.Ops.PathNodeNames .Sender}} → {{pathNodeName $.Ops.PathNodeNames .Receiver}}</bdi> · {{t $.Lang .Direction}} · <bdi>{{.Workload}}</bdi></a><strong><bdi>{{pathBitrate .Reading.GoodputBPS}}</bdi></strong><bdi>{{date .Reading.CapturedAt}}</bdi></div>{{end}}</details>{{end}}
-{{template "path_schedules" .}}{{end}}
+{{if or .Ops.PathScheduleUnavailable .Applying .Uncertain}}{{template "path_schedules" .}}{{else}}
+<details class="card"><summary>{{template "panel_icon" "clock"}} {{t .Lang "path_schedules"}} · <bdi>{{len .Ops.PathSchedules}}</bdi></summary>{{template "path_schedules" .}}</details>{{end}}
+{{end}}{{end}}
 {{define "path_filters"}}
 {{if .Ops.PathNodeNames}}<datalist id="path-filter-nodes">{{range $id, $name := .Ops.PathNodeNames}}<option value="{{$id}}">{{pathNodeName $.Ops.PathNodeNames $id}}</option>{{end}}</datalist>{{end}}
 <label>{{t .Lang "path_filter_source"}}<input name="source" value="{{.Ops.Query.Source}}" list="path-filter-nodes" dir="ltr"></label>
@@ -49,6 +58,7 @@
 </section>{{end}}
 {{define "path_new"}}
 <div class="page-head"><a class="back-link" href="/connectivity/path-qualification">{{template "panel_icon" "chevron-right"}}{{t .Lang "path_qualification"}}</a><h1>{{t .Lang "nt_new"}}</h1><p>{{t .Lang "path_form_help"}}</p></div>
+{{template "monitoring_tabs" .}}
 {{if index .Ops.Form "repeat"}}<p class="nt-info">{{t .Lang "nt_repeat_help"}}</p>{{end}}
 {{if and .Ops.PathPrepared .Ops.PathTools}}<div class="card">{{template "path_tools" .}}</div>{{end}}
 {{with .Ops.PathPrepared}}{{template "path_named_directions" (dict "lang" $.Lang "run" .Intent "names" $.Ops.PathNodeNames)}}{{end}}
@@ -70,6 +80,7 @@
 <div class="page-head section-head"><div><a class="back-link" href="/connectivity/path-qualification">{{template "panel_icon" "chevron-right"}}{{t .Lang "path_qualification"}}</a>
 <h1>{{t .Lang "nt_results"}}</h1><p><bdi>{{.Ops.DraftID}}</bdi></p></div>
 {{with .Ops.PathRun}}<a class="button" data-nt-repeat href="/connectivity/path-qualification/new?repeat={{.Intent.ID}}">{{t $.Lang "nt_repeat"}}</a>{{end}}</div>
+{{template "monitoring_tabs" .}}
 {{with .Ops.PathRun}}<nav class="context-actions"><a class="button" href="/connectivity/path-qualification/{{.Intent.ID}}{{with $.Ops.JobFilters}}?history={{.}}{{end}}">{{t $.Lang "refresh"}}</a>{{if .CanCancel}}<form method="post" action="/connectivity/path-qualification/{{.Intent.ID}}/cancel" class="busy-form"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger-button">{{t $.Lang "path_cancel"}}</button></form>{{end}}{{with $.Ops.JobFilters}}<a class="button" href="{{printf "/operations?%s" .}}">{{t $.Lang "operations"}}</a>{{end}}<a class="button" href="/operations?q={{.Intent.ID}}">{{t $.Lang "operations"}}{{if $.Ops.JobFilters}} · <bdi dir="ltr">{{.Intent.ID}}</bdi>{{end}}</a></nav>
 {{template "nt_results" (dict "lang" $.Lang "view" . "names" $.Ops.PathNodeNames)}}{{template "path_children" (dict "lang" $.Lang "view" .)}}
 <section class="card"><h2>{{t $.Lang "path_compare"}}</h2><p>{{t $.Lang "path_compare_help"}}</p>{{if $.Ops.PathSuggestions}}<p>{{t $.Lang "path_suggestions"}}</p><ul>{{range $.Ops.PathSuggestions}}<li><a href="?compare={{.ID}}"><bdi>{{date .CreatedAt}} · {{.ID}}</bdi></a></li>{{end}}</ul>{{end}}<form method="get" class="inline-form"><label>{{t $.Lang "path_run_id"}}<input name="compare" required dir="ltr" value="{{index $.Ops.Form "compare"}}"></label><button>{{t $.Lang "show"}}</button></form></section>{{end}}{{with .Ops.PathCompare}}{{template "path_comparison" (dict "lang" $.Lang "first" $.Ops.PathRun "second" .)}}{{template "nt_results" (dict "lang" $.Lang "view" . "names" $.Ops.PathNodeNames)}}{{template "path_children" (dict "lang" $.Lang "view" .)}}{{end}}{{end}}
@@ -92,9 +103,14 @@
 {{template "path_schedule_fields" (dict "lang" .Lang "interval" (index .Ops.Form "schedule_interval") "max" (index .Ops.Form "schedule_max_bytes") "total" (index .Ops.Form "schedule_total_bytes") "active" (eq (index .Ops.Form "schedule_activate") "yes"))}}
 <button>{{t .Lang "save"}}</button></form>{{end}}</details></section>{{end}}
 {{define "path_schedules"}}
-<section class="card"><h2>{{t .Lang "path_schedules"}}</h2><p class="sub">{{t .Lang "path_schedule_help"}}</p>{{template "config_state" .}}{{if or .Applying .Uncertain}}<p class="alert">{{t .Lang "path_schedule_generation"}}</p>{{end}}
+<section class="card nx-schedules"><h2>{{t .Lang "nx_active_schedule"}}</h2>
+<p class="sub">{{t .Lang "nx_schedule_help"}}</p><p class="sub">{{t .Lang "path_schedule_help"}}</p>{{template "config_state" .}}{{if or .Applying .Uncertain}}<p class="alert">{{t .Lang "path_schedule_generation"}}</p>{{end}}
 {{range .Ops.PathSchedules}}<details class="record" {{if eq (index $.Ops.Form "schedule_edit_id") .ID}}open{{end}}>
-<summary>{{template "panel_icon" "chevron-right"}}<bdi>{{.ID}}</bdi><span>{{t $.Lang .Status.State}} · <bdi>{{.Interval}}</bdi></span></summary>
+<summary class="nx-schedule-row">{{template "panel_icon" "chevron-right"}}<bdi>{{.ID}}</bdi>
+<span>{{range .Directions}}<span><bdi dir="ltr">{{pathNodeName $.Ops.PathNodeNames .Sender.Node}} → {{pathNodeName $.Ops.PathNodeNames .Receiver.Node}} · {{.Protocol}}</bdi></span>{{end}}</span>
+<bdi dir="ltr">{{.Interval}}</bdi>
+<span><small class="sub">{{t $.Lang "nx_schedule_budget"}}</small><bdi dir="ltr">{{if .MaxBytes}}{{.MaxBytes}} B{{else}}—{{end}} / {{if .TotalBytes}}{{.TotalBytes}} B{{else}}—{{end}}</bdi></span>
+<span class="status">{{if .Paused}}{{template "panel_icon" "pause"}}{{t $.Lang "paused"}}{{else}}{{t $.Lang .Status.State}}{{end}}</span></summary>
 {{range .Directions}}<p>{{t $.Lang .Direction}}: <bdi>{{pathNodeName $.Ops.PathNodeNames .Sender.Node}} → {{pathNodeName $.Ops.PathNodeNames .Receiver.Node}}</bdi></p>{{end}}
 <dl><dt>{{t $.Lang "path_plan"}}</dt><dd><bdi>{{.PlanID}}</bdi></dd><dt>{{t $.Lang "path_estimated"}}</dt><dd>{{if .Status.EstimatedOfferedBytes}}<bdi>{{.Status.EstimatedOfferedBytes}} B</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>
 {{if .TotalBytes}}<dt>{{t $.Lang "path_schedule_reserved"}}</dt><dd>{{if .Status.ReservedOfferedBytes}}<bdi>{{.Status.ReservedOfferedBytes}} / {{.TotalBytes}} B</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>{{end}}

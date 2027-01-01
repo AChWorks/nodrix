@@ -74,6 +74,7 @@ type panelRetentionView struct {
 	Paused                              bool
 }
 type panelPage struct {
+	Inventory    *panelInventory
 	UpdateReturn string
 	DailyAlerts  *dailyAlertView
 	Timers       panelTimers
@@ -412,6 +413,7 @@ func newPanelTemplateWithContact(window time.Duration) (*template.Template, erro
 			return a.Intent.Multipart.Set.Count()
 		},
 	}
+	registerMonitorTemplates(funcs)
 	return template.New("panel").Funcs(funcs).ParseFS(panelAssets, "panel_assets/panel.html", "panel_assets/login.html", "panel_assets/settings.html", "panel_assets/daily_updates.html", "panel_assets/guided_updates.html", "panel_assets/daily_alerts.html", "panel_assets/panel_icons.html", "panel_assets/operations.html", "panel_assets/overview.html", "panel_assets/operation_views.html", "panel_assets/recovery.html", "panel_assets/storage.html", "panel_assets/nodes.html", "panel_assets/monitoring_fleet.html", "panel_assets/monitoring_catalog.html", "panel_assets/quality.html", "panel_assets/monitoring_operations.html", "panel_assets/monitoring_rates.html", "panel_assets/monitoring_runtime.html", "panel_assets/monitoring_configuration.html", "panel_assets/monitoring_retention.html", "panel_assets/capabilities.html", "panel_assets/reachability.html", "panel_assets/probe_definitions.html", "panel_assets/path_qualification.html", "panel_assets/frp.html", "panel_assets/onboarding.html", "panel_assets/access.html", "panel_assets/catalog.html", "panel_assets/connections.html", "panel_assets/native_engine_forms.html", "panel_assets/configuration_edit.html", "panel_assets/human_access.html", "panel_assets/management_paths.html")
 }
 
@@ -473,9 +475,8 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	p.mux.HandleFunc("POST /logout", p.withSession(p.withPanelForm(p.logout)))
 	p.mux.HandleFunc("GET /assets/login.css", p.asset("login.css", "text/css; charset=utf-8"))
 	p.mux.HandleFunc("GET /assets/login.js", p.asset("login.js", "text/javascript; charset=utf-8"))
-	p.mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	p.registerPanelAssets(p.mux)
 	p.mux.HandleFunc("GET /assets/connection-no-script.css", p.asset("connection-no-script.css", "text/css; charset=utf-8"))
-	p.mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	p.mux.HandleFunc("GET /backups", p.withOwner(p.backups))
 	p.mux.HandleFunc("POST /backups/create", p.withOwner(p.createBackup))
 	p.mux.HandleFunc("GET /backups/{id}", p.withOwner(p.backupDetail))
@@ -700,6 +701,14 @@ func (p *panel) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.redirect(w, r, "/overview")
+}
+
+// Production and the loopback browser fixtures load the same fixed bundle.
+func (p *panel) registerPanelAssets(mux *http.ServeMux) {
+	for _, name := range []string{"panel", "inventory", "monitor", "admin"} {
+		mux.HandleFunc("GET /assets/"+name+".css", p.asset(name+".css", "text/css; charset=utf-8"))
+		mux.HandleFunc("GET /assets/"+name+".js", p.asset(name+".js", "text/javascript; charset=utf-8"))
+	}
 }
 func (p *panel) asset(name, typ string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

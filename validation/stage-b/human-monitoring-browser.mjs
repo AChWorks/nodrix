@@ -14,7 +14,10 @@ export async function validateHumanMonitoringBrowser(page, base) {
         assert(new URL(page.url()).pathname!=="/login","fixture login failed");
     };
     const logout=async()=>{
-        await page.locator('form[action="/logout"] button').click();
+        const account = page.locator("#navigation .owner-label");
+        if (!await account.isVisible()) await page.locator("#nav-toggle").click();
+        if (!await account.evaluate(el => el.open)) await account.locator("summary").click();
+        await account.locator('form[action="/logout"] button').click();
         await page.waitForURL("**/login");
     };
     const monitor="/human/monitoring?node=fixture-monitor-a&resource=node%3Aresources";
@@ -81,6 +84,7 @@ export async function validateHumanMonitoringBrowser(page, base) {
     assert(analyzed.get("capacity_cursor")===capacityCursor && analyzed.get("history_cursor")===historyCursor,
         "analyzing intervals reset an independent page");
     await page.locator('a[lang=fa]').click();
+    await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
     assert(await page.locator("html").getAttribute("dir")==="rtl","locale readback failed");
     await page.goto(base+monitor+"&lang=en");
     assert((await page.locator("main").innerText()).includes("Partial evidence"),"partial read not identified");

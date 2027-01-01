@@ -108,7 +108,11 @@ func (p *panel) editPolicy(w http.ResponseWriter, r *http.Request, s panelSessio
 	}
 	slogPolicy(p.cfg.Owner, section, savedID)
 	p.flash(r, page, "policy_saved", savedID)
-	p.redirect(w, r, "/"+page)
+	target := "/" + page
+	if section == "backup_deliveries" {
+		target += "#destinations"
+	}
+	p.redirect(w, r, target)
 }
 func slogPolicy(owner, section, id string) {
 	// Only identifiers and the policy category are logged; no form/raw config.

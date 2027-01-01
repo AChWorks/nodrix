@@ -76,13 +76,13 @@
 <small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
 <div data-board="fleet" data-overview-capacity>
 {{if gt (countTotal .Contacts) (len .Fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .Fleet.Nodes.Items) (countTotal .Contacts)}} <a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></div>{{end}}
-{{$fleet:=.Fleet}}{{$location:=false}}{{$ipv4:=false}}
-{{range .Fleet.Nodes.Items}}{{if nodeLocation .}}{{$location = true}}{{end}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
+{{$fleet:=.Fleet}}{{$ipv4:=false}}
+{{range .Fleet.Nodes.Items}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
 {{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
-<th>{{t $.Lang "node"}}</th>{{if $location}}<th>{{t $.Lang "ov_city"}}</th>{{end}}<th>{{t $.Lang "status"}}</th><th>CPU</th><th>RAM</th><th>{{t $.Lang "ov_disk"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th><th>{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th>IPv4</th>{{end}}</tr></thead><tbody>
+<th>{{t $.Lang "node"}}</th><th>{{t $.Lang "status"}}</th><th>CPU</th><th>RAM</th><th>{{t $.Lang "ov_disk"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th><th>{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th>IPv4</th>{{end}}</tr></thead><tbody>
 {{range .Fleet.Nodes.Items}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
 {{$contact:=nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}
-<tr data-state="{{$contact}}"><td><a href="/monitoring?node={{.Node}}">{{template "node_name" .}}</a></td>{{if $location}}<td>{{or (nodeLocation .) "—"}}</td>{{end}}
+<tr data-state="{{$contact}}"><td><a href="/monitoring?node={{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td>
 <td><span class="status s-{{$contact}}">{{if $contact}}{{t $.Lang (printf "node_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
 <td>{{with $rate}}{{percent .CPU}}{{if ne .CPU nil}} <meter aria-label="CPU" min="0" max="1" value="{{.CPU}}"></meter>{{end}}{{else}}—{{end}}</td>
 {{if and $res $res.Capacity}}<td>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
@@ -175,7 +175,7 @@
 </div>
 {{end}}
 <div class="nx-matrix-labels"><span>{{t .Lang "external_iran"}}</span><span>{{t .Lang "external_other"}}</span></div>
-<div class="nx-step"><button type="button" data-previous aria-label="{{t .Lang "nx_prior"}}">{{template "panel_icon" "chevron-right"}}</button>
+<div class="ov-step"><button type="button" data-previous aria-label="{{t .Lang "nx_prior"}}">{{template "panel_icon" "chevron-right"}}</button>
 <output dir="ltr"></output><button type="button" data-next aria-label="{{t .Lang "nx_next"}}">{{template "panel_icon" "chevron-right"}}</button></div>
 </div>
 {{end}}

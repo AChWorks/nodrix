@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 
+	"github.com/AChWorks/nodrix/internal/protocol"
+
 	"github.com/jackc/pgx/v5"
 )
 
@@ -12,8 +14,19 @@ func (s *Store) PathNodeNames(ctx context.Context, ids []string) (map[string]str
 	return pathNodeNames(ctx, s.db, ids)
 }
 
+func (s *Store) PathNodeLabels(ctx context.Context, ids []string) (map[string]protocol.NodeInventory, error) {
+	return pathNodeLabels(ctx, s.db, ids)
+}
+
 // Read names only for nodes independently visible to the revalidated session.
 func (h *HumanAccess) PathNodeNames(ctx context.Context, session HumanAccessSession, ids []string) (map[string]string, error) {
+	rows, err := h.PathNodeLabels(ctx, session, ids)
+	return namesOfNodes(rows), err
+}
+
+// PathNodeLabels includes only name and location for independently authorized
+// endpoints. A connection or service grant alone never reveals node metadata.
+func (h *HumanAccess) PathNodeLabels(ctx context.Context, session HumanAccessSession, ids []string) (map[string]protocol.NodeInventory, error) {
 	tx, _, err := beginBrowse(ctx, h.store)
 	if err != nil {
 		return nil, err
@@ -34,7 +47,7 @@ func (h *HumanAccess) PathNodeNames(ctx context.Context, session HumanAccessSess
 			allowed = append(allowed, id)
 		}
 	}
-	return pathNodeNames(ctx, tx, allowed)
+	return pathNodeLabels(ctx, tx, allowed)
 }
 
 type pathNameReader interface {
@@ -42,22 +55,37 @@ type pathNameReader interface {
 }
 
 func pathNodeNames(ctx context.Context, db pathNameReader, ids []string) (map[string]string, error) {
-	names := make(map[string]string)
+	rows, err := pathNodeLabels(ctx, db, ids)
+	return namesOfNodes(rows), err
+}
+func namesOfNodes(rows map[string]protocol.NodeInventory) map[string]string {
+	if rows == nil {
+		return nil
+	}
+	out := make(map[string]string, len(rows))
+	for id, n := range rows {
+		out[id] = n.Metadata.Labels["name"]
+	}
+	return out
+}
+func pathNodeLabels(ctx context.Context, db pathNameReader, ids []string) (map[string]protocol.NodeInventory, error) {
+	names := make(map[string]protocol.NodeInventory)
 	if len(ids) == 0 {
 		return names, nil
 	}
-	rows, err := db.Query(ctx, `SELECT n.id, coalesce(m.labels->>'name','')
+	rows, err := db.Query(ctx, `SELECT n.id, coalesce(m.labels->>'name',''),coalesce(m.labels->>'location',''),
+ coalesce(m.labels->>'country',''),coalesce(m.labels->>'country_code','')
 		FROM nodes n LEFT JOIN node_metadata m ON m.node=n.id WHERE n.id=ANY($1)`, ids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, name string
-		if err := rows.Scan(&id, &name); err != nil {
+		var id, name, location, country, code string
+		if err := rows.Scan(&id, &name, &location, &country, &code); err != nil {
 			return nil, err
 		}
-		names[id] = name
+		names[id] = protocol.NodeInventory{Node: id, Metadata: &protocol.NodeMetadata{Labels: map[string]string{"name": name, "location": location, "country": country, "country_code": code}}}
 	}
 	return names, rows.Err()
 }

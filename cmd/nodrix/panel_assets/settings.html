@@ -1,22 +1,32 @@
+{{define "settings_tabs"}}{{if and (not .Human) (not .Offline)}}
+<nav class="tabs" data-settings-navigation aria-label="{{t .Lang "settings"}}">
+<a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{t .Lang "ui_settings_general"}}</a>
+<a href="/settings/updates"{{if eq .Page "settings_updates"}} aria-current="page"{{end}}>{{t .Lang "nx_updates"}}</a>
+<a href="/settings/alerts"{{if eq .Page "settings_alerts"}} aria-current="page"{{end}}>{{t .Lang "nx_alerts"}}</a>
+<a href="/settings/management"{{if eq .Page "settings_management"}} aria-current="page"{{end}}>{{t .Lang "nx_management"}}</a>
+<a href="/settings/users"{{if eq .Page "human_settings"}} aria-current="page"{{end}}>{{t .Lang "nx_users"}}</a>
+<a href="/settings/access"{{if eq .Page "settings_access"}} aria-current="page"{{end}}><bdi dir="ltr">API &amp; MCP</bdi></a>
+</nav>{{end}}{{end}}
+
 {{define "settings_general"}}
-<div class="page-head"><h1>{{t .Lang "settings"}}</h1>{{if not .Offline}}<p>{{t .Lang "settings_sections_help"}}</p>{{end}}</div>{{template "settings_tabs" .}}
+<div class="page-head"><h1>{{t .Lang "settings"}}</h1></div>
+{{template "settings_tabs" .}}
+<div class="admin-grid">
+<section class="card admin-pack">
+<h2>{{template "panel_icon" "nodes"}}{{t .Lang "admin_controller"}}</h2>
+<dl class="admin-facts">
+<dt>{{t .Lang "public_url"}}</dt><dd><bdi dir="ltr">{{or .Endpoint (t .Lang "unknown")}}</bdi></dd>
 {{with .Daily}}
-<div class="workspace-grid settings-grid" data-daily-status>
-<section class="card"><h2>{{t $.Lang "settings_updates"}}</h2>
-<p>Controller · {{with .Build}}<bdi class="mono">{{.OS}}/{{.Arch}} · {{printf "%.12s" .Artifact.SHA256}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</p>
-<a class="button" href="/settings/updates">{{t $.Lang "daily_updates_next"}}</a></section>
-<section class="card"><h2>{{t $.Lang "settings_alerts"}}</h2>
-<p>{{t $.Lang .Alerts}}</p>{{if ne .Alerts "read_unavailable"}}<p class="sub">{{t $.Lang "daily_policies"}} · {{.Policies}} / {{t $.Lang "daily_channels"}} · {{.Channels}} / {{t $.Lang "daily_routes"}} · {{.Routes}}</p>{{end}}
-<a class="button" href="/settings/alerts">{{t $.Lang "daily_alerts_next"}}</a></section>
-<section class="card"><h2>{{t $.Lang "settings_access"}}</h2>
-<p>{{t $.Lang .Machine.State}} {{with .Machine.Bound}}<bdi class="mono">{{.}}</bdi>{{end}}</p>
-<a class="button" href="/settings/access">{{t $.Lang "daily_access_next"}}</a></section>
-</div>{{end}}
-<div class="workspace-grid two-col settings-grid">
-<section class="card"><h2>{{t .Lang "endpoint"}}</h2><p class="sub">{{t .Lang "server_only"}}</p><dl><dt>{{t .Lang "listen"}}</dt><dd><bdi class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "public_url"}}</dt><dd><bdi>{{if .Endpoint}}{{.Endpoint}}{{else}}—{{end}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl>
-<details class="technical-details" {{if .Offline}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "endpoint_guide"}}</summary><p>{{t .Lang "endpoint_help"}}</p>{{with .Daily}}{{with .EditPanel}}<p>{{t $.Lang "daily_panel_help"}}</p>{{template "local_config" (dict "lang" $.Lang "edit" .)}}{{end}}{{end}}<p>{{t .Lang "recovery_mode_help"}}</p></details>
-<button type="button" data-settings-theme hidden>{{template "panel_icon" "theme"}}{{t .Lang "theme"}}</button></section>
-<section class="card" id="sessions"><h2>{{t .Lang "sessions_title"}}</h2>
+<dt>{{t $.Lang "admin_version"}}</dt><dd><bdi dir="ltr">{{or .Version (t $.Lang "unknown")}}</bdi></dd>
+<dt>{{t $.Lang "admin_management_listen"}}</dt><dd><bdi dir="ltr">{{or .ManagementListen (t $.Lang "unknown")}}</bdi></dd>
+{{end}}
+<dt>{{t .Lang "sessions_lifetime"}}</dt><dd><bdi dir="ltr">{{or .SessionDuration (t .Lang "unknown")}}</bdi></dd>
+</dl>
+<details class="technical-details" {{if .Offline}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "endpoint_guide"}}</summary>
+<p class="sub">{{t .Lang "server_only"}}</p><dl class="admin-facts"><dt>{{t .Lang "listen"}}</dt><dd><bdi dir="ltr" class="mono">{{.Listen}}</bdi></dd><dt>{{t .Lang "tls_mode"}}</dt><dd>{{t .Lang .TLSMode}}</dd></dl>
+<p>{{t .Lang "endpoint_help"}}</p>{{with .Daily}}{{with .EditPanel}}<p>{{t $.Lang "daily_panel_help"}}</p>{{template "local_config" (dict "lang" $.Lang "edit" .)}}{{end}}{{end}}<p>{{t .Lang "recovery_mode_help"}}</p></details>
+<details id="sessions" class="admin-editor" data-admin-editor data-close="{{t .Lang "gu_close"}}" {{if .Error}}open{{end}}>
+<summary class="button">{{template "panel_icon" "clock"}}{{t .Lang "sessions_title"}}</summary>
 <p class="sub">{{t .Lang "sessions_help"}}</p>
 <form method="post" action="/settings/sessions" class="fields">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -29,13 +39,43 @@
 <option value="720h" {{if eq $life "720h0m0s"}}selected{{$custom = false}}{{end}}>{{t .Lang "session_30_days"}}</option>
 <option value="custom" {{if $custom}}selected{{end}}>{{t .Lang "sessions_custom"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <fieldset class="date-fields" data-auth-when="lifetime:custom"><label>{{t .Lang "sessions_custom"}} (30m, 12h, 72h)<input dir="ltr" name="custom_lifetime" value="{{if .Error}}{{.SessionInput}}{{else}}{{$life}}{{end}}" {{if .Error}}aria-invalid="true"{{end}} data-required-when-active></label></fieldset>
-<div class="context-actions"><button class="primary">{{t .Lang "save"}}</button></div></form></section>
+<div class="context-actions"><button class="primary">{{t .Lang "save"}}</button></div></form>
+</details>
+</section>
+<section class="card admin-pack">
+<h2>{{template "panel_icon" "settings"}}{{t .Lang "admin_workspace"}}</h2>
+<button type="button" class="admin-item" data-settings-theme hidden>{{template "panel_icon" "theme"}}<span>{{t .Lang "theme"}}<small class="admin-light">{{t .Lang "admin_light"}}</small><small class="admin-dark">{{t .Lang "admin_dark"}}</small></span>{{template "panel_icon" "chevron-right"}}</button>
+<a class="admin-item" href="{{if eq .Lang "fa"}}{{or .LanguageEN "?lang=en"}}{{else}}{{or .LanguageFA "?lang=fa"}}{{end}}" hreflang="{{if eq .Lang "fa"}}en{{else}}fa{{end}}">{{template "panel_icon" "globe"}}<span>{{t .Lang "language"}}<small>{{if eq .Lang "fa"}}فارسی{{else}}English{{end}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+{{if not .Offline}}
+<a class="admin-item" href="/overview#customize-overview">{{template "panel_icon" "overview"}}<span>{{t .Lang "admin_customize"}}</span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="admin-item" href="/nodes">{{template "panel_icon" "nodes"}}<span>{{t .Lang "settings_collection"}}</span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="admin-item" href="/monitoring/retention">{{template "panel_icon" "clock"}}<span>{{t .Lang "monitoring_retention"}}</span>{{template "panel_icon" "chevron-right"}}</a>
+{{end}}
+</section>
 </div>
-{{if not .Offline}}<section class="card"><h2>{{t .Lang "settings_data"}}</h2><p>{{t .Lang "settings_data_help"}}</p><div class="context-actions"><a class="button" href="/nodes">{{t .Lang "settings_collection"}}</a><a class="button" href="/monitoring/retention">{{t .Lang "monitoring_retention"}}</a></div></section>{{end}}
+{{if not .Offline}}
+<section class="card admin-pack">
+<h2>{{t .Lang "admin_administration"}}</h2>
+<div class="admin-grid">
+<a class="admin-item" href="/storage">{{template "panel_icon" "storage"}}<span>{{t .Lang "storage"}}<small>{{t .Lang "settings_data"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="admin-item" href="/restore">{{template "panel_icon" "backup"}}<span>{{t .Lang "restore"}}<small>{{t .Lang "bk_choose"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+</div>
+{{with .Daily}}<div data-daily-status class="admin-grid admin-status">
+<a class="admin-item" href="/settings/updates">{{template "panel_icon" "refresh"}}<span>{{t $.Lang "settings_updates"}}<small>{{with .Build}}<bdi dir="ltr">{{.OS}}/{{.Arch}} · {{printf "%.12s" .Artifact.SHA256}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="admin-item" href="/settings/alerts">{{template "panel_icon" "alert"}}<span>{{t $.Lang "settings_alerts"}}<small>{{t $.Lang .Alerts}}{{if ne .Alerts "read_unavailable"}} · {{t $.Lang "daily_policies"}} {{.Policies}} · {{t $.Lang "daily_channels"}} {{.Channels}} · {{t $.Lang "daily_routes"}} {{.Routes}}{{end}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="admin-item" href="/settings/access">{{template "panel_icon" "globe"}}<span>{{t $.Lang "settings_access"}}<small>{{t $.Lang .Machine.State}} {{with .Machine.Bound}}<bdi dir="ltr">{{.}}</bdi>{{end}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+</div>{{end}}
+</section>{{end}}
 {{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
 {{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/restore">{{t .Lang "restore"}}</a></section>{{end}}
 {{end}}
 {{define "local_config"}}
 <p>{{t .lang "daily_config"}}</p>
 <pre dir="ltr">{{.edit}}</pre>
+{{end}}
+
+{{define "admin_filter"}}
+<label class="admin-local-search" hidden><span class="catalog-search">
+<input type="search" autocomplete="off" dir="auto" aria-label="{{t . "admin_filter"}}" placeholder="{{t . "admin_filter"}}">{{template "panel_icon" "search"}}
+</span><span role="status" data-empty="{{t . "admin_no_matches"}}"></span></label>
 {{end}}

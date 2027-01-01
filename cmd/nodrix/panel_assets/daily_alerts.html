@@ -7,17 +7,17 @@
 <label>{{t .Lang "al_retry_max"}}<input dir="ltr" name="retry_maximum" value="10m" required></label></div></details>
 {{end}}
 {{define "daily_alerts"}}
-<div class="page-head section-head"><div><h1>{{t .Lang "settings_alerts"}}</h1><p>{{t .Lang "al_intro"}}</p></div>
-<a class="button" href="/settings">{{t .Lang "settings"}}</a></div>
+<div class="page-head section-head"><h1>{{t .Lang "settings"}}</h1>
+{{if and (not .Error) .DailyAlerts (not .DailyAlerts.Preview) .ConfigWritable .DailyAlerts.Checks}}<a class="button primary" href="#new-rule" data-admin-open data-close="{{t .Lang "gu_close"}}">{{template "panel_icon" "add"}}{{t .Lang "al_add_policy"}}</a>{{end}}</div>
 {{template "settings_tabs" .}}
 {{template "config_state" .}}
 {{if .Error}}<a class="button" href="/settings/alerts">{{t .Lang "al_reload"}}</a>
 {{else}}{{with .DailyAlerts}}
 {{if .Preview}}
-<section class="card"><h2>{{t $.Lang "al_review"}}</h2><p>{{t $.Lang "al_no_changes"}}</p>
+<section class="card admin-pack preview-card" id="operation-preview" tabindex="-1"><h2>{{template "panel_icon" "alert"}}{{t $.Lang "al_review"}}</h2><p>{{t $.Lang "al_no_changes"}}</p>
 {{with .Preview.Change}}
 <h3>{{t $.Lang (printf "al_%s" .Action)}}</h3>
-<dl>
+<dl class="admin-facts">
 {{if .PolicyID}}<dt>{{t $.Lang "al_policy"}}</dt><dd><bdi>{{.PolicyID}}</bdi></dd>{{end}}
 {{if .ID}}<dt>{{t $.Lang "al_channel"}}</dt><dd><bdi>{{.ID}}</bdi></dd>{{end}}
 {{if eq .Action "add_policy"}}{{with .Rule}}
@@ -50,21 +50,33 @@
 {{range .Attempts}}<div class="record"><bdi>{{.Attempt}} · {{date .StartedAt}}{{with .Result}} · {{.Stage}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}{{if .ProviderCode}} · {{.ProviderCode}}{{end}}{{end}}</bdi></div>{{end}}
 {{if .NextAfterAttempt}}<a class="button" href="?delivery={{.Delivery.ID}}&amp;after={{.NextAfterAttempt}}#delivery">{{t $.Lang "al_more_attempts"}}</a>{{end}}</section>
 {{end}}
-<section class="card"><div class="section-head"><h2>{{t $.Lang "al_global"}}</h2>
+<section class="card admin-pack admin-notifications"><div class="section-head"><h2>{{template "panel_icon" "alert"}}{{t $.Lang "al_global"}}</h2>
 {{if or .Config.Invalid .Config.Uncertain}}<strong class="status">{{t $.Lang "al_unknown"}}</strong>{{else if .Config.Enabled}}<strong class="status s-active">{{t $.Lang "active"}}</strong>{{else}}<strong class="status">{{t $.Lang "al_off"}}</strong>{{end}}</div>
-<p>{{t $.Lang "al_global_help"}}</p>
+<p class="sub">{{t $.Lang "al_global_help"}}</p>
 {{if and $.ConfigWritable .Config.Configured}}<form action="/settings/alerts" method="post">{{template "alert_fields" $}}
 {{if .Config.Enabled}}<button name="action" value="disable">{{t $.Lang "al_disable"}}</button>{{else}}<button class="primary" name="action" value="enable">{{t $.Lang "al_enable"}}</button>{{end}}</form>{{end}}
 </section>
-<section class="card" id="rules"><div class="section-head"><h2>{{t $.Lang "al_rules"}}</h2><a class="button" href="/monitoring/reachability/definitions">{{t $.Lang "probe_definitions"}}</a></div>
-{{range .Policies}}<div class="record"><div class="section-head"><strong><bdi>{{.Policy.ID}}</bdi></strong><span class="status">{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "al_evaluating"}}{{end}}</span></div>
-<p><bdi>{{.Policy.Rule.Selection.Node}} / {{.Policy.Rule.Selection.ID}} · {{.Policy.Rule.Severity}} · {{.Interval}}</bdi></p>
+<section class="card admin-catalog" id="rules" data-admin-list>
+<div class="section-head"><h2>{{t $.Lang "al_rules"}} <span class="admin-count">{{len .Policies}}</span></h2>{{if gt (len .Policies) 3}}{{template "admin_filter" $.Lang}}{{end}}<a href="/monitoring/reachability/definitions">{{t $.Lang "probe_definitions"}}</a></div>
+{{if .Policies}}<div class="table-wrap"><table data-adaptive class="admin-table"><thead><tr>
+<th>{{t $.Lang "al_policy"}}</th><th>{{t $.Lang "admin_scope"}}</th><th>{{t $.Lang "al_channels"}}</th><th>{{t $.Lang "state"}}</th>
+</tr></thead><tbody>
+{{range $row:=.Policies}}<tr data-admin-row>
+<td data-label="{{t $.Lang "al_policy"}}"><div class="admin-identity">{{template "panel_icon" "alert"}}<div><strong><bdi>{{.Policy.ID}}</bdi></strong>
+<small class="sub"><bdi>{{.Policy.Rule.Severity}} · {{.Interval}}</bdi></small></div></div></td>
+<td data-label="{{t $.Lang "admin_scope"}}"><div><bdi>{{.Policy.Rule.Selection.Node}} / {{.Policy.Rule.Selection.ID}}</bdi>
+<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "al_check"}}</summary><bdi class="mono">{{.Policy.Rule.Selection.Revision}}</bdi><p>{{with .Policy.Rule.Connection}}<bdi dir="ltr">{{.Kind}}:{{.ID}} · r{{.Revision}}</bdi>{{else}}{{t $.Lang "al_check_only"}}{{end}}</p>
 <p class="sub">{{t $.Lang "al_open"}} {{.Policy.Rule.OpenSamples}} · {{t $.Lang "al_recovery"}} {{.Policy.Rule.RecoverySamples}}</p>
-<details><summary>{{t $.Lang "al_check"}}</summary><bdi class="mono">{{.Policy.Rule.Selection.Revision}}</bdi><p>{{with .Policy.Rule.Connection}}<bdi dir="ltr">{{.Kind}}:{{.ID}} · r{{.Revision}}</bdi>{{else}}{{t $.Lang "al_check_only"}}{{end}}</p><p>{{t $.Lang "al_revision_help"}}</p></details>
+<p>{{t $.Lang "al_revision_help"}}</p></details></div></td>
+<td data-label="{{t $.Lang "al_channels"}}"><div>
+{{range $.DailyAlerts.Config.Routing.Routes}}{{if and (eq .Match.Policy $row.Policy.ID) (eq .Match.Revision $row.Policy.Revision)}}<bdi>{{.Channel}}</bdi> · {{end}}{{end}}<a href="#routes">{{t $.Lang "al_routes"}}</a>
+</div></td>
+<td data-label="{{t $.Lang "state"}}"><div>{{if .Paused}}<span class="status">{{template "panel_icon" "pause"}}{{t $.Lang "paused"}}</span>{{else}}<span class="status s-active">{{template "panel_icon" "clock"}}{{t $.Lang "al_evaluating"}}</span>{{end}}
 {{if $.ConfigWritable}}<form method="post" action="/settings/alerts">{{template "alert_fields" $}}<input type="hidden" name="policy" value="{{.Policy.ID}}">
-{{if .Paused}}<button name="action" value="resume_policy">{{t $.Lang "al_resume_policy"}}</button>{{else}}<button name="action" value="pause_policy">{{t $.Lang "al_pause_policy"}}</button>{{end}}</form>{{end}}</div>
-{{else}}<p>{{t $.Lang "al_no_rules"}}</p>{{end}}
-{{if and $.ConfigWritable .Checks}}<details class="record" {{if not .Policies}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "al_add_policy"}}</summary>
+{{if .Paused}}<button name="action" value="resume_policy">{{t $.Lang "al_resume_policy"}}</button>{{else}}<button name="action" value="pause_policy">{{t $.Lang "al_pause_policy"}}</button>{{end}}</form>{{end}}</div></td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">{{t $.Lang "al_no_rules"}}</p><p class="sub">{{t $.Lang "al_intro"}}</p>{{end}}
+{{if and $.ConfigWritable .Checks}}<details class="record" id="new-rule" data-admin-editor data-close="{{t $.Lang "gu_close"}}"><summary>{{template "panel_icon" "add"}}{{t $.Lang "al_add_policy"}}</summary>
 <p class="sub">{{t $.Lang "al_rules_help"}}</p>
 <form method="post" action="/settings/alerts" class="fields">{{template "alert_fields" $}}
 <label>{{t $.Lang "al_check"}}<select name="check" dir="ltr" required><option value="">—</option>{{range .Checks}}<option value="{{.Selection}}">{{.Label}}{{if not .Scheduled}} · {{t $.Lang "al_paused_check"}}{{end}}</option>{{end}}</select></label>
@@ -83,8 +95,8 @@
 </div></details>
 <button class="primary" name="action" value="add_policy">{{t $.Lang "al_review"}}</button></form></details>{{end}}
 {{if .NextChecks}}<a class="button" href="{{.NextChecks}}">{{t $.Lang "al_check_more"}}</a>{{end}}</section>
-<section class="card"><h2>{{t $.Lang "al_channels"}}</h2>
-{{range .Config.Channels}}<div class="record"><div class="section-head"><strong><bdi>{{.Destination.ID}} · {{.Destination.Kind}}</bdi></strong><span class="status">{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></div>
+<div class="admin-grid"><section class="card admin-pack"><h2>{{template "panel_icon" "globe"}}{{t $.Lang "al_channels"}}</h2>
+{{range .Config.Channels}}<div class="record"><div class="section-head"><strong><bdi>{{.Destination.ID}} · {{.Destination.Kind}}</bdi></strong>{{template "admin_policy_state" (dict "lang" $.Lang "paused" .Paused)}}</div>
 <form method="post" action="/settings/alerts" class="context-actions">{{template "alert_fields" $}}<input type="hidden" name="channel" value="{{.Destination.ID}}">
 {{if not (or $.Applying $.Uncertain)}}<button name="action" value="test">{{t $.Lang "al_test"}}</button>{{end}}
 {{if $.ConfigWritable}}{{if .Paused}}<button name="action" value="resume_channel">{{t $.Lang "al_resume_channel"}}</button>{{else}}<button name="action" value="pause_channel">{{t $.Lang "al_pause_channel"}}</button>{{end}}{{end}}</form></div>
@@ -109,7 +121,7 @@
 <label>{{t $.Lang "al_to"}}<input name="to" type="email" required dir="ltr"></label></div>
 {{template "alert_cadence" $}}<button name="action" value="smtp">{{t $.Lang "al_review"}}</button></form></details>
 {{end}}</section>
-<section class="card"><h2>{{t $.Lang "al_routes"}}</h2><p>{{t $.Lang "al_route_help"}}</p>
+<section class="card admin-pack" id="routes"><h2>{{template "panel_icon" "path-link"}}{{t $.Lang "al_routes"}}</h2><p>{{t $.Lang "al_route_help"}}</p>
 {{range .Config.Routing.Routes}}<div class="record"><strong><bdi>{{.Match.Policy}} → {{.Channel}}</bdi></strong><p class="sub"><bdi>{{range .Match.Events}}{{.}} {{end}}{{.Match.Severity}} {{.Match.Node}} {{.Match.Resource}}</bdi></p>
 {{if and $.ConfigWritable ($.DailyAlerts.CanUnroute .)}}<form method="post" action="/settings/alerts">{{template "alert_fields" $}}<input type="hidden" name="channel" value="{{.Channel}}"><input type="hidden" name="policy" value="{{.Match.Policy}}"><button name="action" value="unroute">{{t $.Lang "al_unroute"}}</button></form>{{end}}</div>
 {{else}}<p>{{t $.Lang "al_no_routes"}}</p>{{end}}
@@ -118,7 +130,8 @@
 <div class="two-col"><label>{{t $.Lang "al_policy"}}<select name="policy" required><option value="">—</option>{{range .Policies}}<option value="{{.Policy.ID}}">{{.Policy.ID}}</option>{{end}}</select></label>
 <label>{{t $.Lang "al_channel"}}<select name="channel" required><option value="">—</option>{{range .Config.Channels}}<option value="{{.Destination.ID}}">{{.Destination.ID}}</option>{{end}}</select></label></div>
 <button name="action" value="route">{{t $.Lang "al_route"}}</button></form>{{end}}</section>
-<section class="card" id="deliveries"><h2>{{t $.Lang "al_history"}}</h2>
+</div>
+<section class="card admin-pack" id="deliveries"><h2>{{template "panel_icon" "operations"}}{{t $.Lang "al_history"}}</h2>
 {{range .Deliveries}}<div class="record"><div class="section-head"><strong><bdi>{{.Channel}} · {{.Message.Policy}} {{.Message.Event}}</bdi></strong><span class="status"><bdi>{{.State}}</bdi></span></div>
 <p>{{t $.Lang ($.DailyAlerts.Guidance .)}}</p><small class="sub"><bdi>{{date .UpdatedAt}} · {{.Reason}} {{if eq .State "retry_wait"}}→ {{date .NextAt}}{{end}}</bdi></small>
 <p><a href="?delivery={{.ID}}#delivery">{{t $.Lang "technical_details"}}</a></p></div>

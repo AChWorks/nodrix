@@ -8,6 +8,8 @@
 <input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="writer_generation" value="{{.draft.Writer}}"><input type="hidden" name="expected_revision" value="{{.draft.Revision}}">
 <div class="two-col">
 <label>{{t .page.Lang "inventory_display_name"}}<input name="display_name" dir="auto" value="{{$editor.DisplayName}}" placeholder="{{.id}}"></label>
+<label>{{t .page.Lang "nx_country"}}<input name="display_country_code" dir="auto" list="node-countries" autocomplete="off" value="{{$editor.Country}}"></label>
+<datalist id="node-countries">{{range .page.InventoryCountries}}<option value="{{.Code}}">{{.English}} · {{.Persian}}</option>{{end}}</datalist>
 <label>{{t .page.Lang "node_location"}}<input name="display_location" dir="auto" value="{{$editor.Location}}"></label>
 </div>
 <small class="sub">{{t .page.Lang "node_id"}} · <bdi>{{.id}}</bdi></small>
@@ -34,14 +36,44 @@
 </div>{{end}}
 {{define "service_path_row"}}<div data-repeat-row class="record"><label>{{t .lang "service_path_run"}}<input name="path_run_id" value="{{.value}}" dir="ltr"></label>{{if and .value (not .human)}}<a href="/connectivity/path-qualification/{{.value}}">{{t .lang "details"}}</a>{{end}}<button type="button" data-repeat-remove>{{template "panel_icon" "remove"}}{{t .lang "remove"}}</button></div>{{end}}
 {{define "human_catalog_tabs"}}<nav class="tabs" aria-label="{{t .Lang "connectivity"}}">{{with .HumanView}}{{if .CanConnections}}<a href="/human/connections" {{if or (eq $.Page "connections") (eq $.Page "connection_new") (eq $.Page "connection_detail")}}aria-current="page"{{end}}>{{t $.Lang "connections"}}</a>{{else if .CanConnectionNew}}<a href="/human/connections/new" {{if eq $.Page "connection_new"}}aria-current="page"{{end}}>{{t $.Lang "connection_new"}}</a>{{end}}{{if or .CanResources .CanEngineDiscovery}}<a href="/human/resources" {{if eq $.Page "human_resources"}}aria-current="page"{{end}}>{{t $.Lang "native_resources"}}</a>{{end}}{{if .CanServices}}<a href="/human/services" {{if or (eq $.Page "services") (eq $.Page "service_edit")}}aria-current="page"{{end}}>{{t $.Lang "services"}}</a>{{else if .CanServiceSave}}<a href="/human/services/edit" {{if eq $.Page "service_edit"}}aria-current="page"{{end}}>{{t $.Lang "service_new"}}</a>{{end}}{{end}}</nav>{{end}}
-{{define "service_tabs"}}{{if .Human}}{{template "human_catalog_tabs" .}}{{else}}{{template "owner_connectivity_tabs" .}}{{end}}{{end}}
+{{define "service_tabs"}}
+<nav class="tabs nx-tabs" aria-label="{{t .Lang "services"}}">
+{{if or (not .Human) .HumanView.CanServices}}
+<a href="{{.ServiceTab "" false}}" {{if and (eq .Page "services" "service_edit") (ne .InventoryView "endpoints")}}aria-current="page"{{end}}>{{t .Lang "nx_inventory_services"}}</a>
+<a href="{{.ServiceTab "endpoints" false}}" {{if eq .InventoryView "endpoints"}}aria-current="page"{{end}}>{{t .Lang "nx_endpoints"}}</a>
+{{else if .HumanView.CanServiceSave}}<a href="/human/services/edit" {{if eq .Page "service_edit"}}aria-current="page"{{end}}>{{t .Lang "service_new"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanMonitorServices}}<a href="{{monitoringBase .Human}}?view=services{{if and .Ops .Ops.Query.Node}}&amp;node={{.Ops.Query.Node}}{{end}}" {{if and .Ops .Ops.MonitoringCatalog (eq .Ops.MonitoringCatalog.View "services")}}aria-current="page"{{end}}>{{t .Lang "nx_inventory_bindings"}}</a>{{end}}
+</nav>
+{{end}}
+{{define "service_endpoint_table"}}
+<p class="sub">{{t .Lang "nx_summary_endpoints"}}</p>
+<div class="table-wrap nx-window" tabindex="0" role="region" aria-label="{{t .Lang "nx_endpoints"}}"><table class="service-table nx-endpoints" data-adaptive>
+<thead><tr>{{template "inventory_th" (dict "page" . "key" "name" "label" (t .Lang "service_title"))}}<th>{{t .Lang "logical_endpoints"}}</th><th>{{t .Lang "nx_role"}}</th>
+<th>{{t .Lang "nx_address"}}</th><th>{{t .Lang "service_protocol"}}</th><th>{{t .Lang "service_binding_column"}}</th></tr></thead>
+<tbody>{{range $svc:=.Ops.Services}}
+{{if and .CanDetail .Detail .Detail.Endpoints}}
+{{range .Detail.Endpoints}}<tr>
+<td data-label="{{t $.Lang "service_title"}}"><a data-inventory-open href="{{serviceEditLink $.Human $svc.ID $.Ops.ServiceAttach}}"><bdi>{{$svc.Name}}</bdi></a>
+<small class="sub"><bdi>{{$svc.ID}}</bdi> · {{t $.Lang "record_revision"}} {{$svc.Revision}}</small>{{if $svc.Retired}}<strong>{{t $.Lang "service_retired"}}</strong>{{end}}</td>
+<td data-label="{{t $.Lang "logical_endpoints"}}"><bdi>{{.ID}}</bdi></td>
+<td data-label="{{t $.Lang "nx_role"}}"><span class="chip">{{t $.Lang (serviceRoleKey .Role)}}</span></td>
+<td data-label="{{t $.Lang "nx_address"}}"><bdi dir="ltr">{{serviceSocket .Address .Port}}</bdi></td>
+<td data-label="{{t $.Lang "service_protocol"}}"><bdi>{{.Protocol}}</bdi></td>
+<td data-label="{{t $.Lang "service_binding_column"}}"><div class="nx-peers">
+{{range $.EndpointNodes $svc .ID}}{{template "inventory_identity" (dict "page" $ "node" ($.InventoryNode .))}}{{else}}—{{end}}
+</div></td></tr>{{end}}
+{{else}}<tr><td data-label="{{t $.Lang "service_title"}}"><bdi>{{.Name}}</bdi><small class="sub"><bdi>{{.ID}}</bdi></small></td>
+<td data-label="{{t $.Lang "logical_endpoints"}}" colspan="5">{{if and .CanDetail .Detail}}{{t $.Lang "nx_no_endpoints"}}{{else}}{{t $.Lang "nx_details_restricted"}} · {{.Endpoints}}{{end}}</td></tr>{{end}}
+{{end}}</tbody></table></div>
+{{end}}
 {{define "service_list"}}
 <div class="page-head section-head"><div><h1>{{t .Lang "services"}}</h1><p>{{t .Lang "service_help"}}</p></div>{{if or (not .Human) .HumanView.CanServiceSave}}<a class="button primary" href="{{serviceEditLink .Human "" .Ops.ServiceAttach}}">{{template "panel_icon" "add"}}{{t .Lang "service_new"}}</a>{{end}}</div>{{template "service_tabs" .}}
 {{with .Ops.ServiceAttachment}}<section class="card"><h2>{{t $.Lang "service_attach"}}</h2><p><bdi>{{.Node}} · {{.Resource}} · {{.OperationID}}</bdi></p><p>{{t $.Lang "service_choose_help"}}</p><a href="{{serviceBase $.Human}}">{{t $.Lang "cancel"}}</a></section>{{end}}
-<section class="card network-list"><form method="get" action="{{serviceBase .Human}}" class="inline-form network-filters">{{if .Ops.ServiceAttach}}<input type="hidden" name="attach" value="{{.Ops.ServiceAttach}}">{{end}}{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_services")}}<button>{{t .Lang "ui_filter"}}</button>{{if .Ops.ReadComplete}}<small class="inventory-size">{{t .Lang "node_page_count"}} <bdi>{{len .Ops.Services}}</bdi></small>{{end}}<a class="clear-filters" href="{{serviceBase .Human}}{{if .Ops.ServiceAttach}}?attach={{.Ops.ServiceAttach | urlquery}}{{end}}">{{t .Lang "monitoring_clear_filters"}}</a></form>{{template "ops_asof" .}}
-{{if .Ops.Services}}
-<div class="table-wrap"><table class="service-table" data-adaptive><thead><tr>
-<th>{{t .Lang "service_title"}}</th><th>{{t .Lang "service_binding_column"}}</th><th>{{t .Lang "service_role_ingress"}}</th>
+<section class="card network-list nx-inventory" data-inventory="services"><form method="get" action="{{serviceBase .Human}}" class="inline-form network-filters nx-filters">{{if .InventoryView}}<input type="hidden" name="view" value="{{.InventoryView}}">{{end}}{{if .Ops.ServiceAttach}}<input type="hidden" name="attach" value="{{.Ops.ServiceAttach}}">{{end}}{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_services")}}{{template "inventory_choices" (dict "page" .)}}<button>{{t .Lang "ui_filter"}}</button>{{if .Ops.ReadComplete}}<small class="inventory-size">{{t .Lang "node_page_count"}} <bdi>{{len .Ops.Services}}</bdi></small>{{end}}<a class="clear-filters" href="{{.ServiceTab .InventoryView true}}">{{t .Lang "monitoring_clear_filters"}}</a></form>{{template "ops_asof" .}}
+{{if .InventoryControls.LabelsUnavailable}}<p role="status">{{t .Lang "nx_place_unavailable"}}</p>{{end}}
+{{if .Ops.Services}}{{if eq .InventoryView "endpoints"}}{{template "service_endpoint_table" .}}{{else}}
+<div class="table-wrap nx-window" tabindex="0" role="region" aria-label="{{t .Lang "nx_inventory_services"}}"><table class="service-table" data-adaptive><thead><tr>
+{{template "inventory_th" (dict "page" . "key" "name" "label" (t .Lang "service_title"))}}{{template "inventory_th" (dict "page" . "key" "bindings" "label" (t .Lang "service_binding_column"))}}<th>{{t .Lang "service_role_ingress"}}</th>
 <th>{{t .Lang "service_protocol"}}</th><th>{{t .Lang "service_role_destination"}}</th><th>{{t .Lang "state"}}</th><th></th>
 </tr></thead><tbody>
 {{range .Ops.Services}}
@@ -53,7 +85,7 @@
 {{if and .CanDetail .Detail}}
 {{with .Detail}}
 <td data-label="{{t $.Lang "service_binding_column"}}"><div>
-{{range .Bindings}}<details><summary><bdi>{{.Selection.Node}} · {{engine .Selection.Resource}}</bdi></summary><div><bdi>{{.Selection.Resource}}</bdi></div>
+{{range .Bindings}}<details><summary>{{template "inventory_identity" (dict "page" $ "node" ($.InventoryNode .Selection.Node))}} <bdi>{{engine .Selection.Resource}}</bdi></summary><div><bdi>{{.Selection.Resource}}</bdi></div>
 {{if .Endpoints}}{{t $.Lang "logical_endpoints"}} · <bdi>{{range .Endpoints}}{{.}} {{end}}</bdi>{{else}}{{t $.Lang "service_dependency_all"}}{{end}}</details>{{else}}—{{end}}
 {{range .Paths}}<small class="sub">{{t $.Lang "service_path_run"}} · <bdi>{{.RunID}}</bdi></small>{{end}}
 </div></td>
@@ -72,12 +104,13 @@
 <td data-label="{{t $.Lang "state"}}"><div>{{if .Retired}}<strong>{{t $.Lang "service_retired"}}</strong>{{end}}<span class="service-status">{{t $.Lang "service_health_unknown"}}</span><small class="sub">{{t $.Lang "record_revision"}} {{.Revision}}</small></div></td>
 <td>{{if or (not $.Human) .CanDetail}}
 {{$action := t $.Lang "link_service_details"}}{{if or (not $.Human) ($.HumanView.CanEditServiceID .ID)}}{{$action = t $.Lang "service_action_edit"}}{{end}}
-<a href="{{serviceEditLink $.Human .ID $.Ops.ServiceAttach}}" aria-label="{{$action}} · {{.Name}}">{{$action}}</a>{{end}}</td></tr>
-{{end}}</tbody></table></div>{{else if .Ops.ReadComplete}}<p class="empty">{{if or .Human .Ops.Query.Node .Ops.Query.Search .Ops.Query.Cursor .Ops.ServiceAttach}}{{t .Lang "no_operational_records"}}{{else}}{{t .Lang "net_no_service"}}{{end}}</p>{{else}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{template "ops_pagination" .}}</section>
+<a data-inventory-open href="{{serviceEditLink $.Human .ID $.Ops.ServiceAttach}}" aria-label="{{$action}} · {{.Name}}">{{$action}}</a>{{end}}</td></tr>
+{{end}}</tbody></table></div>{{end}}{{if .InventoryControls.Sort}}{{template "inventory_footer" (dict "page" . "count" (len .Ops.Services))}}{{end}}{{else if .Ops.ReadComplete}}<p class="empty">{{if or .Human .Ops.Query.Node .Ops.Query.Search .Ops.Query.Cursor .Ops.ServiceAttach}}{{t .Lang "no_operational_records"}}{{else}}{{t .Lang "net_no_service"}}{{end}}</p>{{else}}<p class="empty">{{t .Lang "read_unavailable"}}</p>{{end}}{{template "ops_pagination" .}}</section>
 {{end}}
 {{define "service_edit"}}
-<div class="page-head">{{if or (not .Human) .HumanView.CanServices}}<a class="back-link" href="{{serviceBase .Human}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "services"}}</a>{{end}}<h1>{{if .Ops.Service}}{{t .Lang "service_settings"}}{{else if .Ops.ServiceDraft}}{{if .Ops.ServiceDraft.Existing}}{{t .Lang "service_settings"}}{{else}}{{t .Lang "service_new"}}{{end}}{{else}}{{t .Lang "services"}}{{end}}</h1>
+<div class="page-head">{{if or (not .Human) .HumanView.CanServices}}<a class="back-link" data-inventory-back="services" href="{{serviceBase .Human}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "services"}}</a>{{end}}<h1>{{if .Ops.Service}}{{t .Lang "service_settings"}}{{else if .Ops.ServiceDraft}}{{if .Ops.ServiceDraft.Existing}}{{t .Lang "service_settings"}}{{else}}{{t .Lang "service_new"}}{{end}}{{else}}{{t .Lang "services"}}{{end}}</h1>
 {{with .Ops.Service}}<p><bdi>{{.Record.Name}}</bdi> · {{t $.Lang "record_revision"}} {{.Record.Revision}} / {{.CurrentRevision}}</p>{{end}}</div>
+{{template "service_tabs" .}}
 {{template "service_form" .}}
 {{with .Ops.Service}}<details class="card service-history" {{if or $.Error (not $.Ops.ServiceDraft) (ne .CurrentRevision .Record.Revision)}}open{{end}}>
 <summary>{{t $.Lang "link_service_record"}} · <bdi>{{.Record.ID}}</bdi> · {{t $.Lang "record_revision"}} {{.Record.Revision}} / {{.CurrentRevision}}</summary><dl><dt>{{t $.Lang "service_id"}}</dt><dd><bdi>{{.Record.ID}}</bdi></dd><dt>{{t $.Lang "record_revision"}}</dt><dd><bdi>{{.Record.Revision}} / {{.CurrentRevision}}</bdi></dd><dt>{{t $.Lang "state"}}</dt><dd>{{if .Record.Retired}}{{t $.Lang "service_retired"}}{{else}}{{t $.Lang "service_catalog_active"}}{{end}}</dd><dt>{{t $.Lang "recorded_at"}}</dt><dd><bdi>{{date .Record.UpdatedAt}}</bdi></dd></dl>

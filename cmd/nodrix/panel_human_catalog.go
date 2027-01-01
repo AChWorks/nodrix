@@ -121,45 +121,9 @@ func (p *panel) humanCatalogPage(w http.ResponseWriter, r *http.Request, s panel
 
 func (p *panel) humanServices(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.humanCatalogPage(w, r, s, "services", serviceBase(true))
-	if !ok {
-		return
+	if ok {
+		p.renderServiceInventory(w, r, s, v)
 	}
-	q := r.URL.Query()
-	attach := q.Get("attach")
-	q.Del("attach")
-	copy := r.Clone(r.Context())
-	u := *r.URL
-	u.RawQuery = q.Encode()
-	copy.URL = &u
-	browse, err := opQuery(copy, "services")
-	v.Ops.Query = browse
-	if err == nil {
-		v.Ops.ServiceAttachment, err = parseServiceAttach(attach)
-	}
-	if err != nil {
-		setHumanCatalogFailure(&v, localCatalogFailure(err))
-		p.render(w, r, v, http.StatusUnprocessableEntity)
-		return
-	}
-	v.Ops.ServiceAttach = attach
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
-	page, failure := humanCatalogCall[controller.BrowsePage[controller.ServiceSummary]](p, ctx, s, "services", humanBrowseInput(browse))
-	if failure != nil {
-		setHumanCatalogFailure(&v, failure)
-		p.render(w, r, v, failure.Status)
-		return
-	}
-	v.Ops.ReadComplete, v.Ops.Services, v.Ops.AsOf = true, page.Items, page.AsOf
-	if page.NextCursor != "" {
-		browse.Cursor = page.NextCursor
-		next := browse.Values()
-		if attach != "" {
-			next.Set("attach", attach)
-		}
-		v.Ops.Next = "?" + next.Encode()
-	}
-	p.render(w, r, v, http.StatusOK)
 }
 
 func (p *panel) humanServiceEdit(w http.ResponseWriter, r *http.Request, s panelSession) {

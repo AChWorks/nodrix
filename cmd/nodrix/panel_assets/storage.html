@@ -1,5 +1,13 @@
+{{define "storage_tabs"}}{{if and (not .Human) (not .Offline)}}
+<nav class="tabs" aria-label="{{t .Lang "storage"}}">
+<a href="/storage"{{if eq .Page "storage"}} aria-current="page"{{end}}>{{t .Lang "admin_usage"}}</a>
+<a href="/monitoring/retention"{{if eq .Page "monitoring_retention"}} aria-current="page"{{end}}>{{t .Lang "nx_retention"}}</a>
+</nav>{{end}}{{end}}
+
 {{define "storage_view"}}
-<div class="page-head section-head"><div><h1>{{t .Lang "storage"}}</h1><p class="lead">{{t .Lang "ds_intro"}}</p></div>{{if not .RetentionPreview}}<a class="button primary" href="#cleanup-preview">{{t .Lang "ds_target"}}</a>{{end}}</div>
+<div class="page-head section-head"><h1>{{t .Lang "nx_storage"}}</h1><a class="button" href="/backups?catalog={{.Catalog}}">{{template "panel_icon" "backup"}}{{t .Lang "backups"}}</a></div>
+{{template "storage_tabs" .}}
+{{if not .RetentionPreview}}<div class="section-head admin-intro"><p class="sub">{{t .Lang "ds_intro"}}</p><a href="#cleanup-preview">{{t .Lang "ds_target"}}</a></div>{{end}}
 {{if .StorageIncomplete}}<p class="alert">{{t .Lang "partial"}}</p>{{end}}
 {{with .CleanupAttempt}}
 <section class="card ds-attempt">
@@ -10,48 +18,49 @@
 <p class="sub">{{t $.Lang "ds_observed"}}</p></section>
 {{end}}
 {{template "storage_preview" .}}
-<div class="bk-metrics"><div class="card metric"><span>{{t $.Lang "database_size"}}</span>{{with and .DatabaseStorage .DatabaseStorage.DatabaseBytes}}<strong><bdi>{{storageBytes .}}</bdi></strong><small><bdi>{{.}} B</bdi></small>{{else}}<strong>{{t $.Lang "unknown"}}</strong>{{end}}</div>
-<div class="card metric"><span>{{t .Lang "ui_archives"}} · {{t .Lang "apparent"}}</span>
-{{$archives := false}}{{with .BackupStorage}}{{range .Categories}}{{if eq .Kind "archives"}}{{$archives = true}}<strong>{{if and $.BackupStorage.Partial (eq .ObservedFiles 0)}}{{t $.Lang "unknown"}}{{else}}<bdi>{{bytes .ApparentBytes}}</bdi>{{end}}</strong>{{if or .ObservedFiles (not $.BackupStorage.Partial)}}<small>{{t $.Lang "ds_files"}} · {{.ObservedFiles}}</small>{{end}}{{end}}{{end}}{{if .Partial}}<small>{{t $.Lang "partial"}}</small>{{end}}{{end}}{{if not $archives}}<strong>{{t .Lang "unknown"}}</strong>{{end}}</div>
-<div class="card metric"><span>{{t .Lang "retention_policies"}}</span><strong>{{if or (not .Revision) .Uncertain .SettingsErrors}}{{t .Lang "unknown"}}{{else}}{{len .Retention}}{{end}}</strong></div></div>
-<div class="network-columns ds-grid">
-<div class="ds-stack">
-{{with .DatabaseStorage}}<section class="card" data-storage-scope="database">
-<div class="section-head"><h2>{{t $.Lang "database"}}</h2>{{if not .FinishedAt.IsZero}}<small class="sub">{{t $.Lang "observed_at"}}: <bdi>{{date .FinishedAt}}</bdi></small>{{end}}</div>
+<div class="admin-grid admin-usage">
+<section class="card admin-pack" data-storage-scope="database">
+<div class="section-head"><h2>{{template "panel_icon" "storage"}}{{t $.Lang "database"}}</h2><small class="sub">PostgreSQL</small></div>
+<div class="admin-indicator"><span>{{t $.Lang "database_size"}}</span>{{with and .DatabaseStorage .DatabaseStorage.DatabaseBytes}}<strong><bdi>{{storageBytes .}}</bdi></strong><small><bdi>{{.}} B</bdi></small>{{else}}<strong>{{t $.Lang "unknown"}}</strong>{{end}}</div>
+{{with .DatabaseStorage}}{{if not .FinishedAt.IsZero}}<small class="sub">{{t $.Lang "observed_at"}}: <bdi>{{date .FinishedAt}}</bdi></small>{{end}}
 {{$max := 0}}{{range .Categories}}{{if and (gt .ObservedRelations 0) (gt .ObservedBytes $max)}}{{$max = .ObservedBytes}}{{end}}{{end}}
 {{template "storage_scale" (dict "lang" $.Lang "id" "database-storage-scale" "max" $max)}}
 <div class="table-wrap"><table{{if gt $max 0}} aria-describedby="database-storage-scale"{{end}}><thead><tr><th>{{t $.Lang "category"}}</th><th>{{t $.Lang "size"}}</th><th>{{t $.Lang "ds_missing"}}</th></tr></thead><tbody>
 {{range .Categories}}<tr><td data-label="{{t $.Lang "category"}}">{{t $.Lang .Category}}</td><td data-label="{{t $.Lang "size"}}"><div class="storage-reading">{{if and (eq .ObservedRelations 0) (gt .UnobservedRelations 0)}}{{t $.Lang "unknown"}}{{else}}<bdi>{{storageBytes .ObservedBytes}}</bdi>{{if ge .ObservedBytes 1000}}<small class="sub"><bdi>{{.ObservedBytes}} B</bdi></small>{{end}}{{if gt .ObservedRelations 0}}{{template "storage_meter" (dict "value" .ObservedBytes "max" $max)}}{{end}}{{end}}</div></td><td data-label="{{t $.Lang "ds_missing"}}">{{.UnobservedRelations}}</td></tr>{{end}}
 </tbody></table></div>
-<p class="sub">{{t $.Lang "ds_relations"}}</p>{{if not $.Offline}}<div class="context-actions"><a href="/monitoring/retention">{{t $.Lang "monitoring_retention"}}</a></div>{{end}}</section>{{end}}
-{{with .BackupStorage}}<section class="card" data-storage-scope="backup">
-<div class="section-head"><h2>{{t $.Lang "backups_storage"}}</h2>{{if not .FinishedAt.IsZero}}<small class="sub">{{t $.Lang "observed_at"}}: <bdi>{{date .FinishedAt}}</bdi></small>{{end}}</div>
+<p class="sub">{{t $.Lang "ds_relations"}}</p>{{if not $.Offline}}<div class="context-actions"><a href="/monitoring/retention">{{t $.Lang "monitoring_retention"}}</a></div>{{end}}{{end}}</section>
+<section class="card admin-pack" data-storage-scope="backup">
+<div class="section-head"><h2>{{template "panel_icon" "backup"}}{{t $.Lang "backups_storage"}}</h2><a href="/backups?catalog={{$.Catalog}}">{{t $.Lang "ds_view"}}</a></div>
+<div class="admin-indicator"><span>{{t .Lang "ui_archives"}} · {{t .Lang "apparent"}}</span>
+{{$archives := false}}{{with .BackupStorage}}{{range .Categories}}{{if eq .Kind "archives"}}{{$archives = true}}<strong>{{if and $.BackupStorage.Partial (eq .ObservedFiles 0)}}{{t $.Lang "unknown"}}{{else}}<bdi>{{bytes .ApparentBytes}}</bdi>{{end}}</strong>{{if or .ObservedFiles (not $.BackupStorage.Partial)}}<small>{{t $.Lang "ds_files"}} · {{.ObservedFiles}}</small>{{end}}{{end}}{{end}}{{end}}{{if not $archives}}<strong>{{t .Lang "unknown"}}</strong>{{end}}</div>
+{{with .BackupStorage}}{{if not .FinishedAt.IsZero}}<small class="sub">{{t $.Lang "observed_at"}}: <bdi>{{date .FinishedAt}}</bdi></small>{{end}}
 {{$max := 0}}{{range .Categories}}{{if gt .ObservedFiles 0}}{{if gt .ApparentBytes $max}}{{$max = .ApparentBytes}}{{end}}{{if gt .AllocatedBytes $max}}{{$max = .AllocatedBytes}}{{end}}{{end}}{{end}}
 {{if .Partial}}<p class="alert">{{t $.Lang "partial"}}</p>{{end}}
 {{template "storage_scale" (dict "lang" $.Lang "id" "backup-storage-scale" "max" $max)}}
 {{$partial := .Partial}}<div class="table-wrap"><table class="storage-backup-comparison"{{if gt $max 0}} aria-describedby="backup-storage-scale"{{end}}><thead><tr><th>{{t $.Lang "category"}}</th><th>{{t $.Lang "apparent"}}</th><th>{{t $.Lang "allocated"}}</th></tr></thead><tbody>
 {{range .Categories}}<tr><td data-label="{{t $.Lang "category"}}">{{if eq .Kind "archives"}}{{t $.Lang "ui_archives"}}{{else if eq .Kind "ambiguous"}}{{t $.Lang "ui_ambiguous"}}{{else}}{{t $.Lang .Kind}}{{end}}<small class="sub">{{t $.Lang "ds_files"}} · {{.ObservedFiles}}</small></td><td data-label="{{t $.Lang "apparent"}}">{{template "backup_storage_reading" (dict "lang" $.Lang "partial" $partial "files" .ObservedFiles "value" .ApparentBytes "max" $max)}}</td><td data-label="{{t $.Lang "allocated"}}">{{template "backup_storage_reading" (dict "lang" $.Lang "partial" $partial "files" .ObservedFiles "value" .AllocatedBytes "max" $max)}}</td></tr>{{end}}
 </tbody></table></div>
-<p class="sub">{{t $.Lang "ds_usage"}}</p><div class="context-actions"><a href="/backups?catalog={{$.Catalog}}">{{t $.Lang "ds_view"}}</a></div></section>{{end}}
+<p class="sub">{{t $.Lang "ds_usage"}}</p>{{end}}</section>
 </div>
-<div class="ds-stack">
-{{if not .RetentionPreview}}<section id="cleanup-preview" tabindex="-1" class="card"><div class="section-head"><h2>{{t .Lang "ds_manual"}}</h2></div>
+<div class="admin-sections ds-grid admin-cleanup">
+{{if not .RetentionPreview}}<section id="cleanup-preview" tabindex="-1" class="card admin-pack"><div class="section-head"><h2>{{template "panel_icon" "search"}}{{t .Lang "ds_manual"}}</h2></div>
+<p class="sub">{{t .Lang "ds_limit"}}</p>
 {{if .Catalogs}}<form method="post" action="/storage/preview" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "catalog"}}<span class="select-control" dir="ltr"><select name="catalog" dir="ltr">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "ds_age"}}<input name="age" value="{{.RetentionAge}}" dir="ltr" placeholder="30d"></label><label>{{t .Lang "ds_keep"}}<input name="count" value="{{.RetentionCount}}" type="number" min="0"></label><small class="sub">{{t .Lang "ds_rules"}}</small><button class="primary">{{t .Lang "preview"}}</button></form>{{else}}<p class="sub">{{t .Lang "catalog"}} · {{t .Lang "unavailable"}}</p>{{end}}
 </section>{{end}}
-<section class="card"><h2>{{t .Lang "ds_policies"}}</h2><p class="sub">{{t .Lang "ds_policy_hint"}}</p>
+<section class="card admin-pack"><h2>{{template "panel_icon" "clock"}}{{t .Lang "ds_policies"}} <span class="admin-count">{{if or (not .Revision) .Applying .Uncertain .SettingsErrors}}{{t .Lang "unknown"}}{{else}}{{len .Retention}}{{end}}</span></h2><p class="sub">{{t .Lang "ds_policy_hint"}}</p>
 <datalist id="storage-catalogs">{{range .Catalogs}}<option value="{{.Path}}"></option>{{end}}</datalist>
 {{template "config_state" .}}
-{{range .Retention}}<details class="record" {{if policyOpen $ "backup_retention" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi dir="ltr">{{.Catalog}}</bdi><span>{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></summary>
+{{range .Retention}}<details class="record" {{if policyOpen $ "backup_retention" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi dir="ltr">{{.Catalog}}</bdi>{{template "admin_policy_state" (dict "lang" $.Lang "paused" .Paused)}}</summary>
 <small class="sub">{{t $.Lang "id"}} · <bdi class="mono">{{.ID}}</bdi></small>
 <p>{{t $.Lang "ds_every"}} · <bdi>{{.Interval}}</bdi>{{if .Age}} · {{t $.Lang "ds_old"}} <bdi>{{.Age}}</bdi>{{end}}{{with .Count}} · {{t $.Lang "ds_keep"}} <bdi>{{.}}</bdi>{{end}}</p>
 {{template "retention_form" (dict "page" $ "row" .)}}</details>{{end}}
 {{if .ConfigWritable}}<details class="record" {{if policyOpen . "backup_retention" ""}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "new_retention"}}</summary>{{template "retention_form" (dict "page" . "row" .NewRetention)}}</details>{{end}}</section>
 
-<section class="card"><h2>{{t .Lang "cleanup_activity"}}</h2>
+<section class="card admin-pack"><h2>{{template "panel_icon" "operations"}}{{t .Lang "cleanup_activity"}}</h2>
 {{if gt (len .Catalogs) 1}}<form method="get" action="/storage" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control" dir="ltr"><select name="catalog" dir="ltr">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button>{{t .Lang "show"}}</button></form>
 {{else}}<small class="sub"><bdi dir="ltr">{{.CatalogPath}}</bdi></small>{{end}}
 {{range .RetentionOperations}}<details class="record" id="cleanup-{{.ID}}"><summary>{{template "panel_icon" "chevron-right"}}{{with .Start}}<bdi>{{date .CreatedAt}}</bdi>{{else}}<bdi>{{.ID}}</bdi>{{end}}<span>{{status $.Lang .State}}</span></summary><p><bdi class="mono">{{.ID}}</bdi></p>{{range .Items}}<p><bdi class="mono">{{.BackupID}}</bdi> · {{status $.Lang .State}} · <bdi dir="ltr">{{date .At}}</bdi></p>{{end}}{{with .Completion}}{{with .Failure}}<p><bdi>{{.Stage}} · {{.Class}}</bdi></p>{{end}}{{end}}</details>{{else}}<p>{{if or .HistoryUnavailable (not .CatalogPath)}}{{t .Lang "unknown"}}{{else}}{{t .Lang "ds_empty"}}{{end}}</p>{{end}}</section>
-</div></div>
+</div>
 {{end}}
 
 {{define "storage_preview"}}{{with .RetentionPreview}}
@@ -78,8 +87,12 @@
 {{if and .Candidates $.RetentionDigest}}<form method="post" action="/storage/apply" class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="catalog" value="{{$.Catalog}}"><input type="hidden" name="digest" value="{{$.RetentionDigest}}"><input type="hidden" name="cutoff" value="{{$.RetentionCutoff}}"><input type="hidden" name="count" value="{{$.RetentionCount}}"><label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t $.Lang "confirm_cleanup"}}</label><button class="danger-button">{{t $.Lang "apply_cleanup"}}</button></form>{{end}}
 </section>{{end}}{{end}}
 
-{{define "retention_form"}}<form method="post" action="/retention" class="fields busy-form" data-working="{{t .page.Lang "working"}}"><input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="revision" value="{{.page.Revision}}"><input type="hidden" name="id" value="{{.row.ID}}"><label>{{t .page.Lang "catalog"}}<input list="storage-catalogs" name="catalog_path" value="{{policyField .page "backup_retention" .row.ID "catalog_path" .row.Catalog}}" required dir="ltr"></label><label>{{t .page.Lang "ds_sweep"}}<input name="interval" value="{{policyField .page "backup_retention" .row.ID "interval" .row.Interval}}" placeholder="24h" required dir="ltr"></label><label>{{t .page.Lang "timeout"}}<input name="timeout" value="{{policyField .page "backup_retention" .row.ID "timeout" .row.Timeout}}" dir="ltr"></label><label>{{t .page.Lang "ds_age"}}<input name="age" value="{{policyField .page "backup_retention" .row.ID "age" .row.Age}}" dir="ltr"></label><label>{{t .page.Lang "ds_keep"}}<input name="count" value="{{policyField .page "backup_retention" .row.ID "count" .row.Count}}" type="number" min="0"></label><label class="check"><input type="checkbox" name="paused" value="yes" {{if eq (policyField .page "backup_retention" .row.ID "paused" .row.Paused) "yes"}}checked{{end}}>{{t .page.Lang "paused"}}</label><small class="sub">{{t .page.Lang "ds_rules"}}</small>
+{{define "retention_form"}}
+{{if .page.ConfigWritable}}<form method="post" action="/retention" class="fields busy-form" data-working="{{t .page.Lang "working"}}"><input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="revision" value="{{.page.Revision}}"><input type="hidden" name="id" value="{{.row.ID}}">
+{{else}}<fieldset class="fields" disabled>{{end}}
+<label>{{t .page.Lang "catalog"}}<input list="storage-catalogs" name="catalog_path" value="{{policyField .page "backup_retention" .row.ID "catalog_path" .row.Catalog}}" required dir="ltr"></label><label>{{t .page.Lang "ds_sweep"}}<input name="interval" value="{{policyField .page "backup_retention" .row.ID "interval" .row.Interval}}" placeholder="24h" required dir="ltr"></label><label>{{t .page.Lang "timeout"}}<input name="timeout" value="{{policyField .page "backup_retention" .row.ID "timeout" .row.Timeout}}" dir="ltr"></label><label>{{t .page.Lang "ds_age"}}<input name="age" value="{{policyField .page "backup_retention" .row.ID "age" .row.Age}}" dir="ltr"></label><label>{{t .page.Lang "ds_keep"}}<input name="count" value="{{policyField .page "backup_retention" .row.ID "count" .row.Count}}" type="number" min="0"></label><label class="check"><input type="checkbox" name="paused" value="yes" {{if eq (policyField .page "backup_retention" .row.ID "paused" .row.Paused) "yes"}}checked{{end}}>{{t .page.Lang "paused"}}</label><small class="sub">{{t .page.Lang "ds_rules"}}</small>
 {{if .page.ConfigWritable}}<button type="submit" disabled hidden></button>
 <details class="bk-review"><summary class="button primary">{{t .page.Lang "ds_review"}}</summary>
 <output class="op-note"></output><p class="sub">{{t .page.Lang "ds_recurring"}}</p>
-<label class="check" data-active-consent><input type="checkbox" name="confirm" value="yes">{{t .page.Lang "confirm_retention"}}</label><button class="primary">{{t .page.Lang "save"}}</button></details>{{end}}</form>{{end}}
+<label class="check" data-active-consent><input type="checkbox" name="confirm" value="yes">{{t .page.Lang "confirm_retention"}}</label><button class="primary">{{t .page.Lang "save"}}</button></details>{{end}}
+{{if .page.ConfigWritable}}</form>{{else}}</fieldset>{{end}}{{end}}

@@ -51,6 +51,10 @@ func (p *panel) managementInventory(w http.ResponseWriter, r *http.Request, s pa
 		p.fail(w, r, v, "management", err)
 		return
 	}
+	// A configured listener is not an Agent's reported HTTPS authority.
+	if g, applying, uncertain := p.backup.generationState(); !applying && !uncertain {
+		v.Listen = g.config.Listen
+	}
 	v.Ops.Query, v.Ops.Nodes, v.Ops.AsOf = q, x.Items, x.AsOf
 	v.Ops.ReadComplete = true
 	v.Ops.Next = nextBrowse(q, x.NextCursor)

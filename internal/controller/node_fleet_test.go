@@ -1285,6 +1285,23 @@ func TestNodeFleetPostgres(t *testing.T) {
 		if err != nil || pos != 0 || len(items) != 1 || items[0].ID != "example-2" || items[0].NextAction != "review_receipt" {
 			t.Fatalf("second page %+v %d %v", items, pos, err)
 		}
+		_, err = tx.Exec(ctx, "UPDATE jobs SET state = CASE seq WHEN 2 THEN 'queued' ELSE 'dispatched' END WHERE seq IN (2,3)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		items, _, err = s.readOperationalJobs(ctx, tx, q, 0, 10)
+		if err != nil || len(items) != 0 {
+			t.Fatalf("attention included pending jobs %+v %v", items, err)
+		}
+		q.State, q.Since, q.Until = "follow_up", "", ""
+		items, pos, err = s.readOperationalJobs(ctx, tx, q, 0, 2)
+		if err != nil || pos != 3 || len(items) != 2 || items[0].ID != "example-6" || items[1].ID != "example-3" {
+			t.Fatalf("pending and failed, first page %+v %d %v", items, pos, err)
+		}
+		items, pos, err = s.readOperationalJobs(ctx, tx, q, pos, 2)
+		if err != nil || pos != 0 || len(items) != 2 || items[0].ID != "example-2" || items[1].ID != "example-1" {
+			t.Fatalf("pending and failed, second page %+v %d %v", items, pos, err)
+		}
 	})
 	t.Log("MONITORING_OPERATIONS_POSTGRES_PASS: exact native FRP readiness and Backhaul component failure, native-only pagination, current record precedence, native cursor isolation, independent authorization, fleet contact aggregate and scoped filters")
 	t.Log("NODE_FLEET_POSTGRES_PASS: batched exact catalog, distinct peers, shared membership, current-fence precedence, scoped counts/addresses/capacity/history and live grant change")

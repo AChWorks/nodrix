@@ -1149,12 +1149,6 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 .date-fields > label + label { margin-top:var(--s3); }
 
 /* Connectivity lists share one toolbar and the same navigation geometry. */
-.tabs.network-nav {
-  padding-inline:10px; gap:var(--s1); background:var(--surface); border:1px solid var(--line);
-  border-radius:var(--radius-small); align-items:stretch;
-}
-.network-nav a { display:flex; align-items:center; justify-content:center; min-height:var(--control-height); }
-.network-nav + .resource-tabs { margin-block-start:-8px; }
 .network-list .network-filters { gap:var(--row-gap); align-items:end; }
 .network-filters > label { flex:1 1 155px; max-inline-size:20rem; }
 .network-filters :is(.inventory-size,.clear-filters) {
@@ -1258,8 +1252,6 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 [data-link-goal] small { display:block; margin-block-start:var(--s1); color:var(--muted); font-weight:400; }
 .intent-preview dd { overflow-wrap:anywhere; text-align:end; }
 @media(max-width:800px) {
-  .tabs.network-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0; padding:var(--s1); }
-  .network-nav a { text-align:center; padding:6px; }
   .network-filters > label { max-inline-size:none; }
   .network-list .inventory-size { margin-inline:0 auto; }
   .network-list .member-evidence[open] { width:100%; }
@@ -1280,7 +1272,6 @@ main.focused-page > .connection-draft { max-inline-size:none; }
 .intent-preview dl { display:grid; grid-template-columns:1fr 1.4fr; gap:0; }
 .intent-preview :is(dt,dd) { padding-block:var(--s3); border-top:1px solid var(--line); margin:0; }
 .intent-preview section + section p { padding:var(--s3); border-radius:8px; background:var(--sub); margin:0; }
-.network-nav a[aria-current=page] { background:transparent; }
 .network-list .network-filters { gap:var(--row-gap); align-items:center; }
 .network-list .network-filters > :is(label,[data-choice-picker]) { max-inline-size:12rem; flex:1 1 9rem; }
 .network-list .network-filters > label:has(input[type=search]) { max-inline-size:16rem; flex-basis:13rem; }
@@ -2171,8 +2162,8 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .nx-cell[data-signal=observed] { background:var(--success-surface); color:var(--success) }
 .nx-cell[data-signal=issue] { background:var(--danger-surface); color:var(--danger) }
 .nx-cell:is([data-signal=mixed],[data-signal=unconfirmed]) { background:var(--warning-surface); color:var(--warning) }
-.nx-step { grid-column:1/-1; display:flex; justify-content:center; align-items:center; gap:6px }
-.nx-step button:first-child svg { rotate:180deg }
+.ov-step { grid-column:1/-1; display:flex; justify-content:center; align-items:center; gap:6px }
+.ov-step button:first-child svg { rotate:180deg }
 .nx-widgets .automatic-checks .auto-regions { font-size:12px; gap:6px }
 .nx-widgets .automatic-checks :is(details,p,.mt-links) { margin:0; font-size:12px }
 .nx-widgets details summary { padding-block:5px }

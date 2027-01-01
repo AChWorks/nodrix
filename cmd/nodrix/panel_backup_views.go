@@ -69,6 +69,18 @@ func (r *panelRecoveryList) observeCleanup(ctx context.Context, path string, ent
 	r.Missing -= len(r.Removed)
 }
 
+// Schedules are configured across catalogs, independently of the
+// filtered archive rows and of any successful backup or delivery.
+func (v panelPage) EnabledSchedules() int {
+	count := 0
+	for _, row := range v.Schedules {
+		if !row.Paused {
+			count++
+		}
+	}
+	return count
+}
+
 func panelArchiveAvailable(state string) bool {
 	return state == controller.BackupArtifactPresent || state == controller.BackupArtifactVerified
 }

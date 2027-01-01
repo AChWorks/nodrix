@@ -371,3 +371,20 @@ func TestQualityStabilityPostgres(t *testing.T) {
 	}
 
 }
+
+func TestQualityAttemptPreview(t *testing.T) {
+	var q QualityCheck
+	q.noteAttempt("dropped")
+	q.noteAttempt("response_issue_observed")
+	for range 10 {
+		q.noteAttempt("response_observed")
+	}
+	q.noteAttempt("response_unconfirmed")
+	if len(q.Recent) != 12 || q.Recent[0] != "response_issue_observed" || q.Recent[11] != "response_unconfirmed" {
+		t.Fatal(q.Recent)
+	}
+	b, err := json.Marshal(q)
+	if err != nil || bytes.Contains(b, []byte("response_unconfirmed")) {
+		t.Fatal("preview must stay out of public reports", err)
+	}
+}

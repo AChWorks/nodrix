@@ -26,6 +26,10 @@ type QualityStability struct {
 }
 
 type QualityCheck struct {
+	// Presentation only. Retain the tail of the already authorized receipt
+	// series without changing the public Quality report or its aggregates.
+	Recent []string `json:"-"`
+
 	deps            []protocol.ProbeDependency
 	BestStability   bool   `json:"best_stability,omitempty"`
 	Group           int    `json:"group,omitempty"`
@@ -216,6 +220,7 @@ ORDER BY k.ord,o.received_at,o.stream,o.sequence`, nodes, resources, s.epoch, hi
 			return e
 		}
 		if !key.definition.matches(&o) {
+			v.Recent = nil
 			// A local definition can return to its original digest after
 			// a change. Do not join samples across that interruption.
 			if state.previous.data != nil {
@@ -231,6 +236,7 @@ ORDER BY k.ord,o.received_at,o.stream,o.sequence`, nodes, resources, s.epoch, hi
 		q := SourceObservationQuery{Node: v.Check.Node, Epoch: s.epoch, Resource: resource, Stream: ref.Stream, Sequence: ref.Sequence, PayloadSHA256: ref.PayloadSHA256}
 		before, after := s.sourceClockBounds(q, id.SourceAnchor, token)
 		state.add(&history, hourSample{ref: ref, id: id, data: o, before: before, after: after})
+		v.noteAttempt(state.previous.state)
 		if interrupted {
 			history.Hours[len(history.Hours)-1].Discontinuities++
 			interrupted = false
@@ -241,6 +247,17 @@ ORDER BY k.ord,o.received_at,o.stream,o.sequence`, nodes, resources, s.epoch, hi
 	}
 	finish()
 	return ctx.Err()
+}
+
+// Match the twelve-attempt Overview strip. Order is oldest first within
+// this report window and stops at a different definition.
+func (v *QualityCheck) noteAttempt(state string) {
+	const preview = 12
+	if len(v.Recent) == preview {
+		copy(v.Recent, v.Recent[1:])
+		v.Recent = v.Recent[:preview-1]
+	}
+	v.Recent = append(v.Recent, state)
 }
 
 func (v *QualityCheck) summarizeHours() {

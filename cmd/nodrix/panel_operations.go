@@ -267,7 +267,7 @@ func parseOperationQuery(values url.Values, err error, kind string) (controller.
 		}
 	}
 	if kind == "jobs" {
-		allowedEmpty["node"], allowedEmpty["state"] = true, true
+		allowedEmpty["node"], allowedEmpty["state"], allowedEmpty["engine"] = true, true, true
 		allowedEmpty["since"], allowedEmpty["until"] = true, true
 	}
 	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" || kind == "services" {
@@ -361,29 +361,7 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "nodes")
-	v.Ops.Query = q
-	v.Ops.QueryAttempt = attemptedBrowseFilters(r.URL.RawQuery)
-	if err != nil {
-		p.fail(w, r, v, "nodes", err)
-		return
-	}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
-	x, err := p.backup.store.ListNodes(ctx, q)
-	if err != nil {
-		p.fail(w, r, v, "nodes", err)
-		return
-	}
-	v.Ops.Query = q
-	v.Ops.ReadComplete = true
-	v.Ops.Nodes = x.Items
-	v.Ops.AsOf = x.AsOf
-	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
-	v.Ops.Next = nextBrowse(q, x.NextCursor)
-	p.loadNodeSummary(ctx, w, &v, s)
-	p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
-	p.render(w, r, v, 200)
+	p.renderNodeInventory(w, r, s, v)
 }
 func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "node")
@@ -407,7 +385,7 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "resources")
+	q, err := inventoryQuery(r, &v, "resources")
 	v.Ops.Query = q
 	v.Ops.QueryAttempt = attemptedBrowseFilters(r.URL.RawQuery)
 	if err != nil {
@@ -426,6 +404,24 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 	p.loadInventoryInstances(ctx, &v, s, x)
 	p.render(w, r, v, 200)
 }
+
+// A changed state starts a fresh cursor without dropping a node, engine,
+// search term, custom page size or the selected creation window.
+func (v panelPage) JobListURL(q controller.BrowseQuery, state string) string {
+	base := "/operations"
+	if v.Human {
+		base = "/human/jobs"
+	}
+	q.State, q.Cursor = state, ""
+	if q.Limit == 25 {
+		q.Limit = 0
+	}
+	if query := q.Values().Encode(); query != "" {
+		return base + "?" + query
+	}
+	return base
+}
+
 func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "operations")
 	if !ok {

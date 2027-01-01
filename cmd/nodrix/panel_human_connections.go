@@ -14,27 +14,7 @@ func (p *panel) humanConnections(w http.ResponseWriter, r *http.Request, s panel
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "connections")
-	if q.State == "" {
-		q.State = "active"
-	}
-	v.Ops.Query = q
-	if err != nil {
-		setHumanCatalogFailure(&v, localCatalogFailure(err))
-		p.render(w, r, v, http.StatusUnprocessableEntity)
-		return
-	}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
-	page, failure := humanCatalogCall[controller.BrowsePage[controller.ConnectionSummary]](p, ctx, s, "connections", humanBrowseInput(q))
-	if failure != nil {
-		setHumanCatalogFailure(&v, failure)
-		p.render(w, r, v, failure.Status)
-		return
-	}
-	v.Ops.Connections, v.Ops.AsOf, v.Ops.ReadComplete = page.Items, page.AsOf, true
-	v.Ops.Next = nextBrowse(q, page.NextCursor)
-	p.render(w, r, v, http.StatusOK)
+	p.renderTunnelInventory(w, r, s, v)
 }
 
 func (p *panel) humanConnectionDetail(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -57,6 +37,7 @@ func (p *panel) humanConnectionDetail(w http.ResponseWriter, r *http.Request, s 
 	detail, detailFailure := humanCatalogCall[controller.ConnectionDetail](p, ctx, s, "connection_detail", sel)
 	if detailFailure == nil {
 		v.Ops.Connection = &detail
+		p.loadInventoryLabels(ctx, &v, s, append([]string(nil), detail.Nodes...))
 	}
 	// A connection observation and durable workflow history have
 	// independent grants. Present whichever typed observation succeeds.

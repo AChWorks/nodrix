@@ -55,14 +55,19 @@ func controllerResult(r updateReceipt) guidedUpdateRun {
 	m.Nodes = []guidedUpdateNode{{ID: "controller", Name: "Controller", Operation: r.Operation, Version: r.FromVersion, State: m.State, OS: r.Target.OS, Arch: r.Target.Arch, Bytes: r.Target.Identity.Bytes, SHA256: r.Target.Identity.SHA256, Reason: r.Reason}}
 	return m
 }
+
+func runningPanelVersion() string {
+	if v := deployment.UpdateVersion(); v != "" {
+		return v
+	}
+	return buildRevision()
+}
+
 func projectUpdates(s updateSnapshot, op string) guidedUpdateView {
 	c := s.Catalog
 	v := guidedUpdateView{Source: c.Source, Channel: c.Channel, Checked: c.Checked, Successful: c.Release.CheckedAt, Auto: c.Auto, Release: c.Release.Release.Version, Notes: c.Release.Notes, Sources: s.Sources, Local: s.Local, Backup: guidedControllerBackupDir, CheckError: c.Failure}
 	client := controllerBuild()
-	n := guidedUpdateNode{ID: "controller", Name: "Controller", Version: deployment.UpdateVersion(), State: "unavailable", Reason: "no_runtime"}
-	if n.Version == "" {
-		n.Version = buildRevision()
-	}
+	n := guidedUpdateNode{ID: "controller", Name: "Controller", Version: runningPanelVersion(), State: "unavailable", Reason: "no_runtime"}
 	if client != nil {
 		n.OS, n.Arch = client.OS, client.Arch
 		n.State, n.Reason = catalogNode(c, n.Version, client.Artifact)

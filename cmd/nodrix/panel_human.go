@@ -653,7 +653,17 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 		p.humanFailure(w, r, v, e)
 		return
 	}
-	q, e := opQuery(r, kind)
+	if kind == "nodes" {
+		p.renderNodeInventory(w, r, s, v)
+		return
+	}
+	var q controller.BrowseQuery
+	var e error
+	if kind == "resources" {
+		q, e = inventoryQuery(r, &v, kind)
+	} else {
+		q, e = opQuery(r, kind)
+	}
 	h.Query = q
 	if e != nil {
 		p.humanFailure(w, r, v, e)
@@ -679,11 +689,6 @@ func (p *panel) humanBrowse(w http.ResponseWriter, r *http.Request, s panelSessi
 		return
 	}
 	switch x := result.Result.(type) {
-	case controller.BrowsePage[protocol.NodeInventory]:
-		h.Nodes, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
-		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration
-		p.loadNodeSummary(ctx, w, &v, s)
-		p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
 	case controller.BrowsePage[controller.ResourceInventory]:
 		h.Resources, h.Next, h.AsOf = x.Items, nextBrowse(q, x.NextCursor), x.AsOf
 		h.Epoch, h.WriterGeneration = x.Epoch, x.WriterGeneration

@@ -129,7 +129,13 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                             geometry.push({issue:"underlined link", label:link.textContent.trim()});
                     }
                     for (const choice of document.querySelectorAll("a.method-choice")) {
-                        if (visible(choice) && (getComputedStyle(choice).display !== "grid" || Math.abs(choice.offsetWidth - choice.parentElement.querySelector("h2").offsetWidth) > 1))
+                        if (!visible(choice)) continue;
+                        const group = choice.parentElement;
+                        const columns = getComputedStyle(group).gridTemplateColumns.split(" ").length;
+                        const available = group.querySelector("h2").offsetWidth;
+                        const gap = parseFloat(getComputedStyle(group).columnGap);
+                        if (getComputedStyle(choice).display !== "grid" || !Number.isFinite(gap) ||
+                            Math.abs(choice.getBoundingClientRect().width * columns + gap * (columns-1) - available) > 1)
                             geometry.push({issue:"installation choice alignment"});
                     }
                     const contentFlow = [];
@@ -402,9 +408,9 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.goto(url("node_add",lang));
         const cards=await page.locator(".node-methods a.method-choice").evaluateAll(es=>es.map(el=>{
             const c=el.getBoundingClientRect();
-            return {href:el.pathname, bottom:c.bottom, top:c.top, width:c.width, height:c.height};
+            return {href:el.pathname, left:c.left, right:c.right, bottom:c.bottom, top:c.top, width:c.width, height:c.height};
         }));
-        if(cards.length!==4||new Set(cards.map(c=>c.href)).size!==4||cards.some((c,i)=>c.height<44||c.width>1200||(i>0 && c.top-cards[i-1].bottom<8)))
+        if(cards.length!==4||new Set(cards.map(c=>c.href)).size!==4||cards.some((c,i)=>c.height<44||c.width>1200||cards.slice(0,i).some(prev=>Math.max(c.top-prev.bottom,c.left-prev.right,prev.left-c.right)<8)))
             failures.push({lang,issue:"onboarding method links or spacing",cards});
         await page.goto(url("storage",lang));
         if(!await page.locator("main").getByText("9.17 MB",{exact:true}).first().isVisible() || !await page.locator("main").getByText("9172659 B",{exact:true}).first().isVisible())

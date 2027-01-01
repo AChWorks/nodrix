@@ -7,7 +7,10 @@
 <link rel="stylesheet" href="/assets/login.css"><script src="/assets/login.js" defer></script>
 </head><body>{{template "login_screen" .}}
 {{else}}
-<link rel="stylesheet" href="/assets/panel.css"><script src="/assets/panel.js" defer></script>
+<link rel="stylesheet" href="/assets/panel.css">
+{{range connectionOptions "inventory" "monitor" "admin"}}<link rel="stylesheet" href="/assets/{{.}}.css">
+<script src="/assets/{{.}}.js" defer></script>
+{{end}}<script src="/assets/panel.js" defer></script>
 </head>
 <body{{if .ReadNavigation}} data-panel-view="{{if .Human}}human{{else if .Offline}}offline{{else}}owner{{end}}" data-nav-loading="{{t .Lang "nav_loading"}}" data-nav-error="{{t .Lang "nav_error"}}" data-nav-retry="{{t .Lang "nav_retry"}}" data-nav-discard="{{t .Lang "nav_discard"}}" data-nav-restore-error="{{t .Lang "nav_restore_error"}}" data-nav-restore-missing="{{t .Lang "nav_restore_missing"}}"{{end}}>
 <a class="skip" href="#main">{{t .Lang "workspace"}}</a>
@@ -88,7 +91,6 @@
 {{define "wordmark"}}<span class="wordmark"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#36d9b4"/><path d="M6 24V8h4l12 10V8h4v16h-4L10 14v10Z" fill="#102536"/></svg><bdi dir="ltr">NODRIX</bdi></span>{{end}}
 {{define "panel_error"}}{{if .Error}}<div class="alert error" id="panel-error" tabindex="-1" role="alert"><strong>{{t .Lang "failed"}}</strong>{{if .ErrorGuidance}}<p>{{.ErrorGuidance}}</p>{{end}}<p dir="auto">{{.Error}}</p><small>{{t .Lang "reference"}}: <bdi>{{.RequestID}}</bdi></small></div>{{end}}{{end}}
 
-{{define "tabs"}}<nav class="tabs" aria-label="{{t .Lang "backup_recovery"}}"><a href="/backups" {{if or (eq .Page "backups") (eq .Page "backup")}}aria-current="page"{{end}}>{{t .Lang "backups"}}</a>{{if not .Offline}}<a href="/schedules" {{if eq .Page "schedules"}}aria-current="page"{{end}}>{{t .Lang "schedules"}}</a>{{end}}<a href="/restore" {{if or (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}}aria-current="page"{{end}}>{{t .Lang "restore"}}</a></nav>{{end}}
 {{define "config_state"}}{{if .ConfigError}}<p class="alert" dir="auto">{{.ConfigError}}</p>{{end}}{{range .SettingsErrors}}<p class="alert error" dir="auto">{{.}}</p>{{end}}{{end}}
 
 {{define "findings"}}{{with .Report}}<section class="card"><h2>{{t $.Lang "findings"}}</h2>{{range $i,$f := .Findings}}<div class="record" id="finding-{{$i}}"><div class="section-head"><bdi dir="auto">{{t $.Lang .Scope}}</bdi><span class="status s-{{.State}}">{{status $.Lang .State}}</span></div><p dir="auto">{{findingAction $.Lang .Action}}</p>{{if .Stage}}<small><bdi>{{.Stage}} · {{.Class}} {{.SQLState}}</bdi></small>{{end}}</div>{{else}}<p>{{t $.Lang "no_findings"}}</p>{{end}}</section>{{end}}{{end}}
@@ -106,6 +108,5 @@
 {{define "backup_storage_reading"}}<div class="storage-reading">{{if and .partial (eq .files 0)}}{{t .lang "unknown"}}{{else}}<bdi>{{bytes .value}}</bdi>{{if ge .value 1000}}<small class="sub"><bdi>{{.value}} B</bdi></small>{{end}}{{if gt .files 0}}{{template "storage_meter" .}}{{end}}{{end}}</div>{{end}}
 
 
-{{define "settings_tabs"}}{{if and (not .Human) (not .Offline)}}<nav class="tabs" data-settings-navigation aria-label="{{t .Lang "settings"}}"><a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{t .Lang "ui_settings_general"}}</a><a href="/settings/updates"{{if eq .Page "settings_updates"}} aria-current="page"{{end}}>{{t .Lang "settings_updates"}}</a><a href="/settings/alerts"{{if eq .Page "settings_alerts"}} aria-current="page"{{end}}>{{t .Lang "settings_alerts"}}</a><a href="/settings/management"{{if eq .Page "settings_management"}} aria-current="page"{{end}}>{{t .Lang "management"}}</a><a href="/settings/users"{{if eq .Page "human_settings"}} aria-current="page"{{end}}>{{t .Lang "human_users"}}</a><a href="/settings/access"{{if eq .Page "settings_access"}} aria-current="page"{{end}}>{{t .Lang "settings_access"}}</a></nav>{{end}}{{end}}
 
 {{define "catalog_search"}}<span class="catalog-search"><input type="search" name="q" value="{{.}}" dir="auto">{{template "panel_icon" "search"}}</span>{{end}}

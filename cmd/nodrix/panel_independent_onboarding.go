@@ -34,7 +34,14 @@ type independentOnboardingRecord struct {
 	TokenSHA256           string                 `json:"token_sha256,omitempty"`
 }
 
-type independentSelectionLink struct{ ID, Node, Version, Expiry string }
+type independentSelectionLink struct{ ID, Node, Version, Expiry, Mode, Epoch string }
+
+type enrollmentHistoryItem struct {
+	independentSelectionLink
+	State, Contact string
+	NodeLabel      protocol.NodeInventory
+	Cancelled      bool
+}
 
 type enrollmentProgress struct {
 	Registered, Authenticated, Installed, Ready bool
@@ -233,26 +240,94 @@ func (p *panel) independentView(w http.ResponseWriter, r *http.Request, s panelS
 			page.Onboarding.Independent.Choices = relayChoices(rows, "", targets, onlineIndependentMode(mode), p.relayEnrollment())
 		}
 	}
-	// Recover selections from their existing durable records, not a
-	// second catalog or any readable copy of the invitation secret.
-	if entries, err := os.ReadDir(p.cfg.State); err == nil {
-		for _, entry := range entries {
-			id, ok := strings.CutPrefix(entry.Name(), "onboarding-independent-")
-			if !ok || !entry.IsDir() || !diagnostic.ValidRequestID(id) {
-				continue
-			}
-			record, e := p.loadIndependentRecord(id)
-			if e != nil || record.Mode != mode {
-				continue
-			}
-			_, cfg, e := record.Profile.validate(record.Profile.Directory)
-			if e == nil {
-				page.Onboarding.Independent.Selections = append(page.Onboarding.Independent.Selections,
-					independentSelectionLink{ID: id, Node: cfg.Node, Version: record.Profile.Version, Expiry: record.Profile.RegistrationExpiresAt})
-			}
-		}
-	}
+	page.Onboarding.Independent.Selections, page.Onboarding.HistoryPartial = p.independentSelections(mode)
 	return page, true
+}
+
+// Project the existing private selections, without a second index or any
+// readable copy of a command, invitation token, installation key or response.
+func (p *panel) independentSelections(mode string) ([]independentSelectionLink, bool) {
+	var links []independentSelectionLink
+	entries, err := os.ReadDir(p.cfg.State)
+	if err != nil {
+		return nil, true
+	}
+	partial := false
+	for _, entry := range entries {
+		id, ok := strings.CutPrefix(entry.Name(), "onboarding-independent-")
+		if !ok || !entry.IsDir() || !diagnostic.ValidRequestID(id) {
+			continue
+		}
+		record, e := p.loadIndependentRecord(id)
+		if e != nil {
+			partial = true
+			continue
+		}
+		if mode != "" && record.Mode != mode {
+			continue
+		}
+		_, cfg, e := record.Profile.validate(record.Profile.Directory)
+		if e != nil {
+			partial = true
+			continue
+		}
+		links = append(links, independentSelectionLink{ID: id, Node: cfg.Node, Version: record.Profile.Version, Expiry: record.Profile.RegistrationExpiresAt, Mode: record.Mode, Epoch: cfg.Epoch})
+	}
+	return links, partial
+}
+
+func (p *panel) fillEnrollmentHistory(ctx context.Context, view *panelOnboardingView) {
+	links, partial := p.independentSelections("")
+	view.HistoryPartial = partial
+	for _, link := range links {
+		item := enrollmentHistoryItem{independentSelectionLink: link, State: "unknown", NodeLabel: protocol.NodeInventory{Node: link.Node}}
+		if ctx.Err() != nil || !p.observeEnrollmentHistory(ctx, &item) {
+			view.HistoryPartial = true
+		}
+		view.History = append(view.History, item)
+	}
+}
+
+// Only an exact retained response can establish admission. Cancelling a
+// join invitation never revokes a registration that has already been issued.
+func (p *panel) observeEnrollmentHistory(ctx context.Context, item *enrollmentHistoryItem) bool {
+	cancelled, err := independentCancelled(p.independentDir(item.ID))
+	if err != nil {
+		return false
+	}
+	item.Cancelled = cancelled
+	response, err := p.independentResponse(item.ID)
+	if err != nil {
+		return false
+	}
+	if response == nil {
+		expiry, e := protocol.ParseRegistrationExpiry(item.Expiry)
+		if e != nil {
+			return false
+		}
+		switch {
+		case cancelled:
+			item.State = "onboarding_cancelled"
+		case expiry.ExpiredAt(time.Now()):
+			item.State = "pending_expired"
+		default:
+			item.State = "nx_enrollment_unclaimed"
+		}
+		return true
+	}
+	if response.Registration.Node != item.Node {
+		return false
+	}
+	observation, n, at, err := p.backup.store.ObserveEnrollment(ctx, item.Epoch, response.Registration)
+	if err != nil {
+		return false
+	}
+	item.State = observation.State
+	if item.State == "enrolled" {
+		item.NodeLabel = n
+		item.Contact = panelNodeContact(n, item.Epoch, at, p.backup.store.DiscoveryPolicy().ContactMaxAge)
+	}
+	return true
 }
 
 func (p *panel) independentCreatePage(mode string) ownerHandler {
