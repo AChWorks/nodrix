@@ -276,6 +276,7 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 	must(err)
 	check("inactive", 1)
 
+	inspect(0, "life-inspect-a3", protocol.InstanceActive)
 	// The second restart must compare against this check's reviewed
 	// records, even when the native spec and fence did not change.
 	first, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID, ConnectionProbeEdit{})
@@ -297,6 +298,28 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 	must(err)
 	if len(again.Changes) != 1 || again.Changes[0].Previous.OperationID != "previous-start" || again.Changes[0].Current.OperationID != first.Selections[0].OperationID {
 		t.Fatalf("wrong previous member: %+v", again.Changes)
+	}
+	next := add
+	next.ID, next.PreviousProbeRevision = "next-life-history", edit.Revision
+	must(s.SubmitConnectionProbe(ctx, next, again, actor))
+	applied = poll(pair.NodeA, "ensure")
+	r = protocol.NewReceipt(applied, "verified", "fixture")
+	r.Observed, r.ProbeRevision = "present", applied.Fingerprint()
+	must(s.AcceptReceipt(ctx, pair.NodeA, r))
+	retry, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID, edit)
+	must(err)
+	if retry.Snapshot() != again.Snapshot() {
+		t.Fatal("receipt invalidated the signed retry")
+	}
+	must(s.SubmitConnectionProbe(ctx, next, retry, actor))
+	next.ID = "unrelated-stale-edit"
+	if err = s.SubmitConnectionProbe(ctx, next, retry, actor); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale edit: %v", err)
+	}
+	var jobs int
+	must(s.db.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE node=$1 AND resource=$2", add.Node, add.Resource.Key()).Scan(&jobs))
+	if jobs != 2 {
+		t.Fatalf("unexpected check jobs: %d", jobs)
 	}
 	edit.Revision = protocol.Digest([]byte("unrelated"))
 	other, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID, edit)

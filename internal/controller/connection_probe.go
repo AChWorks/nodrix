@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -166,14 +167,14 @@ func (s *Store) ReadConnectionProbePlan(ctx context.Context, kind, id string, ed
 		return p, err
 	}
 	defer tx.Rollback(ctx)
-	p, err = s.connectionProbePlan(ctx, tx, kind, id, edit)
+	p, err = s.connectionProbePlan(ctx, tx, kind, id, edit, false)
 	if err != nil {
 		return p, err
 	}
 	return p, tx.Commit(ctx)
 }
 
-func (s *Store) connectionProbePlan(ctx context.Context, tx pgx.Tx, kind, id string, edit ConnectionProbeEdit) (ConnectionProbePlan, error) {
+func (s *Store) connectionProbePlan(ctx context.Context, tx pgx.Tx, kind, id string, edit ConnectionProbeEdit, admitting bool) (ConnectionProbePlan, error) {
 	var p ConnectionProbePlan
 	d, members, err := s.connectionFrom(ctx, tx, ConnectionSelection{Kind: kind, ID: id})
 	if err != nil {
@@ -193,16 +194,23 @@ func (s *Store) connectionProbePlan(ctx context.Context, tx pgx.Tx, kind, id str
 		return p, nil
 	}
 	if edit.Revision != "" {
+		// Reconstruct the signed review even after its job becomes the
+		// desired record. Only exact retries may use a superseded revision.
 		var prior *probeBinding
-		err = tx.QueryRow(ctx, `SELECT (SELECT j.probe_selection FROM desired d
- JOIN jobs j ON j.id=d.operation_id
- WHERE d.node=$1 AND d.resource=$2 AND d.present AND j.state='verified'
- AND j.fingerprint=$3 AND d.spec->'probe'->'spec'->'path'=$4::jsonb)`,
-			edit.Node, protocol.TelemetryProbePrefix+edit.ID, edit.Revision, protocol.ProbeObjectRef{ID: id, Revision: p.Revision}).Scan(&prior)
-		if err != nil {
+		var current bool
+		err = tx.QueryRow(ctx, `SELECT j.probe_selection, d.operation_id IS NOT NULL
+ FROM jobs j LEFT JOIN desired d ON d.node=j.node AND d.resource=j.resource AND d.operation_id=j.id AND d.present
+ WHERE j.node=$1 AND j.resource=$2 AND j.resource LIKE 'probe:%' AND j.state='verified'
+ AND j.fingerprint=$3 AND j.command->'resource'->'probe'->'spec'->'path'=$4::jsonb
+ ORDER BY j.seq DESC LIMIT 1`,
+			edit.Node, protocol.TelemetryProbePrefix+edit.ID, edit.Revision, protocol.ProbeObjectRef{ID: id, Revision: p.Revision}).Scan(&prior, &current)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return p, err
 		}
 		if prior != nil {
+			if admitting && !current {
+				return p, ErrConflict
+			}
 			members = probeMembers(kind, members, prior)
 			if members == nil {
 				return p, ErrConflict
@@ -332,7 +340,7 @@ func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, p
 		}
 		return nil
 	}
-	current, err := s.connectionProbePlan(ctx, tx, plan.Kind, plan.ID, ConnectionProbeEdit{Node: c.Node, ID: c.Resource.Instance, Revision: c.PreviousProbeRevision})
+	current, err := s.connectionProbePlan(ctx, tx, plan.Kind, plan.ID, ConnectionProbeEdit{Node: c.Node, ID: c.Resource.Instance, Revision: c.PreviousProbeRevision}, true)
 	if err != nil {
 		return err
 	}
