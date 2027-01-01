@@ -222,6 +222,7 @@ func TestPathFiltersBeforePaginationPostgres(t *testing.T) {
 		}
 	})
 	testRecoveredPathHistory(t, ctx, s, runFor)
+	testRecoveryNodeSnapshot(t, ctx, s)
 }
 
 func testRecoveredPathHistory(t *testing.T, ctx context.Context, s *Store, runFor func(string) protocol.PathRun) {

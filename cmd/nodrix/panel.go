@@ -141,7 +141,7 @@ type panelPage struct {
 	Plan                                                   *operatorRecoveryPlan
 	PlanID, TargetConfig                                   string
 	Report                                                 *recoveryReconciliation
-	RecordPresent                                          bool
+	RecordPresent, SourceRunning, LocalSuccessor           bool
 	Restore                                                *controller.RestoreOperation
 	Writer                                                 *controller.RecoveryWriterStatus
 	Endpoint, Listen, TLSMode                              string
@@ -944,6 +944,7 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 	v.CatalogObserved = true
 	imports, incomplete, importErr := p.listImports(r.Context())
 	v.RecoveryList = panelCatalogSummary(v.Overview, v.Catalog, imports)
+	v.RecoveryList.observeCleanup(r.Context(), path, v.Overview.Catalog.Entries)
 	v.RecoveryList.Partial = importErr != nil || len(incomplete) > 0
 	for i := range v.Overview.Catalog.Entries {
 		if v.Overview.Catalog.Entries[i].ID == v.Overview.Catalog.LastCompletedID {
@@ -955,7 +956,12 @@ func (p *panel) backups(w http.ResponseWriter, r *http.Request, s panelSession) 
 	if q := strings.ToLower(strings.TrimSpace(v.BackupQuery)); q != "" {
 		var filtered []controller.BackupEntry
 		for _, e := range v.Overview.Catalog.Entries {
-			hay := e.ID + " " + e.State + " " + e.ArtifactState + " " + panelArchiveName(v.Lang, e) + " " + panelStatus(v.Lang, e.ArtifactState)
+			hay := e.ID + " " + e.State + " " + panelArchiveName(v.Lang, e)
+			if removed, ok := v.RecoveryList.Removed[e.ID]; ok {
+				hay += " removed " + panelText(v.Lang, "bk_removed") + " " + removed.Operation + " " + removed.At.Format(time.RFC3339)
+			} else {
+				hay += " " + e.ArtifactState + " " + panelStatus(v.Lang, e.ArtifactState)
+			}
 			if e.Start != nil {
 				hay += " " + e.Start.CreatedAt.Format(time.RFC3339)
 			}
@@ -1054,6 +1060,7 @@ func (p *panel) backupDetail(w http.ResponseWriter, r *http.Request, s panelSess
 		http.NotFound(w, r)
 		return
 	}
+	v.RecoveryList.observeCleanup(r.Context(), path, []controller.BackupEntry{*v.Backup})
 	d, err := controller.ListBackupDeliveries(r.Context(), path, id)
 	if err != nil {
 		p.fail(w, r, v, "delivery_history", err)

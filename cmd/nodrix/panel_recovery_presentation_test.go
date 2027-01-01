@@ -455,3 +455,115 @@ func TestPanelRecoveryScheduleControls(t *testing.T) {
 		t.Fatal("stale calendar", err)
 	}
 }
+
+func TestPanelRecoveryCleanupIdentityAndMissing(t *testing.T) {
+	c := panelTestConfig(t, t.TempDir())
+	at := time.Now().UTC().Add(-time.Hour)
+	body := []byte("fixture")
+	sum := sha256.Sum256(body)
+	id, unknown := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	writePanelCatalogFixture(t, c.Catalog, at, len(body), id, hex.EncodeToString(sum[:]), body)
+	writePanelCatalogFixture(t, c.Catalog, at, len(body), unknown, hex.EncodeToString(sum[:]), nil)
+	zero := 0
+	preview, err := controller.PreviewBackupRetention(t.Context(), c.Catalog, controller.BackupRetentionSelection{MaxArtifacts: &zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := controller.ExecuteBackupRetention(t.Context(), c.Catalog, preview)
+	if err != nil || len(op.Items) != 1 || op.Items[0].BackupID != id {
+		t.Fatalf("cleanup fixture %v, %v", op.Items, err)
+	}
+	p := openPanelTestClient(t, t.Context(), c, nil, "")
+	p.login()
+	for _, lang := range []string{"en", "fa"} {
+		raw := p.get("/backups?lang="+lang+"&q="+url.QueryEscape(panelText(lang, "bk_removed")), 200)
+		for _, text := range []string{id, "#cleanup-" + op.ID, panelText(lang, "bk_removed") + ": 1", panelText(lang, "archive_missing") + ": 1", op.Items[0].At.Format("2006-01-02 15:04:05 UTC")} {
+			requirePanelText(t, raw, text)
+		}
+		if bytes.Contains(raw, []byte(`class="button" href="/backups/`+unknown+"?")) {
+			t.Fatal("missing archive matched cleanup search")
+		}
+		known := p.get("/backups/"+id+"?lang="+lang, 200)
+		requirePanelText(t, known, panelText(lang, "bk_removed_help"))
+		missing := p.get("/backups/"+unknown+"?lang="+lang, 200)
+		requirePanelText(t, missing, panelStatus(lang, "missing"))
+		if bytes.Contains(missing, []byte(op.ID)) {
+			t.Fatal("unrelated history promoted to proof")
+		}
+	}
+	// The item publication survives an interrupted cleanup. A different
+	// completion under the same ID or an invalid record cannot prove removal.
+	if err := os.Remove(filepath.Join(c.Catalog, "retention-"+op.ID, "result.json")); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		got := p.get("/backups/"+id+"?lang=en", 200)
+		if bytes.Contains(got, []byte("#cleanup-"+op.ID)) != want {
+			t.Fatalf("unexpected removal proof, want %v", want)
+		}
+	}
+	check(true)
+	completion := filepath.Join(c.Catalog, "backup-"+id, "result.json")
+	original, err := os.ReadFile(completion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(completion, bytes.ReplaceAll(original, []byte(hex.EncodeToString(sum[:])), []byte(strings.Repeat("0", 64))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err = os.WriteFile(completion, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(c.Catalog, "retention-"+op.ID, "item-"+id+".json"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}
+
+func TestPanelRecoveryPreflightAndHandover(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelReviewFixture(lang, "plan")
+		at := time.Date(2026, 12, 14, 9, 35, 1, 0, time.UTC)
+		v.SourceRunning = true
+		v.Report.ObservedAt = at
+		v.Report.Target.Connection.EffectiveRole = "destination_role"
+		v.Report.Target.ControllerIdentityRelation = true
+		zero := int64(0)
+		v.Report.Source.Snapshot.OmittedTelemetryObservations = &zero
+		v.Report.Source.DatabaseScope = "without_telemetry_history"
+		v.Writer.Nodes = append(v.Writer.Nodes, controller.RecoveryNodeStatus{Node: "stopped", State: "not_admitted"}, controller.RecoveryNodeStatus{Node: "node-a", Name: "east<script>", State: "contact_observed", Handover: true, AcceptedAt: &at, LastContact: &at, Payload: []controller.RecoveryPayload{{RunID: "run-fresh", Sender: "node-a", Receiver: "node-b", Bytes: 350, CapturedAt: at}}})
+		render := func() string {
+			t.Helper()
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			return b.String()
+		}
+		raw := render()
+		for _, key := range []string{"bk_running", "bk_fate", "bk_service_check", "bk_missing_role", "bk_occupied", "bk_payload", "bk_admit", "bk_prepare", "bk_receipt", "bk_routes"} {
+			if !strings.Contains(raw, panelText(lang, key)) {
+				t.Errorf("%s: missing %s", lang, key)
+			}
+		}
+		for _, want := range []string{panelText(lang, "bk_omitted") + " · 0", "missing_role", "destination_role", "source_role", "2026-12-14 09:35:01 UTC", "node-a → node-b", "run-fresh", "east&lt;script&gt;", "#agent-routes", "#agent-prepare"} {
+			if !strings.Contains(raw, want) {
+				t.Errorf("%s: missing %s", lang, want)
+			}
+		}
+		if strings.Contains(raw, "/connectivity/path-qualification/run-fresh") {
+			t.Fatal("destination evidence linked to other Controller")
+		}
+		v.LocalSuccessor = true
+		raw = render()
+		if !strings.Contains(raw, "/connectivity/path-qualification/run-fresh") || strings.Contains(raw, panelText(lang, "bk_running")) {
+			t.Fatal("selected successor context lost")
+		}
+	}
+}
