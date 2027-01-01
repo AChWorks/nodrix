@@ -74,13 +74,13 @@ func (s *Store) overviewDelivery(ctx context.Context, tx pgx.Tx, at time.Time, r
 func (s *Store) readDeliverySamples(ctx context.Context, tx pgx.Tx, at time.Time, tiles []OverviewConnectionTile, configs [][]*protocol.ProbeConfiguration) error {
 	var nodes, resources []string
 	var targets []*DeliverySamples
-	var definitions []*protocol.ProbeConfiguration
+	var definitions []probeDefinitionKey
 	for i := range tiles {
 		for j := range tiles[i].Samples {
 			v := &tiles[i].Samples[j]
 			nodes, resources = append(nodes, v.Check.Node), append(resources, protocol.TelemetryProbePrefix+v.Check.ID)
 			targets = append(targets, v)
-			definitions = append(definitions, configs[i][j])
+			definitions = append(definitions, definitionKey(configs[i][j]))
 		}
 	}
 	if len(targets) == 0 {
@@ -112,7 +112,7 @@ ORDER BY k.ord,o.received_at DESC,o.stream DESC,o.sequence DESC`, nodes, resourc
 		if err != nil {
 			return err
 		}
-		if !sameProbeDefinition(definitions[ord-1], &o) {
+		if !definitions[ord-1].matches(&o) {
 			stopped = ord
 			continue
 		}

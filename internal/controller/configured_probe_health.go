@@ -233,9 +233,22 @@ func configuredProbeState(v ProbeDefinitionRow, contact, receipt string) (string
 	return "scheduled", "reported_scheduled_configuration"
 }
 
+// Compute once per selected definition when checking a sequence of attempts.
+type probeDefinitionKey struct{ origin, revision, spec string }
+
+func definitionKey(c *protocol.ProbeConfiguration) probeDefinitionKey {
+	if c == nil || c.Effective == nil {
+		return probeDefinitionKey{}
+	}
+	return probeDefinitionKey{c.EffectiveOrigin(), c.EffectiveRevision(), c.Effective.Spec.Revision()}
+}
+
+func (k probeDefinitionKey) matches(o *evidence.ProbeEvidence) bool {
+	return o != nil && k.spec != "" && o.ConfigurationOrigin == k.origin && o.ConfigurationRevision == k.revision && o.SpecSHA256 == k.spec
+}
+
 func sameProbeDefinition(c *protocol.ProbeConfiguration, o *evidence.ProbeEvidence) bool {
-	return c != nil && c.Effective != nil && o != nil && o.ConfigurationOrigin == c.EffectiveOrigin() &&
-		o.ConfigurationRevision == c.EffectiveRevision() && o.SpecSHA256 == c.Effective.Spec.Revision()
+	return o != nil && definitionKey(c).matches(o)
 }
 
 func classifyConfiguredProbe(c *protocol.ProbeConfiguration, p ProbeReport) (string, string) {

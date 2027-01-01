@@ -59,7 +59,7 @@ type QualityCheck struct {
 // array, so only bind their addresses once the projection is complete.
 type qualitySeries struct {
 	row, index int
-	spec       string
+	definition probeDefinitionKey
 }
 
 func (snap *qualitySnapshot) qualityStability(ctx context.Context, selections []QualityConnection, q QualityQuery, principal *accessPrincipal) ([]QualityStability, error) {
@@ -105,7 +105,7 @@ func (snap *qualitySnapshot) qualityStability(ctx context.Context, selections []
 		v := newQualityCheck(check, c, q.MaxGap)
 		v.HistoryAvailable = principal == nil || principal.probeSpec("history", check.Node, c.Effective.Spec) == nil
 		if v.HistoryAvailable {
-			series = append(series, qualitySeries{i, len(out[i].Checks), c.Effective.Spec.Revision()})
+			series = append(series, qualitySeries{i, len(out[i].Checks), probeDefinitionKey{v.Origin, v.Revision, c.Effective.Spec.Revision()}})
 		}
 		out[i].Checks = append(out[i].Checks, v)
 	})
@@ -214,9 +214,7 @@ ORDER BY k.ord,o.received_at,o.stream,o.sequence`, nodes, resources, s.epoch, hi
 		if e != nil {
 			return e
 		}
-		// Match sameProbeDefinition with a single digest per requested
-		// scope, rather than serializing the configuration for every row.
-		if o.ConfigurationOrigin != v.Origin || o.ConfigurationRevision != v.Revision || o.SpecSHA256 != key.spec {
+		if !key.definition.matches(&o) {
 			// A local definition can return to its original digest after
 			// a change. Do not join samples across that interruption.
 			if state.previous.data != nil {
