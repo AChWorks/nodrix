@@ -502,6 +502,13 @@ accepted digest and local server address. Do not calculate the expected
 digest solely from unknown downloaded bytes. This is the local-file entry point also used by the release-bound
 Controller launcher described below. No Go compiler is required on the target.
 
+At the interactive Preview bootstrap domain prompt, press Enter to use
+direct IP access. For a domain, enter a dotted DNS name such as
+`panel.example.org` without a scheme, port or path. Use the ASCII form
+for internationalized names in the shell. Correct invalid input at this
+prompt before choosing a port or agreeing to CA terms. Local syntax checks
+cannot establish DNS routing, certificate eligibility or public reachability.
+
 The ordinary default creates a dedicated unprivileged
 `nodrix-controller` service account, a protected setup intent, a marked
 dedicated local PostgreSQL role/database using Unix-socket authentication,
@@ -4119,6 +4126,17 @@ the certificate and reachability from the client, then request the
 catalog and a granted read.
 
 ### Human accounts and linked API/MCP authority
+
+On current source builds, correct invalid account fields in the returned
+form. Re-enter a password if creating an account or replacing its password.
+Review and confirm the corrected selection. When the stored account has
+changed, reload it and compare the latest grants before making a new edit.
+
+If sign-in returns HTTP 503, retry after checking the Controller service
+log for the request ID, PostgreSQL availability and session storage.
+Local installation Owner access remains independent of the human account
+database. Invalid credentials and disabled accounts share the HTTP 401
+response.
 
 The Controller supports one PostgreSQL-owned grant set per human account.
 A linked bearer has its own stable connection ID and selected channel

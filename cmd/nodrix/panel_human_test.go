@@ -491,6 +491,7 @@ func TestNativeHumanPanel(t *testing.T) {
 	afterDisable.get("/human/settings", 303)
 	a.get("/human/settings", 303)
 	owner.get("/settings/users", 200)
+	testPanelLoginAvailability(t, ctx, c, dsn, pass)
 	t.Log("NATIVE_HUMAN_PANEL_PASS: shared panel independent sessions, CSRF, owner isolation, account retry, live grants, scoped read and metadata, private credential, channel change and linked expiry/revoke/retry, session invalidation, EN/FA")
 	// The earlier catalog/read tests all use the original six records.
 	// Add a separate retained workflow only for read-only status coverage.
