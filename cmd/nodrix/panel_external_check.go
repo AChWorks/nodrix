@@ -35,7 +35,7 @@ func publicCheckForm(r *http.Request) (controller.ExternalCheck, bool) {
 	}
 	check = controller.ExternalCheck{
 		Kind: r.PathValue("kind"), ID: r.PathValue("id"), Revision: revision, WriterGeneration: f.Get("writer_generation"),
-		Provider: "check_host", Method: f.Get("check_method"), Address: strings.TrimSpace(f.Get("address")), Port: uint16(port),
+		Provider: controller.CheckHostProvider, Method: f.Get("check_method"), Address: strings.TrimSpace(f.Get("address")), Port: uint16(port),
 		ConfirmPublic: f.Get("confirm_public") == "yes", RequestID: f.Get("request_id"),
 	}
 	return check, check.Validate() == nil

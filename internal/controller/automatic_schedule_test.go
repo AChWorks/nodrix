@@ -40,16 +40,16 @@ func TestAutomaticSchedule(t *testing.T) {
 	one := AutomaticTarget{Node: "one", Method: "ping", Address: "1.1.1.1"}
 	two := AutomaticTarget{Node: "two", Method: "ping", Address: "1.1.1.1"}
 	tcp := AutomaticTarget{Service: "service", Endpoint: "entry", Method: "tcp", Address: "1.1.1.1", Port: 443}
-	cache.refresh([]AutomaticTarget{one, two, tcp}, at, a.Revision)
+	cache.refresh(CheckHostProvider, []AutomaticTarget{one, two, tcp}, at, a.Revision)
 	if len(cache.targets) != 2 {
 		t.Fatal("deduplication changed non-equivalent targets")
 	}
-	reports := map[automaticEndpoint]*ExternalReport{endpointOf(one): {StartedAt: at.Add(-time.Hour)}}
+	reports := map[automaticEndpoint]*ExternalReport{endpointOf(CheckHostProvider, one): {StartedAt: at.Add(-time.Hour)}}
 	next, _ := cache.selectNext(a, at, reports)
 	if next.Port != 443 {
 		t.Fatal("unobserved target skipped")
 	}
-	reports[endpointOf(tcp)] = &ExternalReport{StartedAt: at.Add(-time.Minute)}
+	reports[endpointOf(CheckHostProvider, tcp)] = &ExternalReport{StartedAt: at.Add(-time.Minute)}
 	next, _ = cache.selectNext(a, at, reports)
 	if next.Method != "ping" {
 		t.Fatal("earliest due not selected")
@@ -98,7 +98,7 @@ func TestAutomaticSchedulePostgres(t *testing.T) {
 	must(err)
 	defer s.Close()
 	fake := &syntheticObserver{}
-	s.publicObserver = fake
+	s.publicSource.observer = fake
 	read := func() AutomaticOverview { t.Helper(); v, e := s.ReadAutomaticChecks(ctx); must(e); return v }
 	if p := read().Policy; !p.Enabled || p.IntervalSeconds != 300 || p.Revision != 1 {
 		t.Fatal("ordinary defaults", p)
@@ -110,17 +110,18 @@ func TestAutomaticSchedulePostgres(t *testing.T) {
 	var cache automaticInventory
 	reserve := func() *ExternalReport { t.Helper(); r, _, e := s.reserveAutomatic(ctx, &cache); must(e); return r }
 	r := reserve()
-	if r == nil || r.Method != "tcp" || len(read().Targets) != 2 || fake.calls.Load() != 0 {
+	if r == nil || r.Provider != "check_host" || r.Method != "tcp" || len(read().Targets) != 2 || fake.calls.Load() != 0 {
 		t.Fatal("reservation or read side effect")
 	}
 	cache = automaticInventory{}
 	if reserve() != nil {
 		t.Fatal("restart admitted duplicate")
 	}
+	checkAutomaticSources(t, ctx, dsn, r)
 	must(s.measureAutomatic(ctx, r))
 	got := read()
 	for _, entry := range got.Targets {
-		if entry.Report == nil || entry.Report.Iran != "mixed" || entry.Report.RequestID != r.RequestID || entry.NextAt.Before(r.StartedAt.Add(5*time.Minute)) {
+		if entry.Report == nil || entry.Report.Provider != r.Provider || entry.Report.Iran != "mixed" || entry.Report.RequestID != r.RequestID || entry.NextAt.Before(r.StartedAt.Add(5*time.Minute)) {
 			t.Fatal("shared receipt", entry.Report)
 		}
 	}
@@ -140,7 +141,9 @@ func TestAutomaticSchedulePostgres(t *testing.T) {
 	must(err)
 	age := func() {
 		t.Helper()
-		_, e := s.db.Exec(ctx, "UPDATE automatic_checks SET started_at=clock_timestamp()-interval '1 hour';UPDATE automatic_policy SET next_slot=NULL,retry_at=NULL")
+		_, e := s.db.Exec(ctx, "UPDATE automatic_checks SET started_at=clock_timestamp()-interval '1 hour' WHERE provider=$1", CheckHostProvider)
+		must(e)
+		_, e = s.db.Exec(ctx, "UPDATE automatic_policy SET next_slot=NULL,retry_at=NULL WHERE provider=$1", CheckHostProvider)
 		must(e)
 	}
 	age()
@@ -153,7 +156,7 @@ func TestAutomaticSchedulePostgres(t *testing.T) {
 		t.Fatal("duplicate pending observation after restart")
 	}
 	during := read().Targets[0]
-	if during.Report == nil || during.Report.RequestID != got.Targets[0].Report.RequestID || during.Pending == nil || during.Pending.RequestID != r.RequestID || during.Pending.State != "running" {
+	if during.Report == nil || during.Report.Provider != r.Provider || during.Report.RequestID != got.Targets[0].Report.RequestID || during.Pending == nil || during.Pending.Provider != r.Provider || during.Pending.RequestID != r.RequestID || during.Pending.State != "running" {
 		t.Fatal("previous measurement lost during recheck")
 	}
 	must(s.completeAutomatic(ctx, r, evidence.ExternalMeasurement{State: "rate_limited"}))
@@ -170,10 +173,10 @@ func TestAutomaticSchedulePostgres(t *testing.T) {
 	if reserve() != nil {
 		t.Fatal("retired target rediscovered")
 	}
-	var kept int
-	must(s.db.QueryRow(ctx, "SELECT count(*) FROM automatic_checks").Scan(&kept))
-	if kept != 0 {
-		t.Fatal("obsolete receipts retained", kept)
+	var kept, others int
+	must(s.db.QueryRow(ctx, "SELECT count(*) FILTER (WHERE provider=$1), count(*) FILTER (WHERE provider<>$1) FROM automatic_checks", CheckHostProvider).Scan(&kept, &others))
+	if kept != 0 || others != 2 {
+		t.Fatal("pruning crossed provider boundary", kept, others)
 	}
 	generation := protocol.Digest([]byte("test-writer"))
 	_, err = s.db.Exec(ctx, "UPDATE controller_identity SET writer_generation=$1", generation)
@@ -190,5 +193,70 @@ func TestAutomaticSchedulePostgres(t *testing.T) {
 	}
 	if fake.calls.Load() != 1 {
 		t.Fatal("unexpected provider calls")
+	}
+}
+
+// A and B use the same database, writer, endpoint and synthetic observer
+// implementation. Neither is selectable through deployment or public input.
+func checkAutomaticSources(t *testing.T, ctx context.Context, dsn string, original *ExternalReport) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(id string) *Store {
+		t.Helper()
+		s, err := Open(ctx, dsn, "automatic-test")
+		must(err)
+		s.publicSource = publicSource{id: id, observer: &syntheticObserver{}}
+		return s
+	}
+	read := func(s *Store) AutomaticOverview {
+		t.Helper()
+		v, err := s.ReadAutomaticChecks(ctx)
+		must(err)
+		if len(v.Targets) != 2 {
+			t.Fatal("lost shared endpoint", len(v.Targets))
+		}
+		return v
+	}
+	var cache automaticInventory
+	reserve := func(s *Store) *ExternalReport {
+		t.Helper()
+		if v := read(s); v.Policy.Enabled || v.Policy.Revision != 0 || v.Targets[0].Report != nil {
+			t.Fatal("inherited another provider's consent or receipt", v)
+		}
+		_, err := s.SetAutomaticChecks(ctx, AutomaticChange{Enabled: true, ConfirmPublic: true, IntervalSeconds: 60}, "owner")
+		must(err)
+		r, _, err := s.reserveAutomatic(ctx, &cache)
+		must(err)
+		if r == nil || r.Provider != s.publicSource.id || r.Method != original.Method || r.Address != original.Address || r.Port != original.Port {
+			t.Fatal("wrong provider reservation", r)
+		}
+		return r
+	}
+	a, b := open("synthetic-a"), open("synthetic-b")
+	defer a.Close()
+	defer b.Close()
+	first, second := reserve(a), reserve(b)
+	if !errors.Is(b.measureAutomatic(ctx, first), ErrConflict) || !errors.Is(b.completeAutomatic(ctx, first, evidence.ExternalMeasurement{}), ErrConflict) {
+		t.Fatal("a different source handled the reservation")
+	}
+	// Even identical request IDs must address different rows.
+	_, err := b.db.Exec(ctx, "UPDATE automatic_checks SET request_id=$1 WHERE provider=$2", first.RequestID, second.Provider)
+	must(err)
+	second.RequestID = first.RequestID
+	must(a.completeAutomatic(ctx, first, evidence.ExternalMeasurement{State: "unavailable"}))
+	must(b.measureAutomatic(ctx, second))
+	restarted := open(first.Provider)
+	defer restarted.Close()
+	failed, healthy := read(restarted).Targets[0], read(b).Targets[0]
+	if failed.Report == nil || failed.Report.Provider != first.Provider || failed.Report.Signal != "unknown" || failed.Report.State != "unavailable" || !failed.NextAt.After(first.StartedAt.Add(90*time.Second)) {
+		t.Fatal("observer outage or backoff lost after reopen", failed)
+	}
+	if healthy.Report == nil || healthy.Report.Provider != second.Provider || healthy.Report.Iran != "mixed" || !healthy.NextAt.Equal(second.StartedAt.Add(time.Minute)) {
+		t.Fatal("another observer affected results or cooldown", healthy)
 	}
 }

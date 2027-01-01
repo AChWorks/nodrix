@@ -9,6 +9,16 @@ import (
 	"github.com/AChWorks/nodrix/internal/checkhost"
 )
 
+// CheckHostProvider is the only supported public disclosure destination.
+const CheckHostProvider = "check_host"
+
+// Keep a source's durable identity with its adapter. This is configured
+// before serving requests, never selected by an untrusted endpoint.
+type publicSource struct {
+	id       string
+	observer externalObserver
+}
+
 // PublicCheckOptions are deployment resources, independent of the active
 // writer's pause/interval policy. Zero values select the operating defaults.
 type PublicCheckOptions struct {
@@ -37,7 +47,11 @@ func (o PublicCheckOptions) Validate() error {
 // ConfigurePublicChecks installs validated options before workers or handlers start.
 func (s *Store) ConfigurePublicChecks(o PublicCheckOptions) {
 	s.publicOptions = o
-	s.publicObserver = checkhost.Client{Timeout: time.Duration(o.TimeoutMS) * time.Millisecond, PollInterval: time.Duration(o.PollIntervalMS) * time.Millisecond, ResponseBytes: o.ResponseBytes, ObserversPerRegion: o.ObserversPerRegion}
+	s.publicSource = publicSource{id: CheckHostProvider, observer: checkhost.Client{
+		Timeout:       time.Duration(o.TimeoutMS) * time.Millisecond,
+		PollInterval:  time.Duration(o.PollIntervalMS) * time.Millisecond,
+		ResponseBytes: o.ResponseBytes, ObserversPerRegion: o.ObserversPerRegion,
+	}}
 }
 func (s *Store) externalTimeout() time.Duration {
 	if s.publicOptions.TimeoutMS > 0 {

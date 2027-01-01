@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/AChWorks/nodrix/internal/checkhost"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/jackc/pgx/v5"
@@ -37,7 +36,7 @@ func (s *Store) automaticState(ctx context.Context, tx pgx.Tx) (automaticState, 
 	state.WriterGeneration = s.writerGeneration
 	state.timeout = s.externalTimeout()
 	err := tx.QueryRow(ctx, `SELECT revision,enabled,interval_seconds,actor,updated_at,change_sha256,next_slot,retry_at,failures
- FROM automatic_policy WHERE writer_generation=$1`, s.writerGeneration).Scan(
+ FROM automatic_policy WHERE writer_generation=$1 AND provider=$2`, s.writerGeneration, s.publicSource.id).Scan(
 		&state.Revision, &state.Enabled, &state.IntervalSeconds, &state.UpdatedBy, &state.UpdatedAt, &state.digest, &slot, &retry, &state.failures)
 	if errors.Is(err, pgx.ErrNoRows) {
 		state.IntervalSeconds = 300
@@ -70,7 +69,7 @@ func (s *Store) setAutomaticChecks(ctx context.Context, v AutomaticChange, actor
 	if err != nil {
 		return out, err
 	}
-	err = s.catalogWrite(ctx, automaticDomain, "policy", v.WriterGeneration, func(tx pgx.Tx) error {
+	err = s.catalogWrite(ctx, automaticDomain, s.publicSource.id, v.WriterGeneration, func(tx pgx.Tx) error {
 		if err := s.checkPublicCaller(ctx, tx, caller); err != nil {
 			return err
 		}
@@ -90,22 +89,22 @@ func (s *Store) setAutomaticChecks(ctx context.Context, v AutomaticChange, actor
 		out = AutomaticPolicy{WriterGeneration: v.WriterGeneration, Revision: old.Revision + 1, IntervalSeconds: v.IntervalSeconds, Enabled: v.Enabled, UpdatedBy: actor}
 		// A cadence change may advance the next slot, but must not erase a
 		// provider-imposed cooldown or an in-flight reservation.
-		return tx.QueryRow(ctx, `INSERT INTO automatic_policy(writer_generation,revision,enabled,interval_seconds,actor,change_sha256,updated_at)
- VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(writer_generation) DO UPDATE SET
+		return tx.QueryRow(ctx, `INSERT INTO automatic_policy(writer_generation,provider,revision,enabled,interval_seconds,actor,change_sha256,updated_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp()) ON CONFLICT(writer_generation,provider) DO UPDATE SET
  revision=excluded.revision,enabled=excluded.enabled,interval_seconds=excluded.interval_seconds,actor=excluded.actor,
  change_sha256=excluded.change_sha256,updated_at=excluded.updated_at,next_slot=NULL RETURNING updated_at`,
-			out.WriterGeneration, out.Revision, out.Enabled, out.IntervalSeconds, actor, digest).Scan(&out.UpdatedAt)
+			out.WriterGeneration, s.publicSource.id, out.Revision, out.Enabled, out.IntervalSeconds, actor, digest).Scan(&out.UpdatedAt)
 	})
 	return out, err
 }
 
 type automaticEndpoint struct {
-	method, address string
-	port            uint16
+	provider, method, address string
+	port                      uint16
 }
 
-func endpointOf(t AutomaticTarget) automaticEndpoint {
-	return automaticEndpoint{t.Method, t.Address, t.Port}
+func endpointOf(provider string, t AutomaticTarget) automaticEndpoint {
+	return automaticEndpoint{provider, t.Method, t.Address, t.Port}
 }
 
 func (a automaticState) interval() time.Duration {
@@ -117,28 +116,28 @@ func (a automaticState) freshness() time.Duration {
 }
 
 func (s *Store) automaticReports(ctx context.Context, tx pgx.Tx, previous map[automaticEndpoint]*ExternalReport) (map[automaticEndpoint]*ExternalReport, error) {
-	rows, err := tx.Query(ctx, `SELECT method,address,port,request_id,started_at,completed_at,
+	rows, err := tx.Query(ctx, `SELECT provider,method,address,port,request_id,started_at,completed_at,
  CASE WHEN $2 THEN coalesce(measurement,'{}'::jsonb) ELSE '{}'::jsonb END,
  CASE WHEN $2 THEN last_request_id END, CASE WHEN $2 THEN last_started_at END,
  CASE WHEN $2 THEN last_completed_at END, CASE WHEN $2 THEN coalesce(last_measurement,'{}'::jsonb) ELSE '{}'::jsonb END
- FROM automatic_checks WHERE writer_generation=$1`, s.writerGeneration, previous != nil)
+ FROM automatic_checks WHERE writer_generation=$1 AND provider=$3`, s.writerGeneration, previous != nil, s.publicSource.id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	reports := make(map[automaticEndpoint]*ExternalReport)
 	for rows.Next() {
-		r := &ExternalReport{Provider: "check_host"}
+		r := &ExternalReport{}
 		var completed, priorStart, priorEnd *time.Time
 		var priorID *string
 		var prior evidence.ExternalMeasurement
-		if err = rows.Scan(&r.Method, &r.Address, &r.Port, &r.RequestID, &r.StartedAt, &completed, &r.ExternalMeasurement, &priorID, &priorStart, &priorEnd, &prior); err != nil {
+		if err = rows.Scan(&r.Provider, &r.Method, &r.Address, &r.Port, &r.RequestID, &r.StartedAt, &completed, &r.ExternalMeasurement, &priorID, &priorStart, &priorEnd, &prior); err != nil {
 			return nil, err
 		}
 		if completed != nil {
 			r.CompletedAt = *completed
 		}
-		key := automaticEndpoint{r.Method, r.Address, r.Port}
+		key := automaticEndpoint{r.Provider, r.Method, r.Address, r.Port}
 		reports[key] = r
 		if previous != nil && priorID != nil && priorStart != nil && priorEnd != nil {
 			previous[key] = &ExternalReport{Provider: r.Provider, Method: r.Method, Address: r.Address, Port: r.Port, RequestID: *priorID, StartedAt: *priorStart, CompletedAt: *priorEnd, ExternalMeasurement: prior}
@@ -196,7 +195,7 @@ func (s *Store) ReadAutomaticChecks(ctx context.Context) (out AutomaticOverview,
 	}
 	for i := range out.Targets {
 		t := &out.Targets[i]
-		key := endpointOf(*t)
+		key := endpointOf(s.publicSource.id, *t)
 		latest := reports[key]
 		t.Report = latest
 		if latest != nil && latest.CompletedAt.IsZero() && previous[key] != nil {
@@ -217,17 +216,18 @@ func (s *Store) ReadAutomaticChecks(ctx context.Context) (out AutomaticOverview,
 // Cache discovery only. A target is requalified against its own source in
 // the admission transaction before it is allowed to leave the Controller.
 type automaticInventory struct {
+	provider  string
 	revision  int64
 	refreshed time.Time
 	targets   map[automaticEndpoint]AutomaticTarget
 }
 
-func (cache *automaticInventory) refresh(targets []AutomaticTarget, at time.Time, rev int64) {
+func (cache *automaticInventory) refresh(provider string, targets []AutomaticTarget, at time.Time, rev int64) {
 	cache.targets = make(map[automaticEndpoint]AutomaticTarget, len(targets))
 	for _, t := range targets {
-		cache.targets[endpointOf(t)] = t
+		cache.targets[endpointOf(provider, t)] = t
 	}
-	cache.refreshed, cache.revision = at, rev
+	cache.provider, cache.refreshed, cache.revision = provider, at, rev
 }
 
 func (cache *automaticInventory) selectNext(a automaticState, at time.Time, reports map[automaticEndpoint]*ExternalReport) (AutomaticTarget, time.Duration) {
@@ -275,7 +275,7 @@ func (s *Store) reserveAutomatic(ctx context.Context, cache *automaticInventory)
 	if delay := a.due(nil).Sub(at); delay > 0 {
 		return nil, delay, nil
 	}
-	fresh := a.Revision != cache.revision || at.Before(cache.refreshed) || at.Sub(cache.refreshed) >= min(automaticRefresh, a.interval())
+	fresh := cache.provider != s.publicSource.id || a.Revision != cache.revision || at.Before(cache.refreshed) || at.Sub(cache.refreshed) >= min(automaticRefresh, a.interval())
 	if !fresh && len(cache.targets) == 0 {
 		return nil, cache.refreshed.Add(min(automaticRefresh, a.interval())).Sub(at), nil
 	}
@@ -287,7 +287,7 @@ func (s *Store) reserveAutomatic(ctx context.Context, cache *automaticInventory)
 		if e != nil {
 			return nil, 0, e
 		}
-		cache.refresh(targets, at, a.Revision)
+		cache.refresh(s.publicSource.id, targets, at, a.Revision)
 	}
 	reports, err := s.automaticReports(ctx, tx, nil)
 	if err != nil {
@@ -305,7 +305,7 @@ func (s *Store) reserveAutomatic(ctx context.Context, cache *automaticInventory)
 		}
 	}
 	if len(obsolete) > 0 {
-		if _, err = tx.Exec(ctx, "DELETE FROM automatic_checks WHERE writer_generation=$1 AND request_id=ANY($2)", s.writerGeneration, obsolete); err != nil {
+		if _, err = tx.Exec(ctx, "DELETE FROM automatic_checks WHERE writer_generation=$1 AND provider=$2 AND request_id=ANY($3)", s.writerGeneration, s.publicSource.id, obsolete); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -316,8 +316,8 @@ func (s *Store) reserveAutomatic(ctx context.Context, cache *automaticInventory)
 	if t.Address == "" {
 		return nil, wait, tx.Commit(ctx)
 	}
-	ip, err := netip.ParseAddr(t.Address)
-	if err != nil || !evidence.PublicProbeAddress(ip) || ip.String() != t.Address || !(t.Method == "ping" && t.Port == 0 || t.Method == "tcp" && t.Port > 0) {
+	ip, ok := publicEndpoint(t.Method, t.Address, t.Port)
+	if !ok || ip.String() != t.Address {
 		return nil, 0, catalogInvalid(automaticDomain)
 	}
 	if !fresh {
@@ -336,21 +336,21 @@ func (s *Store) reserveAutomatic(ctx context.Context, cache *automaticInventory)
 	if err = requireReplicatedCommit(ctx, tx); err != nil {
 		return nil, 0, err
 	}
-	r := &ExternalReport{Address: t.Address, Method: t.Method, Port: t.Port, Provider: "check_host", RequestID: diagnostic.NewRequestID()}
-	err = tx.QueryRow(ctx, `INSERT INTO automatic_checks(writer_generation,method,address,port,request_id,started_at)
- VALUES($1,$2,$3,$4,$5,clock_timestamp()) ON CONFLICT(writer_generation,method,address,port)
+	r := &ExternalReport{Address: t.Address, Method: t.Method, Port: t.Port, Provider: s.publicSource.id, RequestID: diagnostic.NewRequestID()}
+	err = tx.QueryRow(ctx, `INSERT INTO automatic_checks(writer_generation,provider,method,address,port,request_id,started_at)
+ VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()) ON CONFLICT(writer_generation,provider,method,address,port)
  DO UPDATE SET
  last_request_id=CASE WHEN automatic_checks.completed_at IS NULL THEN automatic_checks.last_request_id ELSE automatic_checks.request_id END,
  last_started_at=CASE WHEN automatic_checks.completed_at IS NULL THEN automatic_checks.last_started_at ELSE automatic_checks.started_at END,
  last_completed_at=coalesce(automatic_checks.completed_at,automatic_checks.last_completed_at),
  last_measurement=coalesce(automatic_checks.measurement,automatic_checks.last_measurement),
  request_id=excluded.request_id,started_at=excluded.started_at,completed_at=NULL,measurement=NULL RETURNING started_at`,
-		s.writerGeneration, r.Method, r.Address, r.Port, r.RequestID).Scan(&r.StartedAt)
+		s.writerGeneration, r.Provider, r.Method, r.Address, r.Port, r.RequestID).Scan(&r.StartedAt)
 	if err != nil {
 		return nil, 0, err
 	}
 	wait = max(time.Microsecond, a.interval()/time.Duration(len(cache.targets)))
-	_, err = tx.Exec(ctx, `UPDATE automatic_policy SET next_slot=$2 WHERE writer_generation=$1`, s.writerGeneration, r.StartedAt.Add(wait))
+	_, err = tx.Exec(ctx, `UPDATE automatic_policy SET next_slot=$3 WHERE writer_generation=$1 AND provider=$2`, s.writerGeneration, r.Provider, r.StartedAt.Add(wait))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -371,12 +371,15 @@ func automaticBackoff(failures int, spacing, timeout, ceiling time.Duration) tim
 }
 
 func (s *Store) completeAutomatic(ctx context.Context, r *ExternalReport, result evidence.ExternalMeasurement) error {
-	return s.catalogWrite(ctx, automaticDomain, "policy", s.writerGeneration, func(tx pgx.Tx) error {
+	if r.Provider != s.publicSource.id {
+		return catalogConflict(automaticDomain)
+	}
+	return s.catalogWrite(ctx, automaticDomain, s.publicSource.id, s.writerGeneration, func(tx pgx.Tx) error {
 		var done time.Time
-		err := tx.QueryRow(ctx, `UPDATE automatic_checks SET measurement=$6,completed_at=clock_timestamp(),
+		err := tx.QueryRow(ctx, `UPDATE automatic_checks SET measurement=$7,completed_at=clock_timestamp(),
  last_request_id=NULL,last_started_at=NULL,last_completed_at=NULL,last_measurement=NULL
- WHERE writer_generation=$1 AND method=$2 AND address=$3 AND port=$4 AND request_id=$5 AND completed_at IS NULL
- RETURNING completed_at`, s.writerGeneration, r.Method, r.Address, r.Port, r.RequestID, result).Scan(&done)
+ WHERE writer_generation=$1 AND provider=$2 AND method=$3 AND address=$4 AND port=$5 AND request_id=$6 AND completed_at IS NULL
+ RETURNING completed_at`, s.writerGeneration, r.Provider, r.Method, r.Address, r.Port, r.RequestID, result).Scan(&done)
 		if err != nil {
 			return err
 		}
@@ -400,18 +403,18 @@ func (s *Store) completeAutomatic(ctx context.Context, r *ExternalReport, result
 				return nil
 			}
 		}
-		_, err = tx.Exec(ctx, "UPDATE automatic_policy SET failures=$2,retry_at=$3 WHERE writer_generation=$1", s.writerGeneration, failures, retry)
+		_, err = tx.Exec(ctx, "UPDATE automatic_policy SET failures=$3,retry_at=$4 WHERE writer_generation=$1 AND provider=$2", s.writerGeneration, r.Provider, failures, retry)
 		return err
 	})
 }
 
 func (s *Store) measureAutomatic(ctx context.Context, r *ExternalReport) error {
-	observer := s.publicObserver
-	if observer == nil {
-		observer = checkhost.Client{}
+	source := s.publicSource
+	if r.Provider != source.id {
+		return catalogConflict(automaticDomain)
 	}
 	call, cancel := context.WithTimeout(ctx, s.externalTimeout())
-	result := observer.Measure(call, r.Method, netip.MustParseAddr(r.Address), r.Port)
+	result := source.observer.Measure(call, r.Method, netip.MustParseAddr(r.Address), r.Port)
 	cancel()
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()

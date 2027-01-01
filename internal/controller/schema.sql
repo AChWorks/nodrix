@@ -1,6 +1,6 @@
 CREATE TABLE controller_identity (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
- epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (39,40)),
+ epoch text NOT NULL, schema_version integer NOT NULL CHECK(schema_version IN (41,42)),
  -- Optional durable clock proof seed, not an enrollment credential.
  source_clock_seed bytea,
  writer_generation text NOT NULL DEFAULT ''
@@ -533,29 +533,26 @@ CREATE TABLE external_checks (
 CREATE INDEX external_checks_latest ON external_checks
  (writer_generation,kind,connection_id,revision,ordinal DESC);
 
--- Automatic public checks. Consent belongs to the selected writer. Never
+-- Automatic public checks. Consent belongs to the selected writer and provider. Never
 -- inherit a previous writer's schedule when restoring an installation.
 CREATE TABLE automatic_policy (
- writer_generation text PRIMARY KEY,
+ writer_generation text NOT NULL, provider text NOT NULL,
  revision bigint NOT NULL CHECK(revision>0),
  enabled boolean NOT NULL, interval_seconds bigint NOT NULL CHECK(interval_seconds BETWEEN 1 AND 9223372036),
  actor text NOT NULL, change_sha256 text NOT NULL, updated_at timestamptz NOT NULL,
- next_slot timestamptz, retry_at timestamptz, failures integer NOT NULL DEFAULT 0
+ next_slot timestamptz, retry_at timestamptz, failures integer NOT NULL DEFAULT 0,
+ PRIMARY KEY(writer_generation,provider)
 );
 
--- One latest reservation/result per public endpoint, independent of manual
+-- One latest reservation/result per provider and public endpoint, independent of manual
 -- connection receipts. Commit the next slot before any provider request.
 CREATE TABLE automatic_checks (
- writer_generation text NOT NULL REFERENCES automatic_policy(writer_generation),
+ writer_generation text NOT NULL, provider text NOT NULL,
  method text NOT NULL, address text NOT NULL, port integer NOT NULL,
  request_id text NOT NULL, started_at timestamptz NOT NULL,
  completed_at timestamptz, measurement jsonb,
  last_request_id text, last_started_at timestamptz, last_completed_at timestamptz, last_measurement jsonb,
- PRIMARY KEY(writer_generation,method,address,port),
+ PRIMARY KEY(writer_generation,provider,method,address,port),
+ FOREIGN KEY(writer_generation,provider) REFERENCES automatic_policy(writer_generation,provider),
  CHECK ((measurement IS NULL) = (completed_at IS NULL))
 );
-
--- Fresh installations use the ordinary, unbound writer. A restored writer
--- always has a distinct non-empty generation and cannot inherit this row.
-INSERT INTO automatic_policy(writer_generation,revision,enabled,interval_seconds,actor,change_sha256,updated_at)
- VALUES('',1,true,300,'installation','',clock_timestamp());

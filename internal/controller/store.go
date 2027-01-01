@@ -28,7 +28,7 @@ var ErrConflict = errors.New("operation identity or resource authority conflict"
 
 type Store struct {
 	operating                OperatingOptions
-	publicObserver           externalObserver
+	publicSource             publicSource
 	publicOptions            PublicCheckOptions
 	db                       *pgxpool.Pool
 	alertDB                  *pgxpool.Pool
@@ -64,6 +64,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 		return nil, diagnostic.Wrap("controller.database.open_pool", e)
 	}
 	s := &Store{db: p, epoch: epoch}
+	s.ConfigurePublicChecks(PublicCheckOptions{})
 	if e = s.initialize(ctx, key); e != nil {
 		p.Close()
 		return nil, diagnostic.Wrap("controller.database.initialize", e)
@@ -94,8 +95,8 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // Both current schema modes share the same complete layout. The recovered
 // mode binds an explicitly selected writer; it is not a feature migration.
 const (
-	ControllerSchemaCurrent   = 39
-	ControllerSchemaRecovered = 40
+	ControllerSchemaCurrent   = 41
+	ControllerSchemaRecovered = 42
 )
 
 func SupportsControllerSchema(version int) bool {
@@ -139,6 +140,12 @@ func (s *Store) initialize(ctx context.Context, key string) error {
 		}
 		if _, e = tx.Exec(ctx, "INSERT INTO controller_identity(epoch,schema_version) VALUES($1,$2)", s.epoch, ControllerSchemaCurrent); e != nil {
 			return diagnostic.Wrap("controller.initialize.identity", e)
+		}
+		// Only a fresh ordinary writer gets the installation default. A
+		// recovered writer or another provider needs its own consent.
+		if _, e = tx.Exec(ctx, `INSERT INTO automatic_policy(writer_generation,provider,revision,enabled,interval_seconds,actor,change_sha256,updated_at)
+ VALUES('',$1,1,true,300,'installation','',clock_timestamp())`, CheckHostProvider); e != nil {
+			return diagnostic.Wrap("controller.initialize.automatic_policy", e)
 		}
 	} else {
 		var version int

@@ -103,8 +103,9 @@ func checkExternalAccess(t *testing.T, ctx context.Context, s *Store, endpoint s
 		}
 	}
 	observer := &syntheticObserver{entered: make(chan struct{}), release: make(chan struct{})}
-	s.publicObserver = observer
-	defer func() { s.publicObserver = nil }()
+	prior := s.publicSource
+	s.publicSource.observer = observer
+	defer func() { s.publicSource = prior }()
 	makeClient := func(id string, ops ...AccessGrant) string {
 		grants := []AccessGrant{{"connections", "*", "*", ""}, {"connection_detail", "*", "*", ""}}
 		change, tok := newChange(id, append(grants, ops...))
