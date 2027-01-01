@@ -338,6 +338,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"engine":         panelEngine,
 		"externalMS":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
 		"externalTarget": externalTarget,
+		"isCheckHost":    func(id string) bool { return id == controller.CheckHostProvider },
 		"opID":           diagnostic.NewRequestID,
 		"probeDuration": func(ns int64) string {
 			d := time.Duration(ns)

@@ -381,7 +381,7 @@
 {{with .report}}
 <div data-external-report>
 <div class="section-head"><h2>{{t $lang "path_public"}}</h2>
-<div class="mt-links"><strong>{{if eq .Provider "check_host"}}Check-Host{{else}}<bdi>{{.Provider}}</bdi>{{end}}</strong>
+<div class="mt-links"><strong>{{if isCheckHost .Provider}}Check-Host{{else}}<bdi>{{.Provider}}</bdi>{{end}}</strong>
 <span class="chip">{{t $lang (printf "external_state_%s" .State)}}</span>
 <span class="sub">{{t $lang (printf "cap_state_%s" .Freshness)}}</span></div></div>
 <div class="mt-links"><bdi dir="ltr">{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}} · {{externalTarget .Address .Port}}</bdi>

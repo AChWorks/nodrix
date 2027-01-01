@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/AChWorks/nodrix/internal/checkhost"
 	"github.com/AChWorks/nodrix/internal/diagnostic"
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -50,12 +49,17 @@ type ExternalReport struct {
 	evidence.ExternalMeasurement
 }
 
-func (v ExternalCheck) target() (netip.Addr, error) {
-	ip, err := netip.ParseAddr(v.Address)
-	if err != nil || !evidence.PublicProbeAddress(ip) || !v.ConfirmPublic ||
-		v.Provider != "check_host" || !diagnostic.ValidRequestID(v.RequestID) || !protocol.ValidID(v.ID) ||
-		!validConnectionKind(v.Kind) || v.Revision < 1 ||
-		!(v.Method == "ping" && v.Port == 0 || v.Method == "tcp" && v.Port != 0) {
+func publicEndpoint(method, address string, port uint16) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(address)
+	return ip, err == nil && evidence.PublicProbeAddress(ip) &&
+		(method == "ping" && port == 0 || method == "tcp" && port != 0)
+}
+
+func (v ExternalCheck) target(provider string) (netip.Addr, error) {
+	ip, ok := publicEndpoint(v.Method, v.Address, v.Port)
+	if !ok || !v.ConfirmPublic || provider == "" || v.Provider != provider ||
+		!diagnostic.ValidRequestID(v.RequestID) || !protocol.ValidID(v.ID) ||
+		!validConnectionKind(v.Kind) || v.Revision < 1 {
 		return netip.Addr{}, catalogInvalid("external_check")
 	}
 	return ip, nil
@@ -108,7 +112,8 @@ func (s *Store) RunExternalCheck(ctx context.Context, v ExternalCheck, actor str
 }
 
 func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor string, p *accessPrincipal) (ExternalReport, error) {
-	ip, err := v.target()
+	source := s.publicSource
+	ip, err := v.target(source.id)
 	if err != nil || actor == "" {
 		return ExternalReport{}, catalogInvalid("external_check")
 	}
@@ -172,10 +177,6 @@ func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor str
 		return out.receipt(disclose), nil
 	}
 
-	provider := s.publicObserver
-	if provider == nil {
-		provider = checkhost.Client{}
-	}
 	// A pending observer must not consume the entire API / MCP write
 	// deadline. Leave time for the durable update and response serialization.
 	budget := s.externalTimeout()
@@ -184,7 +185,7 @@ func (s *Store) runExternalCheck(ctx context.Context, v ExternalCheck, actor str
 		budget = min(budget, remaining-min(remaining/5, 500*time.Millisecond))
 	}
 	call, cancel := context.WithTimeout(ctx, budget)
-	result := provider.Measure(call, v.Method, ip, v.Port)
+	result := source.observer.Measure(call, v.Method, ip, v.Port)
 	cancel()
 	// Retain the outcome of an admitted check even if the browser went away.
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -211,7 +212,7 @@ func (r ExternalReport) receipt(disclose bool) ExternalReport {
 }
 
 // Validate checks the explicit submission before any provider or database IO.
-func (v ExternalCheck) Validate() error { _, err := v.target(); return err }
+func (v ExternalCheck) Validate() error { _, err := v.target(CheckHostProvider); return err }
 
 // Revalidate machine credentials after the catalog lock is acquired. A
 // human-bound request is independently checked by catalogWrite at commit.
