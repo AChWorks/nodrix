@@ -21,7 +21,7 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-var panelPresentationCases = []string{"login", "overview", "overview_empty", "nodes", "node", "node_detail_error", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_quality", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "operations_empty", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_detail_error", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "storage_zero", "storage_comparison", "settings", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_node_limited", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
+var panelPresentationCases = []string{"login", "overview", "overview_empty", "nodes", "node", "node_detail_error", "node_management", "node_management_review", "node_management_pending", "node_management_unavailable", "node_management_address_review", "capabilities", "register", "connectivity", "monitoring", "monitoring_fleet", "human_monitoring_fleet", "monitoring_runtime", "human_monitoring_runtime", "monitoring_retention", "monitoring_collection", "monitoring_collection_review", "monitoring_collection_pending", "monitoring_collection_unavailable", "monitoring_rates", "human_monitoring_rates", "monitoring_link_rates", "monitoring_engines", "monitoring_quality", "monitoring_incidents", "monitoring_incident_timeline", "monitoring_connections", "monitoring_services", "monitoring_paths", "monitoring_connection_detail", "monitoring_service_detail", "monitoring_path_detail", "reachability", "probe_detail", "diagnosis", "operations", "operations_empty", "job", "operation_new", "operation_stl", "operation_backhaul", "operation_frp", "operation_route", "operation_tuning", "path_runs", "path_new", "path_detail", "services", "service_edit", "connections", "connection_new", "connection_review", "connection_detail", "human_connection_detail", "connection_detail_error", "connection_retirement_review", "connection_retirement_clean", "connection_retirement_done", "connection_delete_review", "connection_delete_retry_review", "connection_delete_pending", "connection_delete_done", "connection_wireguard", "connection_frp", "backups", "backup", "schedules", "restore", "import", "plan", "storage", "storage_empty", "storage_zero", "storage_comparison", "settings", "settings_updates", "settings_alerts", "settings_management", "settings_access", "human_connection_new", "human_nodes", "human_node", "human_node_limited", "human_resources", "human_jobs", "human_job", "human_settings", "owner_users", "probe_definitions", "probe_definition", "probe_definition_form", "frp_registration", "node_add", "onboarding_new", "onboarding_previewed", "onboarding_prepared", "onboarding_submitted", "onboarding_native_verified", "onboarding_observation_unconfirmed", "onboarding_create", "onboarding_external", "onboarding_identity_preparing", "onboarding_identity_requested", "onboarding_identity_finalizing", "onboarding_identity_finalized"}
 
 // Synthetic component states for bilingual responsive rendering only.
 func monitoringRuntimePresentationFixture(sel controller.InspectSelection, at time.Time) *controller.RuntimeSelection {
@@ -72,6 +72,13 @@ func panelPresentationFixture(lang, page string) panelPage {
 				{Code: "doctor_verification_required", NextCheck: "verify_service_after_change"},
 			},
 		})
+	case "settings_updates":
+		v.Ops.ReadComplete, v.Ops.Updates, v.Ops.Node = true, &panelUpdates{}, nil
+		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
+	case "settings_alerts":
+		v.Ops = nil
+		v.ConfigWritable = true
+		v.DailyAlerts = &dailyAlertView{Checks: []dailyAlertCheck{{Label: "web", Selection: "fixture", Scheduled: true}}}
 	case "settings_management":
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 	case "overview":
@@ -318,6 +325,8 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Catalog = "fixture"
 		v.Overview.Catalog.Entries = []controller.BackupEntry{{ID: strings.Repeat("b", 32), State: controller.BackupFailed, ArtifactState: controller.BackupArtifactMissing}}
 		switch page {
+		case "settings":
+			v.Daily = &dailySettings{Alerts: "daily_alerts_off", Machine: panelMachineStatus{State: "daily_listener_unknown"}}
 		case "storage_empty":
 			v.Page = "storage"
 			v.DatabaseStorage = &controller.ControllerStorageUsage{Categories: []controller.ControllerStorageCategory{{Category: "operational_data", UnobservedRelations: 1}}}
@@ -617,6 +626,9 @@ func TestViewCoverageFixtureStates(t *testing.T) {
 			{"path_runs", panelText(lang, "net_no_test"), "fixture-path"},
 			{"path_detail_retained", "fixture-path", ""},
 			{"diagnosis_selected", "fixture-op", ""},
+			{"settings", "data-daily-status", ""},
+			{"settings_updates", `action="/settings/updates"`, ""},
+			{"settings_alerts", `action="/settings/alerts"`, ""},
 			{"settings_management", `action="/settings/management"`, ""},
 			{"onboarding_command_form", `name="node"`, ""},
 			{"connection_initial_review", `<li aria-current="step"><span>2</span>`, ""},
@@ -801,7 +813,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := append(append([]string(nil), panelPresentationCases...), "operation_address",
 		"connections_populated", "path_runs_populated", "path_detail_retained", "diagnosis_selected",
-		"settings_management", "connection_initial_review", "onboarding_command_form", "native_edit")
+		"connection_initial_review", "onboarding_command_form", "native_edit")
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
 	// Synthetic browse data for DOM interaction only. The real authorized
 	// endpoint, scope changes and cursors have independent PostgreSQL tests.
@@ -872,7 +884,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
 			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
-			if size == 1 || size == 2 || size == 20 || size == 100 {
+			if size == 1 || size == 2 || size == 20 || size == 50 || size == 100 {
 				o := v.Ops.MonitoringOverview
 				o.Contacts = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
 				o.Connections = []controller.OperationalCount{{State: "group", Count: int64(size)}}
@@ -883,6 +895,11 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 					id := fmt.Sprintf("example-%03d", i)
 					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, protocol.NodeInventory{Node: id, Enrolled: true})
 					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown"})
+				}
+				if size == 2 || size == 50 {
+					failed := &o.ConnectionPreview[size-1]
+					failed.Delivery = "issue"
+					failed.Samples = []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "http", Node: "example-001", Target: "[2001:db8:ffff:1:2:3:4:5]:8443", Layer: "application", State: "delivery_issue", ObservedAt: o.AsOf, HTTPStatus: 503}}}
 				}
 				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items}
 				v.Ops.MonitoringRates = nil
@@ -921,6 +938,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	// navigation layer without granting any Controller capabilities.
 	for path, view := range map[string]string{
 		"/overview": "overview", "/nodes": "nodes", "/settings": "settings",
+		"/settings/updates": "settings_updates", "/settings/alerts": "settings_alerts", "/settings/management": "settings_management",
 		"/settings/access": "settings_access", "/settings/users": "owner_users", "/monitoring": "monitoring",
 		"/nodes/fixture-node": "node", "/human/nodes/fixture-node": "human_node",
 		"/connectivity/connections/group/fixture": "connection_detail",
@@ -934,7 +952,11 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 				return
 			}
-			serveFixture(w, r, view, true)
+			selected := view
+			if view == "monitoring" && r.URL.Query().Get("view") == "quality" {
+				selected = "monitoring_quality"
+			}
+			serveFixture(w, r, selected, true)
 		})
 	}
 	server := httptest.NewServer(mux)

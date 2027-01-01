@@ -65,6 +65,11 @@ func TestOnboardingBrowserFixture(t *testing.T) {
 				view.Onboarding.Independent.State = "pending"
 			}
 		}
+		if state == "independent-command-pending" {
+			view = onboardingIdentityTemplateFixture(lang, "create")
+			view.Page = "onboarding_command"
+			view.Onboarding.Independent = &panelIndependentView{Mode: "command", ID: "fixture-install", Node: "fixture-node", State: "pending", Progress: enrollmentProgress{Registered: true, Next: "onboarding_join_step"}}
+		}
 		if state == "independent-command" {
 			view = onboardingIdentityTemplateFixture(lang, "create")
 			view.Page = "onboarding_command"

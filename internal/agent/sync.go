@@ -75,6 +75,7 @@ type Syncer struct {
 	peerCommands              protocol.PollRequest
 	commandDeferred           bool
 	peerPathSTLNativeReport   bool
+	peerPathToolReport        bool
 	catalogReady              chan probeCatalogTicket
 	catalogTicket             probeCatalogTicket
 	catalogProof              atomic.Pointer[probeCatalogProof]
@@ -297,6 +298,7 @@ func (s *Syncer) session(ctx context.Context) error {
 	s.peerAgentUpdateResolution = v.AgentUpdate && v.AgentUpdateResolution
 	s.peerCommands = v.CommandPoll()
 	s.peerPathSTLNativeReport = v.PathWorkload && v.PathSTLNativeReport
+	s.peerPathToolReport = v.PathWorkload && v.PathToolReport
 	return nil
 }
 

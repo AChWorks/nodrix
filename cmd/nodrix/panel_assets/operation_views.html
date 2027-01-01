@@ -11,6 +11,7 @@
 <section class="card network-list op-history">
 <div class="section-head"><h2>{{t $lang "daily_log"}}</h2>
 <a class="button" href="{{$base}}?state=attention&amp;node={{.query.Node}}&amp;q={{.query.Search}}&amp;since={{.query.Since}}&amp;until={{.query.Until}}">{{t $lang "daily_attention"}}</a></div>
+<details {{if or .query.Search .query.Node .query.State .query.Cursor .query.Since .query.Until}}open{{end}}><summary>{{t $lang "ui_filter"}}</summary>
 <form method="get" action="{{$base}}" class="inline-form network-filters">
 {{template "network_search" (dict "Lang" $lang "query" .query "key" "op_search")}}
 <label><span class="net-label">{{t $lang "state"}}</span><span class="select-control"><select name="state">
@@ -21,7 +22,7 @@
 {{template "creation_window" (dict "lang" $lang "query" .query)}}
 <button>{{t $lang "ui_filter"}}</button>
 {{if or .query.Search .query.Node .query.State .query.Cursor .query.Since .query.Until}}<a class="clear-filters" href="{{$base}}">{{t $lang "mt_filters"}}</a>{{end}}
-</form>
+</form></details>
 {{if .page.Human}}{{if .complete}}<small class="sub">{{t $lang "as_of"}} · <bdi>{{date .page.HumanView.AsOf}}</bdi></small>{{end}}{{else}}{{template "ops_asof" .page}}{{end}}
 {{if and .complete .jobs}}
 <div class="op-counts" data-page-operation-summary>
@@ -33,13 +34,13 @@
 <th>{{t $lang "action"}}</th><th>{{t $lang "op_target"}}</th><th>{{t $lang "op_stage"}}</th><th>{{t $lang "state"}}</th><th>{{t $lang "created"}}</th><th>{{t $lang "operation_id"}}</th>
 </tr></thead><tbody>
 {{range .jobs}}<tr data-operation-row>
-<td data-label="{{t $lang "action"}}">{{if or (not $.page.Human) ($.page.HumanView.Selected.Allows "job" .Node .Resource "")}}<a href="{{$base}}/{{.ID}}">{{t $lang (or .Action "details")}}</a>{{else}}{{t $lang .Action}}{{end}}{{if not .CurrentWriter}}<small class="sub">{{t $lang "historical_writer"}}</small>{{end}}</td>
-<td data-label="{{t $lang "op_target"}}"><div><bdi>{{if not $.page.Human}}<a href="/nodes/{{.Node}}">{{.Node}}</a>{{else if $.page.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi><div class="sub">{{template "resource_reference" (dict "lang" $lang "id" .Resource)}}</div></div></td>
+<td data-label="{{t $lang "action"}}">{{if or (not $.page.Human) ($.page.HumanView.Selected.Allows "job" .Node .Resource "")}}<a href="{{$base}}/{{.ID}}{{if not $.page.Human}}{{with $.page.Ops.JobFilters}}?history={{.}}{{end}}{{end}}">{{t $lang (or .Action "details")}}</a>{{else}}{{t $lang .Action}}{{end}}{{if not .CurrentWriter}}<small class="sub">{{t $lang "historical_writer"}}</small>{{end}}</td>
+<td data-label="{{t $lang "op_target"}}"><div><bdi>{{if not $.page.Human}}<a href="/nodes/{{.Node}}">{{pathNodeName $.page.Ops.PathNodeNames .Node}}</a>{{else if $.page.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi><div class="sub">{{with jobScopeLabel $lang .Resource}}<bdi>{{.}}</bdi> · {{end}}{{template "resource_reference" (dict "lang" $lang "id" .Resource)}}</div></div></td>
 <td data-label="{{t $lang "op_stage"}}"><div>{{if eq .State "queued"}}{{t $lang "op_pending"}}{{else if eq .State "dispatched"}}{{t $lang "op_wait"}}{{else}}{{t $lang "op_result"}}{{end}}
 <small class="sub">{{t $lang "ops_recorded_observation"}} · {{if .Observed}}{{t $lang .Observed}}{{else}}{{t $lang "unknown"}}{{end}}</small></div></td>
 <td data-label="{{t $lang "state"}}"><span class="status s-{{.State}}">{{t $lang .State}}</span>{{with .NextAction}}<small class="sub">{{t $lang (printf "daily_%s" .)}}</small>{{end}}</td>
 <td data-label="{{t $lang "created"}}"><div><bdi>{{date .CreatedAt}}</bdi>{{with .FinishedAt}}<small class="sub">{{t $lang "ops_finished"}} · <bdi>{{date .}}</bdi></small>{{end}}</div></td>
-<td data-label="{{t $lang "operation_id"}}"><details><summary aria-label="{{t $lang "operation_id"}} · {{.ID}}"><bdi class="mono">{{printf "%.10s" .ID}}{{if gt (len .ID) 10}}…{{end}}</bdi></summary><bdi class="mono">{{.ID}}</bdi></details></td>
+<td data-label="{{t $lang "operation_id"}}"><details><summary aria-label="{{t $lang "operation_id"}} · {{.ID}}"><bdi class="mono">{{printf "%.10s" .ID}}{{if gt (len .ID) 10}}…{{end}}</bdi></summary><bdi dir="ltr" class="mono">{{.ID}}</bdi> · <bdi dir="ltr">{{.Action}}</bdi><br><bdi dir="ltr">{{.Node}} / {{.Resource}}</bdi></details></td>
 </tr>{{end}}
 </tbody></table></div>
 {{else if .complete}}<p class="empty">{{t $lang "no_operational_records"}}</p>{{else}}<p class="empty">{{t $lang "read_unavailable"}}</p>{{end}}
@@ -67,7 +68,7 @@
 {{if not .page.Human}}<div class="context-actions">
 {{if .page.Ops.JobWorkflowURL}}<a class="button" href="{{.page.Ops.JobWorkflowURL}}">{{t $lang "connection_steps"}}</a>{{end}}
 {{with .page.Ops.Job.Command}}
-<a class="button" href="/operations/{{.ID}}{{with $.page.Ops.PickerIntent}}?intent={{.}}{{end}}">{{t $lang "refresh"}}</a>
+<a class="button" href="/operations/{{.ID}}{{with $.page.Ops.PickerIntent}}?intent={{.}}{{with $.page.Ops.JobFilters}}&amp;history={{.}}{{end}}{{else}}{{with $.page.Ops.JobFilters}}?history={{.}}{{end}}{{end}}">{{t $lang "refresh"}}</a>
 {{if eq .Resource.Engine "probe"}}<a class="button" href="/monitoring/reachability/definitions/{{.Node}}/{{.Resource.Instance}}">{{t $lang "probe_definition"}}</a>
 {{else}}<a class="button" href="{{nativeResourceCatalogURL .Node .Resource.Key}}">{{t $lang "native_resources"}}</a>
 {{if nativeRecordForm .Resource}}<a class="button" href="/operations/new?job={{.ID}}">{{t $lang "edit_from_record"}}</a>{{end}}{{end}}

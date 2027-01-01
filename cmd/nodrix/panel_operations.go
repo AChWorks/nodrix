@@ -22,6 +22,8 @@ import (
 )
 
 type panelOperations struct {
+	Delivery                                           *controller.BrowsePage[controller.OverviewConnectionTile]
+	JobFilters                                         string
 	Updates                                            *panelUpdates
 	Quality                                            *panelQuality
 	Automatic                                          *panelAutomaticChecks
@@ -62,6 +64,7 @@ type panelOperations struct {
 	PathSchedules                               []panelPathScheduleView
 	PathScheduleUnavailable                     bool
 	PathNodeNames                               map[string]string
+	PathTools                                   []panelPathTool
 	PathRun, PathCompare                        *controller.PathRunView
 	PathPrepared                                *controller.PreparedPathRun
 	ProbeDefinitions                            []controller.ProbeDefinitionRow
@@ -445,10 +448,42 @@ func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelS
 	v.Ops.Query = q
 	v.Ops.ReadComplete = true
 	v.Ops.Jobs = x.Items
+	filters := q.Values()
+	if q.Limit == 25 {
+		filters.Del("limit")
+	}
+	v.Ops.JobFilters = filters.Encode()
+	var ids []string
+	for _, job := range x.Items {
+		ids = append(ids, job.Node)
+	}
+	if len(ids) > 0 {
+		v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, ids)
+	}
+	if paths, err := p.backup.store.DeliveryPreview(ctx, q.Node); err == nil {
+		v.Ops.Delivery = &paths
+	}
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.render(w, r, v, 200)
 }
+
+// The only return target is the local job list. Rebuild its filters from
+// validated fields instead of accepting a return URL.
+func jobHistory(r *http.Request) string {
+	if filters := r.URL.Query().Get("history"); filters != "" {
+		values, e := url.ParseQuery(filters)
+		if q, err := parseOperationQuery(values, e, "jobs"); err == nil {
+			v := q.Values()
+			if q.Limit == 25 {
+				v.Del("limit")
+			}
+			return v.Encode()
+		}
+	}
+	return ""
+}
+
 func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "job")
 	if !ok {
@@ -464,11 +499,17 @@ func (p *panel) operationalJob(w http.ResponseWriter, r *http.Request, s panelSe
 		p.fail(w, r, v, "job", err)
 		return
 	}
+	v.Ops.JobFilters = jobHistory(r)
 	if j.Command.Path != nil {
-		p.redirect(w, r, pathPage+"/"+url.PathEscape(j.Command.Path.RunID))
+		target := pathPage + "/" + url.PathEscape(j.Command.Path.RunID)
+		if v.Ops.JobFilters != "" {
+			target += "?history=" + url.QueryEscape(v.Ops.JobFilters)
+		}
+		p.redirect(w, r, target)
 		return
 	}
 	v.Ops.Job = &j
+	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, []string{j.Command.Node})
 	if j.Command.Action == "inspect" {
 		v.Ops.PickerIntent = lifecycleSuggestion(r.URL.Query().Get("intent"))
 	}

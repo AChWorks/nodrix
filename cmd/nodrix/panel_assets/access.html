@@ -5,8 +5,21 @@
 <section class="card">
 <h2>{{t .Lang "access_listener"}}</h2>
 {{with .Access.Machine}}
-<p><strong>{{t $.Lang (or .State "access_disabled")}}</strong> {{with .Bound}}<bdi class="mono">{{.}}</bdi>{{end}}
-{{if .Stage}}<bdi class="mono">{{.Stage}} {{.Class}}</bdi>{{end}}</p>
+<dl>
+<dt>{{t $.Lang "access_unit"}}</dt><dd>{{with .Unit}}<bdi dir="ltr" class="mono">{{.}}</bdi>{{else}}{{t $.Lang "access_unit_unknown"}}{{end}}</dd>
+<dt>{{t $.Lang "access_config_file"}}</dt><dd>{{t $.Lang (or .Configuration "access_config_unknown")}}{{with .Restart}} · {{t $.Lang .}}{{end}}</dd>
+<dt>{{t $.Lang "access_live"}}</dt><dd><strong>{{if or (not .State) (eq .State "access_disabled")}}{{t $.Lang "access_live_disabled"}}{{else}}{{t $.Lang .State}}{{end}}</strong> {{with .Bound}}<bdi class="mono">{{.}}</bdi>{{end}}
+{{if .Stage}}<bdi class="mono">{{.Stage}} {{.Class}}</bdi>{{end}}</dd></dl>
+{{if .Endpoint}}
+<div class="two-col">
+{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "api-endpoint" "label" "access_api_endpoint" "command" (printf "%s/v1/api" .Endpoint) "rows" 1)}}
+{{template "onboarding_copy_command" (dict "lang" $.Lang "id" "mcp-endpoint" "label" "access_mcp_endpoint" "command" (printf "%s/mcp" .Endpoint) "rows" 1)}}
+</div>
+<p class="sub">{{t $.Lang "access_endpoint_help"}}</p>{{end}}
+<p>{{t $.Lang "access_observed"}}</p><dl>
+<dt>API</dt><dd>{{template "access_observation" (dict "lang" $.Lang "call" .API)}}</dd>
+<dt>MCP</dt><dd>{{template "access_observation" (dict "lang" $.Lang "call" .MCP)}}</dd>
+</dl><p class="sub">{{t $.Lang "access_observation_help"}}</p>
 {{if and .Listen (ne .Listen .Bound)}}<p>{{t $.Lang "access_configured"}} <bdi class="mono">{{.Listen}}</bdi></p>{{end}}
 <p class="sub">{{t $.Lang "access_listener_help"}}</p>
 <details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "daily_tls"}}</summary>
@@ -75,11 +88,33 @@ MCP · Streamable HTTP · /mcp</pre>
 {{template "expiry_picker" (dict "lang" $.Lang "expiry" .Expiry "custom" .CustomExpiry)}}
 <p class="sub">{{t $.Lang "access_grant_help"}}</p>
 <fieldset><legend>{{t $.Lang "access_grants"}}</legend>
+<noscript>
+<label>{{t $.Lang "access_lookup"}}<input name="grant_lookup" value="{{.Lookup}}" dir="auto"></label>
+<button type="submit" name="grant_intent" value="search" formnovalidate>{{t $.Lang "show"}}</button>
+{{with $.Access.Choices}}<ul>
+{{range .Nodes}}<li>{{if ne .Name .ID}}<bdi>{{.Name}}</bdi> · {{end}}<bdi dir="ltr">{{.ID}}</bdi></li>{{end}}
+{{range .Resources}}<li><bdi dir="ltr">{{.Node}}</bdi> · <bdi dir="ltr">{{.Resource}}</bdi></li>{{end}}
+{{if not (or .Nodes .Resources)}}<li>{{t $.Lang "access_no_choices"}}</li>{{end}}
+</ul>{{if .More}}<p>{{t $.Lang "access_refine"}}</p>{{end}}{{end}}
+</noscript>
 <div data-repeat-list>{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" .)}}{{end}}</div>
 <template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template>
+<noscript><button type="submit" name="grant_intent" value="add" formnovalidate>{{t $.Lang "access_add_grant"}}</button></noscript>
 <button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t $.Lang "access_add_grant"}}</button>
 </fieldset>
-{{template "access_choices" (dict "lang" $.Lang "operations" $.Access.Operations "catalogs" $.Access.Catalogs)}}
+{{template "access_choices" (dict "lang" $.Lang "operations" $.Access.Operations "catalogs" $.Access.Catalogs "choices" $.Access.Choices)}}
+<details class="technical-details" id="test-permissions" {{if .Match}}open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "access_test"}}</summary>
+<p>{{t $.Lang "access_test_help"}}</p>
+<div class="two-col">
+{{template "access_choice_field" (dict "label" (t $.Lang "access_operation") "list" "access-operations" "name" "test_operation" "value" .Scope.Operation)}}
+{{template "access_choice_field" (dict "label" (t $.Lang "access_node") "list" "access-nodes" "name" "test_node" "value" .Scope.Node)}}
+{{template "access_choice_field" (dict "label" (t $.Lang "access_resource") "list" "access-resources" "name" "test_resource" "value" .Scope.Resource)}}
+{{template "access_choice_field" (dict "label" (t $.Lang "access_native_action") "list" "access-actions" "name" "test_action" "value" .Scope.Action)}}
+</div>
+<button type="submit" name="grant_intent" value="test" formnovalidate formaction="/settings/access/preview#test-permissions">{{t $.Lang "access_test"}}</button>
+{{with .Match}}<p role="status"><strong>{{t $.Lang .}}</strong></p>{{end}}
+</details>
 <p class="sub">{{t $.Lang "access_before_issue"}}</p>
 <button class="primary" type="submit">{{t $.Lang "access_prepare"}}</button>
 </form>
@@ -103,8 +138,8 @@ MCP · Streamable HTTP · /mcp</pre>
 <option value="*" data-actions="{{(grantActions "*").Values}}" data-allow-empty="true">{{t .lang "access_all_operations"}}</option>
 </datalist>
 <datalist id="access-actions" data-first="{{t .lang "grant_first"}}" data-choose="{{t .lang "grant_choose_action"}}" data-none="{{t .lang "grant_no_action"}}">{{range (grantActions "*").ValuesList}}<option value="{{.}}"></option>{{end}}<option value="*">{{t .lang "access_all_actions"}}</option></datalist>
-<datalist id="access-nodes"><option value="*">{{t .lang "access_all_nodes"}}</option></datalist>
-<datalist id="access-resources">{{range .catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}<option value="*">{{t .lang "access_all_resources"}}</option></datalist>
+<datalist id="access-nodes">{{with .choices}}{{range .Nodes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}<option value="*">{{t .lang "access_all_nodes"}}</option></datalist>
+<datalist id="access-resources">{{with .choices}}{{range .Resources}}<option value="{{.Resource}}">{{.Node}}</option>{{end}}{{end}}{{range .catalogs}}<option value="backup_catalog:{{.ID}}">{{.Path}}</option>{{end}}<option value="*">{{t .lang "access_all_resources"}}</option></datalist>
 {{end}}
 {{define "access_choice_field"}}
 <div data-grant-picker><label>{{.label}}<span class="suggestion-control" dir="ltr">
@@ -125,4 +160,9 @@ MCP · Streamable HTTP · /mcp</pre>
 {{end}}
 {{define "access_grants_summary"}}
 {{if .grants}}<details data-grant-summary><summary>{{template "panel_icon" "chevron-right"}}{{t .lang "access_grants"}} · <bdi>{{len .grants}}</bdi></summary><p class="sub">{{t .lang "access_scope_help"}}</p>{{range .grants}}<dl class="record"><dt>{{t $.lang "access_operation"}}</dt><dd>{{if eq .Operation "*"}}{{t $.lang "access_all_operations"}}{{else}}{{accessOperationLabel $.lang .Operation}}{{end}} · <bdi dir="ltr">{{.Operation}}</bdi></dd><dt>{{t $.lang "access_node"}}</dt><dd>{{if eq .Node "*"}}{{t $.lang "access_all_nodes"}}{{else}}<bdi dir="ltr">{{.Node}}</bdi>{{end}}</dd><dt>{{t $.lang "access_resource"}}</dt><dd>{{if eq .Resource "*"}}{{t $.lang "access_all_resources"}}{{else}}<bdi dir="ltr">{{.Resource}}</bdi>{{end}}</dd><dt>{{t $.lang "access_native_action"}}</dt><dd>{{if eq .Action "*"}}{{t $.lang "access_all_actions"}}{{else if .Action}}<bdi dir="ltr">{{.Action}}</bdi>{{else}}{{t $.lang "access_no_action"}}{{end}}</dd></dl>{{end}}</details>{{else}}{{t .lang "access_no_grants"}}{{end}}
+{{end}}
+
+{{define "access_observation"}}
+{{with .call}}<bdi dir="ltr">{{.Actor}}</bdi>{{with .Connection}} · <bdi dir="ltr">{{.}}</bdi>{{end}} · {{$label := accessOperationLabel $.lang .Operation}}{{if ne $label .Operation}}{{$label}} {{end}}<bdi dir="ltr" class="mono">{{.Operation}}</bdi> · <bdi>{{date .At}}</bdi>
+{{else}}{{t .lang "access_unobserved"}}{{end}}
 {{end}}

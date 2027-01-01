@@ -154,14 +154,47 @@ func (tile OverviewConnectionTile) LocalReady() bool {
 	})
 }
 
+// Issue returns the most recently observed application problem in this
+// snapshot. Keep all directions in Samples, including missing observations.
+func (tile OverviewConnectionTile) Issue() *ConnectionCheck {
+	var latest *ConnectionCheck
+	for i := range tile.Samples {
+		c := &tile.Samples[i].Check
+		if checkSignal(*c) == "issue" && (latest == nil || c.ObservedAt.After(latest.ObservedAt)) {
+			latest = c
+		}
+	}
+	return latest
+}
+
+// DeliveryPreview shares the existing connection list projection with the
+// owner's job history. No telemetry, measurement comparisons or per-job reads.
+func (s *Store) DeliveryPreview(ctx context.Context, node string) (BrowsePage[OverviewConnectionTile], error) {
+	page, err := s.ListConnections(ctx, BrowseQuery{State: "active", Node: node, Limit: s.operatingDefaults().ConnectionPreview})
+	out := BrowsePage[OverviewConnectionTile]{AsOf: page.AsOf, NextCursor: page.NextCursor}
+	if err != nil {
+		return out, err
+	}
+	for _, row := range page.Items {
+		tile := OverviewConnectionTile{Kind: row.Kind, ID: row.ID, Name: row.Name}
+		for _, check := range row.Checks {
+			if check.Layer == "application" && checkSignal(check) == "issue" {
+				tile.Samples = append(tile.Samples, DeliverySamples{Check: check})
+			}
+		}
+		if tile.Issue() != nil {
+			out.Items = append(out.Items, tile)
+		}
+	}
+	return out, nil
+}
+
 // Count affected preview paths once, including a mixed result only if
 // an application check actually observed a problem.
 func (o MonitoringOverview) DeliveryIssues() int {
 	n := 0
 	for _, tile := range o.ConnectionPreview {
-		if tile.Delivery == "issue" || slices.ContainsFunc(tile.Samples, func(s DeliverySamples) bool {
-			return checkSignal(s.Check) == "issue"
-		}) {
+		if tile.Delivery == "issue" || tile.Issue() != nil {
 			n++
 		}
 	}

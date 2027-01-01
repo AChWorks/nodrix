@@ -189,6 +189,7 @@ func (p *panel) connectionDetail(ctx context.Context, v *panelPage, kind, id str
 		return err
 	}
 	v.Ops.Connection = &x
+	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, x.Nodes)
 	v.Ops.ReadComplete = true
 	v.Ops.ConnectionStatus = status
 	if status != nil {
@@ -375,13 +376,23 @@ func (p *panel) connectionNodeOptions(w http.ResponseWriter, r *http.Request, s 
 			return
 		}
 	}
-	// Project only node IDs, not complete inventory or private metadata.
+	// Owner grant pickers can display a name beside the authoritative ID.
+	// Keep human pickers ID-only and omit all other inventory and labels.
 	result := struct {
-		Items      []string `json:"items"`
-		NextCursor string   `json:"next_cursor,omitempty"`
+		Names      map[string]string `json:"names,omitempty"`
+		Items      []string          `json:"items"`
+		NextCursor string            `json:"next_cursor,omitempty"`
 	}{Items: make([]string, 0, len(page.Items)), NextCursor: page.NextCursor}
 	for _, n := range page.Items {
 		result.Items = append(result.Items, n.Node)
+		if s.Human == nil {
+			if name := panelNodeName(n); name != n.Node {
+				if result.Names == nil {
+					result.Names = make(map[string]string)
+				}
+				result.Names[n.Node] = name
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(result)

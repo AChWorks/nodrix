@@ -107,8 +107,15 @@ For automatic cleanup, review the catalog, limits and check interval separately.
 
 Keep each private `.nodrix-retention-*` timer with its catalog. A missing timer means first use. An interrupted check or a clock that moved backwards defers cleanup for a full interval when the Controller restarts. If the timer cannot be read or validated, inspect the Controller diagnostics and restore the protected catalog before the next check. Timer files do not prove deletion. Use the operation history to inspect outcomes.
 
-Backups shows observed local file sizes independently of delivery. The
-verification timestamp links to a catalog import receipt. Opening a local
+Backups shows observed local file sizes independently of delivery.
+**Removed by cleanup** links to the cleanup operation and shows the time
+of the recorded removal. It requires an absent file and a durable removal
+result for that backup ID, completion time and exact archive metadata.
+A valid item can survive an interrupted run. A preview, unavailable
+history or an absent ZIP alone leaves the cause unknown. Cleanup retains
+catalog and delivery history. Verify any separately stored copy before use.
+
+The verification timestamp links to a catalog import receipt. Opening a local
 archive for import or download checks it again. Choose a catalog, local ZIP
 or uploaded ZIP set on Restore, then review the target and writer evidence.
 An import does not switch writers.
@@ -128,6 +135,12 @@ nodrix panel recovery -config "$PANEL" \
 ```
 
 The destination configuration is optional at launch and can be selected later.
+Review the snapshot time and scope, omitted observations, database roles,
+occupancy and time of the plan before confirming. Keep later source changes,
+independent archives and Agent state protected. Reconcile role mappings
+and restore privileges on the destination. The displayed UID identifies the
+panel process. Verify the actual Controller service account, socket and file
+access separately. Refresh stale findings by creating a new plan.
 Sign in as the locally provisioned owner. Choose a complete ZIP, all
 independently downloaded ZIP parts, or explicit server-local paths. The
 verified assembled ZIP is saved under private panel state. Review the native
@@ -397,6 +410,17 @@ selected verified state, never automatic data replacement or pending-effect
 replay.
 
 ## 4. Migrate each Agent independently
+
+Read each node separately on the plan page. Preparation on an isolated Agent
+remains unknown at the destination until the bound artifact is accepted.
+The handover time and the latest authenticated contact for this writer are
+separate observations. For each admitted, contacted node, **Verified payload**
+shows positive receiver measurements from its latest Network Test submitted
+after admission to this writer. It names the run, direction, bytes and capture
+time. An incomplete or unqualified direction stays unverified. Check the
+selected application and every required route separately. The recovery panel
+does not run a test or start a service. Use Network Tests on the selected
+destination Controller to review measurements.
 
 For each available node, select its actual configuration and stopped Journal.
 Keep data-plane services running independently. Prepare a replacement Agent

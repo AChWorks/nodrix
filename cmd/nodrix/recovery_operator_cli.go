@@ -136,7 +136,7 @@ func runRecoveryCommand(ctx context.Context, args []string, in io.Reader, out, p
 		}
 		return createOperatorPlan(ctx, *archive, *configPath, *agentPath, *plan, controller.NativeDumpProfile{Executable: *restore, Service: *service, ServiceFile: *serviceFile}, *psql, uid, out)
 	case "status":
-		return inspectOperatorRecovery(ctx, *plan, *configPath, rec, out)
+		return inspectOperatorRecovery(ctx, *plan, *configPath, rec, out, false)
 	case "apply", "resume":
 		return applyOperatorRecovery(ctx, action, *archive, *configPath, *plan, rec, *scratch, *confirm, *reconciled, out)
 	case "node backup":

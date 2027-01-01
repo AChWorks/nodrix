@@ -1846,3 +1846,10 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
  .ov-board .section-head > .pulse-state { order:1; flex-basis:100% }
  .ov-board .pulse-history small bdi[dir=ltr] { display:inline-block }
 }
+
+.path-symptom, .path-attention { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); min-width:0; white-space:normal; overflow-wrap:anywhere }
+.path-attention { padding-block:var(--s2); border-block-start:1px solid var(--line) }
+.path-attention .path-symptom { flex:1 1 24rem }
+.path-attention > *, .path-symptom > * { min-width:0; max-width:100% }
+.path-evidence { white-space:normal; overflow-wrap:anywhere; min-width:0 }
+.path-evidence bdi, .op-history details bdi { user-select:all }

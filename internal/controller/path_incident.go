@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -21,6 +22,56 @@ func (p PathIncidentScope) valid() bool {
 	return validConnectionKind(p.Kind) && protocol.ValidID(p.ID) && p.Revision > 0
 }
 
+// AlertPath is an optional owner review choice. Do not infer membership
+// from an endpoint address or a connection name.
+type AlertPath struct {
+	Scope PathIncidentScope
+	Name  string
+}
+
+func (s *Store) AlertPaths(ctx context.Context, sel ProbeHealthSelection) ([]AlertPath, error) {
+	tx, _, err := beginBrowse(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := readProbeDefinitionRows(ctx, tx, sel.Node, s.writerGeneration, protocol.TelemetryProbePrefix+sel.ID, "", "", "", 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != 1 || !rows[0].Active {
+		return nil, nil
+	}
+	row := rows[0]
+	c := row.Actual
+	if c == nil || c.Effective == nil || c.EffectiveOrigin() != sel.Origin || c.EffectiveRevision() != sel.Revision {
+		return nil, nil
+	}
+	spec := c.Effective.Spec
+	if spec.PathRef == nil || spec.Layer != "application" {
+		return nil, nil
+	}
+	rev, err := strconv.ParseInt(spec.PathRef.Revision, 10, 64)
+	if err != nil || rev <= 0 {
+		return nil, nil
+	}
+	var paths []AlertPath
+	for _, kind := range []string{connectionGroup, connectionWorkflow} {
+		if row.binding != nil && row.binding.Kind != kind {
+			continue
+		}
+		scope := PathIncidentScope{Kind: kind, ID: spec.PathRef.ID, Revision: rev}
+		path, e := s.incidentConnection(ctx, tx, scope)
+		if e != nil {
+			return nil, e
+		}
+		if path.row.ID != "" && matchesConnectionCheck(path.row, probeMembers(kind, path.members, row.binding), sel.Node, spec) {
+			paths = append(paths, AlertPath{scope, path.row.Name})
+		}
+	}
+	return paths, tx.Commit(ctx)
+}
+
 type incidentConnection struct {
 	row     ConnectionSummary
 	members []CreationPairMember
@@ -34,7 +85,7 @@ func (s *Store) incidentConnection(ctx context.Context, tx pgx.Tx, p PathInciden
 	if err != nil {
 		return incidentConnection{}, err
 	}
-	if d.CurrentRevision != p.Revision || d.Retired {
+	if d.CurrentRevision != p.Revision || d.Retired || !s.currentCheckMembers(m) {
 		return incidentConnection{}, nil
 	}
 	return incidentConnection{d.ConnectionSummary, m}, nil

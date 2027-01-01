@@ -68,19 +68,20 @@
 <div data-board="connections">
 {{if gt (countTotal .Connections) (len .ConnectionPreview)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .ConnectionPreview) (countTotal .Connections)}} <a href="/connectivity/connections?state=active">{{t $.Lang "ov_all"}}</a></div>{{end}}
 {{if .ConnectionPreview}}{{end}}
-{{$traffic:=false}}{{range .ConnectionPreview}}{{if .Traffic}}{{$traffic = true}}{{end}}{{end}}
 {{if .ConnectionPreview}}<div class="table-wrap"><table><thead><tr>
-<th>{{t $.Lang "ov_tunnel"}}</th><th>{{t $.Lang "ov_delivery"}}</th><th>{{t $.Lang "qt_stability"}}</th><th>{{t $.Lang "qt_measured"}}</th>{{if $traffic}}<th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th>{{end}}<th>{{t $.Lang "ov_evidence"}}</th>
+<th>{{t $.Lang "ov_tunnel"}}</th><th>{{t $.Lang "ov_delivery"}}</th><th>{{t $.Lang "qt_measured"}}</th><th>{{t $.Lang "ov_evidence"}}</th>
 </tr></thead><tbody>{{range .ConnectionPreview}}
 <tr data-state="{{.State}}" data-delivery="{{.Delivery}}" data-local-ready="{{.LocalReady}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
-<td><span class="pulse-state" data-signal="{{.Delivery}}">{{t $.Lang (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span></td>
-<td><a class="pulse-history" href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}" title="{{t $.Lang "qt_detail"}} · {{or .Name .ID}}">{{range .Samples}}
+<td>{{if .Issue}}{{template "path_issue" (dict "lang" $.Lang "tile" .)}}{{else}}<span class="pulse-state" data-signal="{{.Delivery}}">{{t $.Lang (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span>{{end}}</td>
+<td><div class="pulse-pair">{{template "pulse_speed" (dict "lang" $.Lang "base" "/monitoring" "rows" .Latest)}}</div></td>
+<td><details class="path-evidence"><summary>{{t $.Lang "qt_stability"}} · {{t $.Lang "ov_evidence"}}</summary>
+<bdi dir="ltr">{{.Kind}}:{{.ID}}</bdi>
+<a class="pulse-history" href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}" title="{{t $.Lang "qt_detail"}} · {{or .Name .ID}}">{{range .Samples}}
 <span class="pulse-strip" dir="ltr" title="{{.Check.ID}} · {{t $.Lang "qt_samples"}}">{{range .Outcomes}}<i data-outcome="{{.}}" aria-hidden="true"></i>{{end}}</span>
 <small>{{if .Outcomes}}<bdi dir="ltr">{{.Successful}} / {{len .Outcomes}}</bdi> {{t $.Lang "qt_pass"}} · {{end}}<bdi>{{.Check.ID}}</bdi>{{if not .Check.ObservedAt.IsZero}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi>{{end}}</small>
-{{else}}{{t $.Lang "qt_detail"}}{{end}}</a></td>
-<td><div class="pulse-pair">{{template "pulse_speed" (dict "lang" $.Lang "base" "/monitoring" "rows" .Latest)}}</div></td>
-{{if $traffic}}<td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Ingress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td><td>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · {{overviewMbps .Egress}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</td>{{end}}
-<td>{{template "connection_local_checks" (dict "lang" $.Lang "evidence" .NativeEvidence)}}<small class="pulse-meta"><a data-recorded href="{{connectionLink false .Kind .ID}}">{{t $.Lang "ov_recorded"}} · {{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></small></td></tr>{{end}}
+{{else}}{{t $.Lang "qt_detail"}}{{end}}</a>{{if .Traffic}}<div>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · Rx · {{if .Ingress}}{{overviewMbps .Ingress}} Mbps{{else}}{{t $.Lang "ov_gap"}}{{end}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</div><div>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · Tx · {{if .Egress}}{{overviewMbps .Egress}} Mbps{{else}}{{t $.Lang "ov_gap"}}{{end}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</div>{{end}}
+{{template "connection_local_checks" (dict "lang" $.Lang "evidence" .NativeEvidence)}}<small class="pulse-meta"><a data-recorded href="{{connectionLink false .Kind .ID}}">{{t $.Lang "ov_recorded"}} · {{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></small>
+</details></td></tr>{{end}}
 </tbody></table></div><div class="pulse-key"><span>{{t $.Lang "qt_samples"}}</span><span class="pulse-state" data-signal="observed">{{t $.Lang "qt_pass"}}</span><span class="pulse-state" data-signal="issue">{{t $.Lang "path_result_issue"}}</span><span class="pulse-state" data-signal="unconfirmed">{{t $.Lang "path_result_unconfirmed"}}</span><span class="pulse-state">{{t $.Lang "unknown"}}</span></div>
 <small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
 <div data-board="fleet" data-overview-capacity>
@@ -254,6 +255,12 @@
 {{else if eq .Page "path_detail"}}{{template "path_detail" .}}
 {{else if eq .Page "operations"}}
 <div class="page-head section-head"><div><h1>{{t .Lang "operations"}}</h1><p>{{t .Lang "op_history"}}</p></div><a class="button primary" href="/operations/new?node={{.Ops.Query.Node}}">{{t .Lang "operation_new"}}</a></div>
+{{with .Ops.Delivery}}{{if or .Items .NextCursor}}<section class="card"><div class="section-head"><h2>{{t $.Lang "ov_issues"}}</h2><a href="/connectivity/connections?state=active&amp;node={{$.Ops.Query.Node}}">{{t $.Lang "ov_all"}}</a></div>
+<p>{{t $.Lang "ov_today"}} · <bdi dir="ltr">{{date .AsOf}}</bdi></p>
+{{range .Items}}<div class="path-attention"><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a>
+{{template "path_issue" (dict "lang" $.Lang "tile" .)}}
+<details><summary>{{t $.Lang "ov_evidence"}}</summary><bdi dir="ltr">{{.Kind}}:{{.ID}}</bdi>
+{{range .Samples}}{{with .Check}}<div><bdi dir="ltr">{{.ID}} · {{.Node}} → {{.Target}}</bdi> · {{t $.Lang .State}} {{if not .ObservedAt.IsZero}}<bdi dir="ltr">{{date .ObservedAt}}</bdi>{{end}}</div>{{end}}{{end}}</details></div>{{end}}</section>{{end}}{{else}}{{if .Ops.ReadComplete}}<p>{{t .Lang "ov_tunnels"}} · {{t .Lang "read_unavailable"}}</p>{{end}}{{end}}
 {{template "operation_history" (dict "page" . "query" .Ops.Query "complete" .Ops.ReadComplete "jobs" .Ops.Jobs "next" .Ops.Next)}}
 <section class="card"><details><summary>{{t .Lang "ops_cli_reference"}}</summary><p>{{t .Lang "ops_cli_reference_help"}}</p><pre dir="ltr">nodrix
 nodrix controller
@@ -263,7 +270,7 @@ nodrix ops -help</pre></details></section>
 <div class="page-head"><h1>{{t .Lang "configuration_apply"}}</h1><a class="back-link" href="{{if .Human}}/human/jobs{{else}}/operations{{end}}/{{.Ops.Job.Command.ID}}">{{t .Lang "details"}}</a></div>
 {{template "native_configuration_edit" (dict "page" . "job" .Ops.Job)}}
 {{else if eq .Page "job"}}
-{{if not .Ops.Job}}<div class="page-head"><h1>{{t .Lang "lookup_operation"}}</h1><p><bdi>{{.Ops.DraftID}}</bdi></p><a class="button" href="/operations/{{.Ops.DraftID}}">{{t .Lang "refresh"}}</a></div>{{end}}{{with .Ops.Job}}<div class="page-head"><a class="back-link" href="/operations?node={{.Command.Node}}">{{template "panel_icon" "chevron-right"}}{{t $.Lang "operations"}}</a><h1>{{t $.Lang .Command.Action}}</h1><p><bdi>{{.Command.Node}} · {{.Command.Resource.Key}}</bdi></p></div>
+{{if not .Ops.Job}}<div class="page-head"><h1>{{t .Lang "lookup_operation"}}</h1><p><bdi>{{.Ops.DraftID}}</bdi></p><a class="button" href="/operations/{{.Ops.DraftID}}">{{t .Lang "refresh"}}</a></div>{{end}}{{with .Ops.Job}}<div class="page-head"><a class="back-link" href="{{with $.Ops.JobFilters}}{{printf "/operations?%s" .}}{{else}}/operations?node={{.Command.Node}}{{end}}">{{template "panel_icon" "chevron-right"}}{{t $.Lang "operations"}}</a><h1>{{t $.Lang .Command.Action}}</h1><p><bdi>{{pathNodeName $.Ops.PathNodeNames .Command.Node}}</bdi> · <bdi dir="ltr">{{.Command.Resource.Key}}</bdi> · <bdi dir="ltr">{{.Command.ID}}</bdi></p></div>
 <div class="network-columns op-detail">
 {{$detail := ""}}{{with .Receipt}}{{$detail = .Detail}}{{end}}{{template "ops_job_result" (dict "page" $ "state" .State "receipt" .Receipt "detail" $detail)}}
 {{template "operation_trace" $}}</div>
@@ -342,3 +349,11 @@ nodrix ops -help</pre></details></section>
 {{end}}
 
 {{define "op_inspect_form"}}{{with .snapshot}}<form method="post" action="/connectivity/inspect" class="compact-form"><input type="hidden" name="csrf" value="{{$.page.CSRF}}"><input type="hidden" name="id" value="{{opID}}"><input type="hidden" name="node" value="{{$.row.Node}}"><input type="hidden" name="resource" value="{{$.row.Resource}}"><input type="hidden" name="fence" value="{{$.row.Fence}}"><input type="hidden" name="epoch" value="{{$.page.Ops.Epoch}}"><input type="hidden" name="writer_generation" value="{{$.page.Ops.WriterGeneration}}"><input type="hidden" name="source" value="{{$.source}}"><input type="hidden" name="operation" value="{{.OperationID}}">{{with $.page.Ops.PickerIntent}}<input type="hidden" name="intent" value="{{.}}">{{else}}<button type="submit">{{if eq $.source "central"}}{{t $.page.Lang "link_desired"}}{{else}}{{t $.page.Lang "link_returned"}}{{end}}</button>{{end}}{{if or (eq (engine $.row.Resource) "stl") (eq (engine $.row.Resource) "backhaul") (eq (engine $.row.Resource) "frp")}}<button type="submit" name="lifecycle" value="yes">{{t $.page.Lang "lifecycle_inspect"}}</button><small class="sub">{{t $.page.Lang "inventory_edit_help"}}</small>{{end}}</form>{{end}}{{end}}
+
+
+{{define "path_issue"}}{{$lang:=.lang}}{{with .tile}}
+<div class="path-symptom">{{with .Issue}}<span class="pulse-state" data-signal="issue">{{t $lang .State}}{{with .HTTPStatus}} · HTTP {{.}}{{end}}</span>
+<bdi dir="ltr">{{.Node}} → {{.Target}}</bdi>
+{{if .ObservedAt.IsZero}}{{t $lang "ov_gap"}}{{else}}<bdi dir="ltr">{{date .ObservedAt}}</bdi>{{end}}{{end}}
+<a href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}">{{t $lang "ov_diagnose"}}</a></div>
+{{end}}{{end}}

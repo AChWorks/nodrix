@@ -96,10 +96,10 @@
 {{if eq .Page "node_add"}}
 <div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
 {{if not .Offline}}<div class="workspace-grid task-split"><section class="card node-methods"><h2>{{t .Lang "node_method_heading"}}</h2>
-<a class="method-choice" href="/node-onboarding/ssh">{{template "panel_icon" "connectivity"}}<span><strong>{{t .Lang "onboarding_ssh"}}</strong><small>{{t .Lang "node_method_connectivity"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
-<a class="method-choice" href="/node-onboarding/command">{{template "panel_icon" "operations"}}<span><strong>{{t .Lang "onboarding_command"}}</strong><small>{{t .Lang "node_method_operations"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
-<a class="method-choice" href="/nodes/register">{{template "panel_icon" "nodes"}}<span><strong>{{t .Lang "onboarding_existing"}}</strong><small>{{t .Lang "node_method_nodes"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
-<a class="method-choice" href="/node-onboarding/offline">{{template "panel_icon" "backup"}}<span><strong>{{t .Lang "onboarding_offline"}}</strong><small>{{t .Lang "node_method_backup"}}</small></span>{{template "panel_icon" "chevron-right"}}</a></section>
+<a class="method-choice" href="/node-onboarding/command">{{template "panel_icon" "operations"}}<span><strong>{{t .Lang "node_method_operations"}}</strong><small>{{t .Lang "onboarding_command"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/node-onboarding/ssh">{{template "panel_icon" "connectivity"}}<span><strong>{{t .Lang "node_method_connectivity"}}</strong><small>{{t .Lang "onboarding_ssh"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/nodes/register">{{template "panel_icon" "nodes"}}<span><strong>{{t .Lang "node_method_nodes"}}</strong><small>{{t .Lang "onboarding_existing"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+<a class="method-choice" href="/node-onboarding/offline">{{template "panel_icon" "backup"}}<span><strong>{{t .Lang "node_method_backup"}}</strong><small>{{t .Lang "onboarding_offline"}}</small></span>{{template "panel_icon" "chevron-right"}}</a></section>
 <section class="card"><h2>{{t .Lang "onboarding_before_start"}}</h2>
 <p>{{t .Lang "onboarding_agent_route"}}</p>
 <p>{{t .Lang "onboarding_ssh_trust_tip"}}</p>
@@ -187,6 +187,10 @@
 {{end}}
 {{end}}
 
+{{define "onboarding_stage"}}
+<li>{{t .lang .title}} · {{if .done}}<strong>{{t .lang "onboarding_confirmed"}}</strong>{{else}}{{t .lang "onboarding_unconfirmed"}}{{end}}</li>
+{{end}}
+
 {{define "onboarding_independent"}}
 <div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang .Page}}</h1><p>{{if eq .Page "onboarding_command"}}{{t .Lang "node_command_steps"}}{{else if eq .Page "onboarding_ssh"}}{{t .Lang "onboarding_ssh_help"}}{{else}}{{t .Lang "onboarding_offline_help"}}{{end}}</p></div>
 {{if and (not .Offline) .Onboarding.Independent}}
@@ -205,8 +209,8 @@
 <div class="field"><label for="independent-mirror">{{t .Lang "onboarding_mirror"}}</label><input id="independent-mirror" name="mirror_url" type="url" dir="ltr" value="{{$i.MirrorURL}}" placeholder="https://mirror.example.com/nodrix" aria-describedby="independent-mirror-help"><small id="independent-mirror-help" class="field-help">{{t .Lang "onboarding_mirror_help"}}</small></div>
 {{end}}
 {{if eq $i.Mode "command"}}{{template "independent_cert_expiry" (dict "Lang" .Lang "expiry" $i.CertificateExpiry)}}</div></details>{{end}}
-{{template "relay_picker" (dict "lang" .Lang "choices" $i.Choices "selected" $i.RelayKey "help" "relay_join")}}
-<details class="technical-details" {{if or $i.EnrollmentDialAddress $i.ManagementDialAddress}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "onboarding_alternate_route"}}</summary><div class="fields"><p class="sub">{{t .Lang "onboarding_alternate_route_help"}}</p>
+<details class="technical-details" {{if or .Error $i.RelayKey $i.EnrollmentDialAddress $i.ManagementDialAddress}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "onboarding_alternate_route"}}</summary><div class="fields">
+{{template "relay_picker" (dict "lang" .Lang "choices" $i.Choices "selected" $i.RelayKey "help" "relay_join")}}<p class="sub">{{t .Lang "onboarding_alternate_route_help"}}</p>
 {{if ne $i.Mode "offline"}}
 <div class="field"><label for="independent-enrollment-route">{{t .Lang "onboarding_enrollment_route"}}</label><input id="independent-enrollment-route" name="enrollment_dial_address" dir="ltr" value="{{$i.EnrollmentDialAddress}}" placeholder="relay.example.com:443" aria-describedby="independent-enrollment-route-help"><small id="independent-enrollment-route-help" class="field-help">{{t .Lang "onboarding_enrollment_route_help"}}</small></div>
 {{end}}
@@ -216,6 +220,7 @@
 {{if ne $i.Mode "command"}}{{template "independent_cert_expiry" (dict "Lang" .Lang "expiry" $i.CertificateExpiry)}}{{end}}
 {{if eq $i.Mode "ssh"}}
 <fieldset><legend>{{t .Lang "onboarding_target"}}</legend>
+<p>{{t .Lang "onboarding_ssh_trust_tip"}}</p>
 {{template "onboarding_profile_peer" (dict "lang" .Lang "prefix" "target" "peer" $i.Target "optional" false "observe" true "keyConfigured" .Onboarding.KeyConfigured)}}
 {{template "onboarding_fields" (dict "lang" .Lang "prefix" "target" "label" "onboarding_auth_mode" "keyConfigured" .Onboarding.KeyConfigured "dynamicChoices" true "choices" .Onboarding.TargetChoices)}}
 </fieldset>
@@ -241,9 +246,23 @@
 </div>
 {{if $i.Selections}}<section class="card"><h2>{{t .Lang "onboarding_command_status"}}</h2><ul class="plain-list">{{range $i.Selections}}<li><a href="/node-onboarding/{{$i.Mode}}/{{.ID}}"><bdi>{{.Node}}</bdi> · <bdi>{{.Version}}</bdi> · {{template "registration_expiry_display" (dict "lang" $.Lang "value" .Expiry)}}</a></li>{{end}}</ul></section>{{end}}
 {{else}}
-<section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}><div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>
-<dl><dt>{{t .Lang "node"}}</dt><dd><bdi>{{$i.Node}}</bdi></dd><dt>{{t .Lang "id"}}</dt><dd><bdi>{{$i.ID}}</bdi></dd><dt>{{t .Lang "onboarding_version"}}</dt><dd><bdi>{{$i.Version}}</bdi></dd>{{if ne $i.Mode "offline"}}<dt>{{t .Lang "onboarding_mirror"}}</dt><dd>{{if $i.MirrorURL}}<bdi>{{$i.MirrorURL}}</bdi>{{else}}{{t .Lang "onboarding_official_source"}}{{end}}</dd><dt>{{t .Lang "onboarding_enrollment_route"}}</dt><dd>{{if $i.EnrollmentDialAddress}}<bdi>{{$i.EnrollmentDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_direct_route"}}{{end}}</dd>{{end}}<dt>{{t .Lang "onboarding_management_route"}}</dt><dd>{{if $i.ManagementDialAddress}}<bdi>{{$i.ManagementDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_profile_route"}}{{end}}</dd><dt>{{t .Lang "onboarding_registration_expiry"}}</dt><dd>{{template "registration_expiry_display" (dict "lang" .Lang "value" $i.RegistrationExpiry)}}</dd><dt>{{t .Lang "onboarding_certificate_expiry"}}</dt><dd><bdi>{{$i.CertificateExpiry}}</bdi></dd></dl>
-{{if and $i.Cancelled (ne $i.State "onboarding_cancelled")}}<p class="sub">{{t .Lang "onboarding_invitation_cancelled"}}</p>{{end}}<p>{{t .Lang "onboarding_registration_wait"}}</p><div class="context-actions"><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}">{{t .Lang "refresh"}}</a>{{if eq $i.State "enrolled"}}<a class="button" href="/nodes/{{$i.Node}}">{{t .Lang "node"}}</a>{{end}}</div></section>
+<section class="card" {{if eq $i.Mode "ssh"}}data-ssh-receipt-url="/node-onboarding/ssh/{{$i.ID}}"{{end}}>
+<p hidden data-check-error data-enrollment-status="/node-onboarding/{{$i.Mode}}/{{$i.ID}}?lang={{.Lang}}" role="status">{{t .Lang "monitor_retry"}}</p>
+<div data-connection-live="enrollment-{{$i.Mode}}-{{$i.ID}}" aria-live="polite">
+<div class="section-head"><h2>{{t .Lang "onboarding_command_status"}}</h2><span class="status">{{t .Lang $i.State}}</span></div>
+<p>{{if and $i.NodeName (ne $i.NodeName $i.Node)}}<bdi>{{$i.NodeName}}</bdi> · {{end}}<bdi dir="ltr" class="mono">{{$i.Node}}</bdi>{{if not $i.Progress.RuntimeAt.IsZero}} · {{t .Lang "onboarding_runtime_at"}} <bdi dir="ltr">{{date $i.Progress.RuntimeAt}}</bdi>{{end}}</p>
+<ol>
+{{template "onboarding_stage" (dict "lang" .Lang "title" "onboarding_installed" "done" $i.Progress.Installed)}}
+{{template "onboarding_stage" (dict "lang" .Lang "title" "onboarding_registered" "done" $i.Progress.Registered)}}
+{{template "onboarding_stage" (dict "lang" .Lang "title" "onboarding_authenticated" "done" $i.Progress.Authenticated)}}
+{{template "onboarding_stage" (dict "lang" .Lang "title" "onboarding_ready" "done" $i.Progress.Ready)}}
+</ol>
+{{if and $i.Cancelled (ne $i.State "onboarding_cancelled")}}<p class="sub">{{t .Lang "onboarding_invitation_cancelled"}}</p>{{end}}
+{{with $i.Progress.Next}}<p>{{t $.Lang .}}</p>{{end}}
+{{if eq $i.State "enrolled"}}<a class="context-link" href="/nodes/{{$i.Node}}">{{t .Lang "node"}}</a>{{end}}
+</div>
+<details class="technical-details"><summary>{{t .Lang "details"}}</summary><p>{{t .Lang "onboarding_registration_wait"}}</p><dl><dt>{{t .Lang "id"}}</dt><dd><bdi>{{$i.ID}}</bdi></dd><dt>{{t .Lang "onboarding_version"}}</dt><dd><bdi>{{$i.Version}}</bdi></dd>{{if ne $i.Mode "offline"}}<dt>{{t .Lang "onboarding_mirror"}}</dt><dd>{{if $i.MirrorURL}}<bdi>{{$i.MirrorURL}}</bdi>{{else}}{{t .Lang "onboarding_official_source"}}{{end}}</dd><dt>{{t .Lang "onboarding_enrollment_route"}}</dt><dd>{{if $i.EnrollmentDialAddress}}<bdi>{{$i.EnrollmentDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_direct_route"}}{{end}}</dd>{{end}}<dt>{{t .Lang "onboarding_management_route"}}</dt><dd>{{if $i.ManagementDialAddress}}<bdi>{{$i.ManagementDialAddress}}</bdi>{{else}}{{t .Lang "onboarding_profile_route"}}{{end}}</dd><dt>{{t .Lang "onboarding_registration_expiry"}}</dt><dd>{{template "registration_expiry_display" (dict "lang" .Lang "value" $i.RegistrationExpiry)}}</dd><dt>{{t .Lang "onboarding_certificate_expiry"}}</dt><dd><bdi>{{$i.CertificateExpiry}}</bdi></dd></dl></details>
+<div class="context-actions"><a class="button" href="/node-onboarding/{{$i.Mode}}/{{$i.ID}}" {{if or $i.Command $i.Invitation}}target="_blank" rel="noopener"{{end}}>{{t .Lang "refresh"}}</a></div></section>
 {{if ne $i.Mode "offline"}}
 {{if eq $i.Mode "ssh"}}
 <section class="card"><h2>{{t .Lang "onboarding_ssh_status"}}</h2>

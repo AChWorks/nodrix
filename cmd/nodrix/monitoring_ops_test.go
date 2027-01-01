@@ -124,7 +124,7 @@ func TestOperatorJobScope(t *testing.T) {
 				var out bytes.Buffer
 				c := operatorConsole{lang: lang, out: &out}
 				raw, err := json.Marshal(v)
-				if err != nil || !c.operationSummary(action, raw) || !strings.Contains(out.String(), scope) || !strings.Contains(out.String(), cmd.ID) {
+				if err != nil || !c.operationSummary(action, raw) || !strings.Contains(out.String(), scope) || !strings.Contains(out.String(), cmd.ID) || !strings.Contains(out.String(), panelText(lang, "queued")) || (cmd.Path != nil && (!strings.Contains(out.String(), panelText(lang, cmd.Path.Role)) || !strings.Contains(out.String(), panelText(lang, cmd.Path.Direction.Direction)))) {
 					t.Fatalf("%s %s %s: %v %s", lang, action, scope, err, out.String())
 				}
 			}

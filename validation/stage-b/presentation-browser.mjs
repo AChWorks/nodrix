@@ -214,7 +214,10 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 failures.push({kind,lang,issue:"collection details unavailable"});
         }
         await checkNodePickerRetry(page, base, lang);
-        if (lang==="en") await checkOverviewDensity(page, base);
+        if (lang==="en") {
+            await checkOverviewDensity(page, base);
+            await checkOverviewReturn(page.context().browser(),base);
+        }
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         // Findings and path evidence lead, with the full contact and traffic
@@ -330,22 +333,25 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             });
             if (!fits) failures.push({lang,width,issue:"engine label split or overflowing"});
         }
-        // Settings now uses the same canonical route navigation instead of
-        // duplicate, full-width links to the same administrative tasks.
+        // The six canonical tabs are independent of General's status cards.
+        const destinations = ["/settings", "/settings/updates", "/settings/alerts",
+            "/settings/management", "/settings/users", "/settings/access"];
         for (const width of [390,1440,2400]) {
             await page.setViewportSize({width,height:900});
-            for (const [name,active] of [["settings","/settings"],["settings_management","/settings/management"],["owner_users","/settings/users"],["settings_access","/settings/access"]]) {
-                await page.goto(url(name,lang));
+            for (const active of destinations) {
+                const response=await page.goto(base+active+"?lang="+lang);
+                if(!response.ok()) failures.push({active,lang,width,issue:"settings route",status:response.status()});
+                await page.evaluate(()=>document.fonts.ready);
                 const settings=await page.locator("[data-settings-navigation]").evaluateAll(es=>es.map(nav=>({
                     paths:[...nav.querySelectorAll("a")].map(a=>a.getAttribute("href")),
                     current:[...nav.querySelectorAll('[aria-current="page"]')].map(a=>a.getAttribute("href")),
                     gap:nav.nextElementSibling.getBoundingClientRect().top-nav.getBoundingClientRect().bottom,
                     scroll:document.documentElement.scrollWidth
                 })));
-                if(settings.length!==1||JSON.stringify(settings[0].paths)!==JSON.stringify(["/settings","/settings/management","/settings/users","/settings/access"])||
+                if(settings.length!==1||JSON.stringify(settings[0].paths)!==JSON.stringify(destinations)||
                     JSON.stringify(settings[0].current)!==JSON.stringify([active])||settings[0].gap<8||settings[0].scroll>width+1)
-                    failures.push({name,lang,width,issue:"settings navigation and spacing",settings});
-                if (name==="settings") {
+                    failures.push({active,lang,width,issue:"settings navigation and spacing",settings});
+                if (active==="/settings") {
                     const local=page.locator("[data-settings-theme]");
                     const toggle=page.locator("#theme");
                     const readTheme=async()=>{
@@ -366,10 +372,12 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     if (await readTheme()===before) failures.push({lang,width,issue:"settings theme"});
                     await toggle.click();
                     if (await readTheme()!==before) failures.push({lang,width,issue:"shared theme"});
-                    if (await page.locator('main a[href^="/settings"]').count()!==4)
-                        failures.push({lang,width,issue:"duplicate settings navigation"});
+                    const cards=await page.locator("[data-daily-status] a").evaluateAll(ls=>ls.map(a=>a.getAttribute("href")));
+                    if(JSON.stringify(cards)!==JSON.stringify(["/settings/updates","/settings/alerts","/settings/access"]) ||
+                        await page.locator('main a[href^="/settings"]').count()!==destinations.length+cards.length)
+                        failures.push({lang,width,issue:"missing or duplicate settings links",cards});
                 }
-                if (name==="owner_users" && width>=1440) {
+                if (active==="/settings/users" && width>=1440) {
                     const y=await page.locator('input[name=account],#account-password').evaluateAll(fields=>
                         fields.slice(0,2).map(el=>el.getBoundingClientRect().top));
                     if (y.length!==2 || Math.abs(y[0]-y[1])>1)
@@ -1289,6 +1297,47 @@ export async function validateConnectionIntent(page, base, lang) {
               !await form.locator("[data-link-engine-required]").isVisible(),"explicit engine choice failed");
         await form.evaluate(f=>f.requestSubmit());
         check(await form.getAttribute("data-unblocked")==="true","valid resolved draft blocked");
+    }
+}
+
+// Canonical reads must retain the entry when the navigation script adopts
+// Quality and returns. A document fallback alone would mask lost state.
+export async function checkOverviewReturn(browser, base) {
+    for (const lang of ["en","fa"]) for (const size of [2,50]) for (const touch of [false,true]) {
+        const page = await browser.newPage({hasTouch:touch,viewport:{width:360,height:800}});
+        page.setDefaultTimeout(9000);
+        try {
+            const url = new URL("/overview?lang="+lang+"&inventory="+size,base).href;
+            await page.goto(url);
+            const act = async element => {
+                if (touch) await element.tap();
+                else { await element.focus(); await element.press("Enter"); }
+            };
+            const drawer = page.locator(".ov-tools details");
+            if (!await drawer.evaluate(x=>x.open)) await act(drawer.locator("summary"));
+            const name = "example-"+String(size).padStart(3,"0");
+            const input = drawer.locator("input");
+            await input.fill(name);
+            await act(drawer.locator("[data-exceptions]"));
+            const item = page.locator("[data-board=connections] tbody tr:visible");
+            if (await item.count()!==1 || !(await item.innerText()).includes("503")) throw Error("selection");
+            await act(item.locator(".path-evidence summary"));
+            if (!await item.locator(".pulse-history").isVisible()) throw Error("expand");
+            const link = item.locator(".path-symptom a");
+            if (!(await link.getAttribute("href")).includes(name)) throw Error("link");
+            await page.evaluate(()=>{ window.samePanel = true; });
+            await act(link);
+            await page.locator(".quality-form").first().waitFor({state:"attached"});
+            if (!await page.evaluate(()=>window.samePanel)) throw Error("unexpected document navigation");
+            await page.goBack();
+            await page.locator("[data-network-overview] .ov-tools").waitFor();
+            if (await input.inputValue()!==name || await item.count()!==1 ||
+                !await drawer.evaluate(x=>x.open) ||
+                await drawer.locator("[data-exceptions]").getAttribute("aria-pressed")!=="true" ||
+                await page.evaluate(()=>!window.samePanel || document.documentElement.scrollWidth>innerWidth+1))
+                throw Error("lost filter or overflow "+lang+size+touch);
+            console.log("RETURN_PASS",lang,size,touch);
+        } finally { await page.close(); }
     }
 }
 

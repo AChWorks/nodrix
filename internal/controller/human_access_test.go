@@ -266,13 +266,21 @@ func TestNativeHumanAccess(t *testing.T) {
 		t.Fatal("API credential admitted on MCP")
 	}
 	httpCall(mcToken, "node", accessNode{"node-a"}, 401)
+	if a, m := s.LastAccessCalls(); a != nil || m != nil {
+		t.Fatal("wrong channel or discovery recorded as a successful operation")
+	}
 	httpCall(apiToken, "node", accessNode{"node-a"}, 200)
+	lastAPI, _ := s.LastAccessCalls()
 	httpCall(apiToken, "node", accessNode{"node-b"}, 403)
 	mcpCall(msession, "node", accessNode{"node-a"}, true)
+	_, lastMCP := s.LastAccessCalls()
 	mcpCall(msession, "node", accessNode{"node-b"}, false)
 	webCall(session, "node", accessNode{"node-a"}, 200)
 	webCall(session, "node", accessNode{"node-b"}, 403)
 	httpCall(apiToken, "accounts_save", map[string]any{}, 404)
+	if a, m := s.LastAccessCalls(); a == nil || m == nil || a != lastAPI || m != lastMCP || a.Connection != api.ID || m.Connection != mc.ID || a.Actor != "human:"+account.ID || m.Actor != a.Actor {
+		t.Fatal("denied, unknown or web requests replaced verified channel evidence")
+	}
 	editGrants := func(next []AccessGrant) {
 		t.Helper()
 		v := account

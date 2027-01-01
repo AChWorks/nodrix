@@ -31,7 +31,10 @@ func (v AgentRuntimeIdentity) Validate() error {
 }
 
 type AgentRuntimeReport struct {
-	ManagedRelay bool `json:"managed_relay,omitempty"`
+	// Local executable lookup at this poll. Absent means unobserved. No
+	// path, invocation, route health or permission to start a test.
+	IPerf3Available *bool `json:"iperf3_available,omitempty"`
+	ManagedRelay    bool  `json:"managed_relay,omitempty"`
 	// Per-instance configuration digests qualify the exact owned listeners
 	// at this contact, not their future reachability or peer health.
 	RelayListeners map[string]string `json:"relay_listeners,omitempty"`

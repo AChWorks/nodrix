@@ -484,7 +484,7 @@ func (c *operatorConsole) dispatchChecked(a consoleAction, args []string, raw []
 	c.noteLocalResponse(err)
 	if err == nil {
 		if c.full && !a.prepare && !a.confirm && c.readSummary(a.action, result.Bytes()) {
-			return c.summaryPrompt(result.Bytes())
+			return c.summaryPrompt(a.action, result.Bytes())
 		}
 		if !c.full {
 			c.operationSummary(a.action, result.Bytes())

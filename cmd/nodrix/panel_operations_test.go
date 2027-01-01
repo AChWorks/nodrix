@@ -206,7 +206,11 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, p.get("/nodes?lang=en", 200), node)
 	p.get("/nodes/"+node+"?lang=fa", 200)
 	p.get("/nodes?lang=en", 200)
-	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?node=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
+	requirePanelText(t, p.get("/nodes?node="+url.QueryEscape(node), 200), node)
+	if bytes.Contains(p.get("/nodes?node=unused", 200), []byte("/nodes/"+node+"\"")) {
+		t.Fatal("node filter ignored")
+	}
+	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?unsupported=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
 		failed := p.get(path, 422)
 		requirePanelText(t, failed, "Read unavailable")
 		if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
@@ -293,6 +297,11 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		t.Fatal("committed request changed")
 	}
 	p.get("/operations/"+op.ID+"?lang=en", 200)
+	filtered := p.get("/operations?engine=address", 200)
+	requirePanelText(t, filtered, "/operations/"+op.ID+"?history=engine%3daddress")
+	back := p.get("/operations/"+op.ID+"?history=engine%3daddress", 200)
+	requirePanelText(t, back, "/operations?engine=address")
+	requirePanelText(t, back, "/operations/"+op.ID+"?history=engine%3daddress")
 	_, loc := p.post("/operations/submit", params, 303)
 	if loc != "/operations/"+op.ID {
 		t.Fatal("unexpected queue identity")
@@ -811,6 +820,16 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		_, jobLoc, _ := p.request("GET", "/operations/"+view.Children[0].Command.ID, "", nil, 303)
 		if jobLoc != pathLoc {
 			t.Fatal("child job did not link to parent run", jobLoc)
+		}
+		history := url.Values{"node": {node}, "state": {"queued"}, "since": {"2026-01-01T00:00:00Z"}, "cursor": {"retained"}}.Encode()
+		_, filteredRun, _ := p.request("GET", "/operations/"+view.Children[0].Command.ID+"?history="+url.QueryEscape(history), "", nil, 303)
+		target, e := url.Parse(filteredRun)
+		if e != nil || target.Path != pathLoc || target.Query().Get("history") != history {
+			t.Fatal("redirect lost history", filteredRun, e)
+		}
+		detail := html.UnescapeString(string(p.get(filteredRun, 200)))
+		if !strings.Contains(detail, "/operations?"+history) || !strings.Contains(detail, pathLoc+"?history=") || !strings.Contains(detail, "/operations?q="+runID) {
+			t.Fatal("filtered and run-specific links must coexist")
 		}
 		p.post(pathBase+"/"+runID+"/cancel", url.Values{}, 303)
 		view, err = store.PathRun(ctx, runID)

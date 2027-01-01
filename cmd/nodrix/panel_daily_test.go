@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -98,5 +100,40 @@ func TestDailyLogFilters(t *testing.T) {
 	}
 	if _, err := controller.ParseBrowseQuery("connections", "since=2026-12-01T00:00:00Z"); err == nil {
 		t.Error("unrelated query extended")
+	}
+}
+
+func TestMachineRestartEvidence(t *testing.T) {
+	t.Setenv("NODRIX_CONTROLLER_UNIT", "nodrix-test.service")
+	m := &backupManager{path: filepath.Join(t.TempDir(), "controller.json")}
+	p := &panel{backup: m}
+	write := func(data string) {
+		if err := os.WriteFile(m.path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"remote_access":{"enabled":true,"listen":"localhost:0","cert":"/private/crt","key":"/private/key"}}`)
+	if v := p.machineStatus(); v.Restart != "access_config_restart" || v.State != "access_disabled" || v.Unit != "nodrix-test.service" || v.Endpoint != "" {
+		t.Fatal(v)
+	}
+	if err := config(m.path, &m.current.config); err != nil {
+		t.Fatal(err)
+	}
+	m.observeMachineListener(machineListenerObservation{Bound: "127.0.0.1:9443"})
+	if v := p.machineStatus(); v.Restart != "access_config_same" || v.Endpoint != "https://localhost:9443" {
+		t.Fatal(v)
+	}
+	write("{}")
+	if v := p.machineStatus(); v.Restart != "access_config_restart" || v.Configuration != "access_disabled" || v.State != "daily_listener_bound" {
+		t.Fatal(v)
+	}
+	write("{")
+	if v := p.machineStatus(); v.Restart != "" || v.Configuration != "access_config_unknown" || v.State != "daily_listener_bound" {
+		t.Fatal(v)
+	}
+	for input, want := range map[string]string{"[::]:9443": "https://HOST:9443", "[::1]:9443": "https://[::1]:9443", "0.0.0.0:9443": "https://HOST:9443"} {
+		if got := machineEndpoint(input, input); got != want {
+			t.Fatal(input, got)
+		}
 	}
 }

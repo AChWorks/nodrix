@@ -1,3 +1,6 @@
+{{define "quality_check_alerts"}}
+{{range .alerts}}<small class="pulse-meta"><a href="{{incidentTimelineURL $.human .PolicyID .Revision .DomainKey}}">{{t $.lang "qt_check_alert"}} · <bdi dir="ltr">{{.PolicyID}}</bdi> · {{t $.lang (printf "monitoring_incident_state_%s" .State)}}</a> · {{t $.lang "qt_check_only"}}</small>{{end}}
+{{end}}
 {{define "quality"}}
 {{$l := .Lang}}{{$x := .Ops.Quality}}{{$base := monitoringBase .Human}}
 {{template "pulse_report" .}}
@@ -75,6 +78,7 @@
 <div class="table-wrap"><table><thead><tr><th>UTC</th><th>{{t $l "qt_success"}}</th><th>{{t $l "qt_pass"}}</th><th>{{t $l "qt_misses"}}</th><th>{{t $l "qt_missing"}}</th></tr></thead>
 <tbody>{{range .Hours}}<tr><td data-label="UTC"><bdi>{{date .Hour}}</bdi></td><td data-label="{{t $l "qt_success"}}">{{if .Probe.SuccessFraction}}<meter min="0" max="1" value="{{.Probe.SuccessFraction}}" aria-label="{{t $l "qt_attempts"}}"></meter> {{end}}<bdi>{{qualityValue .Probe.SuccessFraction 100 "%"}}</bdi></td><td data-label="{{t $l "qt_pass"}}">{{.Probe.Success}}</td><td data-label="{{t $l "qt_misses"}}"><bdi dir="ltr">{{.Probe.Failed}} / {{.Probe.Unanswered}}</bdi></td><td data-label="{{t $l "qt_missing"}}"><bdi dir="ltr">{{.Probe.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></td></tr>{{end}}</tbody></table></div></details>
 {{else}}<p class="sub">{{t $l "qt_no_samples"}}</p>{{end}}
+{{if $c.IncidentsAvailable}}{{template "quality_check_alerts" (dict "lang" $l "human" $.Human "alerts" .CheckAlerts)}}{{end}}
 {{if not $c.IncidentsAvailable}}<p class="sub">{{t $l "qt_hidden"}}</p>{{else if .Incidents}}
 <h3>{{t $l "monitoring_incidents"}}</h3><div class="table-wrap"><table><thead><tr><th>{{t $l "state"}}</th><th>{{t $l "qt_start"}}</th><th>{{t $l "qt_end"}}</th><th>{{t $l "qt_span"}}</th></tr></thead>
 <tbody>{{range .Incidents}}<tr><td data-label="{{t $l "state"}}">{{t $l (printf "qt_%s" .State)}}{{if .Partial}} · {{t $l "qt_partial"}}{{end}}<small class="sub"><bdi>{{.PolicyID}} · {{.ID}}</bdi></small></td><td data-label="{{t $l "qt_start"}}"><bdi>{{date .OpenedAt}}</bdi></td><td data-label="{{t $l "qt_end"}}">{{if .ResolvedAt}}<bdi>{{date .ResolvedAt}}</bdi>{{else}}—{{end}}</td><td data-label="{{t $l "qt_span"}}"><bdi dir="ltr">{{qualityValue .Seconds 1 " s"}}</bdi></td></tr>{{end}}</tbody></table></div>
@@ -123,6 +127,7 @@
 <small>{{t $l "qt_pass"}} <bdi>{{.Success}}</bdi> · {{t $l "qt_misses"}} <bdi dir="ltr">{{.Failed}} / {{.Unanswered}}</bdi></small>
 {{else if not .Hours}}<small class="pulse-meta">{{t $l "qt_no_samples"}}</small>{{end}}
 {{if or .Unknown .Gaps .Discontinuities}}<small class="pulse-meta">{{t $l "qt_missing"}} <bdi dir="ltr">{{.Unknown}} / {{.Gaps}} / {{.Discontinuities}}</bdi></small>{{end}}
+{{if $c.IncidentsAvailable}}{{template "quality_check_alerts" (dict "lang" $l "human" $.Human "alerts" .CheckAlerts)}}{{end}}
 {{if and $c.IncidentsAvailable (not .PolicyCount)}}<small class="pulse-meta">{{t $l "qt_no_policy"}}</small>{{end}}
 {{if and $c.IncidentsAvailable .PolicyCount}}<div class="pulse-incidents"><a href="{{$base}}?view=incidents">{{t $l "qt_incidents"}} · {{len .Incidents}}</a>
 {{range .Incidents}}<span class="status"><bdi>{{t $l (printf "qt_%s" .State)}}</bdi> · <bdi dir="ltr">{{date .OpenedAt}}</bdi></span>{{end}}</div>{{end}}

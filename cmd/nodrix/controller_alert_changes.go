@@ -46,6 +46,15 @@ func (m *backupManager) changeAlerts(ctx context.Context, revision string, q ale
 			if err != nil {
 				return err
 			}
+			if scope := q.Rule.Connection; scope != nil {
+				paths, e := m.store.AlertPaths(ctx, sel)
+				if e != nil {
+					return e
+				}
+				if !slices.ContainsFunc(paths, func(p controller.AlertPath) bool { return p.Scope == *scope }) {
+					return controller.ErrConflict
+				}
+			}
 			if reportedAlertProbe(row) != sel {
 				return panelError("alerts.probe", "The reported check changed. Reload and select its current revision.")
 			}

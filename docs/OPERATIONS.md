@@ -352,6 +352,9 @@ Check the operation ID before retrying an uncertain submission.
 Overview, node lists, connections, jobs and local adapter discovery
 offer a summary in full-screen mode for recognized responses. At the
 details prompt, `/json` displays the full response without a second request.
+On a full-screen jobs page, enter a displayed row number to read that
+exact job and receipt. This sends a separate read, retains the original
+operation ID and does not retry or modify the job.
 Line mode and `nodrix ops` retain the detailed output.
 
 In guided STL setup, enter plain IPv4 addresses for the underlay and
@@ -1805,6 +1808,16 @@ Preview 5 retains four **Add node** paths: **Install with command**,
 **SSH-assisted installation**, **Connect existing Agent**, and **Manual / Offline
 installation**. The independent flows require the matching release launcher and executable;
 Preview 1 does not provide them.
+
+In development builds, select the option matching your host access. For
+command, SSH and offline installs, enrollment status shows four independent
+observations. A successful SSH installer receipt or a matching Agent report
+confirms installation. Registration can arrive first. Authentication means
+the selected registration has joined. Management readiness also needs a
+recent report of that exact Agent build under the current writer. If the
+sequence stalls, verify the Agent service and Controller reachability.
+Live updates leave the one-time command in place. With JavaScript disabled,
+copy the command first and use **Refresh** to check the saved selection.
 
 For **Install with command**, select the Node, exact ordinary installation profile,
 optional registration expiry (R1 default Never expires) and (optionally)
@@ -4128,11 +4141,25 @@ For an uncertain submission, inspect the retained Client/revision before
 retrying. Preview 5 shows the configured listener address when enabled.
 Check Controller logs for startup failures.
 
-**After Preview 5** the page also shows local HTTPS setup steps and
-distinguishes a disabled listener, a pending observation, the actual
-bound address and a failed activation stage. On either build, verify
-the certificate and reachability from the client, then request the
-catalog and a granted read.
+**After Preview 5** compare HTTPS settings on disk with the active
+listener on this page. Review any pending changes and restart the selected
+Controller unit explicitly. Replacing certificate or key contents at the
+same paths also needs a restart. A successful bind supplies the actual
+port for the copyable API and MCP endpoints. Replace HOST or a local
+bind address with the certificate name trusted by your client. Verify
+trust and reachability from that client, then try a granted read. Each
+channel shows its latest successful authenticated operation in this
+process. Discovery and failed calls do not update this evidence. A past
+success cannot prove current permissions or client trust settings.
+
+Search by operation, node or resource. Without JavaScript, search the
+inventory, enter exact IDs and use **Add grant** for more rows.
+**Test draft permissions** checks one operation, node, resource and optional
+action against the proposed rows. It creates no credential and performs no
+operation. A match covers that scope only. A live request also needs a
+current credential and every additional scope and operational prerequisite.
+After confirmation, check the rotation or revocation notice and revision.
+Previously admitted work may still finish.
 
 ### Human accounts and linked API/MCP authority
 
@@ -4905,6 +4932,23 @@ application delivery. The read does not enqueue probes or effects.
 
 ### Connection application checks
 
+On Overview and the owner’s Operations page, the latest observed response
+problem on each affected preview path names the initiator, target and
+observation time. Expand the row for evidence or open Quality for the
+selected path. Operations shows current path issues for the selected node
+independently of the job history window, search and state. Both previews
+respect `operating.connection_preview`. Back restores the local Overview
+filters in browsers with history support. Job details link back to the
+filtered history. A missing reading differs from a measured zero.
+
+An active check alert in Quality follows the initiating node, check ID,
+origin and definition revision. It does not count towards path downtime.
+In Alerts, review a supported application check, select the matching
+connection and review its kind, ID and revision before confirming a path
+rule. Confirming the check alone keeps the rule check-only. The Controller
+rechecks the binding before saving. Neither a shared endpoint nor a
+matching display name transfers the incident to another path revision.
+
 In the owner panel, choose Monitoring during New Connection review or
 open Set up monitoring on an existing connection. Set up later preserves
 the connection-only workflow. On Preview 5, choose the method during
@@ -5570,6 +5614,17 @@ MTU observations do not measure path MTU.
 For overlapping runs on the same pair, a waiting connector takes priority
 over a later queued listener. This keeps single-slot Agents from waiting
 on opposite tests. The original coordination deadlines still apply.
+
+In development builds, select both nodes or enter their IDs in **New test**,
+then use **Check iperf3 on selected nodes** before reviewing the test. The
+panel reads the most recent authenticated report within the configured
+contact window. A missing or stale observation is unknown. The Agent
+checks executable availability during its regular poll without running
+iperf3. This advisory check neither reserves a listener nor blocks review.
+On an affected Debian node, install the client with `sudo apt-get install iperf3`
+and decline daemon startup. Verify the Agent's PATH or the configured
+absolute `path_workload.iperf3` override and execute permission, then check
+again after the next poll.
 
 The direct coordinated executor uses installed iperf3 and ss, one-off
 foreground processes, numeric endpoint and optional device binding. It

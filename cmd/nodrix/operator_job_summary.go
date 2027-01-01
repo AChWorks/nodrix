@@ -12,6 +12,14 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+func jobScopeLabel(lang, scope string) string {
+	parts := strings.Split(scope, ":")
+	if len(parts) == 4 && parts[0] == "path-run" && (parts[2] == "a_to_b" || parts[2] == "b_to_a") && (parts[3] == "sender" || parts[3] == "receiver") {
+		return panelText(lang, parts[2]) + " · " + panelText(lang, parts[3])
+	}
+	return ""
+}
+
 func (c *operatorConsole) operationSummary(action string, raw []byte) bool {
 	safe := func(s string) string { return strconv.QuoteToGraphic(s) }
 	switch action {
@@ -21,7 +29,18 @@ func (c *operatorConsole) operationSummary(action string, raw []byte) bool {
 			return false
 		}
 		c.line("Operations on this page:", "عملیات این صفحه:")
-		for _, job := range page.Items {
+		for i, job := range page.Items {
+			fmt.Fprintf(c.out, "%d. %s · %s", i+1, safe(panelText(c.lang, job.Action)), safe(panelText(c.lang, job.State)))
+			if label := jobScopeLabel(c.lang, job.Resource); label != "" {
+				fmt.Fprint(c.out, " · ", label)
+			}
+			if job.Observed != "" {
+				fmt.Fprintf(c.out, " · %s", safe(panelText(c.lang, job.Observed)))
+			}
+			if job.NextAction != "" {
+				fmt.Fprintf(c.out, " · %s", safe(panelText(c.lang, "daily_"+job.NextAction)))
+			}
+			fmt.Fprintln(c.out)
 			when := c.tr("unknown", "نامشخص")
 			if !job.CreatedAt.IsZero() {
 				when = job.CreatedAt.UTC().Format(time.RFC3339)
@@ -37,7 +56,11 @@ func (c *operatorConsole) operationSummary(action string, raw []byte) bool {
 			return false
 		}
 		c.line("Recorded operation:", "عملیات ثبت‌شده:")
+		fmt.Fprintln(c.out, safe(panelText(c.lang, job.Command.Action)), "·", safe(panelText(c.lang, job.State)))
 		fmt.Fprintf(c.out, "%s · %s · %s / %s · %s\n", safe(job.Command.Action), safe(job.Command.ID), safe(job.Command.Node), safe(job.Command.Scope()), safe(job.State))
+		if label := jobScopeLabel(c.lang, job.Command.Scope()); label != "" {
+			fmt.Fprintln(c.out, label)
+		}
 		if job.Receipt == nil {
 			c.line("No Agent receipt recorded; state alone does not establish a native effect.", "رسید Agent ثبت نشده است؛ وضعیت به‌تنهایی اجرای بومی را ثابت نمی‌کند.")
 		} else {
@@ -132,10 +155,19 @@ func (c *operatorConsole) pageCount(n int, cursor string) {
 	}
 }
 
-func (c *operatorConsole) summaryPrompt(raw []byte) error {
+func (c *operatorConsole) summaryPrompt(action string, raw []byte) error {
+	var page controller.BrowsePage[controller.OperationSummary]
+	if action == "jobs" {
+		_ = json.Unmarshal(raw, &page)
+	}
+	en, fa := "Enter to return · /json for details", "بازگشت با Enter · جزئیات با /json"
+	if len(page.Items) > 0 {
+		en = "Row number to inspect · " + en
+		fa = "شمارهٔ ردیف برای مشاهده · " + fa
+	}
 	fmt.Fprintln(c.out, terminalStatusLabel(c.tr("Response received.", "پاسخ دریافت شد."), "32", c.color))
 	for {
-		v, err := c.ask("Enter to return · /json for details", "بازگشت با Enter · جزئیات با /json", "")
+		v, err := c.ask(en, fa, "")
 		if err != nil {
 			return err
 		}
@@ -146,6 +178,14 @@ func (c *operatorConsole) summaryPrompt(raw []byte) error {
 			c.result(raw, nil)
 			return nil
 		default:
+			if len(page.Items) > 0 {
+				i, err := consoleNumber(v)
+				if err == nil && i >= 1 && i <= len(page.Items) && protocol.ValidID(page.Items[i-1].ID) {
+					return c.dispatch(consoleAction{action: "job"}, []string{"-socket", c.socket, "-id", page.Items[i-1].ID}, nil)
+				}
+				c.warning("Choose a listed row, Enter or /json.", "شمارهٔ ردیف موجود، Enter یا /json را وارد کنید.")
+				continue
+			}
 			c.warning("Press Enter or type /json.", "Enter بزنید یا /json وارد کنید.")
 		}
 	}
