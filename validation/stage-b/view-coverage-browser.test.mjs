@@ -127,6 +127,10 @@ async function checkWorkflowFacets(page, base, reference, lang, width) {
         assert.equal(path.facets[cards].count, count);
         assert.equal(path.facets[values].count, 0);
     }
+    await page.goto(`${base}/?case=settings_alerts&lang=${lang}`);
+    const [, rules, addRule] = views.alerts.facets;
+    assert.equal(await page.locator(addRule.native).isVisible(), true);
+    assert.equal(await page.locator(rules.native).count(), 0);
     await page.goto(`${base}/?case=restore&lang=${lang}`);
     for (const sel of views.restore.layout.native)
         assert.equal(await page.locator(sel).isVisible(), true, sel);

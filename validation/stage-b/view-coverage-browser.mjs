@@ -51,7 +51,7 @@ export const views = {
     ], {variants:["monitoring"], gaps:"Charts need aligned sample times, scopes and explicit gaps."}),
     incidents: scope("monitoring/1","monitoring_incidents","Incidents",[facet("findings","main .finding","main table")]),
     probes: scope("monitoring/2","probe_definitions","/monitoring/reachability/definitions",[catalog]),
-    collection: scope("monitoring/3","monitoring_collection","Collection",[facet("edit collection",'main [data-a="start:collect"]',"main form")]),
+    collection: scope("monitoring/3","monitoring_collection","Collection",[facet("edit collection",'main [data-a="start:collect"]','main form[action$="/collection"]:has(input[value="review"])')]),
     engineHealth: scope("monitoring/4","monitoring_engines","Engine monitoring",[catalog]),
     traffic: scope("monitoring/5","monitoring_link_rates","Traffic",[
         facet("traffic series","main .trace-drawing","main #monitoring-rates [data-link-rate-chart] svg")
@@ -78,14 +78,16 @@ export const views = {
             gaps:"The fixture offers a catalog link and an upload form without a selectable local archive."}),
     destinations: missing("backups/3","Backup destinations",'main [data-a="start:destination"]',"Delivery requires separate receipt evidence."),
     storage: scope("storage","storage","/storage",[facet("storage categories","main .pack","main table")],{variants:["storage_empty","storage_zero","storage_comparison"]}),
-    retention: scope("storage/1","monitoring_retention","Retention",[facet("retention policies",'main [data-a^="start:retention:"]',"main form")]),
+    retention: scope("storage/1","monitoring_retention","Retention",[facet("retention policies",'main [data-a^="start:retention:"]','main form[action="/monitoring/retention"].fields')]),
     settings: scope("settings","settings","/settings",[tabs,facet("panel settings","main .kv","main dl")]),
     updates: scope("settings/1","settings_updates","/settings/updates",[tabs,search,
         facet("Controller update",'main [data-a="up:review:-1"]',null),
         facet("Agent selection",'main [data-up-node]',null)
     ],{gaps:"Current SSR offers instructions and a single target. Map guided Controller and staged Agent controls when implemented under #139."}),
     alerts: scope("settings/2","settings_alerts","/settings/alerts",[tabs,
-        facet("alert rules",'main [data-a^="start:alert:"]',"main #rules details.record")]),
+        facet("alert rules",'main [data-a^="start:alert:"]',"main #rules > div.record"),
+        facet("add rule",'main [data-a="start:alert"]',"main #rules > details.record > summary")
+    ],{gaps:"The fixture has a check for adding a rule, but no saved policies."}),
     management: scope("settings/3","settings_management","/settings/management",[catalog],{variants:["node_management"]}),
     users: scope("settings/4","owner_users","/settings/users",[tabs,
         facet("user accounts","main .catalog-body",'main section:has(> form[action="/settings/users"]) table')
