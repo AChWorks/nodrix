@@ -240,6 +240,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         if (lang==="en") {
             await checkInventoryRefresh(page, base);
             await checkShellRefresh(page.context().browser(), base);
+            await checkOverviewRateOrder(page, base);
             await checkOverviewDensity(page, base);
             await checkOverviewReturn(page.context().browser(),base);
         }
@@ -1494,6 +1495,41 @@ export async function checkShellRefresh(browser, base) {
             await input.press("Enter");
             await destination;
         } finally { await page.close(); }
+    }
+}
+
+// The same authorized 300-row board backs the cards and the desktop table.
+// Compare node identity to avoid sorting a formatted or translated value in the test.
+export async function checkOverviewRateOrder(page,base) {
+    for (const lang of ["en","fa"]) for (const width of [390,1440]) {
+        await page.setViewportSize({width,height:900});
+        const url=new URL("/overview?lang="+lang+"&inventory=300",base).href;
+        await page.goto(url);
+        await page.locator("[data-view=fleet]").click();
+        const board=page.locator("[data-board=fleet]");
+        const drawer=page.locator(".ov-tools .pulse-search");
+        if (width===390 && !await drawer.evaluate(el=>el.open)) await drawer.locator("summary").click();
+        const rows=board.locator("tbody tr:visible");
+        const verify=async (column,ids)=>{
+            const visible=await rows.locator("td:first-child strong").allTextContents();
+            const rates=await rows.locator("td:nth-child("+column+")").allTextContents();
+            if (ids.some((id,i)=>visible[i]!=="example-"+String(id).padStart(3,"0")) ||
+                !rates.slice(5).every(value=>value.trim()==="—"))
+                throw Error("Unexpected rate order "+[lang,width,column,visible,rates].join(" "));
+        };
+        for (const column of [6,7]) {
+            const asc=column===6?[2,5,6,9,217]:[217,9,6,5,2];
+            for (const sign of [1,-1]) {
+                if (width===390) await drawer.locator("[data-board-sort]").selectOption(String(sign*column));
+                else await board.locator("thead th").nth(column-1).locator("button").click();
+                await verify(column,sign===1?asc:[...asc].reverse());
+            }
+        }
+        await rows.first().locator("td a").first().click();
+        await page.waitForURL(u=>u.pathname==="/monitoring");
+        await page.goBack();
+        await board.waitFor();
+        await verify(7,[2,5,6,9,217]);
     }
 }
 

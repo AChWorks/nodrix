@@ -950,6 +950,15 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, n)
 					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown", BoardNodes: []string{id}})
 				}
+				if size == 300 {
+					// Include valid zero, missing samples, fractions, scientific
+					// notation and the largest reading outside the first page.
+					rates := []float64{0, 142500, 237500, 112500000, 125000000}
+					for j, n := range []int{2, 5, 6, 9, 217} {
+						id := fmt.Sprintf("example-%03d", n)
+						o.NodeRates[id] = &controller.NodeIntervalRates{Down: &rates[j], Up: &rates[len(rates)-1-j]}
+					}
+				}
 				if size == 2 || size == 50 {
 					failed := &o.ConnectionPreview[size-1]
 					failed.Delivery = "issue"

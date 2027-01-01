@@ -158,7 +158,7 @@ nodrix ops -help</pre></details></section>
 {{end}}
 
 {{define "fleet_disks"}}{{range $i,$fs:=.capacity.Capacity.Filesystems}}<div title="{{t $.lang "mount_point"}} · {{index $.capacity.Filesystems $i}}">{{if gt (len $.capacity.Filesystems) 1}}<small class="sub">{{template "mount_name" (dict "lang" $.lang "path" (index $.capacity.Filesystems $i))}}</small>{{end}}{{template "ops_capacity" (dict "lang" $.lang "title" "filesystem_used" "value" $fs.Used)}}</div>{{else}}—{{end}}{{end}}
-{{define "fleet_rates"}}<td data-label="Rx · Mbps" dir="ltr">{{with .}}{{overviewMbps .Down}}{{else}}—{{end}}</td><td data-label="Tx · Mbps" dir="ltr">{{with .}}{{overviewMbps .Up}}{{else}}—{{end}}</td>{{end}}
+{{define "fleet_rates"}}<td data-label="Rx · Mbps" dir="ltr"{{if and . .Down}} data-sort-number="{{.Down}}"{{end}}>{{with .}}{{overviewMbps .Down}}{{else}}—{{end}}</td><td data-label="Tx · Mbps" dir="ltr"{{if and . .Up}} data-sort-number="{{.Up}}"{{end}}>{{with .}}{{overviewMbps .Up}}{{else}}—{{end}}</td>{{end}}
 
 {{define "traffic_card"}}
 <section class="card summary-card" {{if .overview}}data-overview-traffic{{else}}data-fleet-traffic{{end}}>

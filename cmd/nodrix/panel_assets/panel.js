@@ -2605,8 +2605,14 @@ function bindOverview(root, signal) {
       headers[idx].setAttribute("aria-sort",asc?"ascending":"descending");
       const values = new Map(rows.map(row=>{
         const cell=row.cells[idx];
+        // Sort the original reading, never its rounded Mbps label. Missing
+        // readings stay after measured values (including zero) either way.
+        const raw=Number(cell.dataset.sortNumber);
+        if (Number.isFinite(raw)) return [row,raw];
         const meter=cell.querySelector("meter");
-        return [row,meter?meter.value:cell.textContent.trim()];
+        if (meter) return [row,meter.value];
+        const label=idx===0 && cell.querySelector(".nx-identity strong, a > bdi");
+        return [row,(label || cell).textContent.trim()];
       }));
       rows.sort((a,b)=>{
         const x=values.get(a),y=values.get(b);
