@@ -3859,9 +3859,12 @@ Use `-engine` on resources or jobs to match the engine component of
 the recorded scope. For jobs and path runs the CLI flags `-from` and
 `-until` correspond to `since` (inclusive) and `until` (exclusive) in
 the API and MCP. Supply RFC3339 timestamps. Keep the same filters
-when continuing with `-cursor`. For example:
+when continuing with `-cursor`. Use `-state active incidents` to exclude
+resolved and never-opened domains. An unrelated option such as
+`-engine frp probes` returns an argument error before sending a request.
 
 ```sh
+nodrix ops -socket /run/nodrix-controller/api.sock -state active incidents
 nodrix ops -socket /run/nodrix-controller/api.sock -node west nodes
 nodrix ops -socket /run/nodrix-controller/api.sock -engine frp jobs
 nodrix ops -socket /run/nodrix-controller/api.sock -source east -direction a_to_b -workload tcp path-runs

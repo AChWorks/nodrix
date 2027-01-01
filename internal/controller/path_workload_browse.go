@@ -146,7 +146,7 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
  AND ($3='' OR strpos(lower(j.command->'path_workload'->>'run_id'),lower($3))>0 OR strpos(lower(j.command->'path_workload'->>'plan_id'),lower($3))>0)
  AND ($11::timestamptz IS NULL OR j.created_at >= $11)
  AND ($12::timestamptz IS NULL OR j.created_at < $12)
- ORDER BY j.seq DESC LIMIT $4`, p.LastSequence, q.Node, q.Search, limit+1, sender, receiver, q.Source, q.Destination, q.Direction, q.Workload, pathBrowseTime(q.Since), pathBrowseTime(q.Until))
+ ORDER BY j.seq DESC LIMIT $4`, p.LastSequence, q.Node, q.Search, limit+1, sender, receiver, q.Source, q.Destination, q.Direction, q.Workload, browseSQLTime(q.Since), browseSQLTime(q.Until))
 	if err != nil {
 		return out, err
 	}
@@ -196,14 +196,6 @@ func (s *Store) listPathRunsFrom(ctx context.Context, tx pgx.Tx, at time.Time, q
 		return out, err
 	}
 	return out, nil
-}
-
-func pathBrowseTime(value string) any {
-	if value == "" {
-		return nil
-	}
-	t, _ := time.Parse(time.RFC3339, value) // already validated by browsePosition
-	return t
 }
 
 type PreparedPathRun struct {

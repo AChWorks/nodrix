@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +42,15 @@ func TestOperatorMenusCoverOnlyExistingRoutes(t *testing.T) {
 			if a.en == "" || a.fa == "" {
 				t.Fatal("missing localization", a.action)
 			}
-			o := opsOptions{node: "fixture", resource: "address:fixture", id: "fixture", address: "192.0.2.1"}
+			o := opsOptions{node: "fixture", id: "fixture", filters: url.Values{"node": {"fixture"}, "resource": {"address:fixture"}, "key": {"address:fixture"}, "address": {"192.0.2.1"}}}
+			for _, field := range a.fields {
+				if strings.Contains(opsCommands[a.action].path, "{"+field.key+"}") {
+					continue
+				}
+				if !slices.ContainsFunc(opsQueryFields(a.action), func(k string) bool { return opsFilterFlag(a.action, k) == field.key }) {
+					t.Errorf("%s: unused terminal flag %s", a.action, field.key)
+				}
+			}
 			if _, _, err := o.request(a.action); err != nil {
 				t.Fatal(a.action, err)
 			}

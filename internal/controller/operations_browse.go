@@ -216,6 +216,16 @@ func BrowseStates(kind string) []string {
 	return states
 }
 
+// Both half-open bounds use the stored clock precision. Cursors retain
+// the caller's original strings, including sub-microsecond fractions.
+func browseSQLTime(value string) any {
+	if value == "" {
+		return nil
+	}
+	t, _ := time.Parse(time.RFC3339, value) // validated by browsePosition
+	return historySQLTime(t)
+}
+
 func (s *Store) browsePosition(kind string, q BrowseQuery) (browsePosition, int64, error) {
 	// Reuse the same caller-selected pagination semantics as history.
 	parsed, err := ParseBrowseQuery(kind, q.Values().Encode())
@@ -487,11 +497,11 @@ func (s *Store) readOperationalJobs(ctx context.Context, tx pgx.Tx, q BrowseQuer
         coalesce(command->>'writer_generation','')=$1,created_at,finished_at,coalesce(receipt->>'observed','')
         FROM jobs WHERE ($2=0 OR seq<$2) AND ($3='' OR node=$3) AND ($4='' OR state=$4 OR ($4='attention' AND state IN ('uncertain','rejected')))
         AND ($10='' OR split_part(resource,':',1)=$10)
-        AND ($8::text='' OR created_at >= NULLIF($8::text,'')::timestamptz)
-        AND ($9::text='' OR created_at < NULLIF($9::text,'')::timestamptz)
+        AND ($8::timestamptz IS NULL OR created_at >= $8)
+        AND ($9::timestamptz IS NULL OR created_at < $9)
         AND ($5='' OR strpos(lower(id),lower($5))>0 OR strpos(lower(resource),lower($5))>0)
         AND ($7::jsonb IS NULL OR EXISTS(SELECT 1 FROM jsonb_to_recordset($7::jsonb) AS g(node text,resource text) WHERE (g.node='*' OR g.node=jobs.node) AND (g.resource='*' OR g.resource=jobs.resource)))
- ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1, accessSQLScope(q.accessScope), q.Since, q.Until, q.Engine)
+ ORDER BY seq DESC LIMIT $6`, s.writerGeneration, after, q.Node, q.State, q.Search, limit+1, accessSQLScope(q.accessScope), browseSQLTime(q.Since), browseSQLTime(q.Until), q.Engine)
 	if err != nil {
 		return out, 0, diagnostic.Wrap("operations.jobs.query", err)
 	}

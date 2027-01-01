@@ -63,8 +63,12 @@ type incidentPosition struct {
 	LastPolicy, LastRevision, LastDomain             string
 }
 
+func IncidentBrowseQueryFields() []string {
+	return []string{"policy", "revision", "node", "resource", "state", "cursor", "limit"}
+}
+
 func ParseIncidentBrowseQuery(raw string) (IncidentBrowseQuery, error) {
-	v, err := historyValues(raw, "policy", "revision", "node", "resource", "state", "cursor", "limit")
+	v, err := historyValues(raw, IncidentBrowseQueryFields()...)
 	if err != nil {
 		return IncidentBrowseQuery{}, err
 	}
@@ -190,8 +194,12 @@ type IncidentTimelineQuery struct {
 	Limit                         int64
 }
 
+func IncidentTimelineQueryFields() []string {
+	return []string{"policy", "revision", "domain", "after_sequence", "limit"}
+}
+
 func ParseIncidentTimelineQuery(raw string) (IncidentTimelineQuery, error) {
-	v, err := historyValues(raw, "policy", "revision", "domain", "after_sequence", "limit")
+	v, err := historyValues(raw, IncidentTimelineQueryFields()...)
 	if err != nil {
 		return IncidentTimelineQuery{}, err
 	}
