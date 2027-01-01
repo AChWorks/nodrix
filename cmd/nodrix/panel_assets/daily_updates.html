@@ -68,9 +68,10 @@
 <dl><dt>{{t $.Lang "operation_id"}}</dt><dd><bdi>{{.Request.ID}}</bdi></dd>
 <dt>{{t $.Lang "created"}}</dt><dd><bdi>{{date .CreatedAt}}</bdi></dd>
 {{with .FinishedAt}}<dt>{{t $.Lang "management_finished"}}</dt><dd><bdi>{{date .}}</bdi></dd>{{end}}
-{{with .Report}}{{if .Failure}}<dt>{{t $.Lang "management_reason"}}</dt><dd><bdi>{{.Failure}}</bdi></dd>{{end}}{{end}}</dl>
+{{with .Report}}{{if .Failure}}<dt>{{t $.Lang "management_reason"}}</dt><dd>{{updateLabel $.Lang .Failure}}</dd>{{end}}{{end}}</dl>
 <details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "technical_details"}}</summary>
 {{template "update_selection" (dict "lang" $.Lang "sel" .Request)}}
+{{with .Report}}{{with .Failure}}<code dir="ltr">{{.}}</code>{{end}}{{end}}
 <dl><dt>{{t $.Lang "update_native"}}</dt><dd><bdi>{{.NativeOperation}}</bdi></dd></dl>
 {{if and .DispatchedAt (not .FinishedAt)}}<pre dir="ltr">nodrix deployment-worker -store "$STORE" -status {{.NativeOperation}}</pre>
 <p>{{t $.Lang "management_resolve_help"}}</p>

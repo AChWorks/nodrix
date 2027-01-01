@@ -65,7 +65,7 @@ func guidedPresentationFixture(size int, scene string) *guidedPanel {
 		r.Nodes[1].State = "rolled_back"
 		r.Nodes[1].Reason = "verification_failed"
 		r.Nodes[2].State = "queued"
-		r.State, r.CanRetry, r.CanStop = "paused", true, true
+		r.State, r.CanRetry, r.CanStop, r.CanResume = "paused", true, true, true
 	case "rejected":
 		r.Nodes[0].State, r.Nodes[0].Reason = "rejected", "source_profile"
 		r.Nodes[1].State = "verified"
@@ -109,6 +109,9 @@ func TestGuidedUpdatesViews(t *testing.T) {
 			if strings.Contains(html, `value="apply"`) != (scene == "review" || scene == "controller") {
 				t.Errorf("confirmation boundary %s", scene)
 			}
+			if scene == "verified" {
+				requirePanelText(t, b.Bytes(), "v1.0.0-dev.1 → v1.0.0-dev.2")
+			}
 			if scene == "review" {
 				requirePanelText(t, b.Bytes(), panelText(lang, "gu_outside"))
 				requirePanelText(t, b.Bytes(), "node-004")
@@ -133,7 +136,12 @@ func TestGuidedUpdatesViews(t *testing.T) {
 				if ids := v.Ops.Updates.Guided.Run.RetryTargets(); !slices.Equal(ids, []string{"node-002"}) {
 					t.Fatalf("retry included unaffected Agents: %q", ids)
 				}
-				requirePanelText(t, b.Bytes(), panelText(lang, "gu_retry"))
+				for _, key := range []string{"gu_retry_continue", "gu_retry_first", "gu_skip_failed"} {
+					requirePanelText(t, b.Bytes(), panelText(lang, key))
+				}
+				if strings.Contains(html, panelText(lang, "gu_retry_targets")) {
+					t.Error("concealed automatic queue continuation")
+				}
 				requirePanelText(t, b.Bytes(), panelText(lang, "gu_rolled_back"))
 			}
 		}

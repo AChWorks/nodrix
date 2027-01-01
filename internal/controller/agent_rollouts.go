@@ -86,7 +86,19 @@ func (s *Store) rolloutTarget(ctx context.Context, tx pgx.Tx, r RolloutReview, t
 		return "source_profile", nil
 	}
 	var busy bool
-	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM agent_updates WHERE node=$1 AND writer_generation=$2 AND finished_at IS NULL)", t.Node, s.writerGeneration).Scan(&busy)
+	// A reviewed member still waiting behind its pilot has no queue row
+	// yet. Check the other plans after locking the node, so two separately
+	// reviewed tabs cannot dispatch overlapping members out of order.
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+  SELECT 1 FROM agent_updates WHERE node=$1 AND writer_generation=$2 AND finished_at IS NULL
+  UNION ALL
+  SELECT 1 FROM agent_rollouts a
+  CROSS JOIN LATERAL jsonb_array_elements(a.plan->'Review'->'Targets') WITH ORDINALITY AS member(target,idx)
+  WHERE a.writer_generation=$2 AND a.actor=$3 AND a.id<>$4
+  AND (a.running OR a.plan->>'State'='paused')
+  AND member.target->>'Node'=$1
+  AND a.plan->'Progress'->((member.idx-1)::int)->>'State' IN ('queued','active','awaiting')
+ )`, t.Node, s.writerGeneration, s.rolloutActor(), r.ID).Scan(&busy)
 	if busy {
 		return "busy", nil
 	}

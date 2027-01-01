@@ -31,7 +31,7 @@ type guidedUpdateRequest struct {
 type guidedUpdateView struct {
 	Controller                                                  guidedUpdateNode
 	Source, Channel, Release, Notes, CheckError, Backup, Review string
-	Checked                                                     time.Time
+	Checked, Successful                                         time.Time
 	Sources                                                     []string
 	Local                                                       []string
 	Auto                                                        bool
@@ -254,7 +254,9 @@ func (r guidedUpdateRun) StepStatus(step string) string {
 	if cur < 0 {
 		return ""
 	}
-	if slices.Index(phases, step) < cur {
+	// A rollback, unknown outcome or rejection never proves intervening
+	// steps. In particular a failed snapshot cannot imply an activation.
+	if r.State == "active" && slices.Index(phases, step) < cur {
 		return "verified"
 	}
 	if step == r.Phase {

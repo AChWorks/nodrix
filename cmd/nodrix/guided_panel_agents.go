@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
@@ -12,14 +12,26 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
-func guidedAgentNode(n protocol.NodeInventory, c updateCatalog, at time.Time, age time.Duration) guidedUpdateNode {
+func guidedAgentNode(n protocol.NodeInventory, c updateCatalog, at time.Time, age time.Duration, prefixes []string) guidedUpdateNode {
 	out := guidedUpdateNode{ID: n.Node, Name: panelNodeName(n), Location: panelNodeLocation(n), State: "unavailable"}
 	if n.Metadata != nil {
 		out.Groups = n.Metadata.Groups
-		out.CountryCode = strings.ToUpper(n.Metadata.Labels["country_code"])
+		country := knownPanelCountry(n.Metadata.Labels)
+		out.CountryCode = country.Code
+		out.Keywords = country.English + " " + country.Persian
 		if len(out.Groups) > 0 {
 			out.Group = out.Groups[0]
 		}
+	}
+	for _, raw := range prefixes {
+		p, err := netip.ParsePrefix(raw)
+		if err != nil || !p.Addr().IsGlobalUnicast() {
+			continue
+		}
+		if out.Address == "" {
+			out.Address = p.Addr().String()
+		}
+		out.Keywords += " " + p.String()
 	}
 	r := n.LastRuntime
 	target := c.Release.Release
@@ -181,12 +193,12 @@ func panelAgentUpdates(ctx context.Context, p *panel, q guidedUpdateRequest, sna
 	run := guidedUpdateRun{State: "queued", Source: v.Source, Release: v.Release, Batch: q.Batch}
 	query := controller.BrowseQuery{Limit: 100}
 	for {
-		page, err := store.ListNodes(ctx, query)
+		page, addresses, err := store.ListUpdateNodes(ctx, query, owner)
 		if err != nil {
 			return err
 		}
 		for _, n := range page.Items {
-			row := guidedAgentNode(n, c, page.AsOf, time.Duration(page.ContactAgeSeconds)*time.Second)
+			row := guidedAgentNode(n, c, page.AsOf, time.Duration(page.ContactAgeSeconds)*time.Second, addresses[n.Node])
 			if id, ok := busy[row.ID]; ok {
 				row.State, row.Reason, row.Operation = "busy", "busy", id
 			}

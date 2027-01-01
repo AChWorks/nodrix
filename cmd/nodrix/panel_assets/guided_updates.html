@@ -39,7 +39,8 @@
 <div class="gu-meta">
  <div class="gu-line" role="status">
   {{template "panel_icon" "clock"}}
-  <span>{{if $d.CheckError}}{{t .Lang "gu_cached"}}{{else}}{{t .Lang "gu_checked"}}{{end}} <bdi dir="ltr">{{date $d.Checked}}</bdi></span>
+  <span>{{t .Lang "gu_checked"}} <bdi dir="ltr">{{date $d.Checked}}</bdi></span>
+  {{if and $d.CheckError (not $d.Successful.IsZero)}}<span>{{t .Lang "gu_cached"}} <bdi dir="ltr">{{date $d.Successful}}</bdi></span>{{end}}
   {{with $d.Source}}<span>·</span><bdi dir="ltr">{{if eq . "github"}}GitHub{{else}}{{.}}{{end}}</bdi>{{end}}
   {{with $d.Channel}}<span>·</span><bdi dir="ltr">{{.}}</bdi>{{end}}
   <span>·</span><span>{{if $d.Auto}}{{t .Lang "gu_daily"}}{{else}}{{t .Lang "gu_manual_checks"}}{{end}}</span>
@@ -322,7 +323,9 @@
    {{range $r.Nodes}}
     <div class="gu-item">
      <div class="gu-between">
-      <bdi dir="ltr">{{if $r.Controller}}Controller{{else}}{{.ID}}{{end}} · {{.Version}}</bdi>
+      <span><bdi dir="ltr">{{if $r.Controller}}Controller{{else}}{{.ID}}{{end}}</bdi> ·
+       {{if eq .State "verified"}}<bdi dir="ltr">{{.Version}} → {{$r.Release}}</bdi>
+       {{else}}{{t $.Lang "gu_previous"}} <bdi dir="ltr">{{.Version}}</bdi>{{end}}</span>
       {{template "gu_badge" (dict "lang" $.Lang "item" .)}}
      </div>
      {{with .Reason}}<p>{{updateLabel $.Lang .}}</p>{{end}}
@@ -352,11 +355,11 @@
   <input type="hidden" name="proof" value="{{$d.Signature}}">
   {{if $r.CanStop}}<button name="guided" value="stop" class="danger-button">{{t .Lang "gu_stop"}}</button>{{end}}
   {{if $r.CanPause}}<button name="guided" value="pause">{{template "panel_icon" "pause"}}{{t .Lang "gu_pause"}}</button>{{end}}
-  {{if $r.CanResume}}<button name="guided" value="resume">{{template "panel_icon" "play"}}{{t .Lang "gu_resume"}}</button>{{end}}
+  {{if $r.CanResume}}<button name="guided" value="resume">{{template "panel_icon" "play"}}{{if $r.CanRetry}}{{t .Lang "gu_skip_failed"}}{{else}}{{t .Lang "gu_resume"}}{{end}}</button>{{end}}
   {{if $r.CanReconcile}}<button name="guided" value="reconcile">{{t .Lang "gu_reconcile"}}</button>{{end}}
   {{with $r.RetryTargets}}
-   <span tabindex="0" id="gu-retry-targets">{{t $.Lang "gu_retry_targets"}} ({{len .}}) {{range .}}<bdi dir="ltr">{{.}}</bdi> {{end}}</span>
-   <button class="primary" name="guided" value="retry" aria-describedby="gu-retry-targets">{{t $.Lang "gu_retry"}}</button>
+   <span tabindex="0" id="gu-retry-targets">{{if $r.CanResume}}{{t $.Lang "gu_retry_first"}}{{else}}{{t $.Lang "gu_retry_targets"}}{{end}} ({{len .}}) {{range .}}<bdi dir="ltr">{{.}}</bdi> {{end}}</span>
+   <button class="primary" name="guided" value="retry" aria-describedby="gu-retry-targets">{{if $r.CanResume}}{{t $.Lang "gu_retry_continue"}}{{else}}{{t $.Lang "gu_retry"}}{{end}}</button>
   {{end}}
  </form>
  <div class="gu-between">

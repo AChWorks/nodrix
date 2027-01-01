@@ -90,7 +90,7 @@ func TestRolloutPostgres(t *testing.T) {
 		must(e)
 		return x.AgentUpdate
 	}
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 8; i++ {
 		n := fmt.Sprintf("agent-%d", i)
 		cert, secret := protocol.Digest([]byte(n)), "fixture-enrollment-secret-long-"+n
 		must(s.Register(ctx, protocol.NodeRegistration{Node: n, CertificateSHA256: cert, JoinSHA256: protocol.Digest([]byte(secret))}))
@@ -104,6 +104,10 @@ func TestRolloutPostgres(t *testing.T) {
 		poll(n, "mirror")
 		r.Targets = append(r.Targets, RolloutTarget{Node: n, OS: id.OS, Arch: id.Arch, Previous: id.Artifact, Version: "v1.1.0", Target: artifact.Identity{Bytes: 3, SHA256: protocol.Digest([]byte("new"))}})
 	}
+	overlap := r
+	overlap.ID = "overlap"
+	overlap.Targets = r.Targets[6:]
+	r.Targets = r.Targets[:6]
 	if _, e = s.SubmitRollout(ctx, r, 2, "other"); !errors.Is(e, ErrDenied) {
 		t.Fatal("permission", e)
 	}
@@ -213,5 +217,41 @@ func TestRolloutPostgres(t *testing.T) {
 	if a.State != "paused" || a.Progress[3].Reason != "offline" || poll("agent-3", "mirror") != nil {
 		t.Fatal("offline pre-dispatch retirement")
 	}
-	t.Log("PILOT_REPLAY_RESTART_RECONNECT_PARTIAL_RETRY_REVOCATION_OFFLINE_PASS")
+	held, e := s.SubmitRollout(ctx, overlap, 1, owner)
+	must(e)
+	second := overlap
+	second.ID = "another-tab"
+	second.Targets = overlap.Targets[1:]
+	if _, e = s.SubmitRollout(ctx, second, 1, owner); !errors.Is(e, ErrConflict) || poll("agent-7", "mirror") != nil {
+		t.Fatal("overlapping selection bypassed pilot", e)
+	}
+	again, e = s.SubmitRollout(ctx, overlap, 1, owner)
+	must(e)
+	if held.Progress[0].Operation != again.Progress[0].Operation {
+		t.Fatal("pilot replay")
+	}
+	_, e = s.ControlRollout(ctx, overlap.ID, owner, "stop", held.Revision)
+	must(e)
+	released, e := s.SubmitRollout(ctx, second, 1, owner)
+	must(e)
+	if released.Progress[0].State != "active" {
+		t.Fatal("stopped plan retained queued member")
+	}
+	t.Log("PILOT_REPLAY_RESTART_RECONNECT_PARTIAL_RETRY_REVOCATION_OFFLINE_OVERLAP_STOP_PASS")
+}
+
+func TestRolloutRetryContinuesAfterPilot(t *testing.T) {
+	a := AgentRollout{State: "paused", Batch: 2, Progress: []RolloutProgress{{State: "rejected", Operation: "old"}, {State: "queued"}, {State: "queued"}}}
+	if a.control("retry") != nil || !slices.Equal(a.pendingBatch(), []int{0}) {
+		t.Fatal("retry must start with failed pilot")
+	}
+	a.Progress[0].State = "active"
+	if len(a.pendingBatch()) != 0 {
+		t.Fatal("waiting for pilot")
+	}
+	a.observe(0, AgentUpdateStatus{State: "verified"}, false)
+	a.settle()
+	if !slices.Equal(a.pendingBatch(), []int{1, 2}) {
+		t.Fatal("verified retry must continue remaining queue")
+	}
 }

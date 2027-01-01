@@ -1273,8 +1273,10 @@ complete. Review the per-node reason on failure. Reconcile uncertain
 results by their original operation IDs. Use the per-node details for
 local recovery when the Agent cannot reconnect. An activation receipt
 alone cannot verify an update or a rollback. After correcting the cause,
-retry the affected IDs or deliberately continue the remaining queue.
-Verified nodes are never submitted again. A changed target needs a new
+choose **Retry and continue** to retry the affected IDs first and then
+continue automatically on success. Choose **Continue without failed
+Agents** to skip them. With no remaining queue, retry only the affected
+Agents. Verified nodes are never submitted again. A changed target needs a new
 review.
 
 ## Explicit single-node Remote Update

@@ -34,26 +34,21 @@ func catalogNode(c updateCatalog, version string, current artifact.Identity) (st
 }
 
 func controllerResult(r updateReceipt) guidedUpdateRun {
-	m := guidedUpdateRun{Controller: true, Operation: r.Operation, Source: r.Source, Release: r.Target.Version, State: "active", Reason: r.Reason, Phase: "verify", RecoveryOperation: r.RecoveryOperation}
+	m := guidedUpdateRun{Controller: true, Operation: r.Operation, Source: r.Source, Release: r.Target.Version, State: "active", Reason: r.Reason, Phase: r.Phase, RecoveryOperation: r.RecoveryOperation}
 	switch r.State {
-	case "verify":
-	case "backup":
-		m.Phase = "backup"
-	case "activating":
-		m.Phase = "activate"
-	case "reconnecting":
-		m.Phase = "reconnect"
-	case "checking", "rolling_back":
-		m.Phase = "health"
+	case "verify", "backup", "activating", "reconnecting", "checking":
+		m.Phase = controllerPhase(r.State)
+	case "rolling_back":
 	case "rolled_back", "verified", "rejected":
 		m.State = r.State
-		m.Phase = "health"
+		if r.State == "verified" {
+			m.Phase = "health"
+		}
 		m.CanRetry = r.State != "verified"
 		if r.Reason == "verification_failed" {
 			m.Phase = "verify"
 		}
 	default:
-		m.Phase = "reconnect"
 		m.State = "recovery"
 		m.CanReconcile = true
 	}
@@ -62,7 +57,7 @@ func controllerResult(r updateReceipt) guidedUpdateRun {
 }
 func projectUpdates(s updateSnapshot, op string) guidedUpdateView {
 	c := s.Catalog
-	v := guidedUpdateView{Source: c.Source, Channel: c.Channel, Checked: c.Checked, Auto: c.Auto, Release: c.Release.Release.Version, Notes: c.Release.Notes, Sources: s.Sources, Local: s.Local, Backup: guidedControllerBackupDir, CheckError: c.Failure}
+	v := guidedUpdateView{Source: c.Source, Channel: c.Channel, Checked: c.Checked, Successful: c.Release.CheckedAt, Auto: c.Auto, Release: c.Release.Release.Version, Notes: c.Release.Notes, Sources: s.Sources, Local: s.Local, Backup: guidedControllerBackupDir, CheckError: c.Failure}
 	client := controllerBuild()
 	n := guidedUpdateNode{ID: "controller", Name: "Controller", Version: deployment.UpdateVersion(), State: "unavailable", Reason: "no_runtime"}
 	if n.Version == "" {

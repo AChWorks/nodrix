@@ -2056,7 +2056,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
  .gu-tools { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,.85fr) }
  .gu-row { grid-template-columns:32px minmax(128px,1.4fr) 1fr 1.13fr minmax(76px,.75fr) }
  .gu-row :is(.gu-col-group,.gu-col-contact) { display:none }
- .gu .gu-brief small { display:none }
+ .gu .gu-brief small { font-size:.8rem; overflow-wrap:anywhere }
  .gu .gu-recent { gap:9px }
 }
 @container updates (max-width:540px) {

@@ -201,5 +201,19 @@ func TestPanelUpdatePresentation(t *testing.T) {
 		d.Review = nil
 		d.Operation = &controller.AgentUpdateStatus{Request: protocol.AgentUpdateRequest{AgentUpdateSelection: sel}, State: "rejected", Report: &protocol.AgentUpdateReport{Failure: "unavailable"}}
 		check(panelText(lang, "management_status_rejected"), "unavailable", panelText(lang, "update_reject"))
+		for _, state := range []string{"rolled_back", "rollback_waiting_reconnect"} {
+			d.Operation.State = state
+			key := "management_status_" + state
+			if panelText(lang, key) == key {
+				t.Fatal("missing status", key)
+			}
+			for _, reason := range []string{"preparation_failed", "release_selection", "recovery_unconfirmed"} {
+				d.Operation.Report.Failure = reason
+				if guidedLabel(lang, reason) == reason {
+					t.Fatal("missing reason", reason)
+				}
+				check(panelText(lang, key), guidedLabel(lang, reason), reason)
+			}
+		}
 	}
 }

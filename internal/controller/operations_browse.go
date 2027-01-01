@@ -276,6 +276,55 @@ func (s *Store) ListNodes(ctx context.Context, q BrowseQuery) (BrowsePage[protoc
 	return s.listNodesFrom(ctx, tx, at, q)
 }
 
+// ListUpdateNodes reads one Owner inventory page and the same retained
+// address evidence used by node search, in one database snapshot.
+// The results are display hints only, never download or management endpoints.
+func (s *Store) ListUpdateNodes(ctx context.Context, q BrowseQuery, owner string) (out BrowsePage[protocol.NodeInventory], prefixes map[string][]string, err error) {
+	if owner == "" || owner != s.updateOwner {
+		return out, nil, ErrDenied
+	}
+	tx, at, err := beginBrowse(ctx, s)
+	if err != nil {
+		return out, nil, err
+	}
+	defer tx.Rollback(ctx)
+	out, err = s.listNodesFrom(ctx, tx, at, q)
+	if err != nil {
+		return out, nil, err
+	}
+	var scopes []retainedScope
+	for _, n := range out.Items {
+		if n.Enrolled && !n.Revoked {
+			scopes = append(scopes, retainedScope{n.Node, s.epoch, protocol.TelemetryCapabilityResource})
+		}
+	}
+	prefixes, err = s.nodeSearchPrefixes(ctx, tx, at, scopes)
+	return out, prefixes, err
+}
+
+func (s *Store) nodeSearchPrefixes(ctx context.Context, tx pgx.Tx, at time.Time, scopes []retainedScope) (map[string][]string, error) {
+	if len(scopes) == 0 {
+		return nil, nil
+	}
+	policy := DefaultDiscoveryPolicy()
+	results, e := readRetainedSelections[evidence.CapabilityEvidence](ctx, s, tx, at, scopes, policy.SourceMaxAge, policy.ReceiptMaxAge)
+	if e != nil {
+		return nil, e
+	}
+	out := make(map[string][]string, len(results))
+	for i, result := range results {
+		network := fleetDiscovery(result).Network()
+		if network == nil {
+			continue
+		}
+		node := scopes[i].Node
+		for _, address := range network.Addresses {
+			out[node] = append(out[node], address.Prefix)
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
 	out := BrowsePage[protocol.NodeInventory]{Epoch: s.epoch, WriterGeneration: s.writerGeneration, AsOf: at, Items: []protocol.NodeInventory{}, ContactAgeSeconds: s.operatingDefaults().ContactAgeSeconds}
 	p, limit, err := s.browsePosition("nodes", q)
@@ -353,22 +402,15 @@ func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q Br
 			}
 		}
 		matchedAddresses := map[string]bool{}
-		if len(scopes) > 0 {
-			policy := DefaultDiscoveryPolicy()
-			results, e := readRetainedSelections[evidence.CapabilityEvidence](ctx, s, tx, at, scopes, policy.SourceMaxAge, policy.ReceiptMaxAge)
-			if e != nil {
-				return out, e
-			}
-			for i, result := range results {
-				network := fleetDiscovery(result).Network()
-				if network == nil {
-					continue
-				}
-				for _, address := range network.Addresses {
-					if strings.Contains(strings.ToLower(address.Prefix), strings.ToLower(q.Search)) {
-						matchedAddresses[scopes[i].Node] = true
-						break
-					}
+		prefixes, err := s.nodeSearchPrefixes(ctx, tx, at, scopes)
+		if err != nil {
+			return out, err
+		}
+		for node, items := range prefixes {
+			for _, prefix := range items {
+				if strings.Contains(strings.ToLower(prefix), strings.ToLower(q.Search)) {
+					matchedAddresses[node] = true
+					break
 				}
 			}
 		}

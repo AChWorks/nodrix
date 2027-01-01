@@ -55,6 +55,8 @@ var panelManagementMessages = map[string][2]string{
 	"management_status_prepared":                    {"Prepared", "آماده شده"},
 	"management_status_restart_requested":           {"Restart requested — not yet verified", "درخواست راه‌اندازی مجدد — تأیید نشده"},
 	"management_status_activated_waiting_reconnect": {"Locally activated — awaiting matching authenticated contact", "فعال‌سازی محلی — منتظر اتصال احرازشدهٔ مطابق"},
+	"management_status_rollback_waiting_reconnect":  {"Previous build restored locally. Waiting for authenticated contact.", "نسخهٔ قبلی روی میزبان بازیابی شد. در انتظار اتصال احرازشده."},
+	"management_status_rolled_back":                 {"Rollback verified by authenticated contact", "بازگشت به نسخهٔ قبلی با اتصال احرازشده تأیید شد"},
 	"management_status_verified":                    {"Verified — matching authenticated contact recorded", "تأیید شد — اتصال احرازشدهٔ مطابق ثبت شد"},
 	"management_status_rejected":                    {"Rejected before native effect", "رد شد پیش از اثر بومی"},
 	"management_status_resolved_locally_unverified": {"Reconciled locally — success not verified", "بازیابی محلی انجام شد — موفقیت تأیید نشده"},

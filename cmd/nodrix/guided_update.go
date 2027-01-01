@@ -121,8 +121,25 @@ type updateChoice struct {
 type updateReceipt struct {
 	updateChoice
 	FromVersion, State, Reason, Backup, RecoveryOperation string
+	Phase                                                 string
 	Started, Updated                                      time.Time
 }
+
+// A terminal result alone does not identify the step that failed.
+func controllerPhase(state string) string {
+	switch state {
+	case "verify", "backup":
+		return state
+	case "activating":
+		return "activate"
+	case "reconnecting":
+		return "reconnect"
+	case "checking", "verified":
+		return "health"
+	}
+	return ""
+}
+
 type updateCall struct {
 	Action, Operation string
 	Preference        updatePreference
@@ -269,6 +286,9 @@ func (d updateDirectory) handle(ctx context.Context, q updateCall, respond func(
 				}
 				s = current
 				if len(s.History) > 0 && s.History[0].pending() {
+					if s.History[0].Phase == "" {
+						s.History[0].Phase = controllerPhase(s.History[0].State)
+					}
 					s.History[0].State = "recovery_required"
 				}
 			}
@@ -315,7 +335,7 @@ func (d updateDirectory) admit(ctx context.Context, q updateCall, s *updateSnaps
 			return fail("version_conflict")
 		}
 		now := time.Now().UTC()
-		s.History = append([]updateReceipt{{updateChoice: q.Choice, FromVersion: deployment.UpdateVersion(), State: "verify", Started: now, Updated: now}}, s.History...)
+		s.History = append([]updateReceipt{{updateChoice: q.Choice, FromVersion: deployment.UpdateVersion(), State: "verify", Phase: "verify", Started: now, Updated: now}}, s.History...)
 		if err = d.write("controller.json", s.History); err != nil {
 			return err
 		}
@@ -326,6 +346,9 @@ func (d updateDirectory) admit(ctx context.Context, q updateCall, s *updateSnaps
 	r := &s.History[0]
 	save := func(phase string) error {
 		r.State = phase
+		if next := controllerPhase(phase); next != "" {
+			r.Phase = next
+		}
 		r.Updated = time.Now().UTC()
 		return d.write("controller.json", s.History)
 	}
