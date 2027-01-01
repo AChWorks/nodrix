@@ -156,11 +156,7 @@ func (p *panel) loadMonitor(ctx context.Context, o *panelOperations, q url.Value
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(plan)
-	if err != nil {
-		return err
-	}
-	setup := &panelMonitorSetup{ConnectionProbePlan: plan, Snapshot: protocol.Digest(raw), Back: connectionURL(plan.Kind, plan.ID)}
+	setup := &panelMonitorSetup{ConnectionProbePlan: plan, Snapshot: plan.Snapshot(), Back: connectionURL(plan.Kind, plan.ID)}
 	setup.Method = q.Get("method")
 	if !slices.Contains(monitorMethods, setup.Method) {
 		setup.Method = "auto"
@@ -388,7 +384,11 @@ func (p *panel) monitorConfirm(w http.ResponseWriter, r *http.Request, s panelSe
 		p.render(w, r, v, 422)
 		return
 	}
-	if err := p.backup.store.SubmitPrepared(ctx, c, "panel-owner:"+p.cfg.Owner); err != nil {
+	if err := p.backup.store.SubmitConnectionProbe(ctx, c, m.ConnectionProbePlan, "panel-owner:"+p.cfg.Owner); err != nil {
+		if errors.Is(err, controller.ErrConflict) {
+			p.monitorConflict(w, r, v, q)
+			return
+		}
 		p.fail(w, r, v, "monitor.submit", err)
 		return
 	}

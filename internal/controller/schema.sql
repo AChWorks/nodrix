@@ -62,6 +62,8 @@ CREATE TABLE jobs (
  recovery_submission jsonb,
  recovery_completion jsonb,
  recovery_selection jsonb,
+ -- Exact member records reviewed for this managed check revision only.
+ probe_selection jsonb,
  path_ready_process text NOT NULL DEFAULT '',
  path_ready_until timestamptz
 );

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -85,4 +87,49 @@ func TestDeliveryCheckFreshnessAndFailure(t *testing.T) {
 	v.Composition.State = "exact_records"
 	v.ConfigurationState = "paused"
 	check("delivery_unknown")
+}
+
+func TestReviewedMemberRebind(t *testing.T) {
+	a := InspectSelection{Node: "a", Resource: "frp:one", Epoch: "e", Source: "central", OperationID: "create"}
+	b := InspectSelection{Node: "b", Resource: "frp:two", Epoch: "e", Source: "central", OperationID: "client"}
+	group := []CreationPairMember{{Selection: a}, {Selection: b}}
+	next := a
+	next.OperationID = "restart"
+	def := protocol.ProbeDefinition{Interval: "30s", Spec: protocol.NativeProbeSpec{ID: "web", Kind: "http", Layer: "application", Address: "192.0.2.1", Port: 443, PathRef: &protocol.ProbeObjectRef{ID: "one", Revision: "1"}}}
+	var records []ProbeComponentRecord
+	for _, s := range []InspectSelection{next, b} {
+		d := protocol.ProbeDependency{Node: s.Node, Epoch: s.Epoch, Resource: s.Resource, SpecSHA256: protocol.Digest([]byte(s.Resource))}
+		def.Spec.Dependencies = append(def.Spec.Dependencies, d)
+		records = append(records, ProbeComponentRecord{Dependency: d, OperationID: s.OperationID, Source: s.Source})
+	}
+	age := time.Second
+	obs := &evidence.ProbeEvidence{ConfigurationOrigin: "managed", ConfigurationRevision: "before", SpecSHA256: def.Spec.Revision()}
+	obs.ObservedAt = time.Now().UTC()
+	v := ConfiguredProbeHealth{Node: "b", ID: "web", Configuration: &protocol.ProbeConfiguration{State: "managed", Revision: "before", Effective: &def}, ConfigurationState: "scheduled", State: "response_observed", Composition: &ProbeCompositionReport{State: "exact_records", Components: records}, RetainedProbe: &ProbeReport{Qualified: true, Source: &evidence.SourceFreshness{State: "recent", UpperAge: &age}, Observation: obs}}
+	unknown := func(want string, members []CreationPairMember) {
+		t.Helper()
+		c := projectCheck(v, members)
+		raw, err := json.Marshal(c)
+		if err != nil || c.Reason != want || c.State != "delivery_unknown" || bytes.Contains(raw, []byte("observed_at")) {
+			t.Fatal(string(raw), err)
+		}
+	}
+	unknown("dependency_changed", group)
+	rebound := probeMembers(group, []InspectSelection{next, b})
+	if len(rebound) != 2 || group[0].Selection != a {
+		t.Fatal("historical selection overwritten")
+	}
+	v.Configuration.Revision = "after"
+	unknown("configuration_unqualified", rebound)
+	obs.ConfigurationRevision = "after"
+	if c := projectCheck(v, rebound); c.State != "delivery_reply" || c.ObservedAt.IsZero() {
+		t.Fatal(c)
+	}
+	records[0].OperationID = "replacement"
+	unknown("dependency_changed", rebound)
+	for _, invalid := range [][]InspectSelection{{next}, {b, b}, {next, {Node: "b", Resource: "frp:other", Epoch: "e"}}, {next, {Node: "b", Resource: b.Resource, Epoch: "foreign"}}} {
+		if probeMembers(group, invalid) != nil {
+			t.Fatal("unrelated record matched")
+		}
+	}
 }

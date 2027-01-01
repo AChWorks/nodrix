@@ -574,6 +574,18 @@ func (s *Store) insertCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comma
 	if e != nil {
 		return diagnostic.Wrap("enqueue.insert_job", e)
 	}
+	if tag.RowsAffected() == 1 && c.Action == "ensure" && c.Resource.Probe != nil && c.PreviousProbeRevision != "" {
+		// A pause/resume or settings-only edit preserves the reviewed selection.
+		// Never infer one for a different path, dependency set or local adoption.
+		_, e = tx.Exec(ctx, `UPDATE jobs next SET probe_selection=prev.probe_selection
+        FROM desired d JOIN jobs prev ON prev.id=d.operation_id
+        WHERE next.id=$1 AND d.node=next.node AND d.resource=next.resource AND d.present
+        AND prev.fingerprint=$2 AND prev.probe_selection IS NOT NULL
+        AND d.spec->'probe'->'spec' = next.command->'resource'->'probe'->'spec'`, c.ID, c.PreviousProbeRevision)
+		if e != nil {
+			return diagnostic.Wrap("enqueue.probe_selection", e)
+		}
+	}
 	if tag.RowsAffected() == 0 {
 		if e = tx.QueryRow(ctx, "SELECT fingerprint FROM jobs WHERE id=$1", c.ID).Scan(&existing); e != nil {
 			return diagnostic.Wrap("enqueue.read_replayed_job", e)

@@ -17,7 +17,8 @@ type ConnectionMemberInspection struct {
 	ID                     string     `json:"id"`
 	State                  string     `json:"state"`
 	FinishedAt             *time.Time `json:"finished_at,omitempty"`
-	ConfigurationAvailable bool       `json:"configuration_available,omitempty"`
+	readyForProbe          bool
+	ConfigurationAvailable bool `json:"configuration_available,omitempty"`
 }
 
 // One scoped, indexed read for the selected current records in the detail
@@ -81,6 +82,8 @@ func (s *Store) fillConnectionMemberInspections(ctx context.Context, tx pgx.Tx, 
 		if allowJob != nil && !allowJob(command) {
 			continue
 		}
+		item.readyForProbe = item.State == "verified" && receipt != nil && !receipt.LocalAuthority &&
+			receipt.Observed == "present" && receipt.NativeLifecycle == protocol.InstanceActive && receipt.DesiredLifecycle == protocol.InstanceActive
 		item.ConfigurationAvailable = NativeConfigurationAvailable(Job{State: item.State, Command: command, Receipt: receipt})
 		members[positions[accessPair{node, resource}]].Inspection = &item
 	}
