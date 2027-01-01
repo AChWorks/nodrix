@@ -282,7 +282,14 @@ func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, p
 	}
 	slices.Sort(nodes)
 	for _, node := range slices.Compact(nodes) {
-		if err = s.lockActiveNode(ctx, tx, node); err != nil {
+		// An unchanged dependency is metadata. Only the initiating
+		// Agent must be active to edit or pause its existing check.
+		if node == c.Node {
+			err = s.lockActiveNode(ctx, tx, node)
+		} else {
+			_, err = tx.Exec(ctx, "SELECT id FROM nodes WHERE id=$1 FOR NO KEY UPDATE", node)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -309,7 +316,11 @@ func (s *Store) SubmitConnectionProbe(ctx context.Context, c protocol.Command, p
 	if current.Snapshot() != plan.Snapshot() {
 		return ErrConflict
 	}
-	if err = s.enqueueCommandsTx(ctx, tx, prepared, plan.Selections); err != nil {
+	var dependencies []InspectSelection
+	if len(plan.Changes) > 0 {
+		dependencies = plan.Selections
+	}
+	if err = s.enqueueCommandsTx(ctx, tx, prepared, dependencies); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, "UPDATE jobs SET probe_selection=$2 WHERE id=$1", c.ID, binding); err != nil {

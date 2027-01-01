@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -274,4 +275,35 @@ func checkOverviewLifecycleReceipts(t *testing.T, ctx context.Context, s *Store,
 	_, err = s.SaveConnection(ctx, group, actor)
 	must(err)
 	check("inactive", 1)
+
+	// An unchanged check can still be paused on the origin after the
+	// far end is revoked. No job or positive evidence is granted to it.
+	must(s.Revoke(ctx, pair.NodeB))
+	plan, err := s.ReadConnectionProbePlan(ctx, connectionWorkflow, draft.WorkflowID)
+	must(err)
+	if len(plan.Dependencies) != 2 || len(plan.Changes) != 0 {
+		t.Fatal(plan)
+	}
+	spec := protocol.NativeProbeSpec{ID: "life-web", Kind: "http", Layer: "application", Address: "192.0.2.4", Port: 80, PathRef: &protocol.ProbeObjectRef{ID: plan.ID, Revision: plan.Revision}, Dependencies: plan.Dependencies}
+	cmd, err := s.PreviewOperation(ctx, protocol.Command{ID: "pause-life-web", Action: "ensure", Node: pair.NodeA, PreviousProbeRevision: protocol.Digest([]byte("prior")), Resource: protocol.Resource{Engine: "probe", Instance: spec.ID, Probe: &protocol.ProbeDefinition{Spec: spec, Interval: "1m", Paused: true}}}, actor)
+	must(err)
+	must(s.SubmitConnectionProbe(ctx, cmd, plan, actor))
+	must(s.SubmitConnectionProbe(ctx, cmd, plan, actor))
+	var count int
+	must(s.db.QueryRow(ctx, "SELECT count(*) FROM jobs WHERE node=$1 AND resource=$2", pair.NodeB, cmd.Resource.Key()).Scan(&count))
+	if count != 0 {
+		t.Fatal("sent probe job to revoked peer")
+	}
+	tx, at, err := beginBrowse(ctx, s)
+	must(err)
+	composition, err := readProbeComposition(ctx, tx, at, s.epoch, s.writerGeneration, spec)
+	must(tx.Rollback(ctx))
+	must(err)
+	if composition.State == "exact_records" {
+		t.Fatal("revoked dependency qualified")
+	}
+	must(s.Revoke(ctx, pair.NodeA))
+	if err = s.SubmitConnectionProbe(ctx, cmd, plan, actor); !errors.Is(err, ErrDenied) {
+		t.Fatalf("revoked initiator: %v", err)
+	}
 }
