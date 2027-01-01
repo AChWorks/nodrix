@@ -76,8 +76,8 @@ read_absolute_path() {
 }
 
 main() {
-    local version='v1.0.0-preview.5'
-    local digest='276490ea08000dbb9ce7eef86516e219b1a4e9fe8dbdf310c2df118317ab47f3'
+    local version='v1.0.0-preview.6'
+    local digest='7191b9786c4b3d6e711b9582fdb8877ccc841fa89a866dae37dc79bc916d4db8'
     local asset='install-controller-linux-amd64.sh'
     local ip stage observed domain port origin answer method cert key
     local -a admin=()

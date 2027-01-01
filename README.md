@@ -4,7 +4,7 @@
 
 NODRIX is an open-source, self-hosted network management platform. Instead of maintaining separate configurations and tools on every server, use a central dashboard to organize nodes, manage supported network engines, inspect connections and diagnose problems.
 
-[Download Preview](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.5) · [Getting started](#getting-started) · [Documentation](#documentation)
+[Download Preview 6](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.6) · [Getting started](#getting-started) · [Documentation](#documentation)
 
 > **Preview:** NODRIX is under active development. The current release is intended for evaluation on isolated test servers, not production use. Full installed onboarding and operator acceptance is still in progress.
 
@@ -36,12 +36,14 @@ The current Preview is distributed for Linux AMD64 with systemd and a compatible
 
 ### 2. Install the Controller
 
-On the selected test server, run the [Preview bootstrap](scripts/install-preview.sh)
+On the selected test server, run the [Preview 6 bootstrap](scripts/install-preview.sh)
 from the trusted NODRIX repository:
 
 ```sh
-bash -c 's=$(curl -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh) && test -n "$s" && exec bash -c "$s" -- "$@"' --
+bash -c 's=$(curl --disable --proto =https --proto-redir =https -fsSL https://raw.githubusercontent.com/AChWorks/nodrix/main/scripts/install-preview.sh) && test -n "$s" && exec bash -c "$s" -- "$@"' --
 ```
+
+The bootstrap selects **v1.0.0-preview.6**. After installation, run `nodrix version` and check that the revision starts with `48d8eb2`.
 
 The bootstrap detects the local server IP automatically. If it rejects a
 domain, address, port, HTTPS method or certificate path, correct that
@@ -50,7 +52,7 @@ the certificate authority terms stops setup before installation.
 Leave the domain
 empty for direct IP HTTPS on port 7788. For a domain, select its public HTTPS port (default 443) and an HTTPS method.
 Automatic TLS is the recommended default for public port 443 when DNS
-and public TCP 443 reach the server; it requires explicit acceptance of
+and public TCP 443 reach the Controller directly for TLS-ALPN-01; it requires explicit acceptance of
 the certificate authority terms. Select existing HTTPS ingress only if a
 same-host reverse proxy already handles the public URL, or provide an
 existing service-readable certificate/key for direct HTTPS. Other public
@@ -58,7 +60,7 @@ ports use one of those existing ingress/certificate methods.
 If address discovery is ambiguous, select the server IP;
 for NAT or a different public endpoint, pass explicit native options.
 The installer requests administrator
-access if needed, verifies the pinned Preview 5 launcher and
+access if needed, verifies the pinned Preview 6 launcher and
 executable, prepares native prerequisites, PostgreSQL and the Controller
 service, prompts for initial Owner credentials in interactive setup, and reports the dashboard and protected initial access details.
 No Go compiler or manual database creation is required for the ordinary
@@ -86,7 +88,7 @@ Once signed in, explore the node inventory, connection views, settings and monit
 
 ### 4. Add a test node
 
-In the dashboard, open **Add node** and select **Install with command**, **SSH-assisted installation**, **Connect existing Agent**, or **Manual / Offline installation**. Use the matching verified Agent release and follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node). Verify authenticated Agent contact separately from installation.
+Ensure each Agent can reach the Controller management endpoint (default TCP 7790). In the dashboard, open **Add node** and select **Install with command**, **SSH-assisted installation**, **Connect existing Agent**, or **Manual / Offline installation**. Use the matching verified Agent release and follow the [node onboarding guide](docs/OPERATIONS.md#controller-panel-add-node). Verify authenticated Agent contact separately from installation.
 
 The ordinary generated Agent profile prepares the selected supported engine on first authorized managed use. Compatible installed engines can be reused; native engine executables are not bundled. See [managed first-use preparation](docs/OPERATIONS.md#managed-first-use-engine-preparation).
 
@@ -97,17 +99,17 @@ Choose the nodes and engine, review the listener and destination, then confirm.
 Test a service you control from the intended client side through the new
 listener. Verify that the service returns the expected response.
 
-- For local engine status on Preview 5, open **Monitoring → Nodes**, select a node name and open **Collection settings**. Set **Collection mode** and the relevant source (**STL links**, **Backhaul runtime** or **FRP runtime**) to **Enabled**. Review and apply on both nodes. Each Agent briefly restarts. Wait for fresh samples.
+- Fresh default profiles collect local STL, Backhaul and FRP observations for managed resources. Check **Monitoring → Tunnels & Engines** for the local status and last report. Expand a row for checks and actions. Local readiness alone cannot confirm traffic delivery.
 - For ongoing delivery checks, open the connection and choose **Set up monitoring**. Select a source that reaches the listener through the intended path. For **Overview → Delivery**, choose an application check such as HTTP with a known endpoint and expected status. The default TCP check only verifies the endpoint.
 - Use **Monitoring → Quality** for check history. A high sample success rate can hide interruptions while the measuring Agent was offline.
 
 ## Preview limitations
 
-The download above installs **Preview 5**. Overview and Monitoring show observed path health and recent delivery checks. Quality can compare eligible tests across parallel routes when you confirm matching conditions. See the [operator guide](docs/OPERATIONS.md#connections-in-web-and-interactive-console-r1-development) for forwarding checks and the [evaluation record](https://github.com/AChWorks/nodrix/issues/105) for tested scenarios.
+Preview 6 includes fixes for backup and restore, node enrollment after recovery, monitoring, and the dashboard and terminal workflows. Use matching Controller and Agent assets. Overview and Monitoring show observed path health and recent delivery checks. Quality can compare eligible tests across parallel routes when you confirm matching conditions. See the [operator guide](docs/OPERATIONS.md#connections-in-web-and-interactive-console-r1-development) for forwarding checks and the [evaluation record](https://github.com/AChWorks/nodrix/issues/105) for tested scenarios.
 
-Use a dedicated VPS or VM for evaluation. Three clean Debian 13 AMD64 VMs passed Preview 5 Controller setup, command and SSH enrollment, and HTTP forwarding over Backhaul and FRP. In an Incus LXC container, a host-injected systemd drop-in blocked service activation after PostgreSQL and configuration preparation. Field evaluation and final Owner acceptance remain open. Deferred engines and DNS/CDN functionality remain outside R1.
+Use a dedicated VPS or VM for evaluation. In an Incus LXC container, a host-injected systemd drop-in blocked service activation after PostgreSQL and configuration preparation. Field evaluation and final Owner acceptance remain open. Deferred engines and DNS/CDN functionality remain outside R1.
 
-Check the [release notes](https://github.com/AChWorks/nodrix/releases) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
+Check the [release notes](https://github.com/AChWorks/nodrix/releases/tag/v1.0.0-preview.6) for the selected version and [R1 acceptance](https://github.com/AChWorks/nodrix/issues/69) for verified outcomes and remaining work. A successful local installation is not proof of managed-node connectivity or application traffic.
 
 ## Documentation
 
