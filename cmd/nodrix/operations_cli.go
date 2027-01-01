@@ -271,6 +271,11 @@ func opsQueryValues(action string, f *flag.FlagSet) (url.Values, error) {
 	if !ok {
 		return nil, errors.New("unknown operation; see nodrix ops -help")
 	}
+	// POST operations use path identities and typed input, not list
+	// filters. Keep their existing submission and failure semantics.
+	if cmd.kind.method != http.MethodGet {
+		return nil, nil
+	}
 	fields := opsQueryFields(action)
 	values := url.Values{}
 	var err error
