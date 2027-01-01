@@ -2609,6 +2609,28 @@ function bindGuidedUpdates(listen, signal) {
   if (current && current.parentElement.scrollWidth > current.parentElement.clientWidth)
     current.scrollIntoView({block:"nearest", inline:"nearest"});
   if (typeof HTMLDialogElement !== "undefined" && HTMLDialogElement.prototype.showModal) {
+    // Keep native POST reviews and direct, resumable operation URLs. Their
+    // server-rendered content is also the non-script version of this sheet.
+    const task = root.querySelector(".gu-decision");
+    if (task) {
+      const modal = document.createElement("dialog");
+      const close = document.createElement("button");
+      modal.className = "gu-dialog gu-task";
+      modal.setAttribute("aria-label",task.querySelector("h2").textContent);
+      close.type = "button";
+      close.className = "gu-dismiss";
+      close.textContent = "×";
+      close.setAttribute("aria-label",root.dataset.close);
+      const dismiss = () => task.querySelector("[data-gu-return]").click();
+      listen(close,"click",dismiss);
+      listen(modal,"cancel",event => {event.preventDefault(); dismiss();});
+      task.prepend(close);
+      modal.append(task);
+      root.append(modal);
+      modal.showModal();
+      const background = root.querySelector("[data-gu-backdrop]");
+      if (background) background.hidden = false;
+    }
     listen(root, "click", event => {
       const summary = event.target.closest("[data-gu-drawer] > summary");
       if (!summary || event.defaultPrevented || event.button !== 0) return;
@@ -2649,7 +2671,7 @@ function bindGuidedUpdates(listen, signal) {
   const agents = root.querySelector("#gu-agents");
   if (agents?.querySelector(".gu-scroll")) bindGuidedInventory(root, agents, listen);
   const review = root.querySelector("[data-gu-confirm]");
-  if (review) {
+  if (review && window.fetch && window.DOMParser) {
     listen(review, "submit", async event => {
       if (event.defaultPrevented || event.submitter?.value !== "apply") return;
       const values = new URLSearchParams(new FormData(review));
@@ -2657,8 +2679,13 @@ function bindGuidedUpdates(listen, signal) {
       event.preventDefault();
       if (review.dataset.submitted) return;
       review.dataset.submitted = "true";
+      // Mark the submitted value as committed so the draft guard cannot
+      // block a return to the same operation after a lost response.
+      const batch = review.elements.namedItem("batch");
+      if (batch) batch.replaceWith(document.createTextNode(batch.value));
       event.submitter.disabled = true;
-      root.querySelector("[data-gu-reconnect]").hidden = false;
+      const decision = review.closest(".gu-decision");
+      decision.querySelector("[data-gu-reconnect]").hidden = false;
       const url = review.dataset.guConfirm;
       try {
         // Send exactly once. If the Controller exits before its redirect,
@@ -2667,21 +2694,26 @@ function bindGuidedUpdates(listen, signal) {
           method:"POST", body:values, credentials:"same-origin", redirect:"manual", signal
         });
         if (signal.aborted || !root.isConnected) return;
-        if (response.status === 422 || response.status === 413 || response.status === 403) {
+        if (response.status === 401) {
+          location.replace(url);
+          return;
+        }
+        if (response.status >= 400 && response.status < 500) {
           const doc = parsePanelHTML(await response.text());
           const issue = doc.querySelector("#panel-error");
           if (issue) {
-            root.prepend(document.importNode(issue,true));
-            root.querySelector("#panel-error").focus();
-            return;
+            decision.prepend(document.importNode(issue,true));
+            decision.querySelector("#panel-error").focus();
           }
+          // A rejected POST must never be reissued automatically.
+          return;
         }
       } catch (_) { /* a dropped connection cannot tell us the outcome */ }
-      if (!signal.aborted && root.isConnected) pollGuidedUpdate(root, url, signal, true);
+      if (!signal.aborted && root.isConnected) pollGuidedUpdate(decision, url, signal, true);
     });
   }
   const job = root.querySelector(".gu-decision[data-gu-follow]");
-  if (job) pollGuidedUpdate(job, job.dataset.guFollow, signal, false);
+  if (job && window.fetch && window.DOMParser) pollGuidedUpdate(job, job.dataset.guFollow, signal, false);
 }
 
 // Poll one exact operation. Replacing the whole page on each observation
@@ -2706,8 +2738,16 @@ function pollGuidedUpdate(job, url, signal, opening) {
       const doc = parsePanelHTML(await response.text());
       const next = doc.querySelector(".gu-decision[data-update-run]");
       if (signal.aborted || !job.isConnected) return;
+      if (response.status >= 400 && response.status < 500 && doc.querySelector("#panel-error")) {
+        // A completed validation error needs operator intervention.
+        reconnect.hidden = false;
+        job.prepend(document.importNode(doc.querySelector("#panel-error"),true));
+        return;
+      }
       if (!response.ok || next?.dataset.updateRun !== expected) throw Error("unconfirmed");
       if (opening || !next.hasAttribute("data-gu-follow") ||
+          doc.documentElement.lang !== document.documentElement.lang ||
+          !doc.querySelector('form[action="/logout"] [name=csrf]') ||
           doc.querySelector('form[action="/logout"] [name=csrf]')?.value !==
           document.querySelector('form[action="/logout"] [name=csrf]')?.value) {
         location.replace(url);
@@ -2744,12 +2784,13 @@ function bindGuidedInventory(root, form, listen) {
   const find = selector => form.querySelector(selector);
   const group = find("[name=group]"), category = find("[name=filter]"), search = find("[name=search]");
   const size = find("[name=rows]"), master = find("[data-gu-master]");
-  const mark = find("[value=mark]"), clear = find("[value=clear]"), batch = find("[value=review-agents]");
+  const command = action => find("button[name=guided][value="+action+"]");
+  const mark = command("mark"), clear = command("clear"), batch = command("review-agents");
   const more = find("[data-gu-more]");
   const pages = [...form.querySelectorAll("[data-gu-page]")];
   const rows = [...scroll.querySelectorAll(".gu-row")].map(row => ({
     row, input:row.querySelector("[name=picked]"), key:row.dataset.search.toLowerCase(),
-    groups:[...row.querySelectorAll(".gu-col-gu_group bdi")].map(e => e.textContent)
+    groups:[...row.querySelectorAll(".gu-col-group bdi")].map(e => e.textContent)
   }));
   const pageSize = 100;
   let page = 0, shown = Number(size.value), matches = [], order = "", reverse = false;
@@ -2803,7 +2844,7 @@ function bindGuidedInventory(root, form, listen) {
     category.focus({preventScroll:true});
   };
   master.hidden = size.hidden = false;
-  find("[value=filter]").hidden = true;
+  command("filter").hidden = true;
   listen(master,"change",() => markReady(master.checked));
   listen(mark,"click",event => {event.preventDefault(); markReady(true); batch.focus();});
   listen(clear,"click",event => {
@@ -2824,8 +2865,10 @@ function bindGuidedInventory(root, form, listen) {
       details.closest(".gu-row").querySelector("summary").click();
     }
   });
-  for (const button of root.querySelectorAll("[data-gu-filter]"))
+  for (const button of root.querySelectorAll("[data-gu-filter]")) {
+    button.disabled = false;
     listen(button,"click",() => reset(button.dataset.guFilter));
+  }
   listen(find("[data-gu-empty] a"),"click",event => {event.preventDefault(); reset("");});
   for (const button of pages) listen(button,"click",() => {
     page += Number(button.dataset.guPage);
@@ -2840,12 +2883,12 @@ function bindGuidedInventory(root, form, listen) {
     if (!more.hidden && scroll.scrollTop+scroll.clientHeight >= scroll.scrollHeight-15) expand();
   });
   const sort = {
-    node:r=>r.row.dataset.name, gu_group:r=>r.groups.join(" "),
-    gu_installed:r=>r.row.dataset.version, gu_contact:r=>Number(r.row.dataset.time),
-    gu_status:r=>r.row.dataset.category
+    node:r=>r.row.dataset.name, group:r=>r.groups.join(" "),
+    version:r=>r.row.dataset.version, contact:r=>Number(r.row.dataset.time),
+    status:r=>r.row.dataset.category
   };
   const collator = new Intl.Collator(document.documentElement.lang,{numeric:true});
-  for (const button of form.querySelectorAll("[data-gu-sort]")) listen(button,"click",() => {
+  const sortBy = button => {
     const key = button.dataset.guSort;
     reverse = order === key && !reverse;
     order = key;
@@ -2853,11 +2896,15 @@ function bindGuidedInventory(root, form, listen) {
     button.parentElement.setAttribute("aria-sort",reverse ? "descending" : "ascending");
     const value = sort[key];
     rows.sort((a,b) => {
-      const cmp = key === "gu_contact" ? value(a) - value(b) : collator.compare(value(a),value(b));
+      const cmp = key === "contact" ? value(a) - value(b) : collator.compare(value(a),value(b));
       return (reverse ? -cmp : cmp) || collator.compare(a.input.value,b.input.value);
     });
     scroll.replaceChildren(...rows.map(r=>r.row));
     filter();
-  });
+  };
+  for (const button of form.querySelectorAll("[data-gu-sort]")) {
+    button.disabled = false;
+    listen(button,"click",() => sortBy(button));
+  }
   filter();
 }

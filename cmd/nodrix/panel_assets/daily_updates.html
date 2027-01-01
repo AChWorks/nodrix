@@ -6,6 +6,7 @@
 <div class="page-head"><h1>{{t .Lang "settings_updates"}}</h1><p>{{t .Lang "update_intro"}}</p></div>
 {{template "settings_tabs" .}}
 {{with .Ops}}{{with .Updates}}
+{{if not $.Ops.Node}}{{with .CheckURL}}<a class="button" href="{{.}}">{{t $.Lang "update_check"}}</a>{{end}}{{end}}
 {{if $.Ops.Node}}{{template "update_node" $}}
 {{else if $.Ops.ReadComplete}}
 {{template "update_controller_advanced" $}}

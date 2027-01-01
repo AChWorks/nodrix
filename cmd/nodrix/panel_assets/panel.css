@@ -1970,7 +1970,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .gu-row input[type=checkbox] { accent-color:var(--accent); width:16px; height:16px; margin:0 }
 .gu-row:hover { background:var(--sub) }
 .gu-row:has([name=picked]:checked) { background:var(--hover) }
-.gu-row :is(.gu-col-gu_contact,.gu-col-gu_group) { color:var(--muted) }
+.gu-row :is(.gu-col-contact,.gu-col-group) { color:var(--muted) }
 .gu-command { text-align:end }
 .gu .gu-brief { min-block-size:42px; color:var(--ink); max-width:100%; gap:9px; justify-content:start }
 .gu-brief .gu-flag { flex:none; font-size:18px; line-height:1; color:var(--muted) }
@@ -1981,7 +1981,10 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .gu .gu-head button { color:var(--muted); font-size:inherit; gap:4px; padding:0; justify-content:start }
 .gu-head [aria-sort] button { color:var(--accent) }
 .gu-head .panel-icon { width:13px; height:13px }
-.gu-head [aria-sort=ascending] .panel-icon { transform:rotate(180deg) }
+.gu-head [aria-sort=ascending] .panel-icon { clip-path:inset(0 0 48%) }
+.gu-head [aria-sort=descending] .panel-icon { clip-path:inset(48% 0 0) }
+.gu :is([data-gu-sort],[data-gu-filter]):disabled { opacity:1; cursor:default; background:transparent }
+.gu :is([data-gu-sort],[data-gu-filter]):disabled .panel-icon { display:none }
 .gu-scroll,.gu-targets { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; max-block-size:min(55vh,580px) }
 .gu-scroll:focus-visible { outline-offset:-3px }
 .gu-lower { padding:8px var(--gu-pad); min-block-size:41px; color:var(--muted); font-size:.9rem }
@@ -1989,6 +1992,9 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .gu-empty { text-align:center; padding:36px 10px; color:var(--muted) }
 .gu-empty a { margin-inline-start:12px }
 .gu [data-gu-drawer][open] { width:100% }
+.gu .gu-scroll .gu-row:has(details[open]) { display:flex; flex-wrap:wrap }
+.gu-identity:has(details[open]) { flex:1 1 100%; order:1 }
+.gu #gu-retry-targets { max-block-size:7rem; overflow:auto; flex:1 1 100% }
 .gu [data-gu-drawer][open]>.gu-sheet { margin-block:var(--s3); border:1px solid var(--line); padding:var(--s3); border-radius:var(--radius-small) }
 .gu .gu-decision,.gu-dialog {
   max-inline-size:min(100%,42rem); padding:var(--s5); margin-inline:auto; background:var(--surface);
@@ -1996,6 +2002,12 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 }
 .gu .gu-dialog { width:min(calc(100vw - 24px),41rem); max-inline-size:none; max-block-size:90dvh; margin:auto; padding-block-end:18px; overscroll-behavior:contain; overflow:auto }
 .gu-dialog::backdrop { background:#101c2a66 }
+.gu .gu-task.gu-dialog { padding:0 }
+.gu .gu-task .gu-decision { max-inline-size:none; border:0; box-shadow:none; border-radius:0 }
+.gu .gu-dismiss { float:inline-end; width:40px; font-size:1.5rem; margin-block-start:-5px; padding:0 }
+.gu .gu-decision>h2 { min-block-size:38px; margin-block-end:8px; padding-inline-end:44px }
+.gu .gu-task .gu-actions { inset-block-end:0 }
+.gu .gu-task .gu-decision .gu-actions { inset-block-end:0 }
 .gu-dialog>header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-block-end:12px; margin-block-end:14px; border-block-end:1px solid var(--line) }
 .gu-dialog>header>button { flex:none }
 .gu :is(.gu-sheet,.gu-decision form,[data-gu-results]) { display:grid; gap:var(--s4) }
@@ -2043,9 +2055,8 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
  .gu-tools label { grid-column:1/-1 }
  .gu-tools { grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) minmax(0,.85fr) }
  .gu-row { grid-template-columns:32px minmax(128px,1.4fr) 1fr 1.13fr minmax(76px,.75fr) }
- .gu-row :is(.gu-col-gu_group,.gu-col-gu_contact) { display:none }
+ .gu-row :is(.gu-col-group,.gu-col-contact) { display:none }
  .gu .gu-brief small { display:none }
- .gu-identity:has(details[open]) { grid-column:1/-1 }
  .gu .gu-recent { gap:9px }
 }
 @container updates (max-width:540px) {
@@ -2067,8 +2078,8 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
  .gu-tools select { padding-inline-start:7px }
  .gu-tools input[type=search] { font-size:1.1rem }
  .gu-row.gu-head { grid-template-columns:30px 1fr 1fr; min-block-size:36px }
- .gu-head :is(.gu-col-gu_installed,.gu-command) { display:none }
- .gu-head .gu-col-gu_status { text-align:end }
+ .gu-head :is(.gu-col-version,.gu-command) { display:none }
+ .gu-head .gu-col-status { text-align:end }
  .gu-scroll .gu-row {
   grid-template-columns:30px minmax(0,1fr) minmax(78px,auto);
   grid-template-areas:"box id state" "box ver action"; padding-block:9px; gap:1px 6px
@@ -2076,8 +2087,8 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
  .gu-scroll .gu-row>label { grid-area:box; min-block-size:48px }
  .gu-identity { grid-area:id }
  .gu .gu-brief { min-block-size:29px; gap:7px }
- .gu-col-gu_installed { grid-area:ver; padding-inline-start:26px; color:var(--muted) }
- .gu-scroll .gu-col-gu_status { grid-area:state; justify-self:end; max-inline-size:130px }
+ .gu-col-version { grid-area:ver; padding-inline-start:26px; color:var(--muted) }
+ .gu-scroll .gu-col-status { grid-area:state; justify-self:end; max-inline-size:130px }
  .gu-scroll .gu-command { grid-area:action }
  .gu-row .gu-tag { font-size:.82rem; padding:3px 5px }
  .gu-recent .gu-summary { flex-basis:100% }
@@ -2095,5 +2106,5 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
  .gu-donut { width:74px }
  .gu-donut strong { font-size:1.2rem }
  .gu .gu-stats { gap:8px }
- .gu-scroll .gu-col-gu_status { max-inline-size:100px }
+ .gu-scroll .gu-col-status { max-inline-size:100px }
 }

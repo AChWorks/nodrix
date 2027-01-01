@@ -113,6 +113,25 @@ func (r guidedUpdateRun) URL() string { return guidedOperationURL(r.Operation) }
 func (r guidedUpdateRun) InProgress() bool {
 	return r.State == "active" || r.State == "queued" || r.State == "awaiting"
 }
+func (r guidedUpdateRun) BatchSizes() []int {
+	sizes := []int{1, 3, 5, 10}
+	if r.Batch > 0 && !slices.Contains(sizes, r.Batch) {
+		sizes = append(sizes, r.Batch)
+		slices.Sort(sizes)
+	}
+	return sizes
+}
+func (r guidedUpdateRun) RetryTargets() []string {
+	var ids []string
+	if r.CanRetry && !r.Controller {
+		for _, n := range r.Nodes {
+			if n.State == "rejected" || n.State == "rolled_back" {
+				ids = append(ids, n.ID)
+			}
+		}
+	}
+	return ids
+}
 func (r guidedUpdateRun) Verified() int {
 	count := 0
 	for _, n := range r.Nodes {
@@ -334,15 +353,16 @@ func (p *panel) guidedPage(ctx context.Context, w http.ResponseWriter, r *http.R
 		request = guidedUpdateRequest{Action: "status"}
 	}
 	view, err := guidedUpdates(ctx, p, s, request)
-	d := &guidedPanel{guidedUpdateView: view, Detail: q.Operation != "", Selected: map[string]bool{}}
-	v.Ops.Updates.Guided = d
 	if err != nil {
+		// Never render an actionable review or a different operation on a
+		// failed read. Retain the precise ID for manual reconciliation.
 		if q.Operation != "" {
 			v.Ops.Updates.CheckURL = guidedOperationURL(q.Operation)
 		}
 		fail(err)
 		return
 	}
+	d := &guidedPanel{guidedUpdateView: view, Detail: q.Operation != "", Selected: map[string]bool{}}
 	switch q.Action {
 	case "filter", "mark", "clear":
 		d.Query = guidedUpdateRequest{Search: q.Search, Group: q.Group, Filter: q.Filter}
@@ -362,6 +382,9 @@ func (p *panel) guidedPage(ctx context.Context, w http.ResponseWriter, r *http.R
 			fail(controller.ErrConflict)
 			return
 		}
+		// The signed language-switch form needs the exact review, not the
+		// unrelated fleet inventory, release notes and operation history.
+		d.guidedUpdateView = guidedUpdateView{Review: d.Review, Run: d.Run, Backup: d.Backup}
 		d.Signature = guidedSignature(s, d.Run.Operation, d.Review)
 		d.Detail = true
 	case "status":
@@ -377,6 +400,7 @@ func (p *panel) guidedPage(ctx context.Context, w http.ResponseWriter, r *http.R
 		p.redirect(w, r, guidedOperationURL(id))
 		return
 	}
+	v.Ops.Updates.Guided = d
 	if d.Run != nil && d.Review == "" {
 		d.Signature = guidedControlsSignature(s, d.Run.Operation, d.Run.Revision)
 	}
@@ -385,8 +409,11 @@ func (p *panel) guidedPage(ctx context.Context, w http.ResponseWriter, r *http.R
 }
 
 func (guidedPanel) Categories() []string { return []string{"eligible", "current", "attention"} }
-func (guidedPanel) Columns() []string {
-	return []string{"node", "gu_group", "gu_installed", "gu_contact", "gu_status"}
+func (guidedPanel) Columns() []struct{ Key, Label string } {
+	return []struct{ Key, Label string }{
+		{"node", "node"}, {"group", "gu_group"}, {"version", "gu_installed"},
+		{"contact", "gu_contact"}, {"status", "gu_status"},
+	}
 }
 func (guidedPanel) Limits() []int      { return []int{10, 30, 50, 100} }
 func (v guidedPanel) HasMatches() bool { return slices.ContainsFunc(v.Nodes, v.Matches) }
