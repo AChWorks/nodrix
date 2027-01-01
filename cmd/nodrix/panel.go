@@ -177,7 +177,10 @@ func panelPrefixFamily(prefix string) string {
 	return "IPv6"
 }
 
-func newPanelTemplate() (*template.Template, error) {
+func newPanelTemplateWithContact(window time.Duration) (*template.Template, error) {
+	nodeContact := func(n protocol.NodeInventory, epoch string, at time.Time) string {
+		return panelNodeContact(n, epoch, at, window)
+	}
 	funcs := template.FuncMap{
 		"dateOptions":                  panelDateOptions,
 		"registrationExpiryForm":       registrationExpiryForm,
@@ -291,8 +294,8 @@ func newPanelTemplate() (*template.Template, error) {
 		"pathBitrate":                  panelBitrate,
 		"pathNodeName":                 panelPathNodeName,
 		"nodeLocation":                 panelNodeLocation,
-		"nodeContact":                  panelNodeContact,
-		"nodeContactWindow":            panelNodeContactWindow,
+		"nodeContact":                  nodeContact,
+		"nodeContactWindow":            window.String,
 		"nodeReportedRoute":            panelNodeReportedRoute,
 		"monitoringRateResource":       monitoringRateResource,
 		"incidentTimelineURL":          incidentTimelineURL,
@@ -338,6 +341,7 @@ func newPanelTemplate() (*template.Template, error) {
 		"engine":         panelEngine,
 		"externalMS":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
 		"externalTarget": externalTarget,
+		"isCheckHost":    func(id string) bool { return id == controller.CheckHostProvider },
 		"opID":           diagnostic.NewRequestID,
 		"probeDuration": func(ns int64) string {
 			d := time.Duration(ns)
@@ -413,7 +417,11 @@ func newPanel(ctx context.Context, c panelConfig, b *backupManager, target strin
 	if err != nil {
 		return nil, err
 	}
-	t, err := newPanelTemplate()
+	policy := controller.DefaultDiscoveryPolicy()
+	if b != nil && b.store != nil {
+		policy = b.store.DiscoveryPolicy()
+	}
+	t, err := newPanelTemplateWithContact(policy.ContactMaxAge)
 	if err != nil {
 		return nil, diagnostic.Wrap("panel.template", err)
 	}

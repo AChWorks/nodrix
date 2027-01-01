@@ -34,7 +34,7 @@ type ProbeHealthRule struct {
 }
 
 func (r ProbeHealthRule) Validate() error {
-	_, err := (ProbeHealthSetQuery{Selections: []ProbeHealthSelection{r.Selection}, Policy: &r.Freshness}).validate()
+	_, err := (ProbeHealthSetQuery{Selections: []ProbeHealthSelection{r.Selection}}).validate(r.Freshness)
 	if r.Connection != nil && !r.Connection.valid() {
 		return diagnostic.Known("probe_policy.connection", "validation", errors.New("connection kind, ID and positive revision required"))
 	}
@@ -512,7 +512,7 @@ func (s *Store) readProbePolicyMembers(ctx context.Context, policies []ProbeHeal
 		}
 		selections[sel] = true
 	}
-	health, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, freshness, func(i int, c *protocol.ProbeConfiguration) bool {
+	health, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, freshness, func(i int, c *protocol.ProbeConfiguration, _ *probeBinding) bool {
 		return selections[ProbeHealthSelection{Node: keys[i].Node, ID: keys[i].ID, Origin: c.EffectiveOrigin(), Revision: c.EffectiveRevision()}]
 	})
 	if err != nil {

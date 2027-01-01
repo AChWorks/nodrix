@@ -46,8 +46,9 @@ func (c incidentConnection) qualify(m *ProbeHealthMember) {
 	}
 	spec := m.Health.Configuration.Effective.Spec
 	reason := "connection_scope_changed"
-	if spec.Layer == "application" && matchesConnectionCheck(c.row, c.members, m.Selection.Node, spec) {
-		check := projectCheck(m.Health, c.members)
+	members := probeMembers(c.row.Kind, c.members, m.Health.binding)
+	if spec.Layer == "application" && matchesConnectionCheck(c.row, members, m.Selection.Node, spec) {
+		check := projectCheck(m.Health, members)
 		switch checkSignal(check) {
 		case "observed", "issue", "unconfirmed":
 			return
@@ -61,11 +62,7 @@ func (c incidentConnection) qualify(m *ProbeHealthMember) {
 // Recheck membership under the same lock as edits before committing a
 // positive decision. Unknown remains an observation of the earlier snapshot.
 func (s *Store) fenceIncidentPath(ctx context.Context, tx pgx.Tx, p PathIncidentScope) error {
-	if p.Kind == connectionWorkflow {
-		if err := lockCreationWorkflow(ctx, tx, p.ID); err != nil {
-			return err
-		}
-	} else if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", "nodrix:connection:"+p.ID); err != nil {
+	if err := lockConnectionSelection(ctx, tx, p.Kind, p.ID); err != nil {
 		return err
 	}
 	current, err := s.incidentConnection(ctx, tx, p)

@@ -19,6 +19,7 @@ type ProbeIntent struct {
 }
 
 type ProbeDefinitionRow struct {
+	binding           *probeBinding
 	Epoch             string                       `json:"epoch"`
 	WriterGeneration  string                       `json:"writer_generation"`
 	Node              string                       `json:"node"`
@@ -145,7 +146,9 @@ const probeDefinitionProjection = `
 SELECT k.node,substr(k.resource,7),n.enrolled AND NOT n.revoked AND n.writer_generation=$2,
  coalesce(a.fence,0),coalesce(a.local_authority,false),c.at,c.known,r.actual,
  CASE WHEN d.node IS NOT NULL THEN jsonb_build_object('definition',d.spec->'probe','present',d.present,'fence',d.verified_fence,'revision',coalesce(j.receipt->>'probe_revision',''),'operation_id',d.operation_id) END,
- CASE WHEN ret.node IS NOT NULL THEN jsonb_build_object('definition',ret.spec->'probe','present',ret.present,'fence',ret.fence,'revision',coalesce(le.receipt->>'probe_revision',''),'operation_id',ret.operation_id) END
+ CASE WHEN ret.node IS NOT NULL THEN jsonb_build_object('definition',ret.spec->'probe','present',ret.present,'fence',ret.fence,'revision',coalesce(le.receipt->>'probe_revision',''),'operation_id',ret.operation_id) END,
+ CASE WHEN d.present AND j.state='verified' AND j.fingerprint=r.actual->>'revision'
+      AND r.actual->>'state'='managed' THEN j.probe_selection END
 FROM page k JOIN nodes n ON n.id=k.node
 LEFT JOIN catalog c ON c.node=k.node
 LEFT JOIN reported r ON r.node=k.node AND r.resource=k.resource
@@ -184,7 +187,7 @@ func queryProbeDefinitionRows(ctx context.Context, tx pgx.Tx, statement string, 
 	out := make([]ProbeDefinitionRow, 0)
 	for rows.Next() {
 		var v ProbeDefinitionRow
-		if err = rows.Scan(&v.Node, &v.ID, &v.Active, &v.Fence, &v.LocalAuthority, &v.ReportAt, &v.ReportKnown, &v.Actual, &v.Desired, &v.Returned); err != nil {
+		if err = rows.Scan(&v.Node, &v.ID, &v.Active, &v.Fence, &v.LocalAuthority, &v.ReportAt, &v.ReportKnown, &v.Actual, &v.Desired, &v.Returned, &v.binding); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

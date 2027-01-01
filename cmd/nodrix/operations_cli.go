@@ -383,7 +383,7 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.String("target-network", "", "retained target network")
 	f.String("source-age", "", "capability source freshness window (duration)")
 	f.String("receipt-age", "", "capability receipt freshness window (duration)")
-	f.String("contact-age", "", "management contact freshness window (duration)")
+	f.String("contact-age", "", "management contact window for this read only (e.g. 180s). Allow for Agent poll_interval and delays. The Controller uses operating.contact_age_seconds for relay choices")
 	f.String("policy", "", "incident policy ID")
 	f.String("revision", "", "incident policy revision")
 	f.String("domain", "", "incident native domain digest")

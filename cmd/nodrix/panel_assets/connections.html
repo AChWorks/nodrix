@@ -1,3 +1,6 @@
+{{define "member_selection"}}{{$p:=.page}}{{$sel:=.selection}}
+<input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{opID}}"><input type="hidden" name="node" value="{{$sel.Node}}"><input type="hidden" name="resource" value="{{$sel.Resource}}"><input type="hidden" name="fence" value="{{$sel.Fence}}"><input type="hidden" name="epoch" value="{{$sel.Epoch}}"><input type="hidden" name="writer_generation" value="{{$sel.WriterGeneration}}"><input type="hidden" name="source" value="{{$sel.Source}}"><input type="hidden" name="operation" value="{{$sel.OperationID}}">
+{{end}}
 {{define "delivery_checks"}}{{range .checks}}<div class="delivery-check {{.State}}"><bdi>{{.Node}} · {{.ID}} · {{.Kind}}</bdi> · {{t $.lang .State}}{{if not .ObservedAt.IsZero}}<small class="sub">{{t $.lang "observed_at"}} <bdi>{{date .ObservedAt}}</bdi></small>{{end}}</div>{{end}}{{end}}
 {{define "owner_connectivity_tabs"}}<nav class="tabs network-nav" aria-label="{{t .Lang "connectivity"}}"><a href="/connectivity/connections" {{if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail")}}aria-current="page"{{end}}>{{t .Lang "connections"}}</a><a href="/connectivity{{if and .Ops .Ops.Query.Node}}?node={{.Ops.Query.Node}}{{end}}" {{if eq .Page "connectivity"}}aria-current="page"{{end}}>{{t .Lang "native_resources"}}</a><a href="/connectivity/services" {{if or (eq .Page "services") (eq .Page "service_edit")}}aria-current="page"{{end}}>{{t .Lang "services"}}</a><a href="/connectivity/path-qualification{{if and .Ops .Ops.Query.Node}}?node={{.Ops.Query.Node}}{{end}}" {{if or (eq .Page "path_runs") (eq .Page "path_new") (eq .Page "path_detail")}}aria-current="page"{{end}}>{{t .Lang "path_qualification"}}</a></nav>{{end}}
 {{define "connection_tabs"}}{{if .Human}}{{template "human_catalog_tabs" .}}{{else}}{{template "owner_connectivity_tabs" .}}{{end}}{{end}}
@@ -12,7 +15,7 @@
 </nav>
 {{if and (not .historicalGroup) (or (not $p.Human) ($p.HumanView.Selected.Allows "inspect" $sel.Node $sel.Resource ""))}}
 <form method="post" action="{{if $p.Human}}/human/resources/inspect{{else}}/connectivity/inspect{{end}}" class="compact-form">
-<input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="id" value="{{opID}}"><input type="hidden" name="node" value="{{$sel.Node}}"><input type="hidden" name="resource" value="{{$sel.Resource}}"><input type="hidden" name="fence" value="{{$sel.Fence}}"><input type="hidden" name="epoch" value="{{$sel.Epoch}}"><input type="hidden" name="writer_generation" value="{{$sel.WriterGeneration}}"><input type="hidden" name="source" value="{{$sel.Source}}"><input type="hidden" name="operation" value="{{$sel.OperationID}}">
+{{template "member_selection" (dict "page" $p "selection" $sel)}}
 <button>{{t $p.Lang "inspect"}}</button>{{if or (eq (engine $sel.Resource) "stl") (eq (engine $sel.Resource) "backhaul") (eq (engine $sel.Resource) "frp")}}<button name="lifecycle" value="yes">{{if .historical}}{{t $p.Lang "lifecycle_inspect"}}{{else}}{{t $p.Lang "connection_manage_inspect"}}{{end}}</button>{{end}}
 </form>{{end}}
 {{end}}
@@ -381,7 +384,7 @@
 {{with .report}}
 <div data-external-report>
 <div class="section-head"><h2>{{t $lang "path_public"}}</h2>
-<div class="mt-links"><strong>{{if eq .Provider "check_host"}}Check-Host{{else}}<bdi>{{.Provider}}</bdi>{{end}}</strong>
+<div class="mt-links"><strong>{{if isCheckHost .Provider}}Check-Host{{else}}<bdi>{{.Provider}}</bdi>{{end}}</strong>
 <span class="chip">{{t $lang (printf "external_state_%s" .State)}}</span>
 <span class="sub">{{t $lang (printf "cap_state_%s" .Freshness)}}</span></div></div>
 <div class="mt-links"><bdi dir="ltr">{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}} · {{externalTarget .Address .Port}}</bdi>

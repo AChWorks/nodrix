@@ -46,7 +46,7 @@ type FRPRegistrationReport struct {
 // presence are separate evidence, not admission rules.
 func (s *Store) ReadFRPRegistration(ctx context.Context, q FRPRegistrationQuery) (FRPRegistrationReport, error) {
 	var out FRPRegistrationReport
-	p := DefaultDiscoveryPolicy()
+	p := s.DiscoveryPolicy()
 	if q.Policy != nil {
 		p = *q.Policy
 	}

@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"html/template"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -13,6 +15,10 @@ import (
 	"github.com/AChWorks/nodrix/internal/evidence"
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
+
+func newPanelTemplate() (*template.Template, error) {
+	return newPanelTemplateWithContact(controller.DefaultDiscoveryPolicy().ContactMaxAge)
+}
 
 func inventoryPresentationFixture() (time.Time, []protocol.NodeInventory) {
 	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -27,24 +33,25 @@ func inventoryPresentationFixture() (time.Time, []protocol.NodeInventory) {
 }
 
 func TestNodeInventoryContactAndRoutePresentation(t *testing.T) {
+	window := controller.DefaultDiscoveryPolicy().ContactMaxAge
 	at, nodes := inventoryPresentationFixture()
 	n := nodes[0]
 	if panelNodeName(n) != "Example Tehran" || panelNodeLocation(n) != "تهران" || panelNodeName(nodes[1]) != nodes[1].Node {
 		t.Fatal("metadata display did not retain stable fallback")
 	}
 	for i, want := range []string{"recent", "stale", "unknown", "unknown"} {
-		if got := panelNodeContact(nodes[i], "fixture-epoch", at); got != want {
+		if got := panelNodeContact(nodes[i], "fixture-epoch", at, window); got != want {
 			t.Fatalf("node %d: contact %q want %q", i, got, want)
 		}
 	}
 	for _, n := range []protocol.NodeInventory{{Node: "revoked", Enrolled: true, Revoked: true}, {Node: "pending"}} {
-		if panelNodeContact(n, "fixture-epoch", at) != "" {
+		if panelNodeContact(n, "fixture-epoch", at, window) != "" {
 			t.Fatal("administrative state shown as contact health")
 		}
 	}
 	future := at.Add(time.Second)
 	n.LastSeen = &future
-	if panelNodeContact(n, "fixture-epoch", at) != "unknown" || panelNodeReportedRoute(n) != nil {
+	if panelNodeContact(n, "fixture-epoch", at, window) != "unknown" || panelNodeReportedRoute(n) != nil {
 		t.Fatal("future or unrelated report qualified")
 	}
 	n = nodes[0]
@@ -67,8 +74,46 @@ func TestNodeInventoryContactAndRoutePresentation(t *testing.T) {
 	if r := panelNodeReportedRoute(n); r == nil || r.Label != "node_route_index" || r.Locator != "" {
 		t.Fatal("missing selection inferred direct endpoint", r)
 	}
-	if panelNodeContact(n, "fixture-epoch", time.Time{}) != "unknown" {
+	if panelNodeContact(n, "fixture-epoch", time.Time{}, window) != "unknown" {
 		t.Fatal("missing evaluation time qualified")
+	}
+}
+
+func TestNodeInventoryControllerContactWindow(t *testing.T) {
+	for _, seconds := range []int64{120, 180} {
+		window := time.Duration(seconds) * time.Second
+		tpl, err := newPanelTemplateWithContact(window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, lang := range []string{"en", "fa"} {
+			v := panelPresentationFixture(lang, "nodes")
+			v.Ops.Nodes = v.Ops.Nodes[:1]
+			for _, age := range []time.Duration{window - time.Nanosecond, window, window + time.Nanosecond, 160 * time.Second} {
+				last := v.Ops.AsOf.Add(-age)
+				v.Ops.Nodes[0].LastSeen = &last
+				want := "recent"
+				if age > window {
+					want = "stale"
+				}
+				var html, console bytes.Buffer
+				if err := tpl.ExecuteTemplate(&html, "panel.html", v); err != nil {
+					t.Fatal(err)
+				}
+				for _, part := range []string{`data-contact-state="` + want + `"`, window.String(), "operating.contact_age_seconds", "poll_interval"} {
+					requirePanelText(t, html.Bytes(), part)
+				}
+				page := controller.BrowsePage[protocol.NodeInventory]{Epoch: v.Ops.Epoch, AsOf: v.Ops.AsOf, Items: v.Ops.Nodes, ContactAgeSeconds: seconds}
+				raw, err := json.Marshal(page)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := operatorConsole{lang: lang, out: &console}
+				if !c.readSummary("nodes", raw) || !strings.Contains(console.String(), panelText(lang, "node_contact_"+want)) {
+					t.Fatalf("age %s, window %s: %s", age, window, console.String())
+				}
+			}
+		}
 	}
 }
 

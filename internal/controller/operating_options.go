@@ -14,6 +14,7 @@ type OperatingOptions struct {
 	LinkPreview                int64 `json:"link_preview,omitempty"`
 	JobPreview                 int64 `json:"job_preview,omitempty"`
 	FindingPreview             int64 `json:"finding_preview,omitempty"`
+	ContactAgeSeconds          int64 `json:"contact_age_seconds,omitempty"`
 	InterfaceWindowSeconds     int64 `json:"interface_window_seconds,omitempty"`
 	BackhaulCertificateSeconds int64 `json:"backhaul_certificate_seconds,omitempty"`
 }
@@ -27,7 +28,7 @@ func (o OperatingOptions) Validate() error {
 	if o.ConnectionPreview < 0 || o.FindingPreview < 0 {
 		return errors.New("operating: negative preview size")
 	}
-	for _, n := range []int64{o.InterfaceWindowSeconds, o.BackhaulCertificateSeconds} {
+	for _, n := range []int64{o.ContactAgeSeconds, o.InterfaceWindowSeconds, o.BackhaulCertificateSeconds} {
 		if n < 0 || n > math.MaxInt64/int64(time.Second) {
 			return errors.New("operating: invalid duration in seconds")
 		}
@@ -54,6 +55,9 @@ func (s *Store) operatingDefaults() OperatingOptions {
 	}
 	if o.FindingPreview == 0 {
 		o.FindingPreview = 8
+	}
+	if o.ContactAgeSeconds == 0 {
+		o.ContactAgeSeconds = int64(DefaultDiscoveryPolicy().ContactMaxAge / time.Second)
 	}
 	if o.InterfaceWindowSeconds == 0 {
 		o.InterfaceWindowSeconds = 86400

@@ -49,7 +49,7 @@ func TestDoctorProbeURLAndPaginationPreserveScope(t *testing.T) {
 	}
 	values := url.Values{"node": {"node-a"}, "resource": {"stl:link"}, "source": {"central"}, "operation": {"job-a"}, "fence": {"3"}, "epoch": {"epoch"}, "writer_generation": {"writer"}, "source_age": {"10m"}, "receipt_age": {"20m"}, "contact_age": {"3m"}, "diagnosis_operation_id": {"run-a"}}
 	ops := &panelOperations{Form: map[string]string{}}
-	_, err = doctorQuery(httptest.NewRequest("GET", "/human/diagnosis?"+values.Encode(), nil), ops)
+	_, err = doctorQuery(httptest.NewRequest("GET", "/human/diagnosis?"+values.Encode(), nil), ops, &controller.Store{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,8 +20,16 @@ func DefaultDiscoveryPolicy() DiscoveryPolicy {
 	return DiscoveryPolicy{15 * time.Minute, 15 * time.Minute, 2 * time.Minute}
 }
 
-func ParseDiscoveryPolicy(raw string) (DiscoveryPolicy, error) {
+// DiscoveryPolicy is the Controller's default for management contact and
+// listener readiness. A per-read override must never change relay selection.
+func (s *Store) DiscoveryPolicy() DiscoveryPolicy {
 	p := DefaultDiscoveryPolicy()
+	p.ContactMaxAge = time.Duration(s.operatingDefaults().ContactAgeSeconds) * time.Second
+	return p
+}
+
+func (s *Store) ParseDiscoveryPolicy(raw string) (DiscoveryPolicy, error) {
+	p := s.DiscoveryPolicy()
 	values, err := historyValues(raw, "source_age", "receipt_age", "contact_age")
 	if err != nil {
 		return p, err

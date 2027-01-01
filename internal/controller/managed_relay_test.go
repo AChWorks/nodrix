@@ -126,9 +126,75 @@ func TestManagedRelayPostgres(t *testing.T) {
 	status("unavailable")
 	poll(node, "", spec.Fingerprint(), true)
 	status("ready")
-	_, err = s.db.Exec(ctx, `UPDATE nodes SET last_seen=now()-interval '2 days',agent_runtime=jsonb_set(agent_runtime,'{received_at}',to_jsonb(now()-interval '2 days')) WHERE id=$1`, node)
+	// Keep listener evidence newer than the verified job so that elapsed
+	// contact time alone distinguishes the default from the configured window.
+	_, err = s.db.Exec(ctx, `UPDATE jobs SET finished_at=now()-interval '10 minutes' WHERE id='create'`)
+	must(err)
+	ageContact := func(seconds int) {
+		t.Helper()
+		_, e := s.db.Exec(ctx, `UPDATE nodes SET last_seen=now()-make_interval(secs => $2),
+ agent_runtime=jsonb_set(agent_runtime,'{received_at}',to_jsonb(now()-make_interval(secs => $2))) WHERE id=$1`, node, seconds)
+		must(e)
+	}
+	check := func(window int64, state string, recent int64) {
+		t.Helper()
+		page, e := s.ListNodes(ctx, BrowseQuery{Node: node, Contact: state})
+		must(e)
+		summary, e := s.ReadNodeSummary(ctx)
+		must(e)
+		overview, e := s.ReadMonitoringOverview(ctx)
+		must(e)
+		discovery, e := s.ReadNodeDiscovery(ctx, node, s.DiscoveryPolicy())
+		must(e)
+		var count int64
+		for _, c := range overview.Contacts {
+			if c.State == "recent" {
+				count = c.Count
+			}
+		}
+		if len(page.Items) != 1 || page.ContactAgeSeconds != window || summary.Recent != recent || count != recent || discovery.Management.State != state {
+			t.Fatal(window, state, len(page.Items), page.ContactAgeSeconds, summary, overview.Contacts, discovery.Management)
+		}
+	}
+	ageContact(160)
+	check(120, "stale", 1)
+	override, err := s.ParseDiscoveryPolicy("contact_age=180s")
+	must(err)
+	report, err := s.ReadNodeDiscovery(ctx, node, override)
+	must(err)
+	if report.Management.State != "recent" {
+		t.Fatal(report.Management)
+	}
+	status("unavailable")
+	s.ConfigureOperatingOptions(OperatingOptions{ContactAgeSeconds: 180})
+	check(180, "recent", 2)
+	status("ready")
+	ageContact(610)
+	check(180, "stale", 1)
+	s.ConfigureOperatingOptions(OperatingOptions{ContactAgeSeconds: 900})
+	status("unavailable") // The listener report predates the verified job.
+	s.ConfigureOperatingOptions(OperatingOptions{ContactAgeSeconds: 180})
+	ageContact(181)
+	check(180, "stale", 1)
+	status("unavailable")
+	ageContact(-60)
+	check(180, "unknown", 1)
+	status("unavailable")
+	ageContact(160)
+	_, err = s.db.Exec(ctx, `UPDATE nodes SET contact_generation='unrelated' WHERE id=$1`, node)
+	must(err)
+	check(180, "unknown", 1)
+	status("unavailable")
+	poll(node, "", spec.Fingerprint(), true)
+	status("ready")
+	_, err = s.db.Exec(ctx, `UPDATE nodes SET revoked=true WHERE id=$1`, node)
 	must(err)
 	status("unavailable")
+	_, err = s.db.Exec(ctx, `UPDATE nodes SET revoked=false WHERE id=$1`, node)
+	must(err)
+	poll(node, "", protocol.Digest(nil), true)
+	status("unavailable")
+	s.ConfigureOperatingOptions(OperatingOptions{})
 	poll(node, "", spec.Fingerprint(), true)
 	status("ready")
 	if enqueue("stale", "remove", "wrong") == nil {

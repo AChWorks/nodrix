@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/AChWorks/nodrix/internal/protocol"
@@ -91,18 +92,26 @@ func (s *Store) tunnelQuality(ctx context.Context, q QualityQuery, p *accessPrin
 	}
 	// One read snapshot prevents a concurrent edit or pruning pass from
 	// changing the operands between authorization, correlation and scoring.
-	tx, at, err := beginBrowse(ctx, s)
-	if err != nil {
-		return empty, err
-	}
-	defer tx.Rollback(ctx)
-	r.AsOf = at.UTC()
-	for _, sel := range q.Connections {
-		c, err := s.qualityStability(ctx, tx, at, ConnectionSelection{Kind: sel.Kind, ID: sel.ID}, q, p)
+	snap := s.qualitySnapshot(ctx)
+	standalone := snap == nil
+	if standalone {
+		tx, at, err := beginBrowse(ctx, s)
 		if err != nil {
 			return empty, err
 		}
-		r.Connections = append(r.Connections, c)
+		defer tx.Rollback(ctx)
+		snap = &qualitySnapshot{store: s, tx: tx, at: at}
+	}
+	tx, at := snap.tx, snap.at
+	r.AsOf = at.UTC()
+	for selected := range slices.Chunk(q.Connections, projectedWorkflowBatch) {
+		connections, err := snap.qualityStability(ctx, selected, q, p)
+		if err != nil {
+			return empty, err
+		}
+		r.Connections = append(r.Connections, connections...)
+	}
+	for _, c := range r.Connections {
 		for _, n := range c.Nodes {
 			add(n)
 		}
@@ -161,8 +170,10 @@ func (s *Store) tunnelQuality(ctx context.Context, q QualityQuery, p *accessPrin
 			m.ScoreState = "insufficient_group"
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return empty, err
+	if standalone {
+		if err := tx.Commit(ctx); err != nil {
+			return empty, err
+		}
 	}
 	return r, nil
 }

@@ -62,7 +62,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	}
 
 	// The same contact predicate drives the Node/Monitoring drill-down.
-	rows, err := tx.Query(ctx, "SELECT "+managementContactStateSQL("$1", "$2", "$3")+",count(*) FROM nodes WHERE "+registeredNodePredicate+" GROUP BY 1 ORDER BY 1", s.writerGeneration, at, at.Add(-DefaultDiscoveryPolicy().ContactMaxAge))
+	rows, err := tx.Query(ctx, "SELECT "+managementContactStateSQL("$1", "$2", "$3")+",count(*) FROM nodes WHERE "+registeredNodePredicate+" GROUP BY 1 ORDER BY 1", s.writerGeneration, at, at.Add(-s.DiscoveryPolicy().ContactMaxAge))
 	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.contact", err)
 	}

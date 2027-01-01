@@ -24,21 +24,33 @@ type QualityIncident struct {
 	Partial    bool       `json:"partial"`
 }
 
-func (s *Store) qualityIncidents(ctx context.Context, tx pgx.Tx, out *QualityStability, from, until time.Time) error {
-	checks := map[ProbeHealthSelection]*QualityCheck{}
-	for i := range out.Checks {
-		c := &out.Checks[i]
-		if c.HistoryAvailable && c.Check.Layer == "application" {
-			checks[ProbeHealthSelection{Node: c.Check.Node, ID: c.Check.ID, Origin: c.Origin, Revision: c.Revision}] = c
+func (s *Store) qualityIncidents(ctx context.Context, tx pgx.Tx, out []QualityStability, from, until time.Time) error {
+	type target struct {
+		path      PathIncidentScope
+		selection ProbeHealthSelection
+	}
+	checks := map[target]*QualityCheck{}
+	var paths []PathIncidentScope
+	for _, r := range out {
+		path := PathIncidentScope{Kind: r.Kind, ID: r.ID, Revision: r.Revision}
+		first := true
+		for i := range r.Checks {
+			c := &r.Checks[i]
+			if c.HistoryAvailable && c.Check.Layer == "application" {
+				if first {
+					paths = append(paths, path)
+					first = false
+				}
+				checks[target{path, ProbeHealthSelection{Node: c.Check.Node, ID: c.Check.ID, Origin: c.Origin, Revision: c.Revision}}] = c
+			}
 		}
 	}
-	if len(checks) == 0 {
+	if len(paths) == 0 {
 		return nil
 	}
-	path := PathIncidentScope{Kind: out.Kind, ID: out.ID, Revision: out.Revision}
 	rows, err := tx.Query(ctx, "SELECT "+incidentDomainFields+incidentDomainJoin+`
- WHERE p.definition->>'Epoch'=$1 AND p.definition->'ProbeHealth'->'connection'=$2::jsonb
- ORDER BY d.policy_id,d.revision,d.domain_key`, s.epoch, path)
+ WHERE p.definition->>'Epoch'=$1 AND p.definition->'ProbeHealth'->'connection' IN (SELECT value FROM jsonb_array_elements($2::jsonb))
+ ORDER BY d.policy_id,d.revision,d.domain_key`, s.epoch, paths)
 	if err != nil {
 		return err
 	}
@@ -48,10 +60,10 @@ func (s *Store) qualityIncidents(ctx context.Context, tx pgx.Tx, out *QualitySta
 	}
 	for _, domain := range domains {
 		rule := domain.Definition.ProbeHealth
-		if rule == nil || rule.Connection == nil || *rule.Connection != path {
+		if rule == nil || rule.Connection == nil {
 			continue
 		}
-		c := checks[rule.Selection]
+		c := checks[target{*rule.Connection, rule.Selection}]
 		if c == nil {
 			continue
 		}

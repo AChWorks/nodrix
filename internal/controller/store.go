@@ -28,7 +28,7 @@ var ErrConflict = errors.New("operation identity or resource authority conflict"
 
 type Store struct {
 	operating                OperatingOptions
-	publicObserver           externalObserver
+	publicSource             publicSource
 	publicOptions            PublicCheckOptions
 	db                       *pgxpool.Pool
 	alertDB                  *pgxpool.Pool
@@ -64,6 +64,7 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 		return nil, diagnostic.Wrap("controller.database.open_pool", e)
 	}
 	s := &Store{db: p, epoch: epoch}
+	s.ConfigurePublicChecks(PublicCheckOptions{})
 	if e = s.initialize(ctx, key); e != nil {
 		p.Close()
 		return nil, diagnostic.Wrap("controller.database.initialize", e)
@@ -94,8 +95,8 @@ func OpenWithWriterKey(ctx context.Context, dsn, epoch, key string) (*Store, err
 // Both current schema modes share the same complete layout. The recovered
 // mode binds an explicitly selected writer; it is not a feature migration.
 const (
-	ControllerSchemaCurrent   = 39
-	ControllerSchemaRecovered = 40
+	ControllerSchemaCurrent   = 41
+	ControllerSchemaRecovered = 42
 )
 
 func SupportsControllerSchema(version int) bool {
@@ -139,6 +140,12 @@ func (s *Store) initialize(ctx context.Context, key string) error {
 		}
 		if _, e = tx.Exec(ctx, "INSERT INTO controller_identity(epoch,schema_version) VALUES($1,$2)", s.epoch, ControllerSchemaCurrent); e != nil {
 			return diagnostic.Wrap("controller.initialize.identity", e)
+		}
+		// Only a fresh ordinary writer gets the installation default. A
+		// recovered writer or another provider needs its own consent.
+		if _, e = tx.Exec(ctx, `INSERT INTO automatic_policy(writer_generation,provider,revision,enabled,interval_seconds,actor,change_sha256,updated_at)
+ VALUES('',$1,1,true,300,'installation','',clock_timestamp())`, CheckHostProvider); e != nil {
+			return diagnostic.Wrap("controller.initialize.automatic_policy", e)
 		}
 	} else {
 		var version int
@@ -573,6 +580,18 @@ func (s *Store) insertCommandTx(ctx context.Context, tx pgx.Tx, c protocol.Comma
 	tag, e := tx.Exec(ctx, "INSERT INTO jobs(id,node,resource,command,fingerprint,state) VALUES($1,$2,$3,$4,$5,'queued') ON CONFLICT(id) DO NOTHING", c.ID, c.Node, c.Resource.Key(), raw, c.Fingerprint())
 	if e != nil {
 		return diagnostic.Wrap("enqueue.insert_job", e)
+	}
+	if tag.RowsAffected() == 1 && c.Action == "ensure" && c.Resource.Probe != nil && c.PreviousProbeRevision != "" {
+		// A pause/resume or settings-only edit preserves the reviewed selection.
+		// Never infer one for a different path, dependency set or local adoption.
+		_, e = tx.Exec(ctx, `UPDATE jobs next SET probe_selection=prev.probe_selection
+        FROM desired d JOIN jobs prev ON prev.id=d.operation_id
+        WHERE next.id=$1 AND d.node=next.node AND d.resource=next.resource AND d.present
+        AND prev.fingerprint=$2 AND prev.probe_selection IS NOT NULL
+        AND d.spec->'probe'->'spec' = next.command->'resource'->'probe'->'spec'`, c.ID, c.PreviousProbeRevision)
+		if e != nil {
+			return diagnostic.Wrap("enqueue.probe_selection", e)
+		}
 	}
 	if tag.RowsAffected() == 0 {
 		if e = tx.QueryRow(ctx, "SELECT fingerprint FROM jobs WHERE id=$1", c.ID).Scan(&existing); e != nil {

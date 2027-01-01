@@ -377,3 +377,35 @@ func TestMonitorLinkDirection(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitorRebindReview(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &panelMonitorSetup{}
+	m.Changes = []controller.ProbeMemberChange{{Previous: controller.InspectSelection{OperationID: "create-old"}, Current: controller.InspectSelection{Node: "node1", Resource: "frp:server", Source: "central", OperationID: "restart-new", Epoch: "epoch"}}}
+	for _, lang := range []string{"en", "fa"} {
+		for _, ready := range []bool{false, true} {
+			o := &panelOperations{Monitor: m, Form: map[string]string{}, ProbeEditing: true}
+			m.Blocked = !ready
+			if ready {
+				m.Targets = []controller.ConnectionProbeTarget{{Node: "node1"}}
+				o.Prepared = &protocol.Command{Node: "node1"}
+			}
+			var out strings.Builder
+			if err = tpl.ExecuteTemplate(&out, "monitor_setup", panelPage{Lang: lang, CSRF: "csrf", Ops: o}); err != nil {
+				t.Fatal(err)
+			}
+			body := out.String()
+			for _, want := range []string{"create-old", "restart-new", "node1", "frp:server", panelText(lang, "monitor_rebind")} {
+				if !strings.Contains(body, want) {
+					t.Fatal(lang, want)
+				}
+			}
+			if strings.Contains(body, "/connectivity/inspect") == ready || strings.Contains(body, panelText(lang, "monitor_rebind_confirm")) != ready {
+				t.Fatal(body)
+			}
+		}
+	}
+}

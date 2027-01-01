@@ -12,6 +12,30 @@ import (
 	"github.com/AChWorks/nodrix/internal/protocol"
 )
 
+func TestProbeDefinitionKey(t *testing.T) {
+	d := protocol.ProbeDefinition{Spec: protocol.NativeProbeSpec{ID: "check", Kind: "tcp", Layer: "endpoint", Address: "127.0.0.1", Port: 443}, Interval: "1m"}
+	for _, origin := range []string{"local", "managed"} {
+		c := protocol.ProbeConfiguration{State: origin, Effective: &d, Revision: protocol.Digest([]byte("job"))}
+		revision := c.Revision
+		if origin == "local" {
+			revision = d.Digest()
+		}
+		sample := evidence.ProbeEvidence{ConfigurationOrigin: origin, ConfigurationRevision: revision, SpecSHA256: d.Spec.Revision()}
+		key := definitionKey(&c)
+		if !key.matches(&sample) || key.matches(nil) || definitionKey(nil).matches(&sample) {
+			t.Fatal(origin)
+		}
+		for _, field := range []*string{&sample.ConfigurationOrigin, &sample.ConfigurationRevision, &sample.SpecSHA256} {
+			old := *field
+			*field = "different"
+			if key.matches(&sample) {
+				t.Fatal("mismatched definition", origin)
+			}
+			*field = old
+		}
+	}
+}
+
 func TestConfiguredProbeHealthClassification(t *testing.T) {
 	known := true
 	def := protocol.ProbeDefinition{Spec: protocol.NativeProbeSpec{ID: "fixture", Kind: "tcp", Layer: "endpoint", Address: "127.0.0.1", Port: 443}, Interval: "1m"}

@@ -155,7 +155,7 @@ func (p *panel) humanDoctor(w http.ResponseWriter, r *http.Request, s panelSessi
 		return
 	}
 	v.Ops.Form = map[string]string{}
-	q, err := doctorQuery(r, v.Ops)
+	q, err := doctorQuery(r, v.Ops, p.backup.store)
 	if err != nil {
 		f := localCatalogFailure(err)
 		setHumanCatalogFailure(&v, f)
@@ -185,7 +185,7 @@ func (p *panel) humanProbe(w http.ResponseWriter, r *http.Request, s panelSessio
 	values, err := probePageQuery(r, v.Ops, probePolicyFields, nil)
 	if err == nil {
 		var policy controller.DiscoveryPolicy
-		policy, err = controller.ParseDiscoveryPolicy(values.Encode())
+		policy, err = p.backup.store.ParseDiscoveryPolicy(values.Encode())
 		if err == nil {
 			setProbePolicy(v.Ops.Form, policy)
 			ctx, cancel := p.operationContext(r)

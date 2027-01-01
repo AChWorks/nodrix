@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,6 +147,66 @@ func TestOverviewConnectionCountsPostgres(t *testing.T) {
 	must(err)
 	assertParity(map[string]int64{"group": 66, "workflow": 1}, map[string]int64{"pending": 1})
 
+	// The Quality picker shares one read snapshot with the report. Compare
+	// both sides of a cursor, an off-page selection and identical group and
+	// workflow IDs. The batch size must never become a result limit.
+	must(s.WithQualitySnapshot(ctx, func(ctx context.Context) bool {
+		q := BrowseQuery{State: "active", Limit: 7}
+		var selected []QualityConnection
+		var at time.Time
+		for {
+			page, e := s.ListConnections(ctx, q)
+			must(e)
+			at = page.AsOf
+			for _, c := range page.Items {
+				selected = append(selected, QualityConnection{c.Kind, c.ID})
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			q.Cursor = page.NextCursor
+		}
+		if len(selected) != 67 || selected[65] != (QualityConnection{connectionGroup, "same"}) || selected[66] != (QualityConnection{connectionWorkflow, "same"}) {
+			t.Fatal("quality picker lost a page or namespace", selected)
+		}
+		selected[0], selected[66] = selected[66], selected[0]
+		snap := s.qualitySnapshot(ctx)
+		counted := &projectionCountingTx{Tx: snap.tx}
+		snap.tx = counted
+		quality := QualityQuery{Connections: selected, From: at.Add(-time.Hour), Until: at}
+		report, e := s.TunnelQuality(ctx, quality)
+		must(e)
+		if len(report.Connections) != len(selected) || !report.AsOf.Equal(at) {
+			t.Fatal("picker and report snapshot divergence")
+		}
+		for i, c := range report.Connections {
+			if c.ID != selected[i].ID || c.Kind != selected[i].Kind {
+				t.Fatal("selection reordered", i)
+			}
+		}
+		cached := counted.queries
+		clear(snap.choices)
+		counted.queries = 0
+		exact, e := s.TunnelQuality(ctx, quality)
+		must(e)
+		if !reflect.DeepEqual(report, exact) || counted.queries <= cached {
+			t.Fatal("off-page and listed reports differ or catalog re-read", cached, counted.queries)
+		}
+		counted.queries = 0
+		quality.Connections = selected[1:51]
+		_, e = s.TunnelQuality(ctx, quality)
+		must(e)
+		fifty := counted.queries
+		counted.queries = 0
+		quality.Connections = selected[1:2]
+		_, e = s.TunnelQuality(ctx, quality)
+		must(e)
+		if fifty != counted.queries {
+			t.Fatal("queries grew within a group batch", counted.queries, fifty)
+		}
+		return true
+	}))
+
 	group.ExpectedRevision, group.Retired = 1, true
 	_, err = s.SaveConnection(ctx, group, actor)
 	must(err)
@@ -207,6 +268,7 @@ func TestOverviewConnectionCountsPostgres(t *testing.T) {
 	assertWorkflowProjectionParity(t, ctx, s, pair.NodeA, "frp:growth-00")
 	checkOverviewLifecycleReceipts(t, ctx, s, actor, owner)
 
+	testMonitorAdmission(t, ctx, s, pair, actor)
 	// The latest group revision must not silently contribute after tampering.
 	_, err = s.db.Exec(ctx, `UPDATE connection_revisions SET document=jsonb_set(document,'{retired}','true') WHERE id='same' AND revision=3`)
 	must(err)
@@ -215,5 +277,56 @@ func TestOverviewConnectionCountsPostgres(t *testing.T) {
 	}
 	if _, err = s.ReadMonitoringOverview(ctx); err == nil {
 		t.Fatal("overview accepted a tampered current group revision")
+	}
+}
+
+// Exercise the ordinary independent check too. Its empty dependency list
+// must neither skip the group lock nor require a managed endpoint.
+func testMonitorAdmission(t *testing.T, ctx context.Context, s *Store, pair CreationPair, actor string) {
+	t.Helper()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := "group-001"
+	plan, err := s.ReadConnectionProbePlan(ctx, connectionGroup, id, ConnectionProbeEdit{})
+	must(err)
+	if !plan.Independent(pair.NodeA) || plan.Blocked || plan.Pending {
+		t.Fatal(plan)
+	}
+	spec := protocol.NativeProbeSpec{ID: "probe1", Kind: "http", Address: "192.0.2.4", Port: 80, Layer: "application", PathRef: &protocol.ProbeObjectRef{ID: id, Revision: plan.Revision}}
+	c, err := s.PreviewOperation(ctx, protocol.Command{ID: "independent-job", Node: pair.NodeA, Action: "ensure", Resource: protocol.Resource{Engine: "probe", Instance: spec.ID, Probe: &protocol.ProbeDefinition{Interval: "30s", Spec: spec}}}, actor)
+	must(err)
+	tx, err := s.db.Begin(ctx)
+	must(err)
+	defer tx.Rollback(ctx)
+	_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "nodrix:connection:"+id)
+	must(err)
+	blocked, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	err = s.SubmitConnectionProbe(blocked, c, plan, actor)
+	cancel()
+	if err == nil || !errors.Is(blocked.Err(), context.DeadlineExceeded) {
+		t.Fatalf("admission bypassed concurrent group edit: %v", err)
+	}
+	must(tx.Rollback(ctx))
+	must(s.SubmitConnectionProbe(ctx, c, plan, actor))
+	must(s.SubmitConnectionProbe(ctx, c, plan, actor))
+	wrong := plan
+	wrong.Kind = connectionWorkflow
+	if !errors.Is(s.SubmitConnectionProbe(ctx, c, wrong, actor), ErrConflict) {
+		t.Fatal("replayed against wrong connection kind")
+	}
+	_, err = s.SaveConnection(ctx, ConnectionChange{ID: id, CatalogEdit: CatalogEdit{WriterGeneration: s.writerGeneration, ExpectedRevision: 1}, ConnectionDocument: ConnectionDocument{Name: "group", Pair: &pair, Members: []InspectSelection{}, Retired: true}}, actor)
+	must(err)
+	c.ID = "stale-after-retirement"
+	if !errors.Is(s.SubmitConnectionProbe(ctx, c, plan, actor), ErrConflict) {
+		t.Fatal("retirement did not invalidate review")
+	}
+	var count int
+	must(s.db.QueryRow(ctx, "select count(*) from jobs where id=$1", c.ID).Scan(&count))
+	if count != 0 {
+		t.Fatal("stale job recorded")
 	}
 }

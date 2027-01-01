@@ -201,7 +201,7 @@ func (s *Store) recoveryHealthMembers(ctx context.Context, tx pgx.Tx, at time.Ti
 			}
 			scopes[k] = append(scopes[k], v)
 		}
-		health, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, freshness, func(i int, c *protocol.ProbeConfiguration) bool {
+		health, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, freshness, func(i int, c *protocol.ProbeConfiguration, _ *probeBinding) bool {
 			for _, v := range scopes[keys[i]] {
 				sel := v.h.Policy.Rule.Selection
 				q := recoveryProbeScope(p, v.c, v.h)

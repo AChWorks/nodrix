@@ -28,7 +28,32 @@ type ConnectionCheck struct {
 	ID             string                 `json:"id"`
 	Kind           string                 `json:"kind"`
 	State          string                 `json:"state"`
-	ObservedAt     time.Time              `json:"observed_at"`
+	ObservedAt     time.Time              `json:"observed_at,omitzero"`
+}
+
+// A check may have been explicitly rebound after creation. Never alter
+// membership or the service's original selections for other consumers.
+func probeMembers(kind string, group []CreationPairMember, selected *probeBinding) []CreationPairMember {
+	if selected == nil {
+		return group
+	}
+	if selected.Kind != kind {
+		return nil
+	}
+	binding := selected.Selections
+	if len(binding) != len(group) {
+		return nil
+	}
+	out := make([]CreationPairMember, len(group))
+	for i, m := range group {
+		s := m.Selection
+		b := binding[i]
+		if s.Node != b.Node || s.Resource != b.Resource || s.Epoch != b.Epoch || s.WriterGeneration != b.WriterGeneration {
+			return nil
+		}
+		out[i].Selection = b
+	}
+	return out
 }
 
 func matchesConnectionCheck(row ConnectionSummary, group []CreationPairMember, node string, spec protocol.NativeProbeSpec) bool {
@@ -228,9 +253,11 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 	}
 	var keys []configuredProbeKey
 	var paths []string
+
 	for result.Next() {
 		var k configuredProbeKey
 		var path string
+
 		if err = result.Scan(&k.Node, &k.ID, &path); err != nil {
 			result.Close()
 			return err
@@ -240,17 +267,18 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 		}
 		keys = append(keys, k)
 		paths = append(paths, path)
+
 	}
 	result.Close()
 	if err = result.Err(); err != nil {
 		return err
 	}
-	reports, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(j int, c *protocol.ProbeConfiguration) bool {
+	reports, err := s.readConfiguredProbeHealth(ctx, tx, at, keys, p, func(j int, c *protocol.ProbeConfiguration, binding *probeBinding) bool {
 		if principal != nil && principal.probeConfiguration("probe_health", keys[j].Node, c) != nil {
 			return false
 		}
 		for _, i := range byID[paths[j]] {
-			if matchesConnectionCheck(rows[i], groups[i], keys[j].Node, c.Effective.Spec) {
+			if matchesConnectionCheck(rows[i], probeMembers(rows[i].Kind, groups[i], binding), keys[j].Node, c.Effective.Spec) {
 				return true
 			}
 		}
@@ -268,9 +296,10 @@ func (s *Store) projectConnectionChecks(ctx context.Context, tx pgx.Tx, at time.
 			continue
 		}
 		for _, i := range byID[paths[j]] {
-			if matchesConnectionCheck(rows[i], groups[i], v.Node, v.Configuration.Effective.Spec) {
+			group := probeMembers(rows[i].Kind, groups[i], v.binding)
+			if matchesConnectionCheck(rows[i], group, v.Node, v.Configuration.Effective.Spec) {
 				row := &rows[i]
-				check := projectCheck(v, groups[i])
+				check := projectCheck(v, group)
 				if principal != nil {
 					check.Editable = false
 				}

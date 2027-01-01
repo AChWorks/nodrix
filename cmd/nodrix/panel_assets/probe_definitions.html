@@ -86,6 +86,13 @@
 {{$m:=.Ops.Monitor}}{{$f:=.Ops.Form}}
 <div class="page-head"><a class="back-link" href="{{$m.Back}}">{{template "panel_icon" "chevron-right"}}<bdi>{{$m.Name}}</bdi></a><h1>{{t .Lang "monitoring"}}</h1></div>
 <section class="card monitor-setup">
+{{if $m.Changes}}<p role="status">{{t .Lang "monitor_rebind"}}</p>
+{{range $m.Changes}}{{$s:=.Current}}
+<p><bdi dir="ltr">{{$s.Node}} · {{$s.Resource}}</bdi><small class="sub">{{t $.Lang "monitor_record_change"}} · <bdi dir="ltr">{{.Previous.OperationID}} → {{$s.OperationID}}</bdi></small></p>
+{{if not $.Ops.Prepared}}<form method="post" action="/connectivity/inspect" class="compact-form">
+{{template "member_selection" (dict "page" $ "selection" $s)}}
+<button name="lifecycle" value="yes">{{t $.Lang "lifecycle_inspect"}}</button>{{with .Inspection}}<a href="/operations/{{.}}">{{t $.Lang "connection_inspection_result"}}</a>{{end}}</form>{{end}}
+{{end}}{{end}}
 {{if or $m.Blocked (and $m.Pending .Error)}}<p>{{t .Lang "monitor_blocked"}}</p><a class="button" href="{{$m.Back}}">{{t .Lang "connection_detail"}}</a>{{else if or $m.Pending (not $m.Targets)}}<p role="status" {{if not .Error}}data-monitor-wait{{end}}>{{t .Lang "monitor_wait"}}</p><p hidden data-monitor-retry role="status">{{t .Lang "monitor_retry"}}</p><div class="context-actions"><a class="button" href="{{$m.Back}}">{{t .Lang "connection_detail"}}</a><a class="button primary" href="{{$m.SetupURL -1}}">{{t .Lang "refresh"}}</a></div>
 {{else if .Ops.Prepared}}
 {{with .Ops.Prepared}}<h2>{{t $.Lang "monitor_review"}}</h2>{{if $m.Independent .Node}}<p class="sub">{{t $.Lang "monitor_independent"}}</p>{{end}}<p><bdi>{{.Node}} · {{.Resource.Instance}}</bdi></p>
@@ -93,7 +100,7 @@
 <details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "details"}}</summary><pre dir="ltr">{{$.Ops.ResourceJSON}}</pre></details>
 <form method="post" action="/monitoring/reachability/definitions/confirm" data-monitor-confirm class="fields busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="prepared" value="{{$.Ops.PreparedJSON}}"><input type="hidden" name="signature" value="{{$.Ops.Signature}}">
 <input type="hidden" name="monitor_association" value="{{$m.Kind}}"><input type="hidden" name="snapshot" value="{{$m.Snapshot}}">
-<label class="check"><input type="checkbox" required name="confirm" value="yes">{{t $.Lang "monitor_confirm"}}</label><div class="context-actions"><button type="submit" name="monitor_action" value="edit" formnovalidate>{{t $.Lang "connection_back_edit"}}</button><button type="submit" name="monitor_action" value="save" class="primary">{{t $.Lang "monitor_save"}}</button></div></form>{{end}}
+<label class="check"><input type="checkbox" required name="confirm" value="yes">{{if $m.Changes}}{{t $.Lang "monitor_rebind_confirm"}}{{else}}{{t $.Lang "monitor_confirm"}}{{end}}</label><div class="context-actions"><button type="submit" name="monitor_action" value="edit" formnovalidate>{{t $.Lang "connection_back_edit"}}</button><button type="submit" name="monitor_action" value="save" class="primary">{{t $.Lang "monitor_save"}}</button></div></form>{{end}}
 {{else}}
 {{if .Ops.ProbeEditing}}<h2>{{t .Lang "monitor_check_edit"}}</h2>{{else}}<h2>{{t .Lang "monitor_add"}}</h2>
 {{if or (gt (len $m.Targets) 1) (lt $m.Target 0)}}<div class="context-actions">{{range $i,$a:=$m.Targets}}<a class="button" {{if eq $i $m.Target}}aria-current="true"{{end}} href="{{$m.SetupURL $i}}"><bdi dir="ltr">{{template "monitor_listener" $a}}</bdi></a>{{end}}</div>{{end}}

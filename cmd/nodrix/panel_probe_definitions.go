@@ -205,14 +205,8 @@ func (p *panel) operationalProbeDefinitionForm(w http.ResponseWriter, r *http.Re
 		return
 	}
 	v.Ops.DraftID = diagnostic.NewRequestID()
-	if r.URL.Query().Get("connection") != "" {
-		ctx, cancel := p.operationContext(r)
-		defer cancel()
-		if err := p.loadMonitor(ctx, v.Ops, r.URL.Query()); err != nil {
-			p.fail(w, r, v, "monitor.load", err)
-			return
-		}
-	}
+	var edit controller.ConnectionProbeEdit
+	var path *protocol.ProbeObjectRef
 	f := v.Ops.Form
 	f["node"] = r.URL.Query().Get("node")
 	f["probe_kind"], f["probe_layer"], f["probe_interval"] = "tcp", "endpoint", "30s"
@@ -232,7 +226,17 @@ func (p *panel) operationalProbeDefinitionForm(w http.ResponseWriter, r *http.Re
 			return
 		}
 		fillProbeDefinitionForm(v.Ops, row, *d)
-		if m := v.Ops.Monitor; m != nil && (d.Spec.PathRef == nil || d.Spec.PathRef.ID != m.ID || d.Spec.PathRef.Revision != m.Revision) {
+		edit = controller.ConnectionProbeEdit{Node: node, ID: id, Revision: row.PreviousRevision()}
+		path = d.Spec.PathRef
+	}
+	if r.URL.Query().Get("connection") != "" {
+		ctx, cancel := p.operationContext(r)
+		defer cancel()
+		if err := p.loadMonitor(ctx, v.Ops, r.URL.Query(), edit); err != nil {
+			p.fail(w, r, v, "monitor.load", err)
+			return
+		}
+		if m := v.Ops.Monitor; v.Ops.ProbeEditing && (path == nil || path.ID != m.ID || path.Revision != m.Revision) {
 			v.Ops.Monitor = nil
 		}
 	}

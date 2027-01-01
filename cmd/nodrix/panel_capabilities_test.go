@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 	"github.com/AChWorks/nodrix/internal/engine"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestPanelSTLProviderCapabilityPresentation(t *testing.T) {
-	tpl, err := newPanelTemplate()
+	tpl, err := newPanelTemplateWithContact(180 * time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestPanelSTLProviderCapabilityPresentation(t *testing.T) {
 				t.Fatal(err)
 			}
 			raw := b.String()
-			for _, value := range []string{panelText(lang, "capability_profiles"), "gre", panelText(lang, "cap_state_needs_validation")} {
+			for _, value := range []string{"operating.contact_age_seconds", "3m0s", "poll_interval", panelText(lang, "capability_profiles"), "gre", panelText(lang, "cap_state_needs_validation")} {
 				if !strings.Contains(raw, value) {
 					t.Fatalf("missing %q (%s)", value, lang)
 				}
