@@ -104,13 +104,20 @@ func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 		nodes[1].Index != 2 || services[0].Index != 1 || view.OverviewPingCount() != 0 {
 		t.Fatalf("misattribution: %+v %+v", nodes, services)
 	}
+	if services[0].Iran.Class != "stale" || services[0].Other.Class != "unmeasured" {
+		t.Fatalf("stale and absent evidence conflated: %+v", services[0])
+	}
 	view.Ops.Automatic.Targets[1].Report.Iran = "observed"
-	if view.OverviewColumns("tcp")[0].Iran.Class != "unmeasured" {
+	if view.OverviewColumns("tcp")[0].Iran.Class != "stale" {
 		t.Fatal("stale result promoted")
 	}
 	view.Ops.Automatic.Targets[0].Report.Iran = "observed"
 	if view.OverviewPingCount() != 1 {
 		t.Fatal("current result lost")
+	}
+	view.Ops.Automatic.Targets[0].Report.Freshness = "stale"
+	if view.OverviewPingCount() != 0 || view.OverviewColumns("ping")[0].Iran.Class != "stale" {
+		t.Fatal("old reply counted as current")
 	}
 	view.Human = true
 	if len(view.OverviewColumns("ping")) > 0 {

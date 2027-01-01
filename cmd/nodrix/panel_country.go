@@ -97,3 +97,21 @@ func (v panelPage) CountryPlace(country string) panelNodePlace {
 	}
 	return place
 }
+
+// Build once from the authorized board snapshot. A language change affects
+// the visible label, never the set matched by a name, ISO code or location.
+func (v panelPage) OverviewNodeTerms() map[string]string {
+	if v.Human || v.Ops == nil || v.Ops.MonitoringOverview == nil {
+		return nil
+	}
+	nodes := v.Ops.MonitoringOverview.Fleet.Nodes.Items
+	terms := make(map[string]string, len(nodes))
+	for _, n := range nodes {
+		if n.Metadata == nil {
+			continue
+		}
+		c := knownPanelCountry(n.Metadata.Labels)
+		terms[n.Node] = strings.Join([]string{panelNodeName(n), panelNodeLocation(n), c.Code, c.English, c.Persian}, " ")
+	}
+	return terms
+}

@@ -859,7 +859,10 @@ function bindSectionDirectory(listen) {
   function filter() {
     const term = query.value.trim(), pattern = fold(term);
     for (const section of sections) {
-      const all = fold(section.querySelector("h3").textContent).includes(pattern);
+      const parent = section.querySelector("h3 a");
+      const all = fold(parent.textContent).includes(pattern);
+      // Keep a matching child's group heading, but skip its unrelated link.
+      parent.toggleAttribute("data-group-only", !all);
       for (const a of section.querySelectorAll(":scope > a"))
         a.hidden = !all && !fold(a.textContent).includes(pattern);
       section.hidden = !all && !section.querySelector(":scope > a:not([hidden])");
@@ -912,8 +915,9 @@ function bindSectionDirectory(listen) {
       dialog.close();
       return;
     }
+    if (event.isComposing) return;
     if (event.key==="ArrowDown" || event.key==="Enter") {
-      const first=dialog.querySelector("section:not([hidden]) a:not([hidden])") || results.firstChild;
+      const first=dialog.querySelector("section:not([hidden]) a:not([hidden],[data-group-only])") || results.firstChild;
       if (first) {
         event.preventDefault();
         if (event.key==="Enter") first.click();
@@ -2549,6 +2553,7 @@ function bindOverview(root, signal) {
     const search = tools.querySelector("input");
     const states = tools.querySelector("select");
     const size=tools.querySelector("[data-window]");
+    const mobileSort=tools.querySelector("[data-board-sort]");
     const collator=new Intl.Collator(document.documentElement.lang,{numeric:true,sensitivity:"base"});
     const step=root.querySelector("[data-board-step]");
     const previous=step.querySelector("[data-ov-prev]");
@@ -2594,6 +2599,7 @@ function bindOverview(root, signal) {
     }
     function sort(board,idx,asc) {
       sortBy.set(current,[idx,asc]);
+      mobileSort.value=String(asc ? idx+1 : -idx-1);
       const headers=[...board.querySelectorAll("thead th")];
       headers.forEach(h=>h.removeAttribute("aria-sort"));
       headers[idx].setAttribute("aria-sort",asc?"ascending":"descending");
@@ -2617,7 +2623,7 @@ function bindOverview(root, signal) {
         shown.delete(current);
       }
       matches=rows.filter(row=>{
-        if (!normalize(row.textContent).includes(text) || (states.value && status(row)!==states.value)) return false;
+        if (!normalize(row.textContent+" "+(row.dataset.search || "")).includes(text) || (states.value && status(row)!==states.value)) return false;
         if (!exceptions.has(current)) return true;
         if (current==="fleet") return row.dataset.state!=="recent";
         if (current==="services") return row.dataset.state!=="active";
@@ -2660,8 +2666,22 @@ function bindOverview(root, signal) {
               if (!more.hidden && viewport.scrollTop>0 && viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-8) reveal();
             };
           }
+          mobileSort.length=1;
+          mobileSort.selectedIndex=0;
+          mobileSort.disabled=!rows.length;
+          mobileSort.onchange=()=>{
+            const key=Number(mobileSort.value);
+            if (!key || !rows.length) return;
+            sort(board,Math.abs(key)-1,key>0);
+            filter();
+          };
           headers.forEach((h,index)=>{
-            if (h.querySelector("button") || !h.textContent.trim()) return;
+            const name=h.textContent.trim();
+            if (!name) return;
+            mobileSort.add(new Option(name+" · "+mobileSort.dataset.asc, String(index+1)));
+            mobileSort.add(new Option(name+" · "+mobileSort.dataset.desc, String(-index-1)));
+            if (h.querySelector("button")) return;
+            h.setAttribute("aria-label",name);
             const button=document.createElement("button");
             button.type="button";
             button.textContent=h.textContent;
@@ -2772,6 +2792,14 @@ function bindOverview(root, signal) {
       root.querySelector(".page-head > div").replaceWith(document.importNode(stamp,true));
       while (prev.nextElementSibling) prev.nextElementSibling.remove();
       root.append(incoming);
+      const alerts=document.querySelector(".nx-alerts");
+      const freshAlerts=doc.querySelector(".nx-alerts");
+      if (alerts && freshAlerts) {
+        alerts.setAttribute("aria-label",freshAlerts.getAttribute("aria-label"));
+        alerts.querySelector("bdi")?.remove();
+        const count=freshAlerts.querySelector("bdi");
+        if (count) alerts.append(document.importNode(count,true));
+      }
       prev.hidden = true;
       setup();
       if (focusedAction) root.querySelector(focusedAction)?.focus({preventScroll:true});
@@ -2847,15 +2875,21 @@ function bindConnectionUpdates(signal) {
       if (!response.ok) throw Error("read");
       const doc = parsePanelHTML(await response.text());
       if (signal.aborted || !notice.isConnected) return;
-      const next = new Map([...doc.querySelectorAll(selector)].map(el=>[el.dataset.connectionLive,el]));
+      const next = [...doc.querySelectorAll(selector)];
       const current = [...document.querySelectorAll(selector)];
+      const totals = d=>d.querySelector('[data-inventory="connections"] [data-inventory-footer]')?.dataset;
+      // The order is part of a sorted snapshot. Never publish new values
+      // under the old sort order or a changed page. Keep the focused view,
+      // including open disclosures, and offer the existing refresh notice.
       if (doc.querySelector("#panel-error") || !doc.querySelector(session) ||
           doc.querySelector(session).value !== document.querySelector(session)?.value ||
           doc.documentElement.lang !== document.documentElement.lang ||
-          current.length !== next.size || current.some(el=>!next.has(el.dataset.connectionLive)))
+          totals(doc)?.total !== totals(document)?.total || totals(doc)?.offset !== totals(document)?.offset ||
+          current.length !== next.length ||
+          current.some((el,i)=>el.dataset.connectionLive!==next[i].dataset.connectionLive))
         throw Error("context");
-      for (const el of current) {
-        const fresh = next.get(el.dataset.connectionLive);
+      for (const [index,el] of current.entries()) {
+        const fresh = next[index];
         if (!el.isEqualNode(fresh)) {
           const focused=el.contains(document.activeElement) ? document.activeElement.href : null;
           if (el.querySelector("[data-automatic-targets][open]")) {

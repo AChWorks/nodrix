@@ -929,6 +929,10 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		}
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
+			if count, err := strconv.ParseInt(r.URL.Query().Get("findings"), 10, 64); err == nil {
+				v.Ops.MonitoringOverview.RecordedFindings = count
+				v.Timers.OverviewRefreshMS = 1000
+			}
 			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
 			if size == 1 || size == 2 || size == 20 || size == 50 || size == 100 || size == 300 {
 				o := v.Ops.MonitoringOverview
@@ -939,8 +943,12 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 				o.ConnectionPreview = nil
 				for i := 1; i <= size; i++ {
 					id := fmt.Sprintf("example-%03d", i)
-					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, protocol.NodeInventory{Node: id, Enrolled: true})
-					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown"})
+					n := protocol.NodeInventory{Node: id, Enrolled: true}
+					if i == 217 {
+						n.Metadata = &protocol.NodeMetadata{Labels: map[string]string{"country_code": "DE"}}
+					}
+					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, n)
+					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown", BoardNodes: []string{id}})
 				}
 				if size == 2 || size == 50 {
 					failed := &o.ConnectionPreview[size-1]

@@ -249,6 +249,8 @@
 {{else}}
 <nav class="tabs" aria-label="{{t .Lang "monitoring"}}">
 <a href="{{$base}}" {{if eq $v "nodes"}}aria-current="page"{{end}}>{{t .Lang "nx_resources"}}</a>
+{{if and .Human .HumanView.CanMonitorConnections}}<a href="{{$base}}?view=connections">{{t .Lang "nx_diagnosis"}}</a>{{end}}
+{{if and .Human .HumanView.CanMonitorServices}}<a href="{{$base}}?view=services">{{t .Lang "nx_bindings"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorIncidents}}<a href="{{$base}}?view=incidents" {{if eq $v "incidents"}}aria-current="page"{{end}}>{{t .Lang "nx_incidents"}}</a>{{end}}
 {{if not .Human}}<a href="/monitoring/reachability/definitions" {{if eq $v "probes"}}aria-current="page"{{end}}>{{t .Lang "nx_report_probes"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanNodes}}<a href="{{$base}}?view=collection" {{if eq $v "collection"}}aria-current="page"{{end}}>{{t .Lang "nx_collection"}}</a>{{end}}

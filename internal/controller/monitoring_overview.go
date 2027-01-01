@@ -34,6 +34,8 @@ type MonitoringOverview struct {
 // OverviewConnectionTile is a bounded, Owner-only projection of the same
 // recorded lifecycle evidence used for totals, with independent observations.
 type OverviewConnectionTile struct {
+	// Keep endpoint keys for the Owner's board without parsing the displayed path.
+	BoardNodes                          []string `json:"-"`
 	Kind, ID, Name, State, Path, Engine string
 	NativeEvidence                      []ConnectionListMember
 	Traffic                             []ConnectionListTraffic
@@ -225,6 +227,9 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 			if board || int64(len(tiles)) < s.operatingDefaults().ConnectionPreview {
 				preview = append(preview, c)
 				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name, Path: strings.Join(c.Nodes, " ↔ "), Engine: strings.Join(c.Engines, " + ")})
+				if board {
+					tiles[len(tiles)-1].BoardNodes = c.Nodes
+				}
 			}
 			if c.Progress != nil {
 				progress[c.Progress.State]++

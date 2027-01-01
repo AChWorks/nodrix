@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"html"
@@ -587,6 +588,16 @@ func testMonitoringAssociatedEvidence(t *testing.T, ctx context.Context, store *
 			requirePanelText(t, service, `href="`+diagnosisBase+`?`)
 			excludeConnectionText(t, service, "fixture-assoc-wrong")
 		}
+		// Detail-only grants cannot rely on the inventory or the JS directory.
+		_, main, _ := bytes.Cut(serviceOnly.get("/human/monitoring?lang="+lang, 200), []byte(`<main id="main"`))
+		for _, view := range []string{"services", "connections"} {
+			link := "/human/monitoring?view=" + view
+			requirePanelText(t, main, `href="`+link+`"`)
+			form := serviceOnly.get(link+"&lang="+lang, 200)
+			requirePanelText(t, form, `name="view" value="`+view+`"`)
+			requirePanelText(t, form, `name="id" required`)
+		}
+		requirePanelText(t, serviceOnly.get("/human/monitoring?view=connections&kind=group&id="+id+"&lang="+lang, 200), "data-connection-member")
 		denied := serviceOnly.get("/human/monitoring?view=services&id="+id+"&lang="+lang, 200)
 		requirePanelText(t, denied, panelText(lang, "monitoring_diagnosis_scope"))
 		excludeConnectionText(t, denied, "data-runtime-components", "UNKNOWN", `href="/human/diagnosis`)

@@ -153,6 +153,8 @@ func overviewSignal(lang, signal string) regionCell {
 		mark = "◐"
 	case "unconfirmed":
 		mark = "?"
+	case "stale":
+		mark = "◷"
 	default:
 		signal = "unmeasured"
 	}
@@ -175,8 +177,19 @@ func (v panelPage) OverviewColumns(kind string) []checkColumn {
 			name = t.Service + " · " + t.Endpoint
 		}
 		var ir, other string
-		if r := t.Report; r != nil && r.Freshness == "recent" && !r.CompletedAt.IsZero() {
-			ir, other = r.Iran, r.Other
+		if r := t.Report; r != nil && !r.CompletedAt.IsZero() {
+			switch r.Freshness {
+			case "recent":
+				ir, other = r.Iran, r.Other
+			case "stale":
+				// A region with no observation has no old reading either.
+				if r.Iran != "" && r.Iran != "unmeasured" {
+					ir = "stale"
+				}
+				if r.Other != "" && r.Other != "unmeasured" {
+					other = "stale"
+				}
+			}
 		}
 		out = append(out, checkColumn{i, name, t.Address, overviewSignal(v.Lang, ir), overviewSignal(v.Lang, other)})
 	}
@@ -199,6 +212,8 @@ var panelShellMessages = map[string][2]string{
 	"nx_system":         {"System", "سیستم"},
 	"nx_overview":       {"Overview", "نمای کلی"},
 	"nx_nodes":          {"Nodes", "نودها"},
+	"nx_ascending":      {"Ascending", "صعودی"},
+	"nx_descending":     {"Descending", "نزولی"},
 	"nx_tunnels":        {"Tunnels", "تونل‌ها"},
 	"nx_services":       {"Services", "سرویس‌ها"},
 	"nx_monitoring":     {"Monitoring", "پایش"},
@@ -259,7 +274,7 @@ var panelShellMessages = map[string][2]string{
 	"nx_rows":           {"Rows", "ردیف"},
 	"nx_all_nodes":      {"All nodes", "همهٔ نودها"},
 	"nx_management_kpi": {"Recent contact", "ارتباط مدیریتی تازه"},
-	"nx_running":        {"Running tunnels", "تونل‌های فعال"},
+	"nx_running":        {"Tunnels last recorded as running", "تونل‌های فعال در آخرین ثبت"},
 	"nx_check_targets":  {"Ping targets", "مقصد پینگ"},
 	"nx_current":        {"Recent results", "نتایج تازه"},
 	"nx_region":         {"Other regions", "سایر نقاط"},

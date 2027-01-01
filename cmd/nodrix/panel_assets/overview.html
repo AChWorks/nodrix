@@ -50,6 +50,7 @@
 <input type="search" aria-label="{{t $.Lang "ov_search"}}" placeholder="{{t $.Lang "ov_search"}}">
 <span class="select-control"><select aria-label="{{t $.Lang "status"}}"><option value="">{{t $.Lang "ov_filter"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>
 <button type="button" data-exceptions aria-pressed="false">{{t $.Lang "ov_except"}}</button>
+<span class="select-control ov-sort"><select data-board-sort aria-label="{{t $.Lang "nx_sort"}}" data-asc="{{t $.Lang "nx_ascending"}}" data-desc="{{t $.Lang "nx_descending"}}"><option value="" disabled>{{t $.Lang "nx_sort"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>
 <label class="ov-window"><select data-window aria-label="{{t $.Lang "nx_rows"}}">{{range connectionOptions "10" "30" "50" "100"}}<option value="{{.}}">{{.}} {{t $.Lang "nx_rows"}}</option>{{end}}</select></label>
 <output dir="ltr"></output><button type="button" data-clear>{{t $.Lang "ov_clear"}}</button></div></details></div>
 <div data-board="connections">
@@ -57,11 +58,11 @@
 {{with .DeliveryIssues}}<span class="pulse-state" data-signal="issue">{{t $.Lang "ov_issues"}} <bdi>{{.}}</bdi></span>{{end}}
 {{if .ConnectionPreview}}<span class="pulse-state" data-signal="{{if eq .Responding (len .ConnectionPreview)}}observed{{else}}unconfirmed{{end}}">{{t $.Lang "qt_responding"}} <bdi dir="ltr">{{.Responding}} / {{len .ConnectionPreview}}</bdi></span>{{end}}<a class="pulse-link" href="/monitoring?view=quality">{{t $.Lang "qt_title"}} {{template "panel_icon" "chevron-right"}}</a></div>
 {{if gt (countTotal .Connections) (len .ConnectionPreview)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .ConnectionPreview) (countTotal .Connections)}} <a href="/connectivity/connections?state=active">{{t $.Lang "ov_all"}}</a></div>{{end}}
-{{if .ConnectionPreview}}{{end}}
+{{$nodeTerms:=$.OverviewNodeTerms}}
 {{if .ConnectionPreview}}<div class="table-wrap"><table><thead><tr>
 <th>{{t $.Lang "ov_tunnel"}}</th><th>{{t $.Lang "ov_delivery"}}</th><th>{{t $.Lang "qt_measured"}}</th><th>{{t $.Lang "ov_evidence"}}</th>
 </tr></thead><tbody>{{range .ConnectionPreview}}
-<tr data-state="{{.State}}" data-delivery="{{.Delivery}}" data-local-ready="{{.LocalReady}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
+<tr data-search="{{range .BoardNodes}}{{index $nodeTerms .}} {{end}}" data-state="{{.State}}" data-delivery="{{.Delivery}}" data-local-ready="{{.LocalReady}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
 <td>{{if .Issue}}{{template "path_issue" (dict "lang" $.Lang "tile" .)}}{{else}}<span class="pulse-state" data-signal="{{.Delivery}}">{{t $.Lang (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span>{{end}}</td>
 <td><div class="pulse-pair">{{template "pulse_speed" (dict "lang" $.Lang "base" "/monitoring" "rows" .Latest)}}</div></td>
 <td><details class="path-evidence"><summary>{{t $.Lang "qt_stability"}} · {{t $.Lang "ov_evidence"}}</summary>
@@ -82,7 +83,7 @@
 <th>{{t $.Lang "node"}}</th><th>{{t $.Lang "status"}}</th><th>CPU</th><th>RAM</th><th>{{t $.Lang "ov_disk"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th><th>{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th>IPv4</th>{{end}}</tr></thead><tbody>
 {{range .Fleet.Nodes.Items}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
 {{$contact:=nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}
-<tr data-state="{{$contact}}"><td><a href="/monitoring?node={{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td>
+<tr data-state="{{$contact}}" data-search="{{index $nodeTerms .Node}}"><td><a href="/monitoring?node={{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td>
 <td><span class="status s-{{$contact}}">{{if $contact}}{{t $.Lang (printf "node_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
 <td>{{with $rate}}{{percent .CPU}}{{if ne .CPU nil}} <meter aria-label="CPU" min="0" max="1" value="{{.CPU}}"></meter>{{end}}{{else}}—{{end}}</td>
 {{if and $res $res.Capacity}}<td data-memory>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>

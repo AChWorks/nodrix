@@ -106,6 +106,18 @@ func TestInventoryBilingualNodeLabels(t *testing.T) {
 		if got := v.NodePlace(protocol.NodeInventory{Node: "192.0.2.8"}); got.Flag != "" || got.Location != panelText(lang, "nx_place_unknown") {
 			t.Fatalf("inferred place %+v", got)
 		}
+		overview := panelPresentationFixture(lang, "overview")
+		overview.Ops.MonitoringOverview.Fleet.Nodes.Items = []protocol.NodeInventory{node, {Node: "unknown"}}
+		terms := overview.OverviewNodeTerms()
+		for _, want := range []string{"DE", "Germany", "آلمان"} {
+			if !strings.Contains(terms[node.Node], want) || terms["unknown"] != "" {
+				t.Fatalf("incorrect country alias %q", want)
+			}
+		}
+		overview.Human = true
+		if len(overview.OverviewNodeTerms()) != 0 {
+			t.Fatal("owner overview labels exposed to a human session")
+		}
 		row := controller.ConnectionSummary{ID: "tunnel-1", Nodes: []string{node.Node}, Engines: []string{"frp"}}
 		for _, query := range []string{"germany", "آلمان", "berlin", "gateway", "opaque-id", "frp"} {
 			if !v.matchesTunnel(row, query, "") {

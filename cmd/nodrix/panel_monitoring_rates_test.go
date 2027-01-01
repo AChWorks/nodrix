@@ -138,6 +138,10 @@ func TestOverviewSeparatesObservedFailureFromRecordedLifecycle(t *testing.T) {
 	}
 	for _, lang := range []string{"en", "fa"} {
 		v := panelPresentationFixture(lang, "overview")
+		// The last action receipt can outlive both management contact and delivery.
+		v.Ops.MonitoringOverview.Contacts = []controller.OperationalCount{{State: "stale", Count: 2}}
+		v.Ops.MonitoringOverview.Connections = []controller.OperationalCount{{State: "group", Count: 1}}
+		v.Ops.MonitoringOverview.ConnectionLifecycle = []controller.OperationalCount{{State: "running", Count: 1}}
 		v.Ops.MonitoringOverview.ConnectionPreview = []controller.OverviewConnectionTile{
 			{State: "running", Delivery: "issue", NativeEvidence: []controller.ConnectionListMember{{State: "local_not_ready"}}},
 		}
@@ -145,7 +149,8 @@ func TestOverviewSeparatesObservedFailureFromRecordedLifecycle(t *testing.T) {
 		if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{panelText(lang, "ov_issues"), panelText(lang, "ov_recorded"), panelText(lang, "net_failed"), panelText(lang, "ov_on"), `data-local-ready="false"`} {
+		label := map[string]string{"en": "Tunnels last recorded as running", "fa": "تونل‌های فعال در آخرین ثبت"}[lang]
+		for _, want := range []string{label, panelText(lang, "ov_issues"), panelText(lang, "ov_recorded"), panelText(lang, "net_failed"), panelText(lang, "ov_on"), `data-local-ready="false"`} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("missing %q", want)
 			}

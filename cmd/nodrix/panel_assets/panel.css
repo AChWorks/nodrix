@@ -871,6 +871,9 @@ html[lang=fa] :is(.mono,code,pre,kbd) { font-family: ui-monospace,Consolas,Vazir
 .ov-plot:focus-visible { outline:2px solid var(--accent); }
 @media(max-width:980px) {
   .ov-board .ov-labelled :is(table,tbody,tr:not([hidden])) { display:block; width:100%; }
+  .ov-board .ov-labelled thead button { display:none }
+  .ov-board .ov-sort { grid-column:1 / -1; min-width:0; }
+  .ov-board .ov-sort select { width:100%; text-overflow:ellipsis; }
   .ov-board .ov-labelled thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
   .ov-board .ov-labelled tr:not([hidden]) { padding:6px var(--s3); }
   .ov-board .ov-labelled tbody tr td:nth-child(n) { display:grid; grid-template-columns:34% minmax(0,1fr); gap:var(--related-gap); height:auto; min-height:32px; max-width:none; white-space:normal; overflow-wrap:anywhere; padding:6px 0; align-items:center; position:static; direction:inherit; }
@@ -2161,7 +2164,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .nx-cell { display:block; background:var(--sub); color:var(--muted); font-size:16px; min-height:32px; line-height:32px; border-radius:6px }
 .nx-cell[data-signal=observed] { background:var(--success-surface); color:var(--success) }
 .nx-cell[data-signal=issue] { background:var(--danger-surface); color:var(--danger) }
-.nx-cell:is([data-signal=mixed],[data-signal=unconfirmed]) { background:var(--warning-surface); color:var(--warning) }
+.nx-cell:is([data-signal=mixed],[data-signal=unconfirmed],[data-signal=stale]) { background:var(--warning-surface); color:var(--warning) }
 .ov-step { grid-column:1/-1; display:flex; justify-content:center; align-items:center; gap:6px }
 .ov-step button:first-child svg { rotate:180deg }
 .nx-widgets .automatic-checks .auto-regions { font-size:12px; gap:6px }
@@ -2178,6 +2181,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .ov-board [data-window="50"] .table-wrap { max-block-size:980px }
 .ov-board [data-window="100"] .table-wrap { max-block-size:1180px }
 @media (min-width:981px) {
+  .ov-board .ov-controls .ov-sort { display:none }
   .ov-board [data-board] .table-wrap thead { position:sticky; top:0; z-index:1 }
 }
 [data-network-overview] .ov-board thead button { color:var(--muted); border:0; background:none; font:inherit; padding:0; min-height:32px }

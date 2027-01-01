@@ -238,6 +238,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         }
         await checkNodePickerRetry(page, base, lang);
         if (lang==="en") {
+            await checkInventoryRefresh(page, base);
+            await checkShellRefresh(page.context().browser(), base);
             await checkOverviewDensity(page, base);
             await checkOverviewReturn(page.context().browser(),base);
         }
@@ -1343,6 +1345,24 @@ export async function checkOverviewReturn(browser, base) {
             await act(page.locator("[data-view=connections]"));
             const drawer = page.locator(".ov-tools details");
             if (!await drawer.evaluate(x=>x.open)) await act(drawer.locator("summary"));
+            const width=size===2?390:768;
+            await page.setViewportSize({width,height:840});
+            const sort=drawer.locator("[data-board-sort]");
+            const table=page.locator("[data-board=connections]");
+            const heading=table.locator("thead th").first();
+            if (!(await sort.isVisible()) || await table.locator("thead button:visible").count())
+                throw Error("unreachable card sort or focusable clipped header");
+            const first=table.locator("tbody tr:visible").first();
+            await sort.selectOption("1");
+            const ascending=await first.textContent();
+            if (touch) await sort.selectOption("-1");
+            else { await sort.focus(); await sort.press("ArrowDown"); }
+            if (await heading.getAttribute("aria-sort")!=="descending" || await first.textContent()===ascending)
+                throw Error("card order did not reverse");
+            await page.setViewportSize({width:1440,height:900});
+            if (await sort.isVisible() || !await heading.locator("button").isVisible())
+                throw Error("desktop sort unavailable");
+            await page.setViewportSize({width,height:840});
             const name = "example-"+String(size).padStart(3,"0");
             const input = drawer.locator("input");
             await input.fill(name);
@@ -1359,7 +1379,8 @@ export async function checkOverviewReturn(browser, base) {
             if (!await page.evaluate(()=>window.samePanel)) throw Error("unexpected document navigation");
             await page.goBack();
             await page.locator("[data-network-overview] .ov-tools").waitFor();
-            if (await input.inputValue()!==name || await item.count()!==1 ||
+            if (await sort.inputValue()!=="-1" || await heading.getAttribute("aria-sort")!=="descending" ||
+                await input.inputValue()!==name || await item.count()!==1 ||
                 !await drawer.evaluate(x=>x.open) ||
                 await drawer.locator("[data-exceptions]").getAttribute("aria-pressed")!=="true" ||
                 await page.evaluate(()=>!window.samePanel || document.documentElement.scrollWidth>innerWidth+1))
@@ -1369,8 +1390,130 @@ export async function checkOverviewReturn(browser, base) {
     }
 }
 
+// Exercise the embedded refresh handler with a changed ordering and a
+// different member. No writes or external requests are permitted here.
+export async function checkInventoryRefresh(page, base) {
+    const url = base+"?case=connections_populated&lang=en&sort=-traffic";
+    await page.goto(url);
+    const snapshots = await page.evaluate(()=>{
+        const list = document.querySelector('[data-inventory="connections"]');
+        const body = list.querySelector("tbody");
+        const first = body.querySelector("tr[data-inventory-row]");
+        const second = first.cloneNode(true);
+        for (const e of second.querySelectorAll("[data-connection-live]")) e.dataset.connectionLive+="-second";
+        body.append(second);
+        const counter = row=>row.querySelector("[data-connection-live^=rates]");
+        counter(first).textContent="9";
+        counter(second).textContent="2";
+        const fresh = (a,b)=>{
+            counter(first).textContent=a;
+            counter(second).textContent=b;
+            return document.documentElement.outerHTML;
+        };
+        const same = fresh("8","3");
+        body.prepend(second);
+        const reversed = fresh("1","12");
+        second.remove();
+        const changed = fresh("5","4");
+        body.append(second);
+        fresh("9","2");
+        return {same,reversed,changed};
+    });
+    let response;
+    const reply = route=>route.fulfill({status:200,contentType:"text/html",body:response});
+    const exact = u=>u.href===new URL(url).href;
+    await page.route(exact,reply);
+    try {
+        const data = page.locator('[data-inventory="connections"] [data-connection-live^=rates]');
+        for (const [key,warn,values] of [["reversed",true,"9,2"],["same",false,"8,3"],["changed",true,"8,3"]]) {
+            response = snapshots[key];
+            const done = page.waitForResponse(r=>r.url()===new URL(url).href);
+            await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+            await done;
+            await page.locator("[data-check-error]").waitFor({state:warn?"visible":"hidden"});
+            if ((await data.allTextContents()).join(",")!==values) throw Error("mixed inventory snapshots after "+key);
+        }
+    } finally { await page.unroute(exact,reply); }
+}
+
+// Only the synthetic read changes here. Production refresh still validates
+// the document's session, language and response before it can be applied.
+export async function checkShellRefresh(browser, base) {
+    for (const lang of ["en","fa"]) {
+        const page=await browser.newPage({viewport:{width:1440,height:900}});
+        page.setDefaultTimeout(5000);
+        try {
+            const url=base+"?case=overview&lang="+lang;
+            const snapshots=[];
+            for (const count of [0,1,2])
+                snapshots.push(await (await page.request.get(url+"&findings="+count)).text());
+            let status=200, count=2;
+            const exact=u=>u.href===new URL(url).href;
+            await page.route(exact,route=>route.fulfill({status,contentType:"text/html",body:snapshots[count]||""}));
+            await page.goto(url);
+            const bell=page.locator(".nx-alerts");
+            const check=async expected=>{
+                if (!((await bell.getAttribute("aria-label"))||"").endsWith(" · "+expected) ||
+                    await bell.locator("bdi").count()!==Number(!!expected) ||
+                    expected && (await bell.locator("bdi").textContent())!==String(expected))
+                    throw Error("alert count out of sync "+lang+" "+expected);
+            };
+            await check(2);
+            count=0;
+            await page.evaluate(()=>document.querySelector("[data-refresh]").click());
+            await page.locator('.nx-alerts[aria-label$=" · 0"]').waitFor();
+            await check(0);
+            count=1;
+            await page.locator('.nx-alerts[aria-label$=" · 1"]').waitFor();
+            await check(1);
+            status=503; count=3;
+            await page.evaluate(()=>document.querySelector("[data-refresh]").click());
+            await page.locator("[data-retry]").waitFor();
+            await check(1);
+            await page.evaluate(()=>document.documentElement.dataset.compact="true");
+            const account=page.locator("#navigation .owner-label summary");
+            if (!(await account.getAttribute("aria-label"))?.includes("fixture-owner"))
+                throw Error("unnamed account");
+            await account.press("Enter");
+            await page.locator('#navigation form[action="/logout"] button').waitFor();
+            await account.press("Enter");
+            await page.keyboard.press("Control+k");
+            const input=page.locator("#nx-directory input");
+            const updates=page.locator('#nx-directory a[href="/settings/updates"]');
+            const parent=page.locator('#nx-directory a[href="/settings"]');
+            const title=(await updates.textContent()).trim();
+            for (const [term,target] of [[title,updates],[title.slice(0,-1),updates],[(await parent.textContent()).trim(),parent]]) {
+                await input.fill(term);
+                await input.press("ArrowDown");
+                if (!await target.evaluate(el=>el===document.activeElement)) throw Error("directory selection "+lang+" "+term);
+            }
+            await input.fill("no-such-section-5572");
+            if (!await page.locator("#nx-directory .empty").isVisible()) throw Error("missing no-result state");
+            await input.fill(title);
+            const destination=page.waitForRequest(r=>new URL(r.url()).pathname==="/settings/updates");
+            await input.press("Enter");
+            await destination;
+        } finally { await page.close(); }
+    }
+}
+
 // Exercise both sparse and truncated inventory using the real server templates.
 export async function checkOverviewDensity(page, base) {
+    // The matching node has no city or friendly name and is beyond page two.
+    for (const [lang, country] of [["en", "آلمان"], ["fa", "Germany"]]) {
+        await page.setViewportSize({width:390,height:844});
+        await page.goto(base+"?lang="+lang+"&case=overview&inventory=300");
+        for (const tab of ["fleet","connections"]) {
+            await page.locator("[data-view="+tab+"]").click();
+            const tools = page.locator(".ov-tools .pulse-search");
+            if (!await tools.evaluate(e => e.open)) await tools.locator("summary").click();
+            await tools.locator("input[type=search]").fill(country);
+            const visible = page.locator("[data-board="+tab+"] tbody tr:visible");
+            if (await visible.count() !== 1 || !(await visible.innerText()).includes("example-217"))
+                throw Error("Bilingual Overview search did not reach the retained node on "+tab+" in "+lang);
+        }
+    }
+
     for (const size of [0,1,2,20,100]) {
         const view = size ? "overview" : "overview_empty";
         await page.goto(base+"?lang=en&case="+view+"&inventory="+size);
