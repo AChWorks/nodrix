@@ -40,9 +40,25 @@ func accessResource(v string) bool {
 	return true
 }
 func accessSelector(v string) bool { return v == "*" || protocol.ValidID(v) }
-func (g AccessGrant) valid() bool {
-	return accessSelector(g.Operation) && accessSelector(g.Node) && (g.Resource == "*" || accessResource(g.Resource)) && (g.Action == "" || accessSelector(g.Action))
+
+// InvalidField reports the first invalid selector in this grant, or "".
+// Correction forms use the same rules as admission and stored record checks.
+func (g AccessGrant) InvalidField() string {
+	switch {
+	case !accessSelector(g.Operation):
+		return "operation"
+	case !accessSelector(g.Node):
+		return "node"
+	case g.Resource != "*" && !accessResource(g.Resource):
+		return "resource"
+	case g.Action != "" && !accessSelector(g.Action):
+		return "action"
+	}
+	return ""
 }
+
+func (g AccessGrant) valid() bool { return g.InvalidField() == "" }
+
 func accessMatch(grant, selected string) bool { return grant == "*" || grant == selected }
 
 type accessPrincipal struct {

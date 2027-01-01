@@ -17,7 +17,7 @@ import (
 )
 
 // Read the actual edit form, not the surrounding page or inert repeat-row
-// template. These are the successful controls in this Backhaul editor.
+// template. Collect successful controls in the selected form.
 func nativeConfigurationFormValues(t *testing.T, page []byte, action string) url.Values {
 	t.Helper()
 	doc, err := html.Parse(strings.NewReader(string(page)))
@@ -75,7 +75,7 @@ func nativeConfigurationFormValues(t *testing.T, page []byte, action string) url
 					if _, checked := attr(n, "checked"); !checked {
 						return
 					}
-				} else if kind != "" && kind != "text" && kind != "hidden" && kind != "number" {
+				} else if kind != "" && kind != "text" && kind != "hidden" && kind != "number" && kind != "password" {
 					t.Fatalf("unsupported native editor input type %q", kind)
 				}
 				value, present := attr(n, "value")
