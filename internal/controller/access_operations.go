@@ -38,6 +38,20 @@ func addAccess[In any, Out any](reg accessRegistry, name, description, scope str
 	if schema.Type != "object" {
 		return fmt.Errorf("access operation %s needs object input", name)
 	}
+	// An operation only advertises fields it consumes. Validate presence
+	// too, since decoding an unsupported empty field loses that information.
+	_, browse := any(new(In)).(*BrowseQuery)
+	if browse {
+		fields := BrowseFields(name)
+		if fields == nil {
+			return fmt.Errorf("missing list definition for %s", name)
+		}
+		for key := range schema.Properties {
+			if !slices.Contains(fields, key) {
+				delete(schema.Properties, key)
+			}
+		}
+	}
 	if _, exists := reg[name]; exists {
 		return fmt.Errorf("duplicate access operation %s", name)
 	}
@@ -46,6 +60,17 @@ func addAccess[In any, Out any](reg accessRegistry, name, description, scope str
 		raw = bytes.TrimSpace(raw)
 		if len(raw) == 0 || raw[0] != '{' {
 			return nil, accessInvalid()
+		}
+		if browse {
+			var input map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &input); err != nil {
+				return nil, accessInvalid()
+			}
+			for key, value := range input {
+				if schema.Properties[key] == nil || string(value) == "null" || string(value) == `""` {
+					return nil, diagnostic.Known("access.filter", "validation", fmt.Errorf("unsupported or empty filter for %s (expected %v)", name, BrowseFields(name)))
+				}
+			}
 		}
 		if err := localapi.DecodeDocument(bytes.NewReader(raw), &in, true); err != nil {
 			return nil, diagnostic.WithDetail("access.decode", "validation", "invalid typed input", err)
@@ -69,29 +94,6 @@ type accessResourceSelection struct {
 	Node     string `json:"node"`
 	Resource string `json:"resource"`
 }
-type accessBrowse struct {
-	Node        string `json:"node,omitempty"`
-	Engine      string `json:"engine,omitempty"`
-	State       string `json:"state,omitempty"`
-	Search      string `json:"q,omitempty"`
-	Group       string `json:"group,omitempty"`
-	Dependency  string `json:"dependency,omitempty"`
-	Contact     string `json:"contact,omitempty"`
-	Role        string `json:"role,omitempty"`
-	Source      string `json:"source,omitempty"`
-	Destination string `json:"destination,omitempty"`
-	Direction   string `json:"direction,omitempty"`
-	Workload    string `json:"workload,omitempty"`
-	Since       string `json:"since,omitempty"`
-	Until       string `json:"until,omitempty"`
-	Cursor      string `json:"cursor,omitempty"`
-	Limit       int64  `json:"limit,omitempty"`
-}
-
-func (q accessBrowse) browse() BrowseQuery {
-	return BrowseQuery{Node: q.Node, Engine: q.Engine, State: q.State, Search: q.Search, Group: q.Group, Cursor: q.Cursor, Limit: q.Limit, Dependency: q.Dependency, Contact: q.Contact, Role: q.Role, Source: q.Source, Destination: q.Destination, Direction: q.Direction, Workload: q.Workload, Since: q.Since, Until: q.Until}
-}
-
 type accessQuery struct {
 	Query string `json:"query,omitempty"`
 }
@@ -273,8 +275,8 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return s.ReadOperationalOverview(ctx)
 	}))
-	add(addAccess(reg, "nodes", "Browse authorized node inventory; filters and cursors apply to permitted rows only.", "node", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[protocol.NodeInventory], error) {
-		q, e := p.browse("nodes", v.browse(), true)
+	add(addAccess(reg, "nodes", "Browse authorized node inventory; filters and cursors apply to permitted rows only.", "node", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[protocol.NodeInventory], error) {
+		q, e := p.browse("nodes", v, true)
 		if e != nil {
 			return BrowsePage[protocol.NodeInventory]{}, e
 		}
@@ -292,11 +294,11 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return s.SaveNodeMetadata(ctx, v, p.actor())
 	}))
-	add(addAccess(reg, "services", "Browse logical services authorized across all selected participants.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ServiceSummary], error) {
+	add(addAccess(reg, "services", "Browse logical services authorized across all selected participants.", "service and dependencies", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[ServiceSummary], error) {
 		// Filtering by a dependency Node must not discard grants for
 		// the logical service or its other participants. The SQL predicate
 		// still checks the full scope before pagination.
-		q, e := p.serviceBrowse(v.browse())
+		q, e := p.serviceBrowse(v)
 		if e != nil {
 			return BrowsePage[ServiceSummary]{}, e
 		}
@@ -314,15 +316,15 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		r, e := s.saveService(ctx, v, p.actor(), func(pairs []accessPair) error { return p.requirePairs("service_save", "", pairs) })
 		return r, p.recordError("service_save", e)
 	}))
-	add(addAccess(reg, "resources", "Browse authorized managed resource summaries.", "resource", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ResourceInventory], error) {
-		q, e := p.browse("resources", v.browse(), false)
+	add(addAccess(reg, "resources", "Browse authorized managed resource summaries.", "resource", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[ResourceInventory], error) {
+		q, e := p.browse("resources", v, false)
 		if e != nil {
 			return BrowsePage[ResourceInventory]{}, e
 		}
 		return s.ListResources(ctx, q)
 	}))
-	add(addAccess(reg, "jobs", "Browse authorized operations. Use state=attention for rejected/uncertain, since (inclusive) and until (exclusive) for RFC3339 creation times. Exact receipt requires separate grants.", "resource", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[OperationSummary], error) {
-		q, e := p.browse("jobs", v.browse(), false)
+	add(addAccess(reg, "jobs", "Browse authorized operations. Use state=attention for rejected/uncertain, since (inclusive) and until (exclusive) for RFC3339 creation times. Exact receipt requires separate grants.", "resource", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[OperationSummary], error) {
+		q, e := p.browse("jobs", v, false)
 		if e != nil {
 			return BrowsePage[OperationSummary]{}, e
 		}
@@ -453,11 +455,11 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return r, p.probeDefinition("probe_definition", r)
 	}))
-	add(addAccess(reg, "probe_definitions", "Browse configured probe definitions across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[ProbeDefinitionRow], error) {
+	add(addAccess(reg, "probe_definitions", "Browse configured probe definitions across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[ProbeDefinitionRow], error) {
 		if e := p.require("probe_definitions", "*", "*", ""); e != nil {
 			return BrowsePage[ProbeDefinitionRow]{}, e
 		}
-		return s.ListProbeDefinitions(ctx, v.browse())
+		return s.ListProbeDefinitions(ctx, v)
 	}))
 	add(addAccess(reg, "probes", "Browse retained probe observations across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v accessQuery) (ProbePage, error) {
 		if e := p.require("probes", "*", "*", ""); e != nil {
@@ -538,11 +540,11 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return s.ReadFRPRegistration(ctx, v)
 	}))
-	add(addAccess(reg, "path_runs", "Browse retained path run summaries across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v accessBrowse) (BrowsePage[PathRunSummary], error) {
+	add(addAccess(reg, "path_runs", "Browse retained path run summaries across the Controller.", "controller aggregate", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[PathRunSummary], error) {
 		if e := p.require("path_runs", "*", "*", ""); e != nil {
 			return BrowsePage[PathRunSummary]{}, e
 		}
-		return s.ListPathRuns(ctx, v.browse())
+		return s.ListPathRuns(ctx, v)
 	}))
 	add(addAccess(reg, "path_preview", "Prepare the selected native path run, not measured traffic.", "all participating endpoint hosts", false, func(ctx context.Context, p accessPrincipal, v protocol.PathRun) (PreparedPathRun, error) {
 		if e := p.path("path_preview", "", v); e != nil {

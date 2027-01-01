@@ -6,8 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/AChWorks/nodrix/internal/diagnostic"
-	"github.com/AChWorks/nodrix/internal/localapi"
 	"io"
 	"net"
 	"net/http"
@@ -16,14 +14,19 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/AChWorks/nodrix/internal/controller"
+	"github.com/AChWorks/nodrix/internal/diagnostic"
+	"github.com/AChWorks/nodrix/internal/localapi"
 )
 
 type opsOptions struct {
 	rollup, maxGap                                                                             string
 	address, replacement                                                                       string
-	group, serviceRevision                                                                     string
+	filters                                                                                    url.Values
+	serviceRevision                                                                            string
 	runID                                                                                      string
-	socket, node, resource, engine, state, search, cursor, id, from, until, stream, basis      string
+	socket, node, resource, state, cursor, id, from, until, stream, basis                      string
 	sourceGroup, targetGroup, probeKind, sourceNetwork, targetNetwork                          string
 	sourceAge, receiptAge, contactAge                                                          string
 	policyID, policyRevision, incidentDomain, afterSequence, channel, afterAttempt, incidentID string
@@ -182,6 +185,12 @@ func printOpsUsage(w io.Writer) {
 			if strings.Contains(path, "{id}") {
 				b.WriteString("  (-id)")
 			}
+			if fields := controller.BrowseFields(opsListKind(name)); len(fields) > 0 {
+				for i, key := range fields {
+					fields[i] = "-" + opsFilterFlag(key)
+				}
+				b.WriteString("  [" + strings.Join(fields, " ") + "]")
+			}
 			switch name {
 			case "address-review":
 				b.WriteString("  (-address)")
@@ -202,6 +211,55 @@ func printOpsUsage(w io.Writer) {
 	fmt.Fprintln(w, "Revoke selected node:", names(revokes), "- use -node before action")
 }
 
+func opsListKind(action string) string {
+	if action == "connection-credential-references" {
+		return "resources"
+	}
+	return strings.ReplaceAll(action, "-", "_")
+}
+
+func opsFilterFlag(key string) string {
+	if key == "since" {
+		return "from"
+	}
+	return key
+}
+
+// Use only explicitly supplied flags. Unknown filters must not broaden a
+// request silently. Keep the existing -from spelling for the since field.
+func opsListFilters(action string, f *flag.FlagSet) (url.Values, error) {
+	kind := opsListKind(action)
+	fields := controller.BrowseFields(kind)
+	if fields == nil {
+		return nil, nil
+	}
+	values := url.Values{}
+	var err error
+	f.Visit(func(flag *flag.Flag) {
+		if err != nil || flag.Name == "socket" || flag.Name == "timeout" {
+			return
+		}
+		for _, key := range fields {
+			if flag.Name != opsFilterFlag(key) {
+				continue
+			}
+			value := flag.Value.String()
+			if key != "limit" || value != "0" {
+				values.Set(key, value)
+			}
+			return
+		}
+		err = fmt.Errorf("-%s is not a filter for %s; see nodrix ops -help", flag.Name, action)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := controller.ParseBrowseQuery(kind, values.Encode()); err != nil {
+		return nil, fmt.Errorf("invalid %s filter; see nodrix ops -help", action)
+	}
+	return values, nil
+}
+
 func (o opsOptions) request(action string) (string, string, error) {
 	cmd, ok := opsCommands[action]
 	path := cmd.path
@@ -216,7 +274,10 @@ func (o opsOptions) request(action string) (string, string, error) {
 	}
 	path = strings.ReplaceAll(path, "{node}", url.PathEscape(o.node))
 	path = strings.ReplaceAll(path, "{id}", url.PathEscape(o.id))
-	q := url.Values{}
+	q := o.filters
+	if q == nil {
+		q = url.Values{}
+	}
 	add := func(k, v string) {
 		if v != "" {
 			q.Set(k, v)
@@ -231,16 +292,9 @@ func (o opsOptions) request(action string) (string, string, error) {
 		add("cursor", o.cursor)
 		pageSize()
 	}
-	list := func() {
-		add("q", o.search)
-		page()
-	}
 	switch action {
 	case "access-list", "human-accounts", "human-connections":
 		page()
-	case "nodes":
-		list()
-		add("group", o.group)
 	case "address-review":
 		if o.address == "" {
 			return "", "", errors.New("supply -address before the action")
@@ -248,31 +302,14 @@ func (o opsOptions) request(action string) (string, string, error) {
 		add("address", o.address)
 		add("replacement", o.replacement)
 		page()
-	case "services":
-		list()
 	case "service":
 		add("revision", o.serviceRevision)
-	case "resources", "connection-credential-references":
-		list()
-		add("node", o.node)
-		add("engine", o.engine)
-	case "jobs", "connections":
-		if action == "jobs" {
-			add("since", o.from)
-			add("until", o.until)
-		}
-		list()
-		add("node", o.node)
-		add("state", o.state)
 	case "authority", "path-dependency":
 		if o.node == "" || o.resource == "" {
 			return "", "", errors.New("supply -node and -resource before the action")
 		}
 		add("node", o.node)
 		add("resource", o.resource)
-	case "probe-definitions", "path-runs", "creation-pairs":
-		list()
-		add("node", o.node)
 	case "probes", "probe", "probe-health", "capabilities":
 		add("source_age", o.sourceAge)
 		add("receipt_age", o.receiptAge)
@@ -348,10 +385,16 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 	f.StringVar(&o.address, "address", "", "literal host or IP to review")
 	f.StringVar(&o.replacement, "replacement", "", "optional proposed host or IP")
 	f.StringVar(&o.resource, "resource", "", "exact resource key")
-	f.StringVar(&o.engine, "engine", "", "native engine")
+	f.String("engine", "", "native engine")
 	f.StringVar(&o.state, "state", "", "job state (attention for uncertain/rejected) or connection filter (active/retired/all)")
-	f.StringVar(&o.search, "q", "", "identity search")
-	f.StringVar(&o.group, "group", "", "node group ID")
+	f.String("q", "", "identity search")
+	f.String("group", "", "node group ID")
+	for name, help := range map[string]string{
+		"role": "node role", "contact": "authenticated contact state",
+		"dependency": "exact path dependency JSON", "source": "sender node ID", "destination": "receiver node ID", "direction": "a_to_b or b_to_a", "workload": "tcp or udp",
+	} {
+		f.String(name, "", help)
+	}
 	f.StringVar(&o.serviceRevision, "service-revision", "", "exact historical service revision")
 	f.StringVar(&o.cursor, "cursor", "", "continuation cursor")
 	f.StringVar(&o.id, "id", "", "operation ID")
@@ -412,6 +455,11 @@ func runOpsCommand(ctx context.Context, args []string, in io.Reader, out, stderr
 		return diagnostic.Known("ops.arguments", "validation", errors.New(problem))
 	}
 	action := f.Arg(0)
+	filters, err := opsListFilters(action, f)
+	if err != nil {
+		return diagnostic.Known("ops.arguments", "validation", err)
+	}
+	o.filters = filters
 	method, path, err := o.request(action)
 	if err != nil {
 		return diagnostic.Known("ops.arguments", "validation", err)

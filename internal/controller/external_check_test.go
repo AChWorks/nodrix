@@ -183,7 +183,7 @@ func checkExternalAccess(t *testing.T, ctx context.Context, s *Store, endpoint s
 		var d ConnectionDetail
 		must(json.Unmarshal(call(tok, "connection_detail", sel, 200), &d))
 		var page BrowsePage[ConnectionSummary]
-		must(json.Unmarshal(call(tok, "connections", accessBrowse{Search: sel.ID}, 200), &page))
+		must(json.Unmarshal(call(tok, "connections", BrowseQuery{Search: sel.ID}, 200), &page))
 		if len(page.Items) != 1 || d.CanExternalCheck != (tok == owner || tok == submit) {
 			t.Fatal("wrong permissions")
 		}
