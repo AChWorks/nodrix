@@ -1531,8 +1531,17 @@ nodrix ops -socket /run/nodrix-agent/api.sock local-capabilities
 
 The Controller endpoint is `GET /v1/nodes/{node}/capabilities`; optional
 query fields `source_age`, `receipt_age`, `contact_age` accept positive Go
-durations. Default read windows are 15m, 15m and 2m respectively; they are
-not sampling requirements or thresholds for effect admission. Structured
+durations. Default read windows are 15m, 15m and 2m respectively.
+A query override affects that report only. To change contact freshness for
+the Controller, set `operating.contact_age_seconds` in its configuration and
+restart the Controller. Omission or zero selects 120 seconds. Allow for the
+Agent's `poll_interval`, work and retries. For a 160-second poll interval,
+180 seconds gives 20 seconds of margin but also delays outage detection.
+Exactly the configured age still counts as recent. Stale means that
+contact is overdue. It does not establish a failed traffic path.
+Node lists report the effective window in `contact_age_seconds`. Managed
+relay selection uses the Controller window and still requires a verified,
+current listener on a trusted node. Structured
 duration values in the response use Go's nanosecond representation. The
 Agent endpoint is `GET /v1/capabilities` on its existing local socket.
 Neither endpoint creates a job. Raw native check error details are not
@@ -4931,6 +4940,21 @@ shows the exact interval before confirmation. Manage check opens the native reco
 its actions. Local-file ownership still requires explicit adoption of the
 exact definition before a controller edit.
 
+If a member restarts or is replaced, **Edit check** identifies the changed
+member and shows its original and current operation IDs. Request a lifecycle
+inspection of the current member. Once the active, centrally owned record
+has a verified inspection, reopen **Edit check**, check the destination
+and expected response, review and explicitly confirm the current records.
+A changed selection invalidates an open review. A missing, locally owned
+or inactive replacement needs attention on the member first.
+
+The Controller keeps the selection on the managed check job. It does not
+rewrite the connection's original records or reassign a Service. Old
+measurements remain in history. Delivery stays unknown until a qualified
+measurement of the new revision arrives, even if the endpoint and settings
+are unchanged. A connection check omits `observed_at` when there is no
+applicable observation. A restart receipt alone never proves delivery.
+
 If delivery works but local readiness is unknown, check **Collection settings**
 on each member node for the reported sources. Find sample times in
 **Monitoring → Nodes → [node name] → Observation history** and member
@@ -5014,6 +5038,10 @@ historical admission status.
 #### Automatic checks
 
 New ordinary Controllers start with Check-Host enabled every 300 seconds.
+Automatic consent, scheduling, backoff and results are scoped to the writer
+and observer. The same address, method and port cannot merge results across
+sources. Check-Host remains the only built-in public observer. Observer
+unavailability is separate from a failed response at the destination.
 **The IP, TCP port if selected and results may become public.** Check
 authorization before enrolling agents or adding services. In Overview the
 Owner can pause, resume or change the interval in seconds. Pausing prevents
