@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"html"
 	"strings"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func TestOperationsListAndTaskChoices(t *testing.T) {
 				if page == "human_jobs" {
 					base = "/human/jobs"
 				}
-				if !strings.Contains(body, base+"?state=uncertain") || !strings.Contains(body, `<details><summary aria-label="`+panelText(lang, "operation_id")+" · fixture-op") || !strings.Contains(body, `<bdi class="mono">fixture-op</bdi></details>`) {
+				if !strings.Contains(body, base+"?state=uncertain") || !strings.Contains(body, `<details><summary aria-label="`+panelText(lang, "operation_id")+" · fixture-op") || !strings.Contains(body, `<bdi dir="ltr" class="mono">fixture-op</bdi>`) {
 					t.Errorf("%s missing filter or operation ID disclosure", page)
 				}
 				if page == "human_jobs" && strings.Contains(body, `href="/human/nodes/fixture-node"`) {
@@ -217,8 +218,8 @@ func TestOperationFilterAndIssueDirection(t *testing.T) {
 						t.Errorf("missing %s", key)
 					}
 				}
-			} else if !strings.Contains(b.String(), "/operations?limit=25&amp;node=west&amp;q=bad+%26+data&amp;state=attention") {
-				t.Error("history link lost filters")
+			} else if !strings.Contains(html.UnescapeString(b.String()), "/operations?"+v.Ops.JobFilters) {
+				t.Errorf("history link lost filters: %s", strings.SplitN(strings.SplitN(b.String(), `class="back-link" href="`, 2)[1], `"`, 2)[0])
 			}
 		}
 	}
