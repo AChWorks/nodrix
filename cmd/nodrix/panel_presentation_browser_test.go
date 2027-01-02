@@ -959,6 +959,13 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 				tiles[0].Samples = append(tiles[0].Samples, second)
 				tiles[1].Name = "west-03"
 				tiles[0].Path, tiles[1].Path = "10.1.2.34", "10.1.23.4"
+				o := v.Ops.MonitoringOverview
+				s := &o.ServicePreview[0]
+				s.CanDetail, s.Bindings = true, 2
+				o.BoardServices = map[string]controller.OverviewService{s.ID: {Tunnels: []controller.OverviewServiceTunnel{
+					{Kind: tiles[0].Kind, ID: tiles[0].ID, Name: tiles[0].Name},
+					{Kind: tiles[1].Kind, ID: tiles[1].ID, Name: tiles[1].Name},
+				}}}
 			}
 			if r.URL.Query().Get("columns") == "minimal" {
 				v.Ops.Automatic.Targets = nil

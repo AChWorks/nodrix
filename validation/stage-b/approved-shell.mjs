@@ -393,6 +393,12 @@ export async function checkOverviewInteractions(browser,base) {
                 const detail=await visible.locator(".ob-info").innerText();
                 assert.ok(detail.includes(node) && detail.includes(addr));
             }
+            await click("[data-clear]");
+            await click("[data-view=services]");
+            const tunnels=root.locator("[data-board=services] tr:visible .ob-tunnel");
+            assert.deepEqual(await tunnels.allTextContents(),["edge-12","west-03"]);
+            const [first,second]=await tunnels.evaluateAll(links=>links.map(a=>a.getBoundingClientRect()));
+            assert.ok(second.top>=first.bottom,"service tunnel links must occupy separate lines");
             const timed=url+"&findings=2";
             await page.goto(timed);
             await click("[data-view=fleet]");

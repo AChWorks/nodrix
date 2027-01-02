@@ -148,7 +148,8 @@
   font-weight:550; min-width:0; text-decoration:none;
 }
 .ov-board .nx-identity strong { line-height:21px; font-size:13.5px }
-.ov-board .nx-identity :is(strong,small),.ov-board .ob-route bdi,.ov-board .ob-tunnel {
+.ov-board .nx-identity :is(strong,small),.ov-board .ob-route bdi,
+.ov-board [data-board=services] .ob-tunnel {
   display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; max-inline-size:100%;
 }
 .ov-board .nx-identity small { color:var(--muted) }
