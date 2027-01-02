@@ -69,6 +69,18 @@ func (r *panelRecoveryList) observeCleanup(ctx context.Context, path string, ent
 	r.Missing -= len(r.Removed)
 }
 
+// Schedules are configured across catalogs, independently of the
+// filtered archive rows and of any successful backup or delivery.
+func (v panelPage) EnabledSchedules() int {
+	count := 0
+	for _, row := range v.Schedules {
+		if !row.Paused {
+			count++
+		}
+	}
+	return count
+}
+
 func panelArchiveAvailable(state string) bool {
 	return state == controller.BackupArtifactPresent || state == controller.BackupArtifactVerified
 }
@@ -171,4 +183,35 @@ var panelRecoveryMessages = map[string][2]string{
 	"bk_no_local":      {"No available archives in this catalog. Upload a ZIP or select a different catalog.", "آرشیوی در این مخزن در دسترس نیست. فایل ZIP بارگذاری کنید یا مخزن دیگری انتخاب کنید."},
 	"bk_time_hint":     {"The first run starts at the next UTC slot. Missed slots are skipped.", "اولین اجرا در نوبت بعدی به وقت UTC است. نوبت‌های از دست رفته تکرار نمی‌شوند."},
 	"bk_interval_hint": {"A new interval schedule starts immediately unless paused.", "برنامهٔ فاصله‌ای جدید در صورت فعال بودن بلافاصله اجرا می‌شود."},
+}
+
+// Compare only fully observed category subtotals. PostgreSQL also accounts
+// for objects outside these categories, so DatabaseBytes is not the scale.
+type storageSegment struct {
+	Category     string
+	Start, Width float64
+}
+
+func (v panelPage) StorageSegments() []storageSegment {
+	if v.DatabaseStorage == nil {
+		return nil
+	}
+	var total float64
+	for _, c := range v.DatabaseStorage.Categories {
+		if c.UnobservedRelations != 0 || c.ObservedRelations == 0 || c.ObservedBytes < 0 {
+			return nil
+		}
+		total += float64(c.ObservedBytes)
+	}
+	if total == 0 {
+		return nil
+	}
+	var segments []storageSegment
+	var start float64
+	for _, c := range v.DatabaseStorage.Categories {
+		width := float64(c.ObservedBytes) / total
+		segments = append(segments, storageSegment{c.Category, start, width})
+		start += width
+	}
+	return segments
 }

@@ -44,6 +44,38 @@ func panelPresentationFixture(lang, page string) panelPage {
 	v.Owner = "fixture-owner"
 	v.Ops.Form["id"], v.Ops.Form["instance"] = "fixture-probe", "fixture-probe"
 	switch page {
+	case "inventory_paths", "inventory_discovery", "inventory_endpoints":
+		source := map[string]string{"inventory_paths": "nodes", "inventory_discovery": "connectivity", "inventory_endpoints": "services"}[page]
+		v = panelPresentationFixture(lang, source)
+		v.Inventory = &panelInventory{Step: 10, Page: 1, View: strings.TrimPrefix(page, "inventory_")}
+		if page == "inventory_endpoints" {
+			v.Ops.Services = []controller.ServiceSummary{{ID: "example", Name: "Web", CanDetail: true, Detail: &controller.ServiceSummaryDetail{Endpoints: []controller.ServiceEndpoint{{ID: "ingress", Role: "ingress", Address: "[2001:db8::1]", Port: 443, Protocol: "tcp"}, {ID: "dest", Role: "destination", Address: "192.0.2.2", Port: 443, Protocol: "tcp"}}}}}
+		}
+	case "inventory_history":
+		v = panelPresentationFixture(lang, "node_add")
+		v.Page = "onboarding_catalog"
+		v.Onboarding = &panelOnboardingView{History: []enrollmentHistoryItem{{independentSelectionLink: independentSelectionLink{ID: "sample", Mode: "ssh", Expiry: "never", Node: "fixture-node", Version: "v0.1.4"}, State: "nx_enrollment_unclaimed", NodeLabel: protocol.NodeInventory{Node: "fixture-node"}}}}
+	case "account_inventory":
+		v = panelPresentationFixture(lang, "owner_users")
+		v.HumanView.Accounts = []controller.HumanAccount{*v.HumanView.Selected, {ID: "fixture-disabled"}}
+		v.HumanView.Selected = nil
+	case "native_actions":
+		v.Page = "operation_new"
+		v.Ops.Prepared = nil
+		v.Ops.Engine = ""
+		v.Ops.MonitoringInstances = panelPresentationFixture(lang, "monitoring_engines").Ops.MonitoringInstances
+		v.Ops.AsOf = v.Ops.MonitoringInstances.AsOf
+	case "operations_follow":
+		v = panelPresentationFixture(lang, "operations")
+		v.Ops.Query.State = "follow_up"
+		v.Ops.Jobs = []controller.OperationSummary{{ID: "fixture-uncertain", Node: "fixture-peer", Resource: "address:three", State: "uncertain", CreatedAt: v.Ops.AsOf}, {ID: "fixture-waiting", Node: "fixture-node", Resource: "address:two", State: "queued", CreatedAt: v.Ops.AsOf}}
+	case "backup_destinations":
+		v = panelPresentationFixture(lang, "schedules")
+		v.Schedules = []panelScheduleView{{ID: "nightly", Catalog: "/catalog-a"}}
+		v.Destinations = []panelDestinationView{{ID: "channel-a", Schedule: "nightly", Chat: "fixture"}}
+		v.PolicyAttempt = &panelPolicyAttempt{Section: "backup_deliveries", ID: "channel-a"}
+	case "report_collection", "report_traffic", "report_observers", "report_targets", "report_schedules", "report_stability", "report_comparison", "report_measurements":
+		return monitorViewFixture(lang, strings.TrimPrefix(page, "report_"))
 	case "onboarding_command_form":
 		v = onboardingIdentityTemplateFixture(lang, "create")
 		v.Page = "onboarding_command"
@@ -51,6 +83,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 	case "connections_populated":
 		v.Page = "connections"
 		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl", "backhaul"}, Members: 2}}
+		v.Inventory = &panelInventory{Step: 10, Page: 1}
+		v.Ops.ReadComplete = true
+		v.Ops.Connections = v.tunnelInventoryWindow(v.Ops.Connections, "")
 	case "path_runs_populated":
 		v.Page = "path_runs"
 		v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
@@ -78,7 +113,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 	case "settings_alerts":
 		v.Ops = nil
 		v.ConfigWritable = true
-		v.DailyAlerts = &dailyAlertView{Checks: []dailyAlertCheck{{Label: "web", Selection: "fixture", Scheduled: true}}}
+		v.DailyAlerts = &dailyAlertView{Policies: []probeHealthScheduleConfig{{Policy: controller.ProbeHealthPolicy{ID: "check", Revision: "current"}}}, Checks: []dailyAlertCheck{{Label: "web", Selection: "fixture", Scheduled: true}}}
 	case "settings_management":
 		v.Ops.AsOf, v.Ops.Nodes = inventoryPresentationFixture()
 	case "overview":
@@ -95,11 +130,14 @@ func panelPresentationFixture(lang, page string) panelPage {
 			ConnectionLifecycle: []controller.OperationalCount{{State: "running", Count: 1}, {State: "unknown", Count: 1}},
 			ConnectionPreview:   []controller.OverviewConnectionTile{{Kind: "group", ID: "fixture", Name: "Group", State: "running", Delivery: "issue", Samples: []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "web"}, Outcomes: []string{"response_observed", "response_issue_observed"}, Successful: 1}}}, {Kind: "workflow", ID: "draft", Name: "Workflow", State: "unknown", Delivery: "unmeasured"}},
 			Services:            []controller.OperationalCount{{State: "active", Count: 2}, {State: "retired", Count: 1}},
+			ServicePreview:      []controller.ServiceSummary{{ID: "svc-1", Name: "Fixture HTTPS", Revision: 2, Endpoints: 2, Bindings: 1}, {ID: "svc-2", Name: "Fixture DNS", Revision: 3, Endpoints: 1, Bindings: 1}, {ID: "svc-3", Name: "Retired", Revision: 4, Retired: true}},
 			Contacts:            []controller.OperationalCount{{State: "recent", Count: 3}, {State: "unknown", Count: 1}, {State: "stale", Count: 2}},
 			IncidentDomains:     2,
 			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
 			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
 		}
+		v.Ops.MonitoringOverview.Fleet.Resources["fixture-node"].Source = &evidence.SourceFreshness{State: "recent"}
+		v.Ops.MonitoringOverview.Fleet.Resources["fixture-node"].Capacity.Filesystems[0] = "/"
 		v.Ops.MonitoringOverview.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: 6, Recent: 1, Unqualified: 5}, Preview: nodes}
 		v.Ops.Automatic = automaticFixture(at)
 	case "overview_empty":
@@ -279,6 +317,14 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Ops.Node = &v.Ops.Nodes[0]
 		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
 		v.NodeFleet = nodeFleetPresentationFixture(false, page != "nodes")
+		if page == "nodes" {
+			v.Ops.Automatic = automaticFixture(v.Ops.AsOf)
+			v.NodeSummary = &controller.NodeSummary{AsOf: v.Ops.AsOf, Nodes: 4, Recent: 1, Stale: 1, Unknown: 2}
+			v.Inventory = &panelInventory{Step: 10, Page: 1}
+			v.Ops.ReadComplete = true
+			v.summarizeNodes(v.Ops.Nodes)
+			v.Ops.Nodes = v.nodeInventoryWindow(v.Ops.Nodes)
+		}
 		if page == "node_detail_error" {
 			v.Page = "node"
 			v.Error = "fixture metadata failure"
@@ -809,14 +855,16 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 	}
 	p := panel{template: tpl}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
+	p.registerPanelAssets(mux)
 	mux.HandleFunc("GET /assets/login.css", p.asset("login.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /assets/login.js", p.asset("login.js", "text/javascript; charset=utf-8"))
-	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	cases := append(append([]string(nil), panelPresentationCases...), "operation_address",
 		"connections_populated", "path_runs_populated", "path_detail_retained", "diagnosis_selected",
-		"connection_initial_review", "onboarding_command_form", "native_edit")
+		"connection_initial_review", "onboarding_command_form", "native_edit",
+		"report_collection", "report_traffic", "report_observers", "report_targets",
+		"report_schedules", "report_stability", "report_comparison", "report_measurements",
+		"inventory_paths", "inventory_discovery", "inventory_history", "inventory_endpoints", "operations_follow", "native_actions", "backup_destinations", "account_inventory")
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
 	// Synthetic browse data for DOM interaction only. The real authorized
 	// endpoint, scope changes and cursors have independent PostgreSQL tests.
@@ -900,25 +948,90 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		}
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
+			if r.URL.Query().Get("evidence") == "mixed" {
+				tiles := v.Ops.MonitoringOverview.ConnectionPreview
+				tiles[0].Engine, tiles[0].Name, tiles[0].Delivery = "frp", "edge-12", "observed"
+				tiles[0].NativeEvidence = []controller.ConnectionListMember{{State: "local_ready"}, {State: "local_ready"}}
+				tiles[0].Samples[0].Check.Node, tiles[0].Samples[0].Check.Target = "edge-a", "http://192.0.2.1"
+				tiles[0].Samples[0].Check.State = "delivery_observed"
+				second := tiles[0].Samples[0]
+				second.Check.Node, second.Check.Target = "edge-b", "http://192.0.2.2"
+				tiles[0].Samples = append(tiles[0].Samples, second)
+				tiles[1].Name = "west-03"
+				tiles[0].Path, tiles[1].Path = "10.1.2.34", "10.1.23.4"
+				o := v.Ops.MonitoringOverview
+				s := &o.ServicePreview[0]
+				s.CanDetail, s.Bindings = true, 2
+				o.BoardServices = map[string]controller.OverviewService{s.ID: {Tunnels: []controller.OverviewServiceTunnel{
+					{Kind: tiles[0].Kind, ID: tiles[0].ID, Name: tiles[0].Name},
+					{Kind: tiles[1].Kind, ID: tiles[1].ID, Name: tiles[1].Name},
+				}}}
+			}
+			if r.URL.Query().Get("columns") == "minimal" {
+				v.Ops.Automatic.Targets = nil
+				for i := range v.Ops.MonitoringOverview.Fleet.Nodes.Items {
+					n := &v.Ops.MonitoringOverview.Fleet.Nodes.Items[i]
+					if n.Metadata != nil {
+						delete(n.Metadata.Labels, "ipv4")
+					}
+				}
+			}
+			if r.URL.Query().Get("columns") == "full" {
+				v.Ops.MonitoringOverview.Fleet.Nodes.Items[0].Metadata = &protocol.NodeMetadata{Labels: map[string]string{"ipv4": "192.0.2.11"}}
+			}
+			if count, err := strconv.ParseInt(r.URL.Query().Get("findings"), 10, 64); err == nil {
+				v.Ops.MonitoringOverview.RecordedFindings = count
+				v.Timers.OverviewRefreshMS = 1000
+			}
 			size, _ := strconv.Atoi(r.URL.Query().Get("inventory"))
-			if size == 1 || size == 2 || size == 20 || size == 50 || size == 100 {
+			if size == 1 || size == 2 || size == 20 || size == 50 || size == 100 || size == 300 {
 				o := v.Ops.MonitoringOverview
 				o.Contacts = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
 				o.Connections = []controller.OperationalCount{{State: "group", Count: int64(size)}}
 				o.ConnectionLifecycle = []controller.OperationalCount{{State: "unknown", Count: int64(size)}}
 				o.Fleet.Nodes.Items = nil
 				o.ConnectionPreview = nil
-				for i := 1; i <= min(size, 64); i++ {
+				for i := 1; i <= size; i++ {
 					id := fmt.Sprintf("example-%03d", i)
-					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, protocol.NodeInventory{Node: id, Enrolled: true})
-					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown"})
+					n := protocol.NodeInventory{Node: id, Enrolled: true}
+					if i == 217 {
+						n.Metadata = &protocol.NodeMetadata{Labels: map[string]string{"country_code": "DE"}}
+					}
+					o.Fleet.Nodes.Items = append(o.Fleet.Nodes.Items, n)
+					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown", BoardNodes: []string{id}})
+				}
+				if size == 300 {
+					// Opposite outcomes for two identically managed nodes.
+					// The only Other mixed match is outside the first window.
+					if r.URL.Query().Get("regions") == "yes" {
+						targets := v.Ops.Automatic.Targets
+						targets[0].Node, targets[0].Report.Other = "example-002", "observed"
+						targets[2].Node, targets[2].Report.Iran, targets[2].Report.Other = "example-217", "observed", "mixed"
+						targets[1].Service = "svc-1"
+						// The Overview services tab pages independently of node and tunnel windows.
+						for j := 4; j <= 13; j++ {
+							id := fmt.Sprintf("svc-%d", j)
+							o.ServicePreview = append(o.ServicePreview, controller.ServiceSummary{ID: id, Name: id})
+							o.Services[0].Count++
+						}
+						// A second public address has no report. Private-only
+						// rows must not enter either Check-Host legend count.
+						targets[3].Node = "example-002"
+					}
+					// Include valid zero, missing samples, fractions, scientific
+					// notation and the largest reading outside the first page.
+					rates := []float64{0, 142500, 237500, 112500000, 125000000}
+					for j, n := range []int{2, 5, 6, 9, 217} {
+						id := fmt.Sprintf("example-%03d", n)
+						o.NodeRates[id] = &controller.NodeIntervalRates{Down: &rates[j], Up: &rates[len(rates)-1-j]}
+					}
 				}
 				if size == 2 || size == 50 {
 					failed := &o.ConnectionPreview[size-1]
 					failed.Delivery = "issue"
 					failed.Samples = []controller.DeliverySamples{{Check: controller.ConnectionCheck{ID: "http", Node: "example-001", Target: "[2001:db8:ffff:1:2:3:4:5]:8443", Layer: "application", State: "delivery_issue", ObservedAt: o.AsOf, HTTPStatus: 503}}}
 				}
-				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items}
+				o.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: size, Unqualified: size}, Preview: o.Fleet.Nodes.Items[:min(size, 64)]}
 				v.Ops.MonitoringRates = nil
 				v.Ops.OverviewLink = ""
 			}
@@ -970,8 +1083,13 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 				return
 			}
 			selected := view
-			if view == "monitoring" && r.URL.Query().Get("view") == "quality" {
-				selected = "monitoring_quality"
+			if view == "monitoring" {
+				switch section := r.URL.Query().Get("view"); section {
+				case "quality":
+					selected = "monitoring_quality"
+				case "observers", "targets":
+					selected = "report_" + section
+				}
 			}
 			serveFixture(w, r, selected, true)
 		})

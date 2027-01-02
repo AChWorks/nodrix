@@ -100,7 +100,7 @@ var panelMessages = map[string][2]string{
 	"ov_name":                   {"Name", "نام"},
 	"ov_running":                {"Last recorded as running", "فعال در آخرین وضعیت ثبت‌شده"},
 	"ov_retry":                  {"Update failed. Showing the previous snapshot.", "به‌روزرسانی انجام نشد. اطلاعات قبلی نمایش داده می‌شود."},
-	"login_title":               {"Sign in", "ورود به پنل"},
+	"login_title":               {"Sign in to NODRIX", "ورود به نودریکس"},
 	"login_secret":              {"Password", "گذرواژه"},
 	"login_remember":            {"Remember me on this device", "مرا در این دستگاه به خاطر بسپار"},
 	"settings_data":             {"Collection & retention", "گردآوری و نگهداری"},
@@ -530,6 +530,8 @@ var panelMessages = map[string][2]string{
 // A message key has one owner. Keep lookup and the uniqueness test
 // on the same catalog list so newly added groups cannot shadow old text.
 var panelMessageCatalogs = []map[string][2]string{
+	panelShellMessages,
+	overviewMessages,
 	panelMessages,
 	panelDailyMessages,
 	panelUpdateMessages,

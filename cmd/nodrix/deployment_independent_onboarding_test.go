@@ -1509,3 +1509,50 @@ func independentSSHFixture(t *testing.T, ctx context.Context, exactCommands []st
 	}()
 	return deployment.SSHPeer{Address: l.Addr().String(), User: "fixture", HostKeySHA256: ssh.FingerprintSHA256(signer.PublicKey())}
 }
+
+func TestIndependentSelectionsByMode(t *testing.T) {
+	f := newIdentityFixture(t)
+	loaded, err := loadControllerRuntime(f.controller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := backupGenerationFor(loaded.config, loaded.material)
+	catalog := filepath.Join(f.dir, "profiles")
+	if err := os.Mkdir(catalog, 0700); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(f.dir, "history")
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := &panel{cfg: panelConfig{State: state}}
+	for _, mode := range []string{"command", "ssh", "offline"} {
+		if links, partial := p.independentSelections(mode); partial || len(links) != 0 {
+			t.Fatal("unexpected entries", mode)
+		}
+		resolved := independentFixtureProfile(t, f, g, catalog, mode, "https://localhost:8443")
+		profile, err := independentProfileFor(resolved, diagnostic.NewRequestID(), "independent-"+mode, time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := independentOnboardingRecord{Mode: mode, Profile: profile, LocalArtifactSource: f.dir}
+		if mode != "offline" {
+			rec.TokenSHA256 = strings.Repeat("a", 64)
+		}
+		if mode == "ssh" {
+			rec.Target = &deployment.SSHPeer{Address: "example.invalid:22", User: "test", HostKeySHA256: "SHA256:" + strings.Repeat("A", 43)}
+		}
+		if err := p.publishIndependentRecord(t.Context(), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mode := range []string{"command", "ssh", "offline"} {
+		links, partial := p.independentSelections(mode)
+		if partial || len(links) != 1 || links[0].Mode != mode || links[0].Node != "independent-"+mode {
+			t.Fatalf("wrong selection %s %v %v", mode, links, partial)
+		}
+	}
+	if links, partial := p.independentSelections(""); partial || len(links) != 3 {
+		t.Fatal("clearing filter changed catalog")
+	}
+}

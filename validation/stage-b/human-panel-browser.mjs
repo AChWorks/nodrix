@@ -14,7 +14,10 @@ export async function validateHumanPanelBrowser(page, base) {
         assert(new URL(page.url()).pathname!=="/login","fixture login failed");
     };
     const logout = async () => {
-        await page.locator('form[action="/logout"] button').click();
+        const account = page.locator("#navigation .owner-label");
+        if (!await account.isVisible()) await page.locator("#nav-toggle").click();
+        if (!await account.evaluate(el => el.open)) await account.locator("summary").click();
+        await account.locator('form[action="/logout"] button').click();
         await page.waitForURL("**/login");
     };
     // Use a separate signed-in context for each mode, including a browser
@@ -245,6 +248,7 @@ export async function validateHumanPanelBrowser(page, base) {
     const firstSecret=await firstCredential.inputValue();
     assert(firstSecret.length>0,"missing privately prepared fixture credential");
     await page.locator('a[lang=fa]').click();
+    await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
     assert(await page.locator("#human-credential").count()===0,"language navigation redisplayed credential");
     const firstReview=page.locator("#operation-preview");
     await firstReview.locator('input[name=confirm]').check();
@@ -287,7 +291,7 @@ export async function validateHumanPanelBrowser(page, base) {
             const disclosure=table.locator("tbody tr[data-operation-row] td details");
             assert(await disclosure.count()===1 && !await disclosure.evaluate(d=>d.open),"job ID not folded");
             await disclosure.locator("summary").click();
-            assert(await disclosure.locator(":scope > bdi").isVisible(),"job ID inaccessible");
+            assert(await disclosure.locator(":scope > bdi.mono").isVisible(),"job ID inaccessible");
         };
         await revealJobID();
         assert((await table.innerText()).includes(first)&&!(await table.innerText()).includes(second),"wrong first scoped row");
@@ -408,6 +412,7 @@ export async function validateHumanPanelBrowser(page, base) {
     await page.waitForFunction(()=>!document.querySelector("main[aria-busy=true]"));
     assert((await readMain()).includes("fixture-conn-b-one original")&&(await readMain()).includes("1 / 2"),"historical connection revision");
     await page.locator('a[lang=fa]').click();
+    await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
     assert((await readMain()).includes("fixture-conn-b-one original"),"history lost on locale change");
     const deniedConnection=await page.goto(base+"/human/connections/group/fixture-conn-cross?lang=en");
     assert(deniedConnection.status()===403&&!(await readMain()).includes("fixture-node-a"),"foreign connection evidence rendered");
@@ -538,6 +543,7 @@ export async function validateHumanPanelBrowser(page, base) {
         !(await page.locator("main").textContent()).includes("Native runtime"),"independent history read");
     await openConnectionSection("history");
     await page.locator('a[lang=fa]').click();
+    await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
     assert((await openConnectionSection("history")).includes("fixture-reviewed-stage")&&await page.locator("html").getAttribute("dir")==="rtl","localized independent history");
     await logout();
     await login("operator-f","fixture-human-password-only");

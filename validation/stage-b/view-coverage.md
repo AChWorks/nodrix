@@ -12,54 +12,52 @@ No native forms are submitted.
 ## Mapping and evidence
 
 The hash opens a view in the private reference. The next column identifies
-the closest product task and named fixture variants. A dash means the task
-has no matching case in this comparison. It makes no claim about runtime
-support. Several tasks share a native page. Preserve real scoped workflows
+the closest product task and named fixture variants. All 41 destinations have a case. Synthetic cases alone do not qualify installed operations. Several tasks share a native page. Preserve real scoped workflows
 and script-free paths even when a sample omits them.
 
 ### Panel destinations and sign-in
 
 | Reference hash and key | Native task and SSR cases | Check separately |
 | --- | --- | --- |
-| `#overview` · overview | /overview · `overview`, `overview_empty` | Verify urgent findings, traffic units, management, readiness, delivery, Check-Host, time coverage and the last valid result in each direction. Empty results must stay distinguishable from zero. |
-| `#nodes` · nodes | /nodes · `nodes` | Owner and scoped inventory share server filters, capacity, authorized interval estimates and expandable evidence. Verify live role/group combinations separately. |
-| `#nodes/1` · nodePaths | Node management · `node_management` | Verify preferred and observed routes per node, ordered alternatives and the age of authenticated contact. |
+| `#overview` · overview | /overview · `overview`, `overview_empty` | Verify urgent findings, traffic units, management, readiness, delivery, Check-Host, time coverage and the last valid result in each direction. Distinguish node Ping from service ingress on the same address, including Ping for UDP ingress. Empty results must stay distinguishable from zero. |
+| `#nodes` · nodes | /nodes · `nodes` | Owner and scoped inventory share server filters, capacity, authorized interval estimates and expandable evidence. Check retained per-address Ping observations, region-specific sorting and filtering before paging, and observer links as Owner. Verify their absence in restricted views and check live role/group combinations separately. |
+| `#nodes/1` · nodePaths | /nodes?view=paths · `inventory_paths`, `node_management` | Verify preferred and observed routes per node, ordered alternatives and the age of authenticated contact. |
 | `#nodes/2` · add | /node-onboarding · `node_add` | Verify keyboard selection, preflight and the installed outcome for each supported method. |
-| `#nodes/3` · enrollmentHistory | Enrollment history · — | Check pending, unclaimed, expired and revoked states against actual retained evidence. |
+| `#nodes/3` · enrollmentHistory | /node-onboarding/bundles · `inventory_history` | Filter by enrollment method and check pending, unclaimed, expired and revoked states against retained evidence. |
 | `#tunnels` · connections | /connectivity/connections · `connections_populated`, `connections` | Check per-member evidence, filters, scoped reads, lifecycle actions and the empty result without a table. |
 | `#tunnels/1` · engines | /connectivity · `connectivity` | Native rows combine authorized role, local evidence and exact associations. Discovery is separately paginated. Verify scope, freshness, per-node actions and actual engine versions independently. |
-| `#tunnels/2` · doctor | /connectivity/diagnosis · `diagnosis_selected`, `diagnosis` | Selected revision, scoped findings and linked attempts, evidence age, declared impact and guarded review. Missing selection is distinct from a healthy result. No fleet-wide diagnosis or automatic action. |
-| `#tunnels/3` · discovery | Engine discovery · `capabilities` | Local capabilities require per-node inspection. |
+| `#tunnels/2` · doctor | /monitoring?view=connections · `monitoring_connections`, `diagnosis_selected`, `diagnosis` | Selected revision, scoped findings and linked attempts, evidence age, declared impact and guarded review. Missing selection is distinct from a healthy result. Fleet observations link to the selected diagnosis. No automatic action. |
+| `#tunnels/3` · discovery | /connectivity?view=discovery · `inventory_discovery`, `capabilities` | Local capabilities require per-node inspection. |
 | `#services` · services | /connectivity/services · `services` | Endpoint roles, destination, protocol and retained resources require independent detail access. A catalog record cannot establish current health. Exercise filters, permissions and saves separately. |
 | `#services/1` · bindings | Service paths · `monitoring_services` | Check dependent bindings separately from delivery. |
-| `#services/2` · endpoints | Service endpoints · — | Verify destination address and port roles in the service editor. |
+| `#services/2` · endpoints | /connectivity/services?view=endpoints · `inventory_endpoints` | Verify destination address and port roles in the service editor. |
 | `#monitoring` · monitoring | /monitoring · `monitoring_fleet`, `monitoring` | Verify resource histories, units, scopes and explicit gaps in source samples. Check read-only reports without changing filters. |
 | `#monitoring/1` · incidents | Incidents · `monitoring_incidents` | Check affected resources, timestamps, current findings and recovery evidence. |
 | `#monitoring/2` · probes | /monitoring/reachability/definitions · `probe_definitions` | Definitions are separate from reachability history and editing. Check the source, outcome, freshness windows and editor preview separately. Preserve custom durations and the script-free exact input. |
-| `#monitoring/3` · collection | Collection · `monitoring_collection` | Verify sampling and collection changes, retained data and per-node permissions. |
+| `#monitoring/3` · collection | /monitoring?view=collection · `report_collection`, `monitoring_collection` | Verify sampling and collection changes, retained data and per-node permissions. |
 | `#monitoring/4` · engineHealth | Engine monitoring · `monitoring_engines` | Distinguish installed, active, ready, unknown and stale. Inspect member-specific evidence. |
-| `#monitoring/5` · traffic | Traffic · `monitoring_link_rates`, `monitoring_rates` | A link series is separate from node CPU and network intervals. Compare interfaces, interval and direction. Verify gaps and prevent double counting. |
+| `#monitoring/5` · traffic | /monitoring?view=traffic · `report_traffic`, `monitoring_link_rates`, `monitoring_rates` | A link series is separate from node CPU and network intervals. Compare interfaces, interval and direction. Verify gaps and prevent double counting. |
 | `#tests` · tests | /connectivity/path-qualification · `path_runs_populated`, `path_runs` | Directional rows require correlated captures. Sender TCP RTT and receiver goodput, loss and jitter have separate sources. Check workload grouping, gaps, controls and schedule transitions with native runs. |
-| `#tests/1` · observers | Check-Host · — | Check-Host observers in Iran and elsewhere must use the same test and target for a valid comparison. Inspect pending, stale and incomplete results. |
-| `#tests/2` · targets | Public targets · — | Separate public node Ping and ingress TCP targets. Verify eligible addresses, port, scope and freshness. |
-| `#tests/3` · testSchedules | Scheduled tests · — | Verify source identity, interval, pause and resume, and distinguish internal tests from external requests. |
-| `#quality` · quality | Quality · `monitoring_quality` | Check measured directions, units, date, sample count and comparability. Keep resource load separate. |
-| `#quality/1` · comparison | Route comparison · — | Compare eligible paths with like workloads and endpoints. Explain exclusions and avoid automatic ranking. |
-| `#quality/2` · measurements | Quality measurements · `path_runs_populated` | Check correlated directional receipts. Missing, stale or partial samples cannot establish delivery. |
+| `#tests/1` · observers | /monitoring?view=observers · `report_observers` | Check-Host observers in Iran and elsewhere must use the same test and target for a valid comparison. Inspect pending, stale and incomplete results. |
+| `#tests/2` · targets | /monitoring?view=targets · `report_targets` | Separate public node Ping and ingress TCP targets. Verify eligible addresses, port, scope and freshness. |
+| `#tests/3` · testSchedules | /connectivity/path-qualification?tab=schedules · `report_schedules` | Verify source identity, interval, pause and resume, and distinguish internal tests from external requests. |
+| `#quality` · quality | /monitoring?view=quality · `report_stability`, `monitoring_quality` | Check measured directions, units, date, sample count and comparability. Keep resource load separate. |
+| `#quality/1` · comparison | /monitoring?view=quality&tab=comparison · `report_comparison` | Compare eligible paths with like workloads and endpoints. Explain exclusions and avoid automatic ranking. |
+| `#quality/2` · measurements | /monitoring?view=quality&tab=measurements · `report_measurements` | Check correlated directional receipts. Missing, stale or partial samples cannot establish delivery. |
 | `#operations` · operations | /operations · `operations`, `operations_empty` | Current-page counts, node, creation window, state and ID/resource filters, scoped links and retained outcomes. Check rejected and uncertain together, next action and date preservation. Check cursor and empty results. |
-| `#operations/1` · nativeActions | Native actions · `operations` | Check the link to a new operation separately from the typed draft and the prepared review in `operation_new`. |
-| `#operations/2` · followUp | Pending and failed · `operations_empty` | Check real pending and failed outcomes, last receipts and safe follow-up. The empty fixture covers only absence. |
+| `#operations/1` · nativeActions | /operations/new · `native_actions` | Check instance scope, local status, search, inspection links and the new operation picker separately from the typed draft and prepared review in `operation_new`. |
+| `#operations/2` · followUp | /operations?state=follow_up · `operations_follow`, `operations_empty` | Check real pending and failed outcomes, last receipts and safe follow-up. The empty fixture covers only absence. |
 | `#backups` · backups | /backups · `backups` | Check catalog, observed size bars, verified import time, filtering and independent delivery receipts. Verify Full and Compact ZIPs separately. |
 | `#backups/1` · schedules | /schedules · `schedules` | Named schedule and destination profiles, UTC slots or custom delay, pause and stale edits. Delivery requires separate evidence. |
 | `#backups/2` · restore | /restore · `restore` | The fixture shows the catalog fallback and upload. Test a selectable archive, device and manual ZIP sets, verification failures and offline recovery separately. |
-| `#backups/3` · destinations | Backup destinations · — | Delivery requires separate receipt evidence. |
+| `#backups/3` · destinations | /schedules#destinations · `backup_destinations` | Delivery requires separate receipt evidence. |
 | `#storage` · storage | /storage · `storage`, `storage_empty`, `storage_zero`, `storage_comparison` | Separate database and configured file readings. Compare equal-scale bars, exact bytes and coverage. Verify per-catalog preview by age or count, no matches, remaining count, language switch, changed selection rejection, confirmed deletion and history. Review active and paused recurring policies separately. No historical trend or host capacity inferred. |
-| `#storage/1` · retention | Retention · `monitoring_retention` | Verify the policy scope and dates. Keep removal previews and recorded outcomes separate. |
+| `#storage/1` · retention | /monitoring/retention · `monitoring_retention` | Verify the policy scope and dates. Keep removal previews and recorded outcomes separate. |
 | `#settings` · settings | /settings · `settings` | Check the read-only browser endpoint, local theme, session lifetime and custom input correction. New sign-ins use the saved lifetime. Verify offline recovery separately. Collection and retention stay in their owning views. |
 | `#settings/1` · updates | /settings/updates · `settings_updates` | Check Controller review, Agent selection and search using the two-Agent fixture. Verify activation, authenticated reconnection and recovery separately against the [installed outcomes in #139](https://github.com/AChWorks/nodrix/issues/139). |
-| `#settings/2` · alerts | /settings/alerts · `settings_alerts` | The fixture can add a rule and has no saved policies. Check saved rules, paused channels, routes and explicit test delivery separately. Check stale and tampered requests, provider failures and recipient privacy. |
+| `#settings/2` · alerts | /settings/alerts · `settings_alerts` | Check both rules already saved and the add action. Check saved rules, paused channels, routes and explicit test delivery separately. Check stale and tampered requests, provider failures and recipient privacy. |
 | `#settings/3` · management | /settings/management · `settings_management`, `node_management` | Compare the last qualified route, reported primary, ordered alternatives and HTTPS authority with node detail. Missing or stale evidence stays unknown. Route strings alone cannot establish relay ownership, live status or certificate renewal. |
-| `#settings/4` · users | /settings/users · `owner_users` | The grant table cannot establish account inventory. Verify list access and user review. In both grant editors, choose from the rendered lists by pointer and keyboard, verify the exact submitted fields and test manual entry with unavailable inventory. Check row-local Native action choices, including actionless operations, exact values, dependencies, wildcard reset and unchanged row alignment. Node and resource suggestions are advisory. A wildcard must be explicit. Test invalid creation with no password echo, revisions, channel grants and restricted sessions in the native human fixture. |
+| `#settings/4` · users | /settings/users · `account_inventory`, `owner_users` | The grant table cannot establish account inventory. Verify list access and user review. In both grant editors, choose from the rendered lists by pointer and keyboard, verify the exact submitted fields and test manual entry with unavailable inventory. Check row-local Native action choices, including actionless operations, exact values, dependencies, wildcard reset and unchanged row alignment. Node and resource suggestions are advisory. A wildcard must be explicit. Test invalid creation with no password echo, revisions, channel grants and restricted sessions in the native human fixture. |
 | `#settings/5` · access | /settings/access · `settings_access` | Check listener configuration separately from availability. Verify scoped client search, grant drafts and one-time credential display. Test issue, rotation, stale changes and revocation in the isolated operational fixture. |
 | `#login` · login | /login · `login` | Test labels when empty, focused, filled, autofilled and invalid. Check keyboard, real authentication, session handling and CSRF separately. |
 
@@ -97,7 +95,9 @@ marks an unmapped control. Update the mapping and tests as real controls land.
 Do not infer authorization, task completion or measured results from a
 diagram or control. Check tablet widths, both themes, keyboard and touch,
 empty and error states, localization, stale data and installed outcomes
-separately. CLI and TUI need executable evidence. The browser report may
+separately. The approved shell checks also measure the available workspace
+on wide screens at 1920 and 2560 px with expanded and compact navigation.
+CLI and TUI need executable evidence. The browser report may
 contain a private file path. Keep raw output private.
 
 ## Running the comparison

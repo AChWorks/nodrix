@@ -1,8 +1,17 @@
+{{define "tabs"}}
+<nav class="tabs" aria-label="{{t .Lang "backup_recovery"}}"{{if eq .Page "schedules"}} data-detail-navigation{{end}}>
+<a href="/backups{{with .Catalog}}?catalog={{.}}{{end}}"{{if or (eq .Page "backups") (eq .Page "backup")}} aria-current="page"{{end}}>{{t .Lang "ui_archives"}}</a>
+{{if not .Offline}}<a href="{{if eq .Page "schedules"}}#schedule-list{{else}}/schedules{{end}}">{{t .Lang "nx_schedules"}}</a>{{end}}
+<a href="/restore{{with .Catalog}}?catalog={{.}}{{end}}"{{if or (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}} aria-current="page"{{end}}>{{t .Lang "nx_restore"}}</a>
+{{if not .Offline}}<a href="{{if ne .Page "schedules"}}/schedules{{end}}#destinations">{{t .Lang "nx_destinations"}}</a>{{end}}
+</nav>
+{{end}}
+
 {{define "bk_artifact"}}{{with index .page.RecoveryList.Removed .entry.ID}}<a href="/storage?catalog={{$.page.Catalog}}#cleanup-{{.Operation}}">{{t $.page.Lang "bk_removed"}}</a> · <bdi dir="ltr">{{date .At}}</bdi>{{else}}<span class="status s-{{.entry.ArtifactState}}">{{status .page.Lang .entry.ArtifactState}}</span>{{end}}{{end}}
 {{define "bk_overview"}}
-<div class="page-head section-head bk-head"><div><h1>{{t .Lang "backups"}}</h1><p>{{t .Lang "backups_desc"}}</p></div>
+<div class="page-head section-head bk-head"><div><h1>{{t .Lang "backups"}}</h1></div>
 {{if and (not .Offline) (not .Uncertain)}}
-<a href="#create-backup" class="button primary">{{template "panel_icon" "add"}}{{t .Lang "create_backup"}}</a>
+<a href="#create-backup" data-admin-open data-close="{{t .Lang "gu_close"}}" class="button primary">{{template "panel_icon" "add"}}{{t .Lang "create_backup"}}</a>
 {{end}}</div>
 {{template "tabs" .}}
 {{if .RecoveryList.HistoryUnavailable}}<p class="alert">{{t .Lang "bk_history_unavailable"}}</p>{{end}}
@@ -10,51 +19,77 @@
 <section class="card" id="create-backup" tabindex="-1"><h2>{{t .Lang "create_backup"}}</h2><form action="/backups/create" method="post" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="catalog" value="{{.Catalog}}"><input type="hidden" name="revision" value="{{.Revision}}">
 <label>{{t .Lang "scope"}}<span class="select-control"><select name="scope"><option value="full_database">{{t .Lang "full"}}</option><option value="without_telemetry_history">{{t .Lang "compact"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <label>{{t .Lang "profile"}}<span class="select-control"><select name="schedule"><option value="">{{t .Lang "default_profile"}}</option>{{range .Schedules}}{{if eq .Catalog $.CatalogPath}}<option value="{{.ID}}">{{if .Name}}{{.Name}} · {{end}}{{.ID}}</option>{{end}}{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
-<div class="context-actions"><button class="primary">{{t .Lang "create_backup"}}</button><a href="#backup-list">{{t .Lang "cancel"}}</a></div></form></section>
+<div class="context-actions"><button class="primary">{{t .Lang "create_backup"}}</button><a href="#backup-list" data-admin-dismiss>{{t .Lang "cancel"}}</a></div></form></section>
 {{end}}
 {{if .CatalogObserved}}
-<div class="bk-metrics">
-<section class="card metric"><span>{{t .Lang "bk_latest"}}</span>
+{{$usage := .Overview.ArchiveUsage}}
+<div class="bk-metrics admin-metrics">
+<section class="card metric"><span>{{template "panel_icon" "backup"}}{{t .Lang "ui_archives"}}</span>
+<strong>{{if and (eq $usage.ObservedArchives 0) (gt $usage.UnobservedArchives 0)}}{{t .Lang "unknown"}}{{else}}<bdi>{{$usage.ObservedArchives}}</bdi>{{end}}</strong>
+<small>{{t .Lang "archive_coverage"}}: {{$usage.ObservedArchives}}</small>
+{{if or .RecoveryList.Missing .RecoveryList.Removed $usage.UnobservedArchives}}<small>{{t .Lang "archive_missing"}}: {{.RecoveryList.Missing}} · {{t .Lang "bk_removed"}}: {{len .RecoveryList.Removed}} · {{t .Lang "archive_unobserved"}}: {{$usage.UnobservedArchives}}</small>{{end}}</section>
+<section class="card metric"><span>{{template "panel_icon" "storage"}}{{t .Lang "bk_storage"}}</span>
+{{if and (eq $usage.ObservedArchives 0) (gt $usage.UnobservedArchives 0)}}<strong>{{t .Lang "unknown"}}</strong>
+{{else}}<strong><bdi>{{bytes $usage.ObservedBytes}}</bdi></strong>{{if ge $usage.ObservedBytes 1000}}<small><bdi dir="ltr">{{$usage.ObservedBytes}} B</bdi></small>{{end}}{{end}}
+{{if $usage.UnobservedArchives}}<small>{{t .Lang "partial"}}</small>{{end}}
+<a href="/storage?catalog={{.Catalog}}">{{t .Lang "storage"}}</a></section>
+{{if .Offline}}<section class="card metric"><span>{{template "panel_icon" "clock"}}{{t .Lang "bk_latest"}}</span>
 {{with .LastBackup}}<strong><a href="/backups/{{.ID}}?catalog={{$.Catalog}}"><bdi>{{archiveName $.Lang .}} · {{printf "%.8s" .ID}}</bdi></a></strong>
 <small>{{template "backup_time" .}} · {{template "bk_artifact" (dict "page" $ "entry" .)}}</small>
 {{else}}<strong>{{t .Lang "unknown"}}</strong>{{end}}
 {{with .RecoveryList.LatestImport}}<small><a href="/restore/{{.ID}}">{{t $.Lang "bk_verified"}}</a> · <bdi>{{date .At}}</bdi></small>{{end}}
 {{if .RecoveryList.Partial}}<small>{{t .Lang "partial"}}</small>{{end}}</section>
-<div class="card metric"><span>{{t .Lang "bk_storage"}}</span><strong>{{if and (eq .Overview.ArchiveUsage.ObservedArchives 0) (gt .Overview.ArchiveUsage.UnobservedArchives 0)}}{{t .Lang "unknown"}}{{else}}<bdi>{{bytes .Overview.ArchiveUsage.ObservedBytes}}</bdi>{{end}}</strong><small>{{t .Lang "archive_coverage"}}: {{.Overview.ArchiveUsage.ObservedArchives}}</small><small>{{t .Lang "archive_missing"}}: {{.RecoveryList.Missing}} · {{t .Lang "bk_removed"}}: {{len .RecoveryList.Removed}} · {{t .Lang "archive_unobserved"}}: {{.Overview.ArchiveUsage.UnobservedArchives}}</small></div>
-<section class="card metric"><span>{{t .Lang "last_delivery"}}</span>
-{{with .Overview.LastDelivered}}<strong>{{status $.Lang .State}}</strong>{{with .Completion}}<small><bdi>{{date .At}}</bdi></small>{{end}}{{else}}<strong>{{t .Lang "unknown"}}</strong>{{end}}
-<small>{{t .Lang "last_attempt"}} · {{with .Overview.LastAttempt}}{{status $.Lang .State}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{end}}{{else}}{{t .Lang "unknown"}}{{end}}</small></section>
-</div>{{end}}
+{{else}}
+<section class="card metric"><span>{{template "panel_icon" "clock"}}{{t .Lang "admin_enabled_schedules"}}</span>
+<strong>{{if or (not .Revision) .Applying .Uncertain .SettingsErrors}}{{t .Lang "unknown"}}{{else}}<bdi dir="ltr">{{.EnabledSchedules}} / {{len .Schedules}}</bdi>{{end}}</strong>
+<a href="/schedules">{{t .Lang "nx_schedules"}}</a></section>
+{{end}}</div>
+{{end}}
 {{if .Overview.PartialDeliveryObservation}}<p class="alert">{{t .Lang "partial"}}</p>{{end}}
-<section class="card table-card bk-list" id="backup-list" tabindex="-1"><h2>{{t .Lang "bk_history"}}</h2>
-<div class="toolbar"><form method="get" action="/backups" class="inline-form">{{if gt (len .Catalogs) 1}}<label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{else}}<input type="hidden" name="catalog" value="{{.Catalog}}">{{end}}<label>{{t .Lang "search"}}{{template "catalog_search" .BackupQuery}}</label><button>{{t .Lang "show"}}</button></form></div>
+<section class="card table-card bk-list admin-catalog" id="backup-list" tabindex="-1">
+<div class="section-head"><h2>{{t .Lang "bk_history"}}{{if .CatalogObserved}} <span class="admin-count">{{len .Overview.Catalog.Entries}}</span>{{end}}</h2>
+<div class="toolbar"><form method="get" action="/backups" class="inline-form">{{if gt (len .Catalogs) 1}}<label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{else}}<input type="hidden" name="catalog" value="{{.Catalog}}">{{end}}<label>{{t .Lang "search"}}{{template "catalog_search" .BackupQuery}}</label><button>{{t .Lang "show"}}</button>{{if .BackupQuery}}<a href="/backups?catalog={{.Catalog}}">{{t .Lang "mt_filters"}}</a>{{end}}</form></div></div>
 {{if .CatalogPath}}<small class="sub">{{t .Lang "catalog"}} · <bdi dir="ltr">{{.CatalogPath}}</bdi></small>{{end}}
 {{if .Overview.Catalog.Entries}}
-<div class="table-wrap"><table><thead><tr>
-<th>{{t .Lang "bk_archive"}}</th><th>{{t .Lang "created"}}</th><th>{{t .Lang "size"}}</th><th>{{t .Lang "bk_integrity"}}</th><th>{{t .Lang "bk_delivery"}}</th><th>{{t .Lang "details"}}</th>
+<div class="table-wrap"><table data-adaptive class="admin-table"><thead><tr>
+<th>{{t .Lang "bk_archive"}}</th><th>{{t .Lang "created"}}</th><th>{{t .Lang "size"}}</th><th>{{t .Lang "storage"}}</th><th>{{t .Lang "details"}}</th>
 </tr></thead><tbody>
 {{range .Overview.Catalog.Entries}}<tr>
-<td data-label="{{t $.Lang "bk_archive"}}"><div><a href="/backups/{{.ID}}?catalog={{$.Catalog}}"><bdi>{{archiveName $.Lang .}} · {{printf "%.8s" .ID}}</bdi></a>
-<small class="sub">{{status $.Lang .State}}</small></div></td>
+<td data-label="{{t $.Lang "bk_archive"}}"><div class="admin-identity">{{template "panel_icon" "backup"}}<div><a href="/backups/{{.ID}}?catalog={{$.Catalog}}"><bdi>{{archiveName $.Lang .}} · {{printf "%.8s" .ID}}</bdi></a>
+<small class="sub">{{status $.Lang .State}}</small></div></div></td>
 <td data-label="{{t $.Lang "created"}}">{{template "backup_time" .}}</td>
-<td data-label="{{t $.Lang "size"}}">{{if .ObservedBytes}}<div><bdi>{{bytes .ObservedBytes}}</bdi>
+<td data-label="{{t $.Lang "size"}}">{{if .ObservedBytes}}<div><bdi>{{bytes .ObservedBytes}}</bdi>{{with .ObservedBytes}}<small class="sub"><bdi dir="ltr">{{.}} B</bdi></small>{{end}}
 {{if and (gt $.RecoveryList.Maximum 0) (gt $.Overview.ArchiveUsage.ObservedArchives 1)}}<meter min="0" max="{{$.RecoveryList.Maximum}}" value="{{.ObservedBytes}}" aria-label="{{t $.Lang "bk_compare"}}"></meter>{{end}}</div>{{else}}—{{end}}</td>
-<td data-label="{{t $.Lang "bk_integrity"}}">{{template "bk_artifact" (dict "page" $ "entry" .)}}</td>
-<td data-label="{{t $.Lang "bk_delivery"}}">{{$d:=index $.RecoveryList.Delivery .ID}}
-{{if or $d.Failure $d.UnorderedAttempts}}{{t $.Lang "delivery_unobserved"}}{{else if $d.LastAttempt}}<span class="status s-{{$d.LastAttempt.State}}" title="{{t $.Lang "bk_activity"}}">{{status $.Lang $d.LastAttempt.State}}</span>{{else}}{{t $.Lang "no_delivery"}}{{end}}</td>
-<td><div class="context-actions"><a class="button" href="/backups/{{.ID}}?catalog={{$.Catalog}}">{{t $.Lang "details"}}</a>
+<td data-label="{{t $.Lang "storage"}}"><div>
+{{template "bk_artifact" (dict "page" $ "entry" .)}}
+<small class="sub">{{t $.Lang "bk_delivery"}} · {{$d:=index $.RecoveryList.Delivery .ID}}
+{{if or $d.Failure $d.UnorderedAttempts}}{{t $.Lang "delivery_unobserved"}}{{else if $d.LastAttempt}}<span class="status s-{{$d.LastAttempt.State}}" title="{{t $.Lang "bk_activity"}}">{{status $.Lang $d.LastAttempt.State}}</span>{{else}}{{t $.Lang "no_delivery"}}{{end}}</small></div></td>
+<td data-label="{{t $.Lang "details"}}"><div class="context-actions"><a class="button" href="/backups/{{.ID}}?catalog={{$.Catalog}}">{{t $.Lang "details"}}</a>
 {{if archiveAvailable .ArtifactState}}<a data-native-navigation href="/backups/{{.ID}}/download?catalog={{$.Catalog}}">{{t $.Lang "download"}}</a>{{end}}</div></td>
 </tr>{{end}}
 </tbody></table></div>
 {{if and (gt .RecoveryList.Maximum 0) (gt .Overview.ArchiveUsage.ObservedArchives 1)}}<small class="sub">{{t .Lang "bk_compare"}}</small>{{end}}
 {{else}}<p class="empty">{{if .CatalogObserved}}{{t .Lang "no_backups"}}{{else}}{{t .Lang "unknown"}}{{end}}</p>{{end}}</section>
+{{if .CatalogObserved}}
+<div class="admin-grid admin-receipts">
+{{if not .Offline}}<section class="card admin-pack"><h2>{{template "panel_icon" "backup"}}{{t .Lang "bk_latest"}}</h2>
+{{with .LastBackup}}<strong><a href="/backups/{{.ID}}?catalog={{$.Catalog}}"><bdi>{{archiveName $.Lang .}} · {{printf "%.8s" .ID}}</bdi></a></strong>
+<small>{{template "backup_time" .}} · {{template "bk_artifact" (dict "page" $ "entry" .)}}</small>
+{{else}}<strong>{{t .Lang "unknown"}}</strong>{{end}}
+{{with .RecoveryList.LatestImport}}<small><a href="/restore/{{.ID}}">{{t $.Lang "bk_verified"}}</a> · <bdi>{{date .At}}</bdi></small>{{end}}
+{{if .RecoveryList.Partial}}<small>{{t .Lang "partial"}}</small>{{end}}</section>
+{{end}}
+<section class="card admin-pack"><h2>{{template "panel_icon" "globe"}}{{t .Lang "last_delivery"}}</h2>
+{{with .Overview.LastDelivered}}<strong>{{status $.Lang .State}}</strong>{{with .Completion}}<small><bdi>{{date .At}}</bdi></small>{{end}}{{else}}<strong>{{t .Lang "unknown"}}</strong>{{end}}
+<small>{{t .Lang "last_attempt"}} · {{with .Overview.LastAttempt}}{{status $.Lang .State}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{end}}{{else}}{{t .Lang "unknown"}}{{end}}</small></section>
+</div>{{end}}
 {{end}}
 {{define "bk_detail"}}
 <div class="page-head"><div><a class="back-link" href="/backups?catalog={{.Catalog}}">{{template "panel_icon" "chevron-right"}}{{t .Lang "backups"}}</a><h1>{{t .Lang "backup_detail"}}</h1>{{with .Backup}}<p><bdi>{{archiveName $.Lang .}} · {{printf "%.8s" .ID}}</bdi></p>{{end}}</div></div>
 {{template "tabs" .}}
 {{if .RecoveryList.HistoryUnavailable}}<p class="alert">{{t .Lang "bk_history_unavailable"}}</p>{{end}}
-<div class="network-columns bk-detail">{{with .Backup}}<section class="card"><div class="section-head"><h2>{{t $.Lang "backup_record"}}</h2><span class="status s-{{.State}}">{{status $.Lang .State}}</span></div>
-<dl><dt>{{t $.Lang "created"}}</dt><dd>{{template "backup_time" .}}</dd><dt>{{t $.Lang "archive_state"}}</dt><dd>{{template "bk_artifact" (dict "page" $ "entry" .)}}</dd><dt>{{t $.Lang "last_delivery_attempt"}}</dt><dd>{{if $.Deliveries}}{{with index $.Deliveries 0}}{{status $.Lang .State}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{else}} · {{t $.Lang "time_unknown"}}{{end}}{{end}}{{else if $.DeliveriesObserved}}{{t $.Lang "no_delivery"}}{{else}}{{t $.Lang "delivery_unobserved"}}{{end}}</dd><dt>{{t $.Lang "observed_archive_size"}}</dt><dd>{{with .ObservedBytes}}<bdi>{{bytes .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>{{with .Completion}}{{with .Artifact}}<dt>{{t $.Lang "recorded_archive_size"}}</dt><dd><bdi>{{bytes .Bytes}}</bdi></dd><dt>{{t $.Lang "scope"}}</dt><dd>{{scope $.Lang .DatabaseScope}}</dd>{{end}}{{end}}</dl>
+<div class="admin-grid bk-detail">{{with .Backup}}<section class="card admin-pack"><div class="section-head"><h2>{{template "panel_icon" "backup"}}{{t $.Lang "backup_record"}}</h2><span class="status s-{{.State}}">{{status $.Lang .State}}</span></div>
+<dl class="admin-facts"><dt>{{t $.Lang "created"}}</dt><dd>{{template "backup_time" .}}</dd><dt>{{t $.Lang "archive_state"}}</dt><dd>{{template "bk_artifact" (dict "page" $ "entry" .)}}</dd><dt>{{t $.Lang "last_delivery_attempt"}}</dt><dd>{{if $.Deliveries}}{{with index $.Deliveries 0}}{{status $.Lang .State}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{else}} · {{t $.Lang "time_unknown"}}{{end}}{{end}}{{else if $.DeliveriesObserved}}{{t $.Lang "no_delivery"}}{{else}}{{t $.Lang "delivery_unobserved"}}{{end}}</dd><dt>{{t $.Lang "observed_archive_size"}}</dt><dd>{{with .ObservedBytes}}<bdi>{{bytes .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</dd>{{with .Completion}}{{with .Artifact}}<dt>{{t $.Lang "recorded_archive_size"}}</dt><dd><bdi>{{bytes .Bytes}}</bdi></dd><dt>{{t $.Lang "scope"}}</dt><dd>{{scope $.Lang .DatabaseScope}}</dd>{{end}}{{end}}</dl>
 {{with stateGuide $.Lang .State}}<p class="alert">{{.}}</p>{{end}}{{with index $.RecoveryList.Removed .ID}}<p>{{t $.Lang "bk_removed_help"}}</p><bdi class="mono" dir="ltr">{{.Operation}}</bdi>{{else}}{{with stateGuide $.Lang .ArtifactState}}<p>{{.}}</p>{{end}}{{end}}
 {{range backupFailures $.Lang .}}<div class="record"><strong>{{.Label}}</strong><p><bdi dir="ltr">{{.Stage}} · {{.Class}} {{.SQLState}}</bdi></p><p>{{.Guidance}}</p></div>{{end}}
 {{if .ObservedCompletion}}<p>{{t $.Lang "observed_only"}}: {{status $.Lang .ObservedCompletion.State}}</p>{{end}}
@@ -65,22 +100,62 @@
 <div class="actions">
 {{if $check}}<a class="button primary" href="/backups/{{.ID}}?catalog={{$.Catalog}}">{{t $.Lang "check_status"}}</a>{{end}}
 {{if $available}}<a class="button{{if not $check}} primary{{end}}" data-native-navigation href="/backups/{{.ID}}/download?catalog={{$.Catalog}}">{{t $.Lang "download"}}</a><form method="post" action="/backups/{{.ID}}/restore" class="busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="catalog" value="{{$.Catalog}}"><button>{{t $.Lang "restore_selected_backup"}}</button></form>{{end}}<a class="button" href="/restore">{{t $.Lang "restore_other_archive"}}</a></div><details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "technical_details"}}</summary><dl><dt>{{t $.Lang "id"}}</dt><dd><bdi class="mono">{{.ID}}</bdi></dd>{{with .Completion}}{{with .Artifact}}<dt>{{t $.Lang "format"}}</dt><dd><bdi>{{.FormatVersion}} / {{.SchemaVersion}}</bdi></dd><dt>SHA256</dt><dd><bdi class="mono">{{.SHA256}}</bdi></dd>{{end}}{{end}}</dl></details></section>{{end}}
-<section class="card"><h2>{{t .Lang "deliveries"}}</h2><p>{{t .Lang "delivery_help"}}</p>{{if not .Offline}}<a href="/schedules">{{t .Lang "schedules"}}</a>{{end}}
+<section class="card admin-pack"><h2>{{template "panel_icon" "globe"}}{{t .Lang "deliveries"}}</h2><p>{{t .Lang "delivery_help"}}</p>{{if not .Offline}}<a href="/schedules#destinations">{{t .Lang "nx_destinations"}}</a>{{end}}
 {{range .Deliveries}}<div class="record"><div class="section-head"><strong>{{t $.Lang "delivery_attempt"}}{{with .Start}} · <bdi>{{date .CreatedAt}}</bdi>{{end}}</strong><span class="status s-{{.State}}">{{status $.Lang .State}}</span></div><p class="destination-label" dir="auto">{{deliveryLabel $.Lang .}}</p><details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "id"}}</summary><p><bdi class="mono">{{.ID}}</bdi></p></details>{{with stateGuide $.Lang .State}}<p>{{.}}</p>{{end}}{{with .SelectionFailure}}<p><bdi dir="ltr">{{.Stage}} · {{.Class}} {{.SQLState}}</bdi></p><p>{{failureGuide $.Lang .Stage .Class}}</p>{{end}}{{with .RecordFailure}}<p><bdi dir="ltr">{{.Stage}} · {{.Class}} {{.SQLState}}</bdi></p><p>{{failureGuide $.Lang .Stage .Class}}</p>{{end}}{{if partCount .}}<p>{{t $.Lang "parts"}}: <bdi>{{.DeliveredParts}} / {{partCount .}}</bdi></p>{{end}}{{with .Completion}}{{if .RetryAfter}}<p>{{t $.Lang "retry_after"}}: <bdi>{{.RetryAfter}}</bdi></p>{{end}}{{with .Failure}}<p><bdi dir="ltr">{{.Stage}} · {{.Class}} {{.SQLState}}</bdi></p><p>{{failureGuide $.Lang .Stage .Class}}</p>{{end}}{{end}}</div>{{else}}<p class="empty">{{if .DeliveriesObserved}}{{t .Lang "no_delivery"}}{{else}}{{t .Lang "delivery_unobserved"}}{{end}}</p>{{end}}
 {{if and .Backup .Destinations (not .Offline) (not .Uncertain)}}<form method="post" action="/backups/{{.Backup.ID}}/deliver" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="catalog" value="{{.Catalog}}"><input type="hidden" name="revision" value="{{.Revision}}"><label>{{t .Lang "destination"}}<span class="select-control"><select name="destination" required data-selection-preview="selected-destination">{{range .Destinations}}<option value="{{.ID}}">{{if .Name}}{{.Name}} · {{end}}{{destinationLabel $.Lang .Evidence .ID}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><p id="selected-destination" class="destination-label" dir="auto" role="status"></p><label>{{t .Lang "resume_delivery"}}<span class="select-control"><select name="resume" data-selection-preview="selected-resume"><option value="">—</option>{{range .Deliveries}}{{if and (partCount .) (or (eq .State "not_started") (eq .State "rejected"))}}<option value="{{.ID}}">{{.ID}} · {{deliveryLabel $.Lang .}}</option>{{end}}{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><p id="selected-resume" class="destination-label" dir="auto" role="status"></p>{{if or .Deliveries (not .DeliveriesObserved) (and (ne .Backup.ArtifactState "verified") (ne .Backup.ArtifactState "present_unverified"))}}<p class="alert">{{t .Lang "retry_warning"}}</p>{{end}}<label class="check"><input type="checkbox" name="confirm" value="yes" required>{{t .Lang "confirm_send"}}</label><button>{{t .Lang "delivery"}}</button></form>{{end}}
 </section></div>{{end}}
 {{define "bk_schedules"}}
-<div class="page-head"><div><h1>{{t .Lang "schedules"}}</h1><p>{{t .Lang "schedules_desc"}}</p></div></div>
-{{template "tabs" .}}{{template "config_state" .}}
-<div class="network-columns bk-schedules">
-<section class="card"><h2>{{t .Lang "configured_schedules"}}</h2>{{range .Schedules}}<details class="record" {{if policyOpen $ "backup_schedules" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi>{{if .Name}}{{.Name}} · <small class="mono">{{.ID}}</small>{{else}}{{.ID}}{{end}}</bdi><span>{{if .Clock.AtUTC}}{{if eq .Frequency "weekly"}}{{t $.Lang (index scheduleDays (weekdayNumber .Weekday))}}{{else}}{{t $.Lang "bk_daily"}}{{end}} · <bdi>{{.AtUTC}} UTC</bdi>{{else}}{{.Interval}}{{end}} · {{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></summary><p>{{t $.Lang "scope"}}: {{scope $.Lang .Scope}} · {{t $.Lang "catalog"}}: <bdi dir="ltr">{{.Catalog}}</bdi></p>{{if and (not .Paused) (not .NextDue.IsZero)}}<p>{{t $.Lang "next_due"}}: <bdi>{{date .NextDue}}</bdi></p>{{end}}{{template "schedule_form" (dict "page" $ "row" .)}}</details>{{else}}<p class="empty">{{t .Lang "no_schedules_shown"}}</p>{{end}}
-{{if .ConfigWritable}}<details class="record" id="new-schedule" {{if or (not .Schedules) (policyOpen . "backup_schedules" "")}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "new_schedule"}}</summary>{{template "schedule_form" (dict "page" . "row" .NewSchedule)}}</details>{{end}}</section>
-<section class="card"><h2>{{t .Lang "bk_dest"}}</h2><div class="section-head"><strong>{{t .Lang "bk_local"}}</strong><a href="/backups">{{t .Lang "backups"}}</a></div><p>{{t .Lang "delivery_help"}}</p><h3>{{t .Lang "configured_destinations"}}</h3>{{range .Destinations}}<details class="record" {{if policyOpen $ "backup_deliveries" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi>{{or .Name "Telegram"}} · {{.Chat}}</bdi><span>{{if .Paused}}{{t $.Lang "paused"}}{{else}}{{t $.Lang "active"}}{{end}}</span></summary><p class="sub destination-label" dir="auto">{{destinationLabel $.Lang .Evidence .ID}}</p>{{template "destination_form" (dict "page" $ "row" .)}}</details>{{else}}<p class="empty">{{t .Lang "no_destinations_shown"}}</p>{{end}}
-{{if and .ConfigWritable .Schedules}}<details class="record" {{if policyOpen . "backup_deliveries" ""}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "new_destination"}}</summary>{{template "destination_form" (dict "page" . "row" .NewDestination)}}</details>{{else if .ConfigWritable}}<a class="button" href="#new-schedule">{{t .Lang "schedule_first"}}</a>{{end}}</section></div>{{end}}
-{{define "schedule_form"}}<form method="post" action="/schedules" class="fields busy-form" data-working="{{t .page.Lang "working"}}">
+<div class="page-head section-head admin-schedule-actions"><h1>{{t .Lang "backups"}}</h1>
+{{if .ConfigWritable}}
+<a class="button primary" data-schedule-action="schedule-list" data-admin-open href="#new-schedule">{{template "panel_icon" "add"}}{{t .Lang "new_schedule"}}</a>
+{{if .Schedules}}<a class="button primary" data-schedule-action="destinations" data-admin-open href="#new-destination">{{template "panel_icon" "add"}}{{t .Lang "new_destination"}}</a>{{end}}
+{{end}}</div>
+{{template "config_state" .}}
+<div class="admin-sections bk-schedules" data-detail-views data-detail-initial="{{if and .PolicyAttempt (eq .PolicyAttempt.Section "backup_deliveries")}}destinations{{else}}schedule-list{{end}}">
+{{template "tabs" .}}
+<div id="schedule-list" class="admin-sections" data-detail-panel>
+<section class="card admin-catalog" data-admin-list>
+<div class="section-head"><h2>{{t .Lang "configured_schedules"}} <span class="admin-count">{{if or .Uncertain .Applying .SettingsErrors}}{{t .Lang "unknown"}}{{else}}{{len .Schedules}}{{end}}</span></h2>
+{{if and (gt (len .Schedules) 3) (not .Uncertain) (not .Applying) (not .SettingsErrors)}}{{template "admin_filter" .Lang}}{{end}}</div>
+<div class="admin-schedule-head" aria-hidden="true"><span>{{t .Lang "bk_name"}}</span><span>{{t .Lang "bk_time"}}</span><span>{{t .Lang "destination"}}</span><span>{{t .Lang "state"}}</span></div>
+{{range $row:=.Schedules}}
+<details class="record admin-schedule" data-admin-row {{if policyOpen $ "backup_schedules" .ID}}open{{end}}>
+<summary><span class="admin-identity">{{template "panel_icon" "clock"}}<bdi>{{or .Name .ID}}</bdi></span>
+<span>{{if .Clock.AtUTC}}{{if eq .Frequency "weekly"}}{{t $.Lang (index scheduleDays (weekdayNumber .Weekday))}}{{else}}{{t $.Lang "bk_daily"}}{{end}} · <bdi dir="ltr">{{.AtUTC}} UTC</bdi>{{else}}<bdi dir="ltr">{{.Interval}}</bdi>{{end}}</span>
+<span>{{t $.Lang "bk_local"}}{{range $.Destinations}}{{if and (eq .Schedule $row.ID) (not .Paused)}} · <bdi>{{or .Name .ID}}</bdi>{{end}}{{end}}</span>
+{{template "admin_policy_state" (dict "lang" $.Lang "paused" .Paused)}}{{template "panel_icon" "chevron-right"}}</summary>
+<p>{{t $.Lang "scope"}} · {{scope $.Lang .Scope}} · {{t $.Lang "catalog"}} · <bdi dir="ltr">{{.Catalog}}</bdi></p>
+{{if and (not .Paused) (not .NextDue.IsZero)}}<p>{{t $.Lang "next_due"}} · <bdi>{{date .NextDue}}</bdi></p>{{end}}
+{{template "schedule_form" (dict "page" $ "row" .)}}</details>
+{{else}}<p class="empty">{{t .Lang "no_schedules_shown"}}</p>{{end}}
+{{if .ConfigWritable}}<details class="record" id="new-schedule" data-admin-editor data-close="{{t .Lang "gu_close"}}" {{if policyOpen . "backup_schedules" ""}}open{{end}}><summary class="button primary">{{template "panel_icon" "add"}}{{t .Lang "new_schedule"}}</summary>{{template "schedule_form" (dict "page" . "row" .NewSchedule)}}</details>{{end}}
+</section>
+<section class="card admin-pack"><h2>{{t .Lang "bk_delivery"}}</h2>
+<a class="admin-item" href="#destinations">{{template "panel_icon" "globe"}}<span>{{t .Lang "configured_destinations"}}<small>{{t .Lang "delivery_help"}}</small></span>{{template "panel_icon" "chevron-right"}}</a></section>
+</div>
+<section class="card admin-pack" id="destinations" data-detail-panel>
+<div class="section-head"><h2>{{template "panel_icon" "globe"}}Telegram <span class="admin-count">{{if or .Uncertain .Applying .SettingsErrors}}{{t .Lang "unknown"}}{{else}}{{len .Destinations}}{{end}}</span></h2><a href="/backups">{{t .Lang "backups"}}</a></div>
+<p class="sub">{{t .Lang "delivery_help"}}</p>
+{{range .Destinations}}<details class="record" {{if policyOpen $ "backup_deliveries" .ID}}open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}<bdi>{{or .Name .ID}}</bdi> · <bdi dir="ltr">{{.Chat}}</bdi>
+{{template "admin_policy_state" (dict "lang" $.Lang "paused" .Paused)}}</summary>
+<p class="sub destination-label" dir="auto">{{destinationLabel $.Lang .Evidence .ID}}</p>
+{{template "destination_form" (dict "page" $ "row" .)}}</details>{{else}}<p class="empty">{{t .Lang "no_destinations_shown"}}</p>{{end}}
+{{if and .ConfigWritable .Schedules}}<details class="record" id="new-destination" data-admin-editor data-close="{{t .Lang "gu_close"}}" {{if policyOpen . "backup_deliveries" ""}}open{{end}}><summary class="button primary">{{template "panel_icon" "add"}}{{t .Lang "new_destination"}}</summary>{{template "destination_form" (dict "page" . "row" .NewDestination)}}</details>{{else if .ConfigWritable}}<a class="button" href="#new-schedule">{{t .Lang "schedule_first"}}</a>{{end}}
+</section>
+</div>{{end}}
+
+{{define "admin_policy_state"}}
+{{if .paused}}<span class="status">{{template "panel_icon" "pause"}}{{t .lang "paused"}}</span>{{else}}<span class="status s-active">{{template "panel_icon" "check"}}{{t .lang "active"}}</span>{{end}}
+{{end}}
+
+{{define "schedule_form"}}
+{{if .page.ConfigWritable}}<form method="post" action="/schedules" class="fields busy-form" data-working="{{t .page.Lang "working"}}">
 {{/* The explicit Save button is inside the review. A text-field Enter
       must not start an interval worker while review is collapsed. */}}
-<button type="submit" disabled hidden></button><input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="revision" value="{{.page.Revision}}"><input type="hidden" name="id" value="{{.row.ID}}"><label>{{t .page.Lang "bk_name"}}<input name="name" dir="auto" value="{{policyField .page "backup_schedules" .row.ID "name" .row.Name}}"></label>
+<button type="submit" disabled hidden></button><input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="revision" value="{{.page.Revision}}"><input type="hidden" name="id" value="{{.row.ID}}">
+{{else}}<fieldset class="fields" disabled>{{end}}
+<label>{{t .page.Lang "bk_name"}}<input name="name" dir="auto" value="{{policyField .page "backup_schedules" .row.ID "name" .row.Name}}"></label>
 {{$f:=policyField .page "backup_schedules" .row.ID "frequency" .row.Frequency}}
 <div class="two-col">
 <label>{{t .page.Lang "bk_frequency"}}<span class="select-control"><select name="frequency">
@@ -98,12 +173,17 @@
 <label>{{t .page.Lang "scope"}}<span class="select-control"><select name="scope"><option value="full_database">{{t .page.Lang "full"}}</option><option value="without_telemetry_history" {{if eq (policyField .page "backup_schedules" .row.ID "scope" .row.Scope) "without_telemetry_history"}}selected{{end}}>{{t .page.Lang "compact"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .page.Lang "catalog"}}<input name="catalog_path" value="{{policyField .page "backup_schedules" .row.ID "catalog_path" .row.Catalog}}" required dir="ltr"></label><label>{{t .page.Lang "timeout"}}<input name="timeout" value="{{policyField .page "backup_schedules" .row.ID "timeout" .row.Timeout}}" dir="ltr"></label><label class="check"><input type="checkbox" name="paused" value="yes" {{if eq (policyField .page "backup_schedules" .row.ID "paused" .row.Paused) "yes"}}checked{{end}}>{{t .page.Lang "paused"}}</label>{{if .page.ConfigWritable}}<details class="bk-review"><summary class="button primary">{{t .page.Lang "bk_review"}}</summary>
 <output class="op-note"></output>
 {{if .row.ID}}<p class="sub">{{t .page.Lang "id"}} · <bdi class="mono">{{.row.ID}}</bdi></p>
-{{range .page.Destinations}}{{if and (not .Paused) (eq .Schedule $.row.ID)}}<p class="destination-label">{{t $.page.Lang "bk_delivery"}} · <bdi>{{.Name}}</bdi> <bdi>{{destinationLabel $.page.Lang .Evidence .ID}}</bdi></p>{{end}}{{end}}{{end}}<p class="sub">{{t .page.Lang "bk_existing"}}</p><button class="primary">{{t .page.Lang "save"}}</button></details>{{end}}</form>{{end}}
-{{define "destination_form"}}<form method="post" action="/destinations" class="fields busy-form" data-working="{{t .page.Lang "working"}}"><input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="revision" value="{{.page.Revision}}"><input type="hidden" name="id" value="{{.row.ID}}"><label>{{t .page.Lang "bk_name"}}<input name="name" dir="auto" value="{{policyField .page "backup_deliveries" .row.ID "name" .row.Name}}"></label><label>{{t .page.Lang "schedule"}}<span class="select-control"><select name="schedule" required>{{range .page.Schedules}}<option value="{{.ID}}" {{if eq .ID (policyField $.page "backup_deliveries" $.row.ID "schedule" $.row.Schedule)}}selected{{end}}>{{if .Name}}{{.Name}} · {{end}}{{.ID}} · {{.Interval}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><div class="field"><label>{{t .page.Lang "caption_language"}}<span class="select-control"><select name="caption_language"><option value="en">English</option><option value="fa" {{if eq (policyField .page "backup_deliveries" .row.ID "caption_language" .row.CaptionLanguage) "fa"}}selected{{end}}>فارسی</option></select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .page.Lang "caption_help"}}</small></div><label>{{t .page.Lang "chat"}}<input name="chat" value="{{policyField .page "backup_deliveries" .row.ID "chat" .row.Chat}}" required dir="ltr"></label><label>{{t .page.Lang "token"}}<input type="password" name="token" autocomplete="new-password" {{if not .row.ID}}required{{end}} dir="ltr"></label><label>{{t .page.Lang "route"}}<input name="base_url" dir="ltr" type="url"></label><label class="check"><input name="official_api" type="checkbox" value="yes" {{if eq (policyField .page "backup_deliveries" .row.ID "official_api" false) "yes"}}checked{{end}}>{{t .page.Lang "official_api"}}</label><div class="two-col"><label>{{t .page.Lang "thread"}}<input name="thread" value="{{policyField .page "backup_deliveries" .row.ID "thread" .row.Thread}}" dir="ltr"></label><label>{{t .page.Lang "topic"}}<input name="topic" value="{{policyField .page "backup_deliveries" .row.ID "topic" .row.Topic}}" dir="ltr"></label><label>{{t .page.Lang "check_interval"}}<input name="check" value="{{policyField .page "backup_deliveries" .row.ID "check" .row.Check}}" placeholder="1m" required dir="ltr"></label><label>{{t .page.Lang "retry_interval"}}<input name="retry" value="{{policyField .page "backup_deliveries" .row.ID "retry" .row.Retry}}" placeholder="5m" dir="ltr"></label><label>{{t .page.Lang "timeout"}}<input name="timeout" value="{{policyField .page "backup_deliveries" .row.ID "timeout" .row.Timeout}}" dir="ltr"></label><label>{{t .page.Lang "part_bytes"}}<input name="part_bytes" value="{{policyField .page "backup_deliveries" .row.ID "part_bytes" .row.PartBytes}}" type="number" min="0" placeholder="45000000"></label><label>{{t .page.Lang "max_bytes"}}<input name="max_bytes" value="{{policyField .page "backup_deliveries" .row.ID "max_bytes" .row.MaxBytes}}" type="number" min="0" placeholder="45000000"></label></div><label class="check"><input type="checkbox" name="paused" value="yes" {{if eq (policyField .page "backup_deliveries" .row.ID "paused" .row.Paused) "yes"}}checked{{end}}>{{t .page.Lang "paused"}}</label><label class="check"><input type="checkbox" name="confirm" value="yes">{{t .page.Lang "confirm_scheduled"}}</label>{{if .page.ConfigWritable}}<button class="primary">{{t .page.Lang "save"}}</button>{{end}}</form>{{end}}
+{{range .page.Destinations}}{{if and (not .Paused) (eq .Schedule $.row.ID)}}<p class="destination-label">{{t $.page.Lang "bk_delivery"}} · <bdi>{{.Name}}</bdi> <bdi>{{destinationLabel $.page.Lang .Evidence .ID}}</bdi></p>{{end}}{{end}}{{end}}<p class="sub">{{t .page.Lang "bk_existing"}}</p><button class="primary">{{t .page.Lang "save"}}</button></details>{{end}}
+{{if .page.ConfigWritable}}</form>{{else}}</fieldset>{{end}}{{end}}
+{{define "destination_form"}}
+{{if .page.ConfigWritable}}<form method="post" action="/destinations" class="fields busy-form" data-working="{{t .page.Lang "working"}}"><input type="hidden" name="csrf" value="{{.page.CSRF}}"><input type="hidden" name="revision" value="{{.page.Revision}}"><input type="hidden" name="id" value="{{.row.ID}}">
+{{else}}<fieldset class="fields" disabled>{{end}}
+<label>{{t .page.Lang "bk_name"}}<input name="name" dir="auto" value="{{policyField .page "backup_deliveries" .row.ID "name" .row.Name}}"></label><label>{{t .page.Lang "schedule"}}<span class="select-control"><select name="schedule" required>{{range .page.Schedules}}<option value="{{.ID}}" {{if eq .ID (policyField $.page "backup_deliveries" $.row.ID "schedule" $.row.Schedule)}}selected{{end}}>{{if .Name}}{{.Name}} · {{end}}{{.ID}} · {{.Interval}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><div class="field"><label>{{t .page.Lang "caption_language"}}<span class="select-control"><select name="caption_language"><option value="en">English</option><option value="fa" {{if eq (policyField .page "backup_deliveries" .row.ID "caption_language" .row.CaptionLanguage) "fa"}}selected{{end}}>فارسی</option></select>{{template "panel_icon" "chevron-down"}}</span></label><small class="field-help" data-field-help>{{t .page.Lang "caption_help"}}</small></div><label>{{t .page.Lang "chat"}}<input name="chat" value="{{policyField .page "backup_deliveries" .row.ID "chat" .row.Chat}}" required dir="ltr"></label><label>{{t .page.Lang "token"}}<input type="password" name="token" autocomplete="new-password" {{if not .row.ID}}required{{end}} dir="ltr"></label><label>{{t .page.Lang "route"}}<input name="base_url" dir="ltr" type="url"></label><label class="check"><input name="official_api" type="checkbox" value="yes" {{if eq (policyField .page "backup_deliveries" .row.ID "official_api" false) "yes"}}checked{{end}}>{{t .page.Lang "official_api"}}</label><div class="two-col"><label>{{t .page.Lang "thread"}}<input name="thread" value="{{policyField .page "backup_deliveries" .row.ID "thread" .row.Thread}}" dir="ltr"></label><label>{{t .page.Lang "topic"}}<input name="topic" value="{{policyField .page "backup_deliveries" .row.ID "topic" .row.Topic}}" dir="ltr"></label><label>{{t .page.Lang "check_interval"}}<input name="check" value="{{policyField .page "backup_deliveries" .row.ID "check" .row.Check}}" placeholder="1m" required dir="ltr"></label><label>{{t .page.Lang "retry_interval"}}<input name="retry" value="{{policyField .page "backup_deliveries" .row.ID "retry" .row.Retry}}" placeholder="5m" dir="ltr"></label><label>{{t .page.Lang "timeout"}}<input name="timeout" value="{{policyField .page "backup_deliveries" .row.ID "timeout" .row.Timeout}}" dir="ltr"></label><label>{{t .page.Lang "part_bytes"}}<input name="part_bytes" value="{{policyField .page "backup_deliveries" .row.ID "part_bytes" .row.PartBytes}}" type="number" min="0" placeholder="45000000"></label><label>{{t .page.Lang "max_bytes"}}<input name="max_bytes" value="{{policyField .page "backup_deliveries" .row.ID "max_bytes" .row.MaxBytes}}" type="number" min="0" placeholder="45000000"></label></div><label class="check"><input type="checkbox" name="paused" value="yes" {{if eq (policyField .page "backup_deliveries" .row.ID "paused" .row.Paused) "yes"}}checked{{end}}>{{t .page.Lang "paused"}}</label>{{if .page.ConfigWritable}}<label class="check"><input type="checkbox" name="confirm" value="yes">{{t .page.Lang "confirm_scheduled"}}</label><button class="primary">{{t .page.Lang "save"}}</button>{{end}}
+{{if .page.ConfigWritable}}</form>{{else}}</fieldset>{{end}}{{end}}
 {{define "bk_restore"}}
-<div class="page-head"><div><h1>{{t .Lang "restore"}}</h1><p>{{t .Lang "restore_desc"}}</p></div></div>
+<div class="page-head"><h1>{{if .Offline}}{{t .Lang "restore"}}{{else}}{{t .Lang "backups"}}{{end}}</h1></div>
 {{template "tabs" .}}
-<div class="network-columns bk-restore"><section class="card"><h2>{{t .Lang "bk_choose"}}</h2>
+<div class="admin-grid bk-restore"><section class="card admin-pack"><div class="section-head"><h2>{{template "panel_icon" "backup"}}{{t .Lang "bk_choose"}}</h2><a href="/backups">{{t .Lang "ui_archives"}}</a></div>
 {{if gt (len .Catalogs) 1}}<form method="get" action="/restore" class="inline-form"><label>{{t .Lang "catalog"}}<span class="select-control"><select name="catalog">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><button>{{t .Lang "show"}}</button></form>{{end}}
 {{$any:=false}}{{range .Overview.Catalog.Entries}}{{if archiveAvailable .ArtifactState}}{{$any = true}}{{end}}{{end}}
 {{if $any}}
@@ -116,9 +196,13 @@
 {{else}}<p class="sub">{{if .CatalogObserved}}{{t .Lang "bk_no_local"}}{{else if .Catalogs}}{{t .Lang "bk_unavailable"}}{{else}}{{t .Lang "unknown"}}{{end}}</p>
 <a href="/backups">{{t .Lang "choose_catalog_backup"}}</a>{{end}}
 
-<details class="record" {{if not $any}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "upload"}}</summary><p>{{t .Lang "ui_restore_upload_help"}}</p><form action="/restore/import" method="post" enctype="multipart/form-data" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "file_type"}}<span class="select-control"><select name="kind"><option value="ordinary">{{t .Lang "ordinary"}}</option><option value="multipart">{{t .Lang "multipart"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "files"}}<input type="file" name="files" multiple accept=".zip,application/zip" required></label><button class="primary">{{t .Lang "verify_import"}}</button></form></details>
+<details class="admin-sequence"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "restore_sequence"}}</summary><ol class="op-progress"><li>{{t .Lang "restore_step_import"}}</li><li>{{t .Lang "restore_step_review"}}</li><li>{{t .Lang "restore_step_apply"}}</li></ol></details>
+</section>
+<section class="card admin-pack"><h2>{{template "panel_icon" "cloud-upload"}}{{t .Lang "admin_import"}}</h2>
+<details class="record" id="upload-archive" {{if or .Offline .Error}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "upload"}}</summary><p>{{t .Lang "ui_restore_upload_help"}}</p><form action="/restore/import" method="post" enctype="multipart/form-data" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "file_type"}}<span class="select-control"><select name="kind"><option value="ordinary">{{t .Lang "ordinary"}}</option><option value="multipart">{{t .Lang "multipart"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "files"}}<input type="file" name="files" multiple accept=".zip,application/zip" required></label><button class="primary">{{t .Lang "verify_import"}}</button></form></details>
 <details class="record"><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "local_files"}}</summary><p>{{t .Lang "ui_restore_local_help"}}</p><form action="/restore/import" method="post" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "file_type"}}<span class="select-control"><select name="kind"><option value="ordinary">{{t .Lang "ordinary"}}</option><option value="multipart">{{t .Lang "multipart"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "paths"}}<textarea name="paths" rows="3" required dir="ltr"></textarea></label><button>{{t .Lang "verify_import"}}</button></form></details>
-</section><section class="card"><h2>{{t .Lang "restore_sequence"}}</h2><ol class="op-progress"><li>{{t .Lang "restore_step_import"}}</li><li>{{t .Lang "restore_step_review"}}</li><li>{{t .Lang "restore_step_apply"}}</li></ol></section></div><section class="card"><h2>{{t .Lang "imports"}}</h2>{{range .Imports}}<div class="record section-head"><div><bdi>{{date .At}} · {{bytes .Bytes}}</bdi><small class="sub"><bdi class="mono">{{.ID}}</bdi></small></div><a class="button" href="/restore/{{.ID}}">{{t $.Lang "details"}}</a></div>{{else}}<p class="empty">{{t .Lang "no_imports"}}</p>{{end}}</section>
+<p class="alert">{{t .Lang "restore_desc"}}</p>
+</section></div><section class="card"><h2>{{t .Lang "imports"}}</h2>{{range .Imports}}<div class="record section-head"><div><bdi>{{date .At}} · {{bytes .Bytes}}</bdi><small class="sub"><bdi class="mono">{{.ID}}</bdi></small></div><a class="button" href="/restore/{{.ID}}">{{t $.Lang "details"}}</a></div>{{else}}<p class="empty">{{t .Lang "no_imports"}}</p>{{end}}</section>
 {{if .IncompleteImports}}<section class="card"><h2>{{t .Lang "incomplete_imports"}}</h2><p>{{t .Lang "incomplete_import_help"}}</p>{{range .IncompleteImports}}<p><bdi class="mono">{{.}}</bdi></p>{{end}}</section>{{end}}
 {{if .Offline}}<section class="card"><h2>{{t .Lang "new_installation"}}</h2><p>{{t .Lang "new_installation_help"}}</p><a class="button" href="/settings">{{t .Lang "settings"}}</a></section>{{end}}
 <p>{{t .Lang "recovery_mode_help"}}</p>{{end}}

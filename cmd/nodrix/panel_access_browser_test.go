@@ -25,8 +25,7 @@ func TestAccessBrowserFixture(t *testing.T) {
 	}
 	p := panel{template: tpl}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /assets/panel.css", p.asset("panel.css", "text/css; charset=utf-8"))
-	mux.HandleFunc("GET /assets/panel.js", p.asset("panel.js", "text/javascript; charset=utf-8"))
+	p.registerPanelAssets(mux)
 	mux.HandleFunc("GET /assets/Vazirmatn.woff2", p.asset("Vazirmatn.woff2", "font/woff2"))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		lang, state := panelLang(r), r.URL.Query().Get("state")

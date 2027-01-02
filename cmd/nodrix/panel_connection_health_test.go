@@ -67,7 +67,7 @@ func TestConnectionHealthProjection(t *testing.T) {
 						check(body, `data-connection-live="list-`)
 						continue
 					}
-					check(body, `data-connection-live="checks-`, "data-path-diagnosis", "[2001:db8::1]:443", "HTTP 503", "IR fixture-provider AS64512", "fixture-exit", "2026-12-10 10:11:12 UTC", "2026-12-10 10:12:12 UTC", panelText(lang, "path_reason_contact_unverified"), panelText(lang, "path_agent_contact"), panelText(lang, "path_public"))
+					check(body, `data-connection-live="checks-`, "data-path-diagnosis", "[2001:db8::1]:443", "HTTP 503", "🇮🇷", map[string]string{"en": "Iran", "fa": "ایران"}[lang], "fixture-provider AS64512", "fixture-exit", "2026-12-10 10:11:12 UTC", "2026-12-10 10:12:12 UTC", panelText(lang, "path_reason_contact_unverified"), panelText(lang, "path_agent_contact"), panelText(lang, "path_public"))
 					saved := row.Checks[2]
 					for _, rc := range []struct{ why, state string }{{"observer_binding_failed", "delivery_unknown"}, {"observer_tool_unavailable", "delivery_unknown"}, {"measurement_unavailable", "delivery_unknown"}, {"stale", "delivery_stale"}} {
 						row.Checks[2].Reason, row.Checks[2].State, row.Checks[2].ObserverState = rc.why, rc.state, "recent"

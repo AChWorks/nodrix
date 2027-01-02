@@ -5,53 +5,87 @@
 <label>{{t .lang "path_filter_until"}}<input name="until" {{with historyFilterDate .query.Until}}{{if .Text}}type="text"{{else}}type="datetime-local" step="any"{{end}} value="{{.Value}}"{{end}} dir="ltr"></label>
 </div></fieldset>
 {{end}}
+{{define "operation_tabs"}}
+{{$follow := eq .query.State "follow_up"}}
+<nav class="tabs" aria-label="{{t .page.Lang "operations"}}">
+<a href="{{.page.JobListURL .query ""}}"{{if and (not .native) (not $follow)}} aria-current="page"{{end}}>{{t .page.Lang "admin_jobs"}}</a>
+{{if not .page.Human}}<a href="/operations/new{{if .query.Node}}?native_node={{.query.Node}}{{end}}"{{if .native}} aria-current="page"{{end}}>{{t .page.Lang "nx_native"}}</a>{{end}}
+<a href="{{.page.JobListURL .query "follow_up"}}"{{if $follow}} aria-current="page"{{end}}>{{t .page.Lang "nx_follow"}}</a>
+</nav>
+{{end}}
+
+{{define "admin_job_state"}}
+<span class="status s-{{.state}}">{{if eq .state "verified"}}{{template "panel_icon" "check"}}{{else if or (eq .state "dispatched") (eq .state "queued")}}{{template "panel_icon" "clock"}}{{else if or (eq .state "rejected") (eq .state "uncertain")}}{{template "panel_icon" "alert"}}{{end}}{{t .lang .state}}</span>
+{{end}}
+
 {{define "operation_history"}}
 {{$base := "/operations"}}{{if .page.Human}}{{$base = "/human/jobs"}}{{end}}
 {{$lang := .page.Lang}}
-<section class="card network-list op-history">
-<div class="section-head"><h2>{{t $lang "daily_log"}}</h2>
-<a class="button" href="{{$base}}?state=attention&amp;node={{.query.Node}}&amp;q={{.query.Search}}&amp;since={{.query.Since}}&amp;until={{.query.Until}}">{{t $lang "daily_attention"}}</a></div>
-<details {{if or .query.Search .query.Node .query.State .query.Cursor .query.Since .query.Until}}open{{end}}><summary>{{t $lang "ui_filter"}}</summary>
-<form method="get" action="{{$base}}" class="inline-form network-filters">
-{{template "network_search" (dict "Lang" $lang "query" .query "key" "op_search")}}
+{{if .page.Human}}{{template "operation_tabs" .}}{{end}}
+{{$scoped := or .query.Search .query.Node .query.Engine .query.Cursor .query.Since .query.Until}}
+{{$clear := and .complete (not .jobs) (not $scoped) (not .next) (eq .query.State "follow_up")}}
+<section class="card network-list op-history admin-catalog">
+{{if $clear}}
+<div class="empty admin-clear">
+{{template "panel_icon" "check"}}
+<h2>{{t $lang "admin_no_follow"}}</h2>
+<a class="button" href="{{.page.JobListURL .query ""}}">{{t $lang "daily_log"}}</a>
+</div>
+{{else}}
+<div class="section-head"><h2>{{if eq .query.State "follow_up"}}{{t $lang "nx_follow"}}{{else}}{{t $lang "daily_log"}}{{end}}{{if .complete}} <span class="admin-count">{{len .jobs}}</span>{{end}}</h2>
+<a class="button" href="{{.page.JobListURL .query "attention"}}">{{template "panel_icon" "alert"}}{{t $lang "daily_attention"}}</a></div>
+<form method="get" action="{{$base}}" class="inline-form network-filters admin-job-filters">
+{{if and .query.Limit (ne .query.Limit 25)}}<input type="hidden" name="limit" value="{{.query.Limit}}">{{end}}
+<label><span class="net-label">{{t $lang "op_search"}}</span><span class="catalog-search"><input type="search" name="q" value="{{.query.Search}}" placeholder="{{t $lang "op_search"}}" dir="auto">{{template "panel_icon" "search"}}</span></label>
 <label><span class="net-label">{{t $lang "state"}}</span><span class="select-control"><select name="state">
 <option value="">{{t $lang "all_resources"}}</option>
+<option value="follow_up" {{if eq .query.State "follow_up"}}selected{{end}}>{{t $lang "nx_follow"}}</option>
 <option value="attention" {{if eq .query.State "attention"}}selected{{end}}>{{t $lang "daily_attention"}}</option>
 {{range $state := jobStates}}<option value="{{$state}}" {{if eq $.query.State $state}}selected{{end}}>{{t $lang $state}}</option>{{end}}
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
+<details {{if or .query.Engine .query.Node .query.Since .query.Until .page.Error}}open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $lang "ops_more_filters"}}</summary>
+<div class="inline-form">
+<label>{{t $lang "node"}}<input name="node" value="{{.query.Node}}" dir="ltr"></label>
+{{with .query.Engine}}<label>{{t $lang "engine"}}<input name="engine" dir="ltr" value="{{.}}"></label>{{end}}
 {{template "creation_window" (dict "lang" $lang "query" .query)}}
+</div></details>
 <button>{{t $lang "ui_filter"}}</button>
-{{if or .query.Search .query.Node .query.State .query.Cursor .query.Since .query.Until}}<a class="clear-filters" href="{{$base}}">{{t $lang "mt_filters"}}</a>{{end}}
-</form></details>
+{{if or $scoped .query.State}}<a class="clear-filters" href="{{$base}}">{{t $lang "mt_filters"}}</a>{{end}}
+</form>
+{{end}}
 {{if .page.Human}}{{if .complete}}<small class="sub">{{t $lang "as_of"}} · <bdi>{{date .page.HumanView.AsOf}}</bdi></small>{{end}}{{else}}{{template "ops_asof" .page}}{{end}}
 {{if and .complete .jobs}}
 <div class="op-counts" data-page-operation-summary>
 <span>{{t $lang "ui_displayed_operations"}} · <bdi>{{len .jobs}}</bdi></span>
-{{range displayedJobCounts .jobs}}<a class="status s-{{.State}}" href="{{$base}}?state={{.State}}&amp;node={{$.query.Node}}&amp;q={{$.query.Search}}&amp;since={{$.query.Since}}&amp;until={{$.query.Until}}">{{t $lang .State}} <bdi>{{.Count}}</bdi></a>{{end}}
+{{range displayedJobCounts .jobs}}<a class="status s-{{.State}}" href="{{$.page.JobListURL $.query .State}}">{{t $lang .State}} <bdi>{{.Count}}</bdi></a>{{end}}
 <small class="sub">{{t $lang "ui_displayed_operations_help"}}</small>
 </div>
-<div class="table-wrap"><table><thead><tr>
-<th>{{t $lang "action"}}</th><th>{{t $lang "op_target"}}</th><th>{{t $lang "op_stage"}}</th><th>{{t $lang "state"}}</th><th>{{t $lang "created"}}</th><th>{{t $lang "operation_id"}}</th>
+<div class="table-wrap"><table data-adaptive class="admin-table"><thead><tr>
+<th>{{t $lang "action"}}</th><th>{{t $lang "op_target"}}</th><th>{{t $lang "created"}}</th><th>{{t $lang "op_result"}}</th>
 </tr></thead><tbody>
 {{range .jobs}}<tr data-operation-row>
-<td data-label="{{t $lang "action"}}">{{if or (not $.page.Human) ($.page.HumanView.Selected.Allows "job" .Node .Resource "")}}<a href="{{$base}}/{{.ID}}{{if not $.page.Human}}{{with $.page.Ops.JobFilters}}?history={{.}}{{end}}{{end}}">{{t $lang (or .Action "details")}}</a>{{else}}{{t $lang .Action}}{{end}}{{if not .CurrentWriter}}<small class="sub">{{t $lang "historical_writer"}}</small>{{end}}</td>
+<td data-label="{{t $lang "action"}}"><div class="admin-identity">{{template "panel_icon" "operations"}}<div>{{if or (not $.page.Human) ($.page.HumanView.Selected.Allows "job" .Node .Resource "")}}<a href="{{$base}}/{{.ID}}{{if not $.page.Human}}{{with $.page.Ops.JobFilters}}?history={{.}}{{end}}{{end}}">{{t $lang (or .Action "details")}}</a>{{else}}{{t $lang .Action}}{{end}}{{if not .CurrentWriter}}<small class="sub">{{t $lang "historical_writer"}}</small>{{end}}
+<details><summary aria-label="{{t $lang "operation_id"}} · {{.ID}}"><bdi class="mono">{{printf "%.10s" .ID}}{{if gt (len .ID) 10}}…{{end}}</bdi></summary><bdi dir="ltr" class="mono">{{.ID}}</bdi> · <bdi dir="ltr">{{.Action}}</bdi><br><bdi dir="ltr">{{.Node}} / {{.Resource}}</bdi></details></div></div></td>
 <td data-label="{{t $lang "op_target"}}"><div><bdi>{{if not $.page.Human}}<a href="/nodes/{{.Node}}">{{pathNodeName $.page.Ops.PathNodeNames .Node}}</a>{{else if $.page.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi><div class="sub">{{with jobScopeLabel $lang .Resource}}<bdi>{{.}}</bdi> · {{end}}{{template "resource_reference" (dict "lang" $lang "id" .Resource)}}</div></div></td>
-<td data-label="{{t $lang "op_stage"}}"><div>{{if eq .State "queued"}}{{t $lang "op_pending"}}{{else if eq .State "dispatched"}}{{t $lang "op_wait"}}{{else}}{{t $lang "op_result"}}{{end}}
-<small class="sub">{{t $lang "ops_recorded_observation"}} · {{if .Observed}}{{t $lang .Observed}}{{else}}{{t $lang "unknown"}}{{end}}</small></div></td>
-<td data-label="{{t $lang "state"}}"><span class="status s-{{.State}}">{{t $lang .State}}</span>{{with .NextAction}}<small class="sub">{{t $lang (printf "daily_%s" .)}}</small>{{end}}</td>
 <td data-label="{{t $lang "created"}}"><div><bdi>{{date .CreatedAt}}</bdi>{{with .FinishedAt}}<small class="sub">{{t $lang "ops_finished"}} · <bdi>{{date .}}</bdi></small>{{end}}</div></td>
-<td data-label="{{t $lang "operation_id"}}"><details><summary aria-label="{{t $lang "operation_id"}} · {{.ID}}"><bdi class="mono">{{printf "%.10s" .ID}}{{if gt (len .ID) 10}}…{{end}}</bdi></summary><bdi dir="ltr" class="mono">{{.ID}}</bdi> · <bdi dir="ltr">{{.Action}}</bdi><br><bdi dir="ltr">{{.Node}} / {{.Resource}}</bdi></details></td>
+<td data-label="{{t $lang "op_result"}}"><div>
+{{template "admin_job_state" (dict "lang" $lang "state" .State)}}
+{{if eq .State "queued"}}<small class="sub">{{t $lang "op_pending"}}</small>{{else if eq .State "dispatched"}}<small class="sub">{{t $lang "op_wait"}}</small>{{end}}
+<small class="sub">{{t $lang "ops_recorded_observation"}} · {{if .Observed}}{{t $lang .Observed}}{{else}}{{t $lang "unknown"}}{{end}}</small>
+{{with .NextAction}}<small>{{t $lang (printf "daily_%s" .)}}</small>{{end}}
+</div></td>
 </tr>{{end}}
 </tbody></table></div>
-{{else if .complete}}<p class="empty">{{t $lang "no_operational_records"}}</p>{{else}}<p class="empty">{{t $lang "read_unavailable"}}</p>{{end}}
+{{else if not .complete}}<p class="empty">{{t $lang "read_unavailable"}}</p>{{else if not $clear}}<p class="empty">{{t $lang "no_operational_records"}}</p>{{end}}
 {{if .next}}<nav class="pagination"><a class="button" href="{{.next}}">{{t $lang "next_page"}} ›</a></nav>{{end}}
 </section>
 {{end}}
 
 {{define "ops_job_result"}}
 {{$lang := .page.Lang}}
-<section class="card" data-job-evidence>
-<div class="section-head"><h2>{{t $lang "op_result"}}</h2><span class="status s-{{.state}}">{{t $lang .state}}</span></div>
+<section class="card admin-pack" data-job-evidence>
+<div class="section-head"><h2>{{template "panel_icon" "operations"}}{{t $lang "op_result"}}</h2>{{template "admin_job_state" (dict "lang" $lang "state" .state)}}</div>
 <ol class="op-progress" aria-label="{{t $lang "ops_recorded_progress"}}">
 <li><strong>{{t $lang "op_saved"}}</strong>{{if not .page.Human}}{{if not .page.Ops.Job.CreatedAt.IsZero}}<bdi>{{date .page.Ops.Job.CreatedAt}}</bdi>{{end}}{{end}}</li>
 {{if eq .state "queued"}}<li class="op-wait">{{t $lang "op_pending"}}</li>{{else if eq .state "dispatched"}}<li class="op-wait">{{t $lang "op_wait"}}</li>{{end}}
@@ -77,7 +111,7 @@
 {{end}}
 
 {{define "operation_trace"}}
-<section class="card op-trace"><h2>{{t .Lang "op_trace"}}</h2>
+<section class="card admin-pack op-trace"><h2>{{template "panel_icon" "clock"}}{{t .Lang "op_trace"}}</h2>
 {{with .Ops.Job}}<dl>
 <dt>{{t $.Lang "operation_id"}}</dt><dd><bdi class="mono">{{.Command.ID}}</bdi></dd>
 <dt>{{t $.Lang "op_actor"}}</dt><dd><bdi>{{or .Command.Actor "—"}}</bdi></dd>
@@ -91,7 +125,7 @@
 {{end}}
 {{define "operation_picker"}}
 <div class="network-columns op-picker">
-<section class="card"><h2>{{t .Lang "op_native"}}</h2>
+<section class="card admin-pack"><h2>{{template "panel_icon" "terminal"}}{{t .Lang "op_native"}}</h2>
 <form method="get" action="/operations/new/inspect" class="fields">
 <div class="two-col">
 <div>{{template "connection_node_picker" (dict "page" . "key" "node" "value" (index .Ops.Form "node"))}}<datalist id="connection-node-list"></datalist><small class="sub" id="connection-node-help">{{t .Lang "connection_node_pending"}}</small></div>
@@ -118,7 +152,7 @@
 </section>
 {{else}}<p class="empty">{{t .Lang "no_operational_records"}}</p>{{end}}
 {{template "ops_pagination" .}}</div>{{end}}</section>
-<section class="card"><h2>{{t .Lang "op_before"}}</h2>
+<section class="card admin-pack"><h2>{{template "panel_icon" "operations"}}{{t .Lang "op_before"}}</h2>
 <p class="op-note">{{t .Lang "op_before_help"}}</p>
 {{template "operation_shortcuts" .}}
 </section>
@@ -133,3 +167,40 @@
 {{end}}
 
 {{define "operation_shortcuts"}}<div class="context-actions"><a class="button" href="/connectivity/connections/new">{{t .Lang "connection_new"}}</a><a class="button" href="/connectivity">{{t .Lang "ops_inspect_resource"}}</a><a class="button" href="/monitoring/reachability">{{t .Lang "ops_probe_task"}}</a></div>{{end}}
+
+{{define "native_action_list"}}
+{{$p := .}}
+<section class="card admin-catalog network-list" data-native-actions>
+<div class="section-head"><h2>{{t .Lang "admin_native"}} <span class="admin-count"><span class="admin-page-size">{{t .Lang "admin_on_page"}}</span> {{len .Ops.MonitoringInstances.Items}}</span></h2>
+<form class="inline-form network-filters" method="get" action="/operations/new">
+{{with .Ops.Query.Node}}<input type="hidden" name="native_node" value="{{.}}"><bdi>{{.}}</bdi>{{end}}
+<label><span class="net-label">{{t .Lang "op_find"}}</span><span class="catalog-search"><input type="search" dir="auto" name="q" value="{{.Ops.Query.Search}}" placeholder="{{t .Lang "op_find"}}">{{template "panel_icon" "search"}}</span></label>
+<label><span class="net-label">{{t .Lang "engine"}}</span><span class="select-control"><select name="native">
+<option value="">{{t .Lang "all_resources"}}</option>
+{{range $engine := connectionOptions "stl" "backhaul" "frp"}}<option value="{{$engine}}" {{if eq $p.Ops.Query.Engine $engine}}selected{{end}}>{{nativeEngineLabel $engine}}</option>{{end}}
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<button>{{t .Lang "ui_filter"}}</button>
+{{if or .Ops.Query.Node .Ops.Query.Search .Ops.Query.Engine .Ops.Query.Cursor}}<a href="/operations/new" class="clear-filters">{{t .Lang "mt_filters"}}</a>{{end}}
+</form></div>
+{{with .Ops.MonitoringInstances}}{{if .Items}}
+<div class="table-wrap"><table class="admin-table" data-adaptive>
+<thead><tr>{{range $key := connectionOptions "resource" "node" "nx_tunnels" "instance_local"}}<th scope="col">{{t $p.Lang $key}}</th>{{end}}</tr></thead>
+<tbody>{{range .Items}}
+<tr><td data-label="{{t $p.Lang "resource"}}"><div class="admin-identity">{{template "panel_icon" "settings"}}<div>
+<a href="/operations/new/inspect?node={{.Node}}&amp;engine={{engine .Resource}}&amp;q={{.Resource}}">{{nativeEngineLabel (engine .Resource)}}{{if .Mode}} · <bdi>{{.Mode}}</bdi>{{end}}</a>
+<div class="sub">{{if .Role}}<bdi>{{.Role}}</bdi> · {{end}}{{template "resource_reference" (dict "lang" $p.Lang "id" .Resource)}}</div>
+</div></div></td>
+<td data-label="{{t $p.Lang "node"}}"><a href="/nodes/{{.Node}}">{{template "inventory_identity" (dict "page" $p "node" ($p.InventoryNode .Node))}}</a></td>
+<td data-label="{{t $p.Lang "nx_tunnels"}}"><div>
+{{if .ConnectionsRead}}{{range .Connections}}<div>{{if .CanDetail}}<a href="{{connectionLink false .Kind .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<bdi dir="auto">{{.Name}}</bdi>{{end}}</div>{{else}}{{t $p.Lang "instances_no_visible_links"}}{{end}}{{else}}{{t $p.Lang "instances_links_unavailable"}}{{end}}
+</div></td>
+<td data-label="{{t $p.Lang "instance_local"}}"><div>
+{{if eq .LocalState "not_read"}}{{t $p.Lang "monitoring_diagnosis_scope"}}{{else}}
+<span class="status {{if eq .LocalState "local_ready"}}s-verified{{else if eq .LocalState "local_not_ready"}}s-failed{{end}}">{{t $p.Lang (printf "instance_state_%s" .LocalState)}}</span>
+{{with .Runtime}}{{with .Candidate}}<small class="sub"><bdi>{{date .Reference.ReceivedAt}}</bdi></small>{{end}}{{end}}
+{{end}}</div></td></tr>
+{{end}}</tbody></table></div>
+{{else}}<p class="empty">{{t $p.Lang "mt_no_engine"}}</p>{{end}}{{end}}
+{{template "ops_asof" .}}{{template "ops_pagination" .}}
+</section>
+{{end}}

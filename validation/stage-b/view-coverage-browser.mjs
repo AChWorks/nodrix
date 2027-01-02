@@ -16,69 +16,67 @@ const review = facet("review action", "dialog .sheetfoot .primary", "main .previ
 const scope = (route, fixture, workflow, facets, extra = {}) =>
     ({route, case:fixture, workflow, facets, ...extra});
 const drawer = (route, actions, ...args) => ({...scope(route, ...args), actions});
-const missing = (route, workflow, selector, gaps) =>
-    scope(route, null, workflow, [facet(workflow, selector, null)], {gaps});
 
 // One entry for each navigation destination. Route slugs belong to the private
-// reference only. Several tasks share a native page or have no comparable fixture.
+// reference only. Several destinations share a native page and differ by scope or filter.
 export const views = {
     overview: scope("overview", "overview", "/overview", [
         facet("traffic card", "main .chart", "main [data-overview-traffic]"),
         facet("traffic plot", "main .plot svg", "main [data-overview-traffic] .ov-plot svg"),
-        facet("node status preview", 'main .snap[data-a="table:0"]', "main [data-overview-management] .fleet-tiles"),
-        facet("connection summary", 'main .snap[data-a="table:1"]', "main [data-overview-connections] .fleet-tiles"),
+        facet("node status preview", 'main .snap[data-a="table:0"]', "main .nx-stats [data-overview-stat=nodes] strong"),
+        facet("connection summary", 'main .snap[data-a="table:1"]', "main .nx-stats [data-overview-stat=tunnels] strong"),
         facet("operations entry", 'main .events [data-a="go:7"]', 'main [data-overview-recent-operations] a[href="/operations"]')
-    ], {variants:["overview_empty"], gaps:"Native preview tiles and selected link rates have different scope from sample fleet totals.",
-        layout:{name:"traffic and adjacent summary", reference:["main .grid .chart","main .grid #public"], native:["main [data-overview-traffic]","main [data-overview-contact]"]}}),
+    ], {variants:["overview_empty"], gaps:"Delivery uses actual recent evidence for the displayed tunnels. Fleet and installed qualification remain separate.",
+        layout:{name:"traffic and Check-Host", reference:["main .grid .chart","main .grid #public"], native:["main [data-overview-traffic]","main [data-automatic-checks]"]}}),
     nodes: scope("nodes", "nodes", "/nodes", [search, inventory,
         facet("add node",'main [data-a="new:0"]','main a[href="/node-onboarding"]')]),
-    nodePaths: scope("nodes/1", "node_management", "Node management", [catalog],
-        {gaps:"A single management path fixture cannot establish fleet coverage."}),
+    nodePaths: scope("nodes/1", "inventory_paths", "/nodes?view=paths", [tabs,catalog], {variants:["node_management"]}),
     add: scope("nodes/2", "node_add", "/node-onboarding", [
         {...facet("four onboarding choices", 'main [data-a^="enroll:"]', "main .method-choice"), compareCount:true}
     ], {layout:{name:"first two onboarding choices",reference:['main [data-a="enroll:0"]','main [data-a="enroll:1"]'],native:["main .method-choice:nth-of-type(1)","main .method-choice:nth-of-type(2)"]}}),
-    enrollmentHistory: missing("nodes/3","Enrollment history",'main [data-a="start:recovery"]',"A prepared identity is separate from an enrollment history."),
+    enrollmentHistory: scope("nodes/3","inventory_history","/node-onboarding/bundles",[facet("identity history",'main [data-a="start:recovery"]',"main table")]),
     connections: scope("tunnels", "connections_populated", "/connectivity/connections", [tabs,search,inventory], {variants:["connections"]}),
     engines: scope("tunnels/1", "connectivity", "/connectivity", [tabs,catalog]),
-    doctor: scope("tunnels/2", "diagnosis_selected", "/connectivity/diagnosis", [catalog], {variants:["diagnosis"], gaps:"A selected diagnosis differs from fleet findings."}),
-    discovery: scope("tunnels/3", "capabilities", "Engine discovery", [catalog], {gaps:"Local capabilities require per-node inspection."}),
+    doctor: scope("tunnels/2", "monitoring_connections", "/monitoring?view=connections", [catalog], {variants:["diagnosis_selected", "diagnosis"]}),
+    discovery: scope("tunnels/3", "inventory_discovery", "/connectivity?view=discovery", [facet("node scope","main .catalog-body","main .nx-discovery")], {variants:["capabilities"]}),
     services: scope("services", "services", "/connectivity/services", [tabs,search,inventory]),
     bindings: scope("services/1", "monitoring_services", "Service paths", [catalog], {gaps:"Check dependent bindings separately from delivery."}),
-    endpoints: missing("services/2","Service endpoints","main .catalog-body","Verify destination address and port roles in the service editor."),
+    endpoints: scope("services/2","inventory_endpoints","/connectivity/services?view=endpoints",[facet("endpoint roles","main .catalog-body","main .nx-endpoints")]),
     monitoring: scope("monitoring", "monitoring_fleet", "/monitoring", [
         facet("node scope","main input[type=search]",'main #monitoring-fleet form input[type=search]'),
         facet("fleet data","main .catalog-body","main [data-monitoring-fleet]")
     ], {variants:["monitoring"], gaps:"Charts need aligned sample times, scopes and explicit gaps."}),
     incidents: scope("monitoring/1","monitoring_incidents","Incidents",[facet("findings","main .finding","main table")]),
     probes: scope("monitoring/2","probe_definitions","/monitoring/reachability/definitions",[catalog]),
-    collection: scope("monitoring/3","monitoring_collection","Collection",[facet("edit collection",'main [data-a="start:collect"]','main form[action$="/collection"]:has(input[value="review"])')]),
+    collection: scope("monitoring/3","report_collection","/monitoring?view=collection",[facet("collection scope",'main [data-a="start:collect"]',"main [data-monitor-collection]")],{variants:["monitoring_collection"]}),
     engineHealth: scope("monitoring/4","monitoring_engines","Engine monitoring",[catalog]),
-    traffic: scope("monitoring/5","monitoring_link_rates","Traffic",[
-        facet("traffic series","main .trace-drawing","main #monitoring-rates [data-link-rate-chart] svg")
-    ], {variants:["monitoring_rates"], gaps:"Link and node interface rates have different scopes. Node intervals alone do not show a link series."}),
+    traffic: scope("monitoring/5","report_traffic","/monitoring?view=traffic",[
+        facet("interface or link rates","main .trace-drawing","main [data-monitor-interfaces],main #monitoring-rates [data-link-rate-chart] svg")
+    ], {variants:["monitoring_link_rates","monitoring_rates"], gaps:"Link and node interface rates have different scopes. Node intervals alone do not show a link series."}),
     tests: scope("tests","path_runs_populated","/connectivity/path-qualification",[tabs,catalog],
         {variants:["path_runs"],gaps:"Schedules and receiver receipts need separate evidence."}),
-    observers: missing("tests/1","Check-Host","main #matrix","Internal probes do not represent public observers."),
-    targets: missing("tests/2","Public targets","main .catalog-body","Compare node Ping and ingress TCP for the same observation scope."),
-    testSchedules: missing("tests/3","Scheduled tests",'main [data-a="start:timer"]',"Verify source selection and schedule identity separately."),
-    quality: scope("quality","monitoring_quality","Quality",[catalog]),
-    comparison: missing("quality/1","Route comparison",'main [data-a^="pair:"]',"Verify pair eligibility before comparing measurements."),
-    measurements: scope("quality/2","path_runs_populated","Quality measurements",[catalog],{gaps:"Measurement history alone cannot establish a ranking."}),
+    observers: scope("tests/1","report_observers","/monitoring?view=observers",[facet("regional observations","main #matrix","main [data-monitor-matrix]")]),
+    targets: scope("tests/2","report_targets","/monitoring?view=targets",[facet("monitored targets","main .catalog-body","main [data-target-list]")]),
+    testSchedules: scope("tests/3","report_schedules","/connectivity/path-qualification?tab=schedules",[facet("test schedule",'main [data-a="start:timer"]',"main .nx-schedule-row")]),
+    quality: scope("quality","report_stability","/monitoring?view=quality",[facet("stability","main .catalog-body","main [data-monitor-stability]")],{variants:["monitoring_quality"]}),
+    comparison: scope("quality/1","report_comparison","/monitoring?view=quality&tab=comparison",[facet("comparable measurements",'main [data-a^="pair:"]',"main [data-quality-matches]")]),
+    measurements: scope("quality/2","report_measurements","/monitoring?view=quality&tab=measurements",[facet("measurements","main .catalog-body","main [data-quality-measurements]")]),
     operations: scope("operations","operations","/operations",[search,catalog],{variants:["operations_empty"]}),
-    nativeActions: scope("operations/1","operations","Native actions",[
-        facet("operation entry",'main [data-a="start:operation"]','main .page-head a[href^="/operations/new?"]')]),
-    followUp: scope("operations/2","operations_empty","Pending and failed",[facet("empty state","main .emptyart","main .empty")],{gaps:"An empty inventory does not prove pending or failed operation handling."}),
+    nativeActions: scope("operations/1","native_actions","/operations/new",[
+        facet("operation entry",'main [data-a="start:operation"]','main .page-head a[href^="/operations/new?"]'),
+        facet("native engine inventory","main .catalog-body","main [data-native-actions] table")]),
+    followUp: scope("operations/2","operations_follow","/operations?state=follow_up",[facet("follow-up","main .emptyart","main [data-operation-row],main .empty")],{variants:["operations_empty"],gaps:"The reference illustrates the empty state. Verify pending and rejected operations separately."}),
     backups: scope("backups","backups","/backups",[tabs,catalog]),
-    schedules: scope("backups/1","schedules","/schedules",[tabs,facet("schedule editor",'main [data-a="start:schedule"]','main form[action="/schedules"]')]),
-    restore: scope("backups/2","restore","/restore",[tabs,facet("archive import",'main [data-a="start:import"]',"main .bk-restore input[type=file]")],
+    schedules: scope("backups/1","schedules","/schedules",[tabs,facet("schedule editor",'main [data-a="start:schedule"]','main [data-admin-open][href="#new-schedule"]')]),
+    restore: scope("backups/2","restore","/restore",[tabs,facet("archive import",'main [data-a="start:import"]',"main #upload-archive > summary:has(~ form input[type=file])")],
         {layout:{name:"local archive and import",
             reference:['main [data-a="start:restore:0"]','main [data-a="start:import"]'],
-            native:['main .bk-restore :is(select[name=backup_id], a[href="/backups"])',
+            native:['main .bk-restore :is(select[name=backup_id], p + a[href="/backups"])',
                 'main .bk-restore summary:has(~ form[enctype="multipart/form-data"])']},
             gaps:"The fixture offers a catalog link and an upload form without a selectable local archive."}),
-    destinations: missing("backups/3","Backup destinations",'main [data-a="start:destination"]',"Delivery requires separate receipt evidence."),
+    destinations: scope("backups/3","backup_destinations","/schedules#destinations",[facet("destination editor",'main [data-a="start:destination"]',"main #destinations")]),
     storage: scope("storage","storage","/storage",[facet("storage categories","main .pack","main table")],{variants:["storage_empty","storage_zero","storage_comparison"]}),
-    retention: scope("storage/1","monitoring_retention","Retention",[facet("retention policies",'main [data-a^="start:retention:"]','main form[action="/monitoring/retention"].fields')]),
+    retention: scope("storage/1","monitoring_retention","/monitoring/retention",[facet("retention policies",'main [data-a^="start:retention:"]','main #retention-settings > summary:has(~ form[action="/monitoring/retention"].fields)')]),
     settings: scope("settings","settings","/settings",[tabs,facet("panel settings","main .kv","main dl")]),
     updates: scope("settings/1","settings_updates","/settings/updates",[tabs,
         {...search, native:"main input[type=search][name=search]"},
@@ -86,13 +84,13 @@ export const views = {
         facet("Agent selection",'main [data-up-node]',"main input[name=picked]")
     ]),
     alerts: scope("settings/2","settings_alerts","/settings/alerts",[tabs,
-        facet("alert rules",'main [data-a^="start:alert:"]',"main #rules > div.record"),
-        facet("add rule",'main [data-a="start:alert"]',"main #rules > details.record > summary")
-    ],{gaps:"The fixture has a check for adding a rule, but no saved policies."}),
+        facet("alert rules",'main [data-a^="start:alert:"]',"main #rules [data-admin-row]"),
+        facet("add rule",'main [data-a="start:alert"]',"main [data-admin-open][href='#new-rule']")
+    ]),
     management: scope("settings/3","settings_management","/settings/management",[catalog],{variants:["node_management"]}),
-    users: scope("settings/4","owner_users","/settings/users",[tabs,
-        facet("user accounts","main .catalog-body",'main section:has(> form[action="/settings/users"]) table')
-    ],{gaps:"The selected account fixture has grant rows. It cannot stand in for the user inventory."}),
+    users: scope("settings/4","account_inventory","/settings/users",[tabs,
+        facet("user accounts","main .catalog-body",'main section:has(form[action="/settings/users"]) table')
+    ],{variants:["owner_users"]}),
     access: scope("settings/5","settings_access","/settings/access",[tabs,catalog]),
     login: scope("login","login","/login",[
         facet("username","#demo-login #user","main input[name=owner]"),

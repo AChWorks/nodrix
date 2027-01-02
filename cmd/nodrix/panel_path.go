@@ -175,7 +175,16 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "path_runs")
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if tabs, ok := values["tab"]; ok {
+		if len(tabs) != 1 || tabs[0] != "schedules" {
+			p.fail(w, r, v, "path.list", controller.ErrBrowseQuery)
+			return
+		}
+		v.Ops.Form["path_tab"] = "schedules"
+		values.Del("tab")
+	}
+	q, err := parseOperationQuery(values, err, "path_runs")
 	v.Ops.Query = q
 	if err != nil {
 		p.fail(w, r, v, "path.list", err)
@@ -183,6 +192,12 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
+	if v.Ops.Form["path_tab"] == "schedules" {
+		p.fillPathScheduleList(ctx, &v)
+		p.readScheduleNames(ctx, &v, nil)
+		p.render(w, r, v, http.StatusOK)
+		return
+	}
 	x, results, err := p.backup.store.PathRunResults(ctx, q)
 	if err != nil {
 		p.fail(w, r, v, "path.list", err)
@@ -203,6 +218,11 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 	v.Ops.AsOf = x.AsOf
 	v.Ops.Next = nextBrowse(q, x.NextCursor)
 	p.fillPathScheduleList(ctx, &v)
+	p.readScheduleNames(ctx, &v, nodeIDs)
+	p.render(w, r, v, 200)
+}
+
+func (p *panel) readScheduleNames(ctx context.Context, v *panelPage, nodeIDs []string) {
 	for _, schedule := range v.Ops.PathSchedules {
 		for _, direction := range schedule.Directions {
 			nodeIDs = append(nodeIDs, direction.Sender.Node, direction.Receiver.Node)
@@ -210,7 +230,6 @@ func (p *panel) operationalPaths(w http.ResponseWriter, r *http.Request, s panel
 	}
 	// Metadata is optional presentation; retain stable IDs if unavailable.
 	v.Ops.PathNodeNames, _ = p.backup.store.PathNodeNames(ctx, nodeIDs)
-	p.render(w, r, v, 200)
 }
 
 func (p *panel) operationalPathNew(w http.ResponseWriter, r *http.Request, s panelSession) {

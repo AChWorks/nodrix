@@ -200,7 +200,7 @@ func (p *panel) operationalPathScheduleCreate(w http.ResponseWriter, r *http.Req
 	}
 	slogPolicy(p.cfg.Owner, "path_schedules", d.ID)
 	p.flash(r, "path_runs", "policy_saved", d.ID)
-	p.redirect(w, r, pathPage)
+	p.redirect(w, r, pathPage+"?tab=schedules")
 }
 
 func (p *panel) operationalPathScheduleEdit(w http.ResponseWriter, r *http.Request, s panelSession) {
@@ -214,6 +214,7 @@ func (p *panel) operationalPathScheduleEdit(w http.ResponseWriter, r *http.Reque
 	id := r.PathValue("id")
 	capturePathScheduleForm(r, &v)
 	v.Ops.Form["schedule_edit_id"] = id
+	v.Ops.Form["path_tab"] = "schedules"
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
 	fail := func(err error) {
@@ -242,5 +243,5 @@ func (p *panel) operationalPathScheduleEdit(w http.ResponseWriter, r *http.Reque
 	}
 	slogPolicy(p.cfg.Owner, "path_schedules", id)
 	p.flash(r, "path_runs", "policy_saved", id)
-	p.redirect(w, r, pathPage)
+	p.redirect(w, r, pathPage+"?tab=schedules")
 }

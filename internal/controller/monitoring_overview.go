@@ -21,6 +21,8 @@ type MonitoringOverview struct {
 	NodeRates           map[string]*NodeIntervalRates
 	WorkflowProgress    []OperationalCount
 	Services            []OperationalCount
+	ServicePreview      []ServiceSummary
+	BoardServices       map[string]OverviewService `json:"-"`
 	Instances           []MonitoringInstanceCount
 	Contacts            []OperationalCount
 	IncidentDomains     int64
@@ -33,6 +35,8 @@ type MonitoringOverview struct {
 // OverviewConnectionTile is a bounded, Owner-only projection of the same
 // recorded lifecycle evidence used for totals, with independent observations.
 type OverviewConnectionTile struct {
+	// Keep endpoint keys for the Owner's board without parsing the displayed path.
+	BoardNodes                          []string `json:"-"`
 	Kind, ID, Name, State, Path, Engine string
 	NativeEvidence                      []ConnectionListMember
 	Traffic                             []ConnectionListTraffic
@@ -47,6 +51,17 @@ type MonitoringInstanceCount struct {
 }
 
 func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview, error) {
+	return s.readMonitoringOverview(ctx, false)
+}
+
+// ReadPanelOverview supplies the Owner's searchable resource board. Only
+// this projection requests all rows. Existing snapshot consumers keep their
+// configured preview and telemetry scope.
+func (s *Store) ReadPanelOverview(ctx context.Context) (MonitoringOverview, error) {
+	return s.readMonitoringOverview(ctx, true)
+}
+
+func (s *Store) readMonitoringOverview(ctx context.Context, board bool) (MonitoringOverview, error) {
 	var out MonitoringOverview
 	tx, at, err := beginBrowse(ctx, s)
 	if err != nil {
@@ -112,7 +127,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.incidents", err)
 	}
 
-	err = s.overviewConnectionCounts(ctx, tx, &out)
+	err = s.overviewConnectionCounts(ctx, tx, &out, board)
 	if err != nil {
 		return MonitoringOverview{}, diagnostic.Wrap("monitoring.overview.connections", err)
 	}
@@ -163,11 +178,15 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.Fleet, err = s.readMonitoringFleetFrom(ctx, tx, at, BrowseQuery{Limit: s.operatingDefaults().NodePreview}, nil)
+	out.Fleet, err = s.monitoringFleetSnapshot(ctx, tx, at, BrowseQuery{Limit: s.operatingDefaults().NodePreview}, nil, board)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	out.NodeRates, err = s.pageRates(ctx, tx, at, out.Fleet.Summary.Preview, nil, &out.Fleet)
+	visible := out.Fleet.Summary.Preview
+	if board {
+		visible = out.Fleet.Nodes.Items
+	}
+	out.NodeRates, err = s.pageRates(ctx, tx, at, visible, nil, &out.Fleet)
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
@@ -178,7 +197,7 @@ func (s *Store) ReadMonitoringOverview(ctx context.Context) (MonitoringOverview,
 }
 
 // Use the catalog's retirement decision, including verified removals.
-func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *MonitoringOverview) error {
+func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *MonitoringOverview, board bool) error {
 	kinds, progress := map[string]int64{}, map[string]int64{}
 	var members [][]CreationPairMember
 	var tiles []OverviewConnectionTile
@@ -187,9 +206,12 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 		if !c.Retired {
 			kinds[c.Kind]++
 			members = append(members, selected)
-			if int64(len(tiles)) < s.operatingDefaults().ConnectionPreview {
+			if board || int64(len(tiles)) < s.operatingDefaults().ConnectionPreview {
 				preview = append(preview, c)
 				tiles = append(tiles, OverviewConnectionTile{Kind: c.Kind, ID: c.ID, Name: c.Name, Path: strings.Join(c.Nodes, " ↔ "), Engine: strings.Join(c.Engines, " + ")})
+				if board {
+					tiles[len(tiles)-1].BoardNodes = c.Nodes
+				}
 			}
 			if c.Progress != nil {
 				progress[c.Progress.State]++
@@ -237,5 +259,8 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 	}
 	sort.Slice(workflowProgress, func(i, j int) bool { return workflowProgress[i].State < workflowProgress[j].State })
 	out.Connections, out.WorkflowProgress, out.ConnectionLifecycle, out.ConnectionPreview = connections, workflowProgress, lifecycle, tiles
+	if board {
+		return s.overviewServices(ctx, tx, out, members)
+	}
 	return nil
 }

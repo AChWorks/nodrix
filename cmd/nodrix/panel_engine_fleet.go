@@ -45,17 +45,32 @@ func (p *panel) loadEngineDiscovery(ctx context.Context, r *http.Request, v *pan
 	} else {
 		page, err = p.backup.store.ReadEngineDiscovery(ctx, q.Node, cursor, q.Limit)
 	}
-	if errors.Is(err, controller.ErrDenied) {
-		return
-	}
-	if err != nil {
+	var ids []string
+	if err == nil {
+		v.EngineDiscovery = &page
+		for _, row := range page.Items {
+			ids = append(ids, row.Node)
+		}
+		if page.NextCursor != "" {
+			values := r.URL.Query()
+			values.Set("discovery_cursor", page.NextCursor)
+			v.EngineDiscoveryNext = r.URL.Path + "?" + values.Encode()
+		}
+	} else if !errors.Is(err, controller.ErrDenied) {
 		v.EngineDiscoveryFailed = true
-		return
 	}
-	v.EngineDiscovery = &page
-	if page.NextCursor != "" {
-		values := r.URL.Query()
-		values.Set("discovery_cursor", page.NextCursor)
-		v.EngineDiscoveryNext = r.URL.Path + "?" + values.Encode()
+	// A resource reader may have no discovery grant. Resolve only names
+	// independently authorized for the rows that will actually be shown.
+	if v.InventoryView() != "discovery" {
+		if v.Human && v.HumanView != nil {
+			for _, row := range v.HumanView.Resources {
+				ids = append(ids, row.Node)
+			}
+		} else if v.Ops != nil {
+			for _, row := range v.Ops.Resources {
+				ids = append(ids, row.Node)
+			}
+		}
 	}
+	p.loadInventoryLabels(ctx, v, s, ids)
 }

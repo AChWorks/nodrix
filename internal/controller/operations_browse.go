@@ -206,14 +206,14 @@ func (q BrowseQuery) Values() url.Values {
 	return v
 }
 
-// BrowseStates returns accepted nonempty filters, including the jobs shortcut.
+// BrowseStates returns accepted nonempty filters, including the jobs shortcuts.
 func BrowseStates(kind string) []string {
 	if kind == "connections" {
 		return []string{"active", "retired", "all"}
 	}
 	states := []string{"queued", "dispatched", "verified", "rejected", "uncertain"}
 	if kind == "jobs" {
-		states = append(states, "attention")
+		states = append(states, "attention", "follow_up")
 	}
 	return states
 }
@@ -384,6 +384,9 @@ func (s *Store) listNodesFrom(ctx context.Context, tx pgx.Tx, at time.Time, q Br
 				rows.Close()
 				return out, err
 			}
+			if q.Search != "" && !matches && n.Metadata != nil {
+				matches = KnownNodeCountry(n.Metadata.Labels).Matches(q.Search)
+			}
 			if q.Search != "" && !matches {
 				if route := ReportedNodeRoute(n); route != nil {
 					matches = strings.Contains(strings.ToLower(route.Locator), strings.ToLower(q.Search))
@@ -539,7 +542,9 @@ func (s *Store) readOperationalJobs(ctx context.Context, tx pgx.Tx, q BrowseQuer
 	out := []OperationSummary{}
 	rows, err := tx.Query(ctx, `SELECT seq,id,node,resource,command->>'action',state,
         coalesce(command->>'writer_generation','')=$1,created_at,finished_at,coalesce(receipt->>'observed','')
-        FROM jobs WHERE ($2=0 OR seq<$2) AND ($3='' OR node=$3) AND ($4='' OR state=$4 OR ($4='attention' AND state IN ('uncertain','rejected')))
+        FROM jobs WHERE ($2=0 OR seq<$2) AND ($3='' OR node=$3) AND ($4='' OR state=$4
+          OR ($4='attention' AND state IN ('uncertain','rejected'))
+          OR ($4='follow_up' AND state IN ('queued','dispatched','uncertain','rejected')))
         AND ($10='' OR split_part(resource,':',1)=$10)
         AND ($8::timestamptz IS NULL OR created_at >= $8)
         AND ($9::timestamptz IS NULL OR created_at < $9)

@@ -138,6 +138,10 @@ func TestOverviewSeparatesObservedFailureFromRecordedLifecycle(t *testing.T) {
 	}
 	for _, lang := range []string{"en", "fa"} {
 		v := panelPresentationFixture(lang, "overview")
+		// The last action receipt can outlive both management contact and delivery.
+		v.Ops.MonitoringOverview.Contacts = []controller.OperationalCount{{State: "stale", Count: 2}}
+		v.Ops.MonitoringOverview.Connections = []controller.OperationalCount{{State: "group", Count: 1}}
+		v.Ops.MonitoringOverview.ConnectionLifecycle = []controller.OperationalCount{{State: "running", Count: 1}}
 		v.Ops.MonitoringOverview.ConnectionPreview = []controller.OverviewConnectionTile{
 			{State: "running", Delivery: "issue", NativeEvidence: []controller.ConnectionListMember{{State: "local_not_ready"}}},
 		}
@@ -145,7 +149,8 @@ func TestOverviewSeparatesObservedFailureFromRecordedLifecycle(t *testing.T) {
 		if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{panelText(lang, "ov_issues"), panelText(lang, "ov_recorded"), panelText(lang, "net_failed"), panelText(lang, "ov_on"), `data-local-ready="false"`} {
+		label := map[string]string{"en": "Tunnels last recorded as running", "fa": "تونل‌های فعال در آخرین ثبت"}[lang]
+		for _, want := range []string{label, panelText(lang, "ov_issues"), panelText(lang, "ov_recorded"), panelText(lang, "net_failed"), panelText(lang, "ov_on"), `data-local-ready="false"`} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("missing %q", want)
 			}
@@ -173,7 +178,7 @@ func TestOverviewSummaryPresentation(t *testing.T) {
 			t.Fatalf("%s overview should only link to the public check context", lang)
 		}
 		recent := strings.Index(b.String(), panelText(lang, "recent_operations"))
-		if recent < 0 || !strings.Contains(b.String()[recent:], `href="/operations"`) || !strings.Contains(b.String()[recent:], `href="/operations/new"`) {
+		if recent < 0 || !strings.Contains(b.String()[recent:], `href="/operations"`) || !strings.Contains(b.String()[recent:], `href="/operations/new?node="`) {
 			t.Fatalf("%s missing recent operations navigation", lang)
 		}
 		for _, want := range []string{`data-overview-management`, `3 / 6`, `contact=recent`, `state=active`, `data-overview-connections`, `data-overview-selected-traffic`, `800 bit/s`, `0 bit/s`, `1 / 1`, `data-overview-findings`, "finding-node", "finding-policy", "view=incidents&amp;state=active", panelText(lang, "overview_recorded_findings_notice")} {

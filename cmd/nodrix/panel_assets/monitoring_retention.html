@@ -1,16 +1,20 @@
 {{define "monitoring_retention"}}
-<div class="page-head section-head"><div><h1>{{t .Lang "monitoring_retention"}}</h1><p>{{t .Lang "telemetry_retention_scope"}}</p></div><a class="button" href="/monitoring">{{t .Lang "monitoring"}}</a></div>
+<div class="page-head section-head"><h1>{{t .Lang "nx_storage"}}</h1><a class="button" href="/storage#cleanup-preview">{{template "panel_icon" "search"}}{{t .Lang "cleanup_preview"}}</a></div>
+{{template "storage_tabs" .}}
 {{template "config_state" .}}
 {{with .TelemetryRetention}}
-<section class="card">
-<div class="section-head"><h2>{{t $.Lang "telemetry_configuration"}}</h2><strong data-telemetry-retention="{{.State}}">{{t $.Lang (printf "telemetry_retention_%s" .State)}}</strong></div>
+<section class="card admin-pack">
+<div class="section-head"><h2>{{template "panel_icon" "clock"}}{{t $.Lang "monitoring_retention"}}</h2><strong class="chip" data-telemetry-retention="{{.State}}">{{t $.Lang (printf "telemetry_retention_%s" .State)}}</strong></div>
+<p class="sub">{{t $.Lang "telemetry_retention_scope"}}</p>
 {{if eq .State "configured"}}
-<dl><dt>{{t $.Lang "telemetry_retention_max_age"}}</dt><dd><bdi>{{.MaxAge}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_interval"}}</dt><dd><bdi>{{.SweepInterval}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_batch"}}</dt><dd><bdi>{{.BatchRows}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_timeout"}}</dt><dd><bdi>{{.BatchTimeout}}</bdi></dd></dl>
+<dl class="admin-facts"><dt>{{t $.Lang "telemetry_retention_max_age"}}</dt><dd><bdi>{{.MaxAge}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_interval"}}</dt><dd><bdi>{{.SweepInterval}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_batch"}}</dt><dd><bdi>{{.BatchRows}}</bdi></dd><dt>{{t $.Lang "telemetry_retention_timeout"}}</dt><dd><bdi>{{.BatchTimeout}}</bdi></dd></dl>
 <p class="sub">{{t $.Lang "telemetry_retention_configured_notice"}}</p>
 {{end}}
+<div class="context-actions"><a href="/monitoring">{{t $.Lang "monitoring"}}</a><a href="/storage#backup-policies">{{t $.Lang "ds_policies"}}</a></div>
 </section>
 {{if $.ConfigWritable}}
-<section class="card"><h2>{{t $.Lang "monitoring_retention"}}</h2>
+<details class="card admin-pack" id="retention-settings" {{if or $.Error $.PolicyAttempt}}open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "admin_retention_editor"}}</summary>
 <p>{{t $.Lang "telemetry_retention_drain"}}</p>
 <form method="post" action="/monitoring/retention" class="fields busy-form" data-working="{{t $.Lang "working"}}">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="revision" value="{{$.Revision}}"><input type="hidden" name="mode" value="enable">
@@ -21,7 +25,7 @@
 <div class="context-actions"><button class="primary">{{t $.Lang "telemetry_retention_enable"}}</button></div>
 </form>
 {{if ne .State "disabled"}}<form method="post" action="/monitoring/retention" class="inline-form busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="revision" value="{{$.Revision}}"><input type="hidden" name="mode" value="disable"><button>{{t $.Lang "telemetry_retention_disable"}}</button></form>{{end}}
-</section>
+</details>
 {{end}}
 {{end}}
 {{end}}

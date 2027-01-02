@@ -7,35 +7,48 @@
 <link rel="stylesheet" href="/assets/login.css"><script src="/assets/login.js" defer></script>
 </head><body>{{template "login_screen" .}}
 {{else}}
-<link rel="stylesheet" href="/assets/panel.css"><script src="/assets/panel.js" defer></script>
+<link rel="stylesheet" href="/assets/panel.css">
+{{range connectionOptions "inventory" "monitor" "admin"}}<link rel="stylesheet" href="/assets/{{.}}.css">
+<script src="/assets/{{.}}.js" defer></script>
+{{end}}{{range connectionOptions "overview" "overview_board" "overview_charts"}}<link rel="stylesheet" href="/assets/{{.}}.css">
+{{end}}<script src="/assets/panel.js" defer></script>
 </head>
 <body{{if .ReadNavigation}} data-panel-view="{{if .Human}}human{{else if .Offline}}offline{{else}}owner{{end}}" data-nav-loading="{{t .Lang "nav_loading"}}" data-nav-error="{{t .Lang "nav_error"}}" data-nav-retry="{{t .Lang "nav_retry"}}" data-nav-discard="{{t .Lang "nav_discard"}}" data-nav-restore-error="{{t .Lang "nav_restore_error"}}" data-nav-restore-missing="{{t .Lang "nav_restore_missing"}}"{{end}}>
 <a class="skip" href="#main">{{t .Lang "workspace"}}</a>
-<header class="topbar">
-{{if .CSRF}}<button type="button" id="nav-toggle" class="nav-toggle" aria-expanded="false" aria-controls="navigation" hidden aria-label="{{t .Lang "menu"}}">{{template "panel_icon" "menu"}}</button>{{end}}
-<a class="brand" href="/">{{template "wordmark"}}</a>
-{{if .CSRF}}<span class="mode">{{if .Offline}}{{t .Lang "offline"}}{{else}}{{t .Lang "online"}}{{end}}</span>{{end}}
-<div class="top-actions"><div class="language-switch" role="group" aria-label="{{t .Lang "language"}}">{{if .ViewState}}<form class="language-form" method="post" action="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="view_state" value="{{.ViewState}}"><input type="hidden" name="view_signature" value="{{.ViewSignature}}"><button type="submit" formaction="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}?lang=en" lang="en" aria-label="EN — English" aria-pressed="{{eq .Lang "en"}}">EN</button><button type="submit" formaction="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}?lang=fa" lang="fa" aria-label="FA — فارسی" aria-pressed="{{eq .Lang "fa"}}">FA</button></form>{{else}}<a href="{{.LanguageEN}}" lang="en" aria-label="EN — English" {{if eq .Lang "en"}}aria-current="true"{{end}}>EN</a><a href="{{.LanguageFA}}" lang="fa" aria-label="FA — فارسی" {{if eq .Lang "fa"}}aria-current="true"{{end}}>FA</a>{{end}}</div><button id="theme" type="button" aria-label="{{t .Lang "theme"}}">{{template "panel_icon" "theme"}}</button>{{if .CSRF}}<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="quiet">{{t .Lang "logout"}}</button></form>{{end}}</div>
+{{$sections := .ShellSections}}
+<header class="topbar" data-panel-navigation>
+{{if .CSRF}}<button type="button" id="nav-toggle" class="nav-toggle" aria-expanded="false" aria-controls="navigation" hidden aria-label="{{t .Lang "menu"}}" data-expand="{{t .Lang "nx_expand"}}" data-collapse="{{t .Lang "nx_collapse"}}">{{template "panel_icon" "menu"}}{{template "panel_icon" "pane"}}</button>{{end}}
+<a class="brand" href="/" aria-label="NODRIX">{{template "wordmark"}}</a>
+{{if .CSRF}}
+<button class="nx-find" type="button" hidden data-directory="search" aria-haspopup="dialog" aria-label="{{t .Lang "nx_search"}}" aria-keyshortcuts="Control+k Meta+k">{{template "panel_icon" "search"}}<span>{{t .Lang "nx_find"}}</span><kbd dir="ltr">Ctrl K</kbd></button>
+<button class="nx-all" type="button" hidden data-directory="all" aria-haspopup="dialog" aria-label="{{t .Lang "nx_all"}}">{{template "panel_icon" "overview"}}<span>{{t .Lang "nx_all"}}</span></button>
+<dialog id="nx-directory" aria-labelledby="nx-directory-title" data-panel-navigation>
+  <div class="section-head"><h2 id="nx-directory-title" data-all="{{t .Lang "nx_all"}}" data-search="{{t .Lang "nx_search"}}">{{t .Lang "nx_all"}}</h2><button type="button" data-close-directory aria-label="{{t .Lang "nx_close"}}">{{template "panel_icon" "close"}}</button></div>
+  <label class="nx-query">{{template "panel_icon" "search"}}<input type="search" dir="auto" autocomplete="off" placeholder="{{t .Lang "nx_search_help"}}" aria-label="{{t .Lang "nx_search"}}"></label>
+  <div class="nx-results" role="status"></div>
+  <div class="nx-directory-grid">
+  {{range $sections}}<section><h3><a href="{{.URL}}" {{if .Searchable}}data-search-scope="{{.Icon}}"{{end}}>{{template "panel_icon" .Icon}}{{.Title}}</a></h3>
+  {{range .Children}}<a href="{{.URL}}">{{.Title}}</a>{{end}}</section>{{end}}</div>
+  <p class="empty" role="status" hidden>{{t .Lang "nx_no_pages"}}</p>
+</dialog>
+{{if .Offline}}<span class="mode">{{t .Lang "offline"}}</span>{{end}}
+{{end}}
+<div class="top-actions"><div class="language-switch" role="group" aria-label="{{t .Lang "language"}}">{{if .ViewState}}<form class="language-form" method="post" action="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="view_state" value="{{.ViewState}}"><input type="hidden" name="view_signature" value="{{.ViewSignature}}"><button type="submit" formaction="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}?lang=en" lang="en" aria-label="EN — English" aria-pressed="{{eq .Lang "en"}}">{{template "panel_icon" "globe"}}English</button><button type="submit" formaction="{{if .Human}}/human/catalog-language{{else}}/view-language{{end}}?lang=fa" lang="fa" aria-label="FA — فارسی" aria-pressed="{{eq .Lang "fa"}}">{{template "panel_icon" "globe"}}فارسی</button></form>{{else}}<a href="{{.LanguageEN}}" lang="en" aria-label="EN — English" {{if eq .Lang "en"}}aria-current="true"{{end}}>{{template "panel_icon" "globe"}}English</a><a href="{{.LanguageFA}}" lang="fa" aria-label="FA — فارسی" {{if eq .Lang "fa"}}aria-current="true"{{end}}>{{template "panel_icon" "globe"}}فارسی</a>{{end}}</div><button id="theme" hidden type="button" aria-label="{{t .Lang "theme"}}">{{template "panel_icon" "theme"}}</button>
+{{if and .CSRF (not .Offline) (not .Human)}}<a class="nx-alerts" href="/monitoring?view=incidents&amp;state=active" aria-label="{{t .Lang "nx_incidents"}}{{if and .Ops .Ops.MonitoringOverview}} · {{.Ops.MonitoringOverview.RecordedFindings}}{{end}}">{{template "panel_icon" "bell"}}{{if and .Ops .Ops.MonitoringOverview .Ops.MonitoringOverview.RecordedFindings}}<bdi>{{.Ops.MonitoringOverview.RecordedFindings}}</bdi>{{end}}</a>{{end}}</div>
 </header>
 <div class="layout">
-{{if .CSRF}}<dialog id="nav-drawer" aria-label="{{t .Lang "menu"}}">
-<div class="section-head">{{template "wordmark"}}<button type="button" data-close-nav>{{t .Lang "close_navigation"}}</button></div>
-</dialog><aside id="navigation" data-panel-navigation>
+{{if .CSRF}}<dialog id="nav-drawer" aria-label="{{t .Lang "menu"}}"><div class="section-head">{{template "wordmark"}}<button type="button" data-close-nav aria-label="{{t .Lang "close_navigation"}}">{{template "panel_icon" "close"}}</button></div></dialog>
+<aside id="navigation" data-panel-navigation>
+<a class="nx-home" href="/" aria-label="NODRIX">{{template "wordmark"}}</a>
 <nav aria-label="{{t .Lang "menu"}}">
-<span class="nav-caption">{{t .Lang "workspace"}}</span>
-{{if .Human}}{{with .HumanView}}{{if .CanNodes}}<a href="/human/nodes" {{if or (eq $.Page "human_nodes") (eq $.Page "human_node")}}aria-current="page"{{end}}>{{template "panel_icon" "nodes"}}{{t $.Lang "fleet_nodes"}}</a>{{end}}{{if or .CanConnections .CanConnectionNew .CanResources .CanEngineDiscovery .CanServices .CanServiceSave}}<a href="{{if .CanConnections}}/human/connections{{else if .CanConnectionNew}}/human/connections/new{{else if or .CanResources .CanEngineDiscovery}}/human/resources{{else if .CanServices}}/human/services{{else}}/human/services/edit{{end}}" {{if or (eq $.Page "connections") (eq $.Page "connection_new") (eq $.Page "connection_detail") (eq $.Page "human_resources") (eq $.Page "diagnosis") (eq $.Page "services") (eq $.Page "service_edit")}}aria-current="page"{{end}}>{{template "panel_icon" "connectivity"}}{{t $.Lang "connectivity"}}</a>{{end}}{{if .CanMonitoring}}<a href="/human/monitoring" {{if eq $.Page "monitoring"}}aria-current="page"{{end}}>{{template "panel_icon" "monitoring"}}{{t $.Lang "monitoring"}}</a>{{end}}{{if .CanJobs}}<a href="/human/jobs" {{if or (eq $.Page "human_jobs") (eq $.Page "human_job")}}aria-current="page"{{end}}>{{template "panel_icon" "operations"}}{{t $.Lang "operations"}}</a>{{end}}{{end}}<a href="/human/settings" {{if eq .Page "human_settings"}}aria-current="page"{{end}}>{{template "panel_icon" "settings"}}{{t .Lang "settings"}}</a>{{else}}
-{{if not .Offline}}<a href="/overview" {{if eq .Page "overview"}}aria-current="page"{{end}}>{{template "panel_icon" "overview"}}{{t .Lang "overview"}}</a>
-<a href="/nodes" {{if or (eq .Page "nodes") (eq .Page "node") (eq .Page "node_management") (eq .Page "capabilities") (eq .Page "register") (eq .Page "node_add") (eq .Page "onboarding_catalog") (eq .Page "onboarding_detail") (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline")}}aria-current="page"{{end}}>{{template "panel_icon" "nodes"}}{{t .Lang "fleet_nodes"}}</a>
-<a href="/connectivity/connections" {{if or (eq .Page "connections") (eq .Page "connection_new") (eq .Page "connection_detail") (eq .Page "connectivity") (eq .Page "services") (eq .Page "service_edit") (eq .Page "frp_registration") (eq .Page "path_runs") (eq .Page "path_new") (eq .Page "path_detail")}}aria-current="page"{{end}}>{{template "panel_icon" "connectivity"}}{{t .Lang "connectivity"}}</a>
-<a href="/monitoring" {{if or (eq .Page "monitoring") (eq .Page "diagnosis") (eq .Page "monitoring_collection") (eq .Page "monitoring_retention") (eq .Page "reachability") (eq .Page "probe_detail") (eq .Page "probe_definitions") (eq .Page "probe_definition") (eq .Page "probe_definition_form")}}aria-current="page"{{end}}>{{template "panel_icon" "monitoring"}}{{t .Lang "monitoring"}}</a>
-<a href="/operations" {{if or (eq .Page "operations") (eq .Page "job") (eq .Page "operation_new")}}aria-current="page"{{end}}>{{template "panel_icon" "operations"}}{{t .Lang "operations"}}</a>{{end}}
-{{if not .Offline}}<span class="nav-caption nav-group">{{t .Lang "ui_administration"}}</span>{{end}}
-<a href="{{if .Offline}}/restore{{else}}/backups{{end}}" {{if or (eq .Page "backups") (eq .Page "backup") (eq .Page "schedules") (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}}aria-current="page"{{end}}>{{template "panel_icon" "backup"}}{{t .Lang "backup_recovery"}}</a>
-<a href="/storage" {{if eq .Page "storage"}}aria-current="page"{{end}}>{{template "panel_icon" "storage"}}{{t .Lang "storage"}}</a>
-<a href="/settings" {{if or (eq .Page "settings") (eq .Page "settings_management") (eq .Page "settings_access") (eq .Page "settings_alerts") (eq .Page "settings_updates") (eq .Page "human_settings")}}aria-current="page"{{end}}>{{template "panel_icon" "settings"}}{{t .Lang "settings"}}</a>
-{{end}}</nav><div class="owner-label"><span class="avatar" aria-hidden="true">{{template "panel_icon" "account"}}</span><span><small>{{if .Human}}{{t .Lang "human_account"}}{{else}}{{t .Lang "owner"}}{{end}}</small><bdi>{{.Owner}}</bdi></span></div>
-</aside>{{end}}
-<main id="main" data-panel-navigation{{with .Timers.Effective}} data-overview-refresh-ms="{{.OverviewRefreshMS}}" data-connection-refresh-ms="{{.ConnectionRefreshMS}}" data-connection-timeout-ms="{{.ConnectionTimeoutMS}}"{{end}} class="{{if or (eq .Page "node_add") (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline") (eq .Page "register") (eq .Page "connection_new") (eq .Page "operation_new") (eq .Page "service_edit") (eq .Page "probe_definition_form") (eq .Page "path_new")}}focused-page{{end}}">
+{{range $sections}}{{if .Group}}<span class="nav-caption">{{.Group}}</span>{{end}}
+<a href="{{.URL}}" title="{{.Title}}" aria-label="{{.Title}}" {{if .Active}}aria-current="page"{{end}}>{{template "panel_icon" .Icon}}<span>{{.Title}}</span></a>
+{{end}}</nav>
+<details class="owner-label">
+<summary aria-label="{{.Owner}} · {{t .Lang "logout"}}"><span class="avatar" aria-hidden="true">{{template "panel_icon" "account"}}</span><span><bdi>{{.Owner}}</bdi><small>{{if .Human}}{{t .Lang "human_account"}}{{else}}{{t .Lang "owner"}}{{end}}</small></span>{{template "panel_icon" "chevron-down"}}</summary>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit" class="quiet">{{t .Lang "logout"}}</button></form>
+</details></aside>{{end}}
+<main id="main" data-chart-one="{{t .Lang "nx_one_node"}}" data-chart-many="{{t .Lang "nx_many_nodes"}}" data-panel-navigation{{with .Timers.Effective}} data-overview-refresh-ms="{{.OverviewRefreshMS}}" data-connection-refresh-ms="{{.ConnectionRefreshMS}}" data-connection-timeout-ms="{{.ConnectionTimeoutMS}}"{{end}}>
 {{template "panel_error" .}}
 {{with .PolicyAttempt}}<section class="card"><h2>{{t $.Lang "policy_attempt"}}</h2><p>{{if .SameRevision}}{{t $.Lang "policy_attempt_retained"}}{{else}}{{t $.Lang "policy_attempt_stale"}}{{end}}</p>{{if .ID}}<p><bdi>{{.ID}}</bdi></p>{{end}}{{if not .SameRevision}}<dl>{{range $k,$v := .Fields}}<dt><bdi>{{$k}}</bdi></dt><dd><bdi>{{$v}}</bdi></dd>{{end}}</dl>{{end}}{{if eq .Section "backup_deliveries"}}<p class="sub">{{t $.Lang "policy_attempt_sensitive"}}</p>{{end}}</section>{{end}}
 {{if .Notice}}<div class="alert success" id="operation-notice" tabindex="-1" role="status"><strong>✓ {{.Notice}}</strong>{{if .NoticeID}}<small class="sub"><bdi class="mono">{{.NoticeID}}</bdi></small>{{end}}</div>{{end}}
@@ -73,13 +86,13 @@
 <button type="button" hidden>{{t .Lang "next_page"}}</button>
 </div>
 </template>
+<template id="tabs-toggle"><button class="tabs-toggle" type="button" data-expand="{{t .Lang "nx_expand_tabs"}}" data-collapse="{{t .Lang "nx_collapse_tabs"}}" hidden aria-expanded="false">{{template "panel_icon" "chevron-down"}}</button></template>
 </main></div>
 {{end}}
 </body></html>
-{{define "wordmark"}}<span class="wordmark" dir="ltr"><svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#103847"/><path d="M8 23V9l16 14V9" fill="none" stroke="#5df0c6" stroke-width="4" stroke-linejoin="round"/></svg>NODRIX</span>{{end}}
+{{define "wordmark"}}<span class="wordmark"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#36d9b4"/><path d="M6 24V8h4l12 10V8h4v16h-4L10 14v10Z" fill="#102536"/></svg><bdi dir="ltr">NODRIX</bdi></span>{{end}}
 {{define "panel_error"}}{{if .Error}}<div class="alert error" id="panel-error" tabindex="-1" role="alert"><strong>{{t .Lang "failed"}}</strong>{{if .ErrorGuidance}}<p>{{.ErrorGuidance}}</p>{{end}}<p dir="auto">{{.Error}}</p><small>{{t .Lang "reference"}}: <bdi>{{.RequestID}}</bdi></small></div>{{end}}{{end}}
 
-{{define "tabs"}}<nav class="tabs" aria-label="{{t .Lang "backup_recovery"}}"><a href="/backups" {{if or (eq .Page "backups") (eq .Page "backup")}}aria-current="page"{{end}}>{{t .Lang "backups"}}</a>{{if not .Offline}}<a href="/schedules" {{if eq .Page "schedules"}}aria-current="page"{{end}}>{{t .Lang "schedules"}}</a>{{end}}<a href="/restore" {{if or (eq .Page "restore") (eq .Page "import") (eq .Page "plan")}}aria-current="page"{{end}}>{{t .Lang "restore"}}</a></nav>{{end}}
 {{define "config_state"}}{{if .ConfigError}}<p class="alert" dir="auto">{{.ConfigError}}</p>{{end}}{{range .SettingsErrors}}<p class="alert error" dir="auto">{{.}}</p>{{end}}{{end}}
 
 {{define "findings"}}{{with .Report}}<section class="card"><h2>{{t $.Lang "findings"}}</h2>{{range $i,$f := .Findings}}<div class="record" id="finding-{{$i}}"><div class="section-head"><bdi dir="auto">{{t $.Lang .Scope}}</bdi><span class="status s-{{.State}}">{{status $.Lang .State}}</span></div><p dir="auto">{{findingAction $.Lang .Action}}</p>{{if .Stage}}<small><bdi>{{.Stage}} · {{.Class}} {{.SQLState}}</bdi></small>{{end}}</div>{{else}}<p>{{t $.Lang "no_findings"}}</p>{{end}}</section>{{end}}{{end}}
@@ -97,6 +110,5 @@
 {{define "backup_storage_reading"}}<div class="storage-reading">{{if and .partial (eq .files 0)}}{{t .lang "unknown"}}{{else}}<bdi>{{bytes .value}}</bdi>{{if ge .value 1000}}<small class="sub"><bdi>{{.value}} B</bdi></small>{{end}}{{if gt .files 0}}{{template "storage_meter" .}}{{end}}{{end}}</div>{{end}}
 
 
-{{define "settings_tabs"}}{{if and (not .Human) (not .Offline)}}<nav class="tabs" data-settings-navigation aria-label="{{t .Lang "settings"}}"><a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>{{t .Lang "ui_settings_general"}}</a><a href="/settings/updates"{{if eq .Page "settings_updates"}} aria-current="page"{{end}}>{{t .Lang "settings_updates"}}</a><a href="/settings/alerts"{{if eq .Page "settings_alerts"}} aria-current="page"{{end}}>{{t .Lang "settings_alerts"}}</a><a href="/settings/management"{{if eq .Page "settings_management"}} aria-current="page"{{end}}>{{t .Lang "management"}}</a><a href="/settings/users"{{if eq .Page "human_settings"}} aria-current="page"{{end}}>{{t .Lang "human_users"}}</a><a href="/settings/access"{{if eq .Page "settings_access"}} aria-current="page"{{end}}>{{t .Lang "settings_access"}}</a></nav>{{end}}{{end}}
 
 {{define "catalog_search"}}<span class="catalog-search"><input type="search" name="q" value="{{.}}" dir="auto">{{template "panel_icon" "search"}}</span>{{end}}

@@ -102,6 +102,9 @@ scoped and script-free paths. Keep shop, billing and bot workflows separate.
 - Use shared controls, icons, typography and spacing across English LTR
   and Persian RTL, light and dark themes, desktop, tablet and mobile.
   Keep side navigation at inline start with an accessible mobile menu.
+  Fill the available viewport width on all pages, including sign-in,
+  enrollment and nested workflows. Preserve consistent gutters as the
+  sidebar expands or collapses. Keep individual forms and dialogs readable.
   Retain sign-in labels inside empty fields, on the border while focused
   or filled, and associated with their controls in all states.
 - Pair country flags with readable locations and stable node IDs.

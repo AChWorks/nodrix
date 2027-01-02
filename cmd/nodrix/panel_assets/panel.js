@@ -538,7 +538,9 @@ function bindNodePickers(listen, signal) {
           const button = document.createElement("button");
           button.type = "button";
           button.dataset.nodeChoice = id;
-          button.textContent = typeof item === "string" ? id : id+" — "+item.resource;
+          button.textContent = typeof item === "string"
+            ? (page.labels && Object.hasOwn(page.labels,id) ? page.labels[id] : id)
+            : id+" — "+item.resource;
           button.dir = "auto";
           if (id === value.value) button.setAttribute("aria-current","true");
           if (single) {
@@ -652,6 +654,52 @@ function fragmentTarget(hash) {
   try { return document.getElementById(decodeURIComponent(hash.slice(1))); }
   catch (_) { return null; }
 }
+// Keep the native links and fragment navigation intact. On a narrow row
+// the last control opens the full list in place, including offscreen links.
+function bindTabOverflow(main, listen, signal) {
+  const prototype=main.querySelector("#tabs-toggle");
+  if (!prototype) return;
+  for (const nav of main.querySelectorAll("nav.tabs")) {
+    const links=[...nav.querySelectorAll(":scope > a")];
+    if (links.length < 2) continue;
+    const toggle=nav.querySelector(".tabs-toggle") || prototype.content.firstElementChild.cloneNode(true);
+    if (!toggle.isConnected) nav.append(toggle);
+    const expand=open=>{
+      nav.classList.toggle("tabs-expanded",open);
+      toggle.setAttribute("aria-expanded",String(open));
+      toggle.title=open ? toggle.dataset.collapse : toggle.dataset.expand;
+      toggle.setAttribute("aria-label",toggle.title);
+      const current=nav.querySelector("a[aria-current]");
+      if (!open && current) revealCurrentTab(current);
+    };
+    const measure=()=>{
+      const visible=links.filter(a=>a.offsetWidth);
+      const gap=parseFloat(getComputedStyle(nav).columnGap)||0;
+      const width=visible.reduce((w,a)=>w+a.getBoundingClientRect().width,0)+gap*(visible.length-1);
+      toggle.hidden=width<=nav.clientWidth+0.5;
+      expand(!toggle.hidden && nav.classList.contains("tabs-expanded"));
+    };
+    listen(toggle,"click",()=>expand(!nav.classList.contains("tabs-expanded")));
+    listen(nav,"keydown",e=>{
+      if (e.key==="Escape" && nav.classList.contains("tabs-expanded")) {
+        expand(false);
+        toggle.focus({preventScroll:true});
+      }
+    });
+    measure();
+    const resize=new ResizeObserver(measure);
+    for(const el of [nav,...links]) resize.observe(el);
+    signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
+  }
+}
+function revealCurrentTab(active) {
+  const tablist = active.closest("nav.tabs");
+  if (!tablist || tablist.scrollWidth<=tablist.clientWidth) return;
+  const end=tablist.querySelector(".tabs-toggle")?.offsetWidth || 0;
+  const offset=getComputedStyle(tablist).direction==="rtl" ? end : 0;
+  tablist.scrollLeft += active.getBoundingClientRect().left - tablist.getBoundingClientRect().left
+    - offset - (tablist.clientWidth-end-active.offsetWidth)/2;
+}
 function bindDetailViews(listen) {
   const views=[];
   for (const root of document.querySelectorAll("[data-detail-views]")) {
@@ -666,7 +714,10 @@ function bindDetailViews(listen) {
     const activate=panel=>{
       for(const p of panels) p.hidden=!!panel && p!==panel;
       for(const a of links) {
-        if(panel && panelFor(a.hash)===panel) a.setAttribute("aria-current","location");
+        if(panel && panelFor(a.hash)===panel) {
+          a.setAttribute("aria-current","location");
+          revealCurrentTab(a);
+        }
         else a.removeAttribute("aria-current");
       }
     };
@@ -837,10 +888,97 @@ function bindDurationChoices(listen) {
   }
 }
 
+function bindSectionDirectory(listen) {
+  const dialog = document.getElementById("nx-directory");
+  if (!dialog || typeof dialog.showModal !== "function") return;
+  const query = dialog.querySelector("input");
+  const heading = dialog.querySelector("h2");
+  const results = dialog.querySelector(".nx-results");
+  const sections = [...dialog.querySelectorAll("section")];
+  const scopes = [...dialog.querySelectorAll("[data-search-scope]")];
+  const fold = text => text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک").replace(/[\s\u200c]+/g," ");
+  function filter() {
+    const term = query.value.trim(), pattern = fold(term);
+    for (const section of sections) {
+      const parent = section.querySelector("h3 a");
+      const all = fold(parent.textContent).includes(pattern);
+      // Keep a matching child's group heading, but skip its unrelated link.
+      parent.toggleAttribute("data-group-only", !all);
+      for (const a of section.querySelectorAll(":scope > a"))
+        a.hidden = !all && !fold(a.textContent).includes(pattern);
+      section.hidden = !all && !section.querySelector(":scope > a:not([hidden])");
+    }
+    dialog.querySelector(".empty").hidden = sections.some(s=>!s.hidden);
+    // Submit only to the chosen authorized inventory. Do not broadcast
+    // keystrokes or put an unsubmitted search term in persistent storage.
+    results.replaceChildren();
+    if (term) for (const link of scopes) {
+      const url = new URL(link.href);
+      url.searchParams.set("q",term);
+      const choice = document.createElement("a");
+      choice.href = url.href;
+      const value = document.createElement("bdi");
+      value.textContent = term;
+      choice.append(link.textContent.trim()+" · ",value);
+      results.append(choice);
+    }
+  }
+  function open(mode) {
+    if (dialog.open || document.querySelector("dialog[open]")) return;
+    query.value="";
+    heading.textContent=heading.dataset[mode];
+    filter();
+    dialog.showModal();
+    dialog.scrollTop=0;
+    query.focus({preventScroll:true});
+  }
+  for (const b of document.querySelectorAll("[data-directory]")) {
+    b.hidden=false;
+    listen(b,"click",()=>open(b.dataset.directory));
+  }
+  listen(document,"keydown",event=>{
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==="k" && !event.isComposing) {
+      event.preventDefault();
+      open("search");
+    }
+  });
+  listen(dialog,"click",event=>{
+    if (event.target.closest("a,[data-close-directory]")) dialog.close();
+    if (event.target!==dialog) return;
+    const box=dialog.getBoundingClientRect();
+    if (event.clientX<box.left || event.clientX>box.right || event.clientY<box.top || event.clientY>box.bottom) dialog.close();
+  });
+  listen(dialog,"close",()=>{ query.value=""; results.replaceChildren(); });
+  listen(query,"input",filter);
+  listen(query,"keydown",event=>{
+    if (event.key==="Escape" && !event.isComposing) {
+      event.preventDefault();
+      dialog.close();
+      return;
+    }
+    if (event.isComposing) return;
+    if (event.key==="ArrowDown" || event.key==="Enter") {
+      const first=dialog.querySelector("section:not([hidden]) a:not([hidden],[data-group-only])") || results.firstChild;
+      if (first) {
+        event.preventDefault();
+        if (event.key==="Enter") first.click();
+        else first.focus();
+      }
+    }
+  });
+}
+
+
 function bindPanelView() {
   viewBindings?.abort();
   viewBindings = new AbortController();
   const listen = (element, event, handler) => element?.addEventListener(event, handler, {signal:viewBindings.signal});
+  bindSectionDirectory(listen);
+  const main = document.getElementById("main");
+  window.nxInventory?.(main, viewBindings.signal);
+  window.nxAdmin?.(main, viewBindings.signal);
+  window.nxMonitor?.(main, viewBindings.signal);
+  bindTabOverflow(main,listen,viewBindings.signal);
   bindDurationChoices(listen);
   bindFieldDescriptions(document);
   bindConnectionUpdates(viewBindings.signal);
@@ -883,7 +1021,9 @@ function bindPanelView() {
     root.dataset.theme = dark ? "light" : "dark";
     try { localStorage.setItem("nodrix-theme", root.dataset.theme); } catch (_) {}
   };
-  listen(document.getElementById("theme"), "click", changeTheme);
+  const theme = document.getElementById("theme");
+  if (theme) theme.hidden = false;
+  listen(theme, "click", changeTheme);
   const localTheme = document.querySelector("[data-settings-theme]");
   if (localTheme) {
     localTheme.hidden = false;
@@ -895,15 +1035,32 @@ function bindPanelView() {
   // Move the same authorized links into the modal. With no dialog support
   // (or no script) the ordinary inline navigation stays available.
   if (nav && toggle && drawer && typeof drawer.showModal === "function") {
-    const mobile = matchMedia("(max-width: 800px)");
+    const mobile = matchMedia("(max-width: 1080px)");
+    const menuLabel = drawer.getAttribute("aria-label");
+    let compact = false;
+    try { compact = localStorage.getItem("nodrix-compact") === "true"; } catch (_) {}
+    function syncMenu() {
+      document.documentElement.dataset.compact=String(compact);
+      toggle.setAttribute("aria-expanded",String(mobile.matches ? drawer.open : !compact));
+      toggle.setAttribute("aria-controls",mobile.matches?"nav-drawer":"navigation");
+      toggle.setAttribute("aria-label",mobile.matches?menuLabel:compact?toggle.dataset.expand:toggle.dataset.collapse);
+      if (mobile.matches) toggle.setAttribute("aria-haspopup","dialog");
+      else toggle.removeAttribute("aria-haspopup");
+    }
     function dismiss() {
       if (drawer.open) drawer.close();
       if (nav.parentElement === drawer) drawer.after(nav);
       nav.dataset.open = "false";
-      toggle.setAttribute("aria-expanded","false");
+      syncMenu();
     }
     listen(toggle,"click", () => {
-      if (!mobile.matches || drawer.open) return;
+      if (!mobile.matches) {
+        compact = !compact;
+        try { localStorage.setItem("nodrix-compact",String(compact)); } catch (_) {}
+        syncMenu();
+        return;
+      }
+      if (drawer.open) return;
       drawer.append(nav);
       nav.dataset.open = "true";
       toggle.setAttribute("aria-expanded","true");
@@ -918,8 +1075,7 @@ function bindPanelView() {
     });
     listen(mobile,"change",dismiss);
     viewBindings.signal.addEventListener("abort",dismiss,{once:true});
-    toggle.setAttribute("aria-haspopup","dialog");
-    toggle.setAttribute("aria-controls","nav-drawer");
+    syncMenu();
     toggle.hidden = false;
     nav.dataset.navEnhanced = "true";
   }
@@ -1807,7 +1963,7 @@ function enableReadNavigation() {
   }
   function markEdited(form) {
     if (!form?.closest("main")) return;
-    if (form.method.toLowerCase()==="post" || form.matches("[data-connection-selection]")) {
+    if (formMethod(form)==="post" || form.matches("[data-connection-selection]")) {
       if (changed(form)) {
         if (!dirty.size) addEventListener("beforeunload",beforeUnload);
         dirty.add(form);
@@ -1841,6 +1997,12 @@ function enableReadNavigation() {
   }
   // Named controls (e.g. the SSH retry's hidden action) can shadow
   // form.action. Resolve the actual native destination attributes instead.
+  // method and target are also valid control names (the public-check
+  // filter is named "method"). Read attributes consistently for drafts
+  // and submissions so native and enhanced navigation agree.
+  function formMethod(form, submitter) {
+    return (submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "get").toLowerCase();
+  }
   function formDestination(form, submitter) {
     return eligibleURL((submitter?.getAttribute("formaction") ?? form.getAttribute("action")) || activeURL);
   }
@@ -2084,8 +2246,8 @@ function enableReadNavigation() {
   document.addEventListener("submit",event=>{
     const form=event.target, submitter=event.submitter;
     if(!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
-    const method=(submitter?.getAttribute("formmethod") || form.method).toLowerCase();
-    const target=submitter?.getAttribute("formtarget") || form.target;
+    const method=formMethod(form,submitter);
+    const target=submitter?.getAttribute("formtarget") ?? form.getAttribute("target");
     if(target && target!=="_self") return;
     if(managed && method==="get" && form.closest("[data-panel-navigation]") && !form.hasAttribute("data-native-navigation")) {
       const url=formDestination(form,submitter);
@@ -2179,13 +2341,109 @@ function enableReadNavigation() {
 }
 enableReadNavigation();
 
+// Raw traffic uses bytes per second. Show an explicit axis unit whenever
+// current and historical rates have different scales or coverage.
+function overviewLegend(card, peak) {
+  const labels=[...card.querySelectorAll("[data-rate]")];
+  const rate=el=>Number(el.dataset.rate)*8;
+  const units=["bps","Kbps","Mbps","Gbps","Tbps"];
+  const powerFor=value=>Math.max(0,Math.min(units.length-1,Math.floor(Math.log10(value||1)/3)));
+  const power=powerFor(peak || Math.max(0,...labels.map(el=>rate(el)||0)));
+  const scale=1000**power, unit=units[power];
+  let showUnit=false;
+  for(const el of labels) {
+    const bits=rate(el);
+    if(!Number.isFinite(bits) || !el.dataset.rate) {
+      showUnit=true;
+      continue;
+    }
+    const index=bits/scale>=1000 || (bits && bits/scale<.01) ? powerFor(bits) : power;
+    if(index!==power) showUnit=true;
+    const v=bits/(1000**index), suffix=document.createElement("small");
+    suffix.textContent=units[index];
+    el.replaceChildren(v>0 && v<.1?String(Number(v.toPrecision(2))):v.toFixed(1)," ",suffix);
+  }
+  const step=10**Math.floor(Math.log10((peak||scale)/4));
+  const max=4*step*Math.ceil((peak||scale)/(4*step));
+  const digits=[.25,.5,.75,1].map(f=>String(Number((max*f/scale).toPrecision(3))).length);
+  return {max,scale,unit,showUnit,left:Math.max(showUnit?48:33,9+6*Math.max(...digits))};
+}
+
+function overviewFills(add,top,bottom) {
+  const defs=add("defs",{});
+  const gap=add("pattern",{id:"ov-gap",width:5,height:5,patternUnits:"userSpaceOnUse"},defs);
+  add("line",{x1:0,y1:5,x2:5,y2:0,stroke:"var(--muted)",opacity:.18},gap);
+  for (const [idx,color] of ["var(--series-ingress)","var(--series-egress)"].entries()) {
+    const gradient=add("linearGradient",{id:"ov-fill-"+(idx+1),x1:0,x2:0,y1:top,y2:bottom,gradientUnits:"userSpaceOnUse"},defs);
+    add("stop",{offset:0,"stop-color":color,"stop-opacity":.23},gradient);
+    add("stop",{offset:1,"stop-color":color,"stop-opacity":.015},gradient);
+  }
+}
+
+function overviewInspector(plot,{output,select,cursor,rows,byMinute,start,end,x,time,scale,unit}) {
+  const main=plot.closest("main"), labels=[...plot.closest("[data-overview-traffic]").querySelectorAll(".ov-rates strong span")];
+  plot.setAttribute("role","slider");
+  plot.setAttribute("aria-valuemin",0);
+  plot.setAttribute("aria-valuemax",end-start);
+  let minute=end;
+  const inspect=(at,visible=true)=>{
+    minute=Math.max(start,Math.min(end,at));
+    const row=rows[byMinute.get(minute)], cx=x(minute);
+    select(minute,row);
+    cursor.setAttribute("visibility",visible?"visible":"hidden");
+    const parts=[time(minute)+" UTC"];
+    if(row) {
+      labels.forEach((label,i)=>{
+        const rate=row[i+1]*8/scale;
+        parts.push(label.textContent.trim()+" "+(rate>0 && rate<.01?Number(rate.toPrecision(2)):rate.toFixed(2))+" "+unit);
+      });
+      const count=row.at(-1);
+      parts.push(count+" "+(count===1?main.dataset.chartOne:main.dataset.chartMany));
+    } else parts.push(plot.dataset.noSamples);
+    output.textContent=parts.join("\n");
+    plot.setAttribute("aria-valuenow",minute-start);
+    plot.setAttribute("aria-valuetext",parts.join(" · "));
+    output.hidden=!visible;
+    if (visible) {
+      const width=output.offsetWidth;
+      output.style.left=Math.max(0,cx+width+14>plot.clientWidth?cx-width-10:cx+10)+"px";
+    }
+  };
+  const hide=()=>inspect(end,false);
+  plot.tabIndex=0;
+  plot.onkeydown=e=>{
+    if (!["ArrowLeft","ArrowRight","Home","End","Escape"].includes(e.key)) return;
+    e.preventDefault();
+    if(e.key==="Escape") return hide();
+    inspect(e.key==="Home"?start:e.key==="End"?end:minute+(e.key==="ArrowLeft"?-1:1));
+  };
+  plot.onfocus=()=>{if(plot.matches(":focus-visible")) inspect(end);};
+  plot.onblur=hide;
+  const svg=plot.querySelector("svg");
+  svg.onpointerleave=e=>{if(e.pointerType==="mouse") hide();};
+  svg.onpointerdown=svg.onpointermove=e=>{
+    if (e.type==="pointermove" && e.pointerType!=="mouse") return;
+    const pos=e.clientX-svg.getBoundingClientRect().left;
+    inspect(start+Math.round((pos-x(start))*(end-start)/(x(end)-x(start))));
+  };
+  hide();
+}
+
 function overviewPlot(plot, period) {
+  const card = plot.closest("[data-overview-traffic]");
   plot.onfocus = plot.onkeydown = null;
+  if (card) {
+    plot.onblur = null;
+    for (const name of ["role","aria-valuemin","aria-valuemax","aria-valuenow","aria-valuetext"]) plot.removeAttribute(name);
+    card.querySelector("[data-rate-gap]").hidden = true;
+  }
   plot.removeAttribute("tabindex");
   const end = Math.floor(Number(plot.dataset.end)/60);
   const start = end - period + 1;
   const rows = plot.dataset.points.split(";").filter(Boolean)
     .map(row => row.split(",").map(Number)).filter(row => row[0]>=start && row[0]<=end);
+  const peak = card && Math.max(0,...rows.flatMap(r=>[r[1],r[2]]))*8;
+  const chartScale = card && overviewLegend(card, peak);
   if (!plot.dataset.points) return;
   const output = document.createElement("output");
   plot.replaceChildren(output);
@@ -2196,52 +2454,99 @@ function overviewPlot(plot, period) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
   svg.setAttribute("aria-hidden","true");
   plot.prepend(svg);
-  function add(tag, attrs) {
+  function add(tag, attrs, parent=svg) {
     const el = document.createElementNS(svg.namespaceURI,tag);
     for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
-    svg.append(el);
+    parent.append(el);
     return el;
   }
   const percent = plot.hasAttribute("data-percent");
-  const max = percent ? 100 : Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
-  const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
-  const unit = percent ? "%" : ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
-  const span = Math.max(1, plot.clientWidth - 54);
-  const x = t => 48+span*(t-start)/(period-1);
+  const max = card ? chartScale.max : percent ? 100 : Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
+  const scale = card ? chartScale.scale : max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
+  const unit = card ? chartScale.unit : percent ? "%" : ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
+  const height=Math.max(100,svg.clientHeight || 121), top=card?9:21, bottom=height-(card?24:25);
+  const left=card?chartScale.left:48;
+  const span = Math.max(1, plot.clientWidth - left - (card?17:6));
+  const x = t => left+span*(t-start)/(period-1);
   const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
   function label(x,y,value,anchor="start") {
     add("text",{x,y,"text-anchor":anchor}).textContent=value;
   }
-  label(0,10,unit);
-  for (const f of [0,.5,1]) {
-    const y = 94-72*f;
-    add("line",{x1:46,x2:x(end),y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
-    label(0,y+3,Number((max*f/scale).toPrecision(3)));
+  if (!card) label(0,10,unit);
+  else if (chartScale.showUnit) label(0,height-4,unit);
+  for (const f of (card?[0,.25,.5,.75,1]:[0,.5,1])) {
+    const y = bottom-(bottom-top)*f;
+    add("line",{x1:card?left:46,x2:x(end),y1:y,y2:y,stroke:card?"var(--line)":"currentColor",
+      opacity:card?1:.18,"stroke-dasharray":card?(f?"3 4":"none"):"3 3"});
+    label(card?left-7:0,y+3,Number((max*f/scale).toPrecision(3)),card?"end":"start");
   }
-  const ticks = Math.min(6, Math.max(2, Math.floor(span / 78)));
-  for(let i=0;i<=ticks;i++) {
+  const ticks = card ? (period===15?3:span<400?4:6) : Math.min(6, Math.max(1, Math.floor(span / 60)));
+  for(let i=span<54?ticks:0;i<=ticks;i++) {
     const t = start + Math.round((period-1)*i/ticks);
-    label(x(t),114,time(t),i===ticks?"end":"middle");
+    label(x(t),height-(card?4:6),time(t),!card && i===ticks?"end":"middle");
   }
-  // A change in sample coverage can masquerade as a sudden rate change.
+  const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
+  if (card) {
+    overviewFills(add,top,bottom);
+    // A missing receipt minute is not a zero or a membership change.
+    for (let t=start;t<=end;t++) {
+      if (byMinute.has(t)) continue;
+      const from=t;
+      while (t<end && !byMinute.has(t+1)) t++;
+      const a=x(Math.max(start,from-.5)), b=x(Math.min(end,t+.5));
+      add("rect",{x:a,y:top,width:b-a,height:bottom-top,fill:"url(#ov-gap)"});
+      card.querySelector("[data-rate-gap]").hidden=false;
+    }
+  }
+  // Close the shaded area separately for each uninterrupted sequence.
+  // Missing minutes and changes in reporting coverage are actual gaps.
   const contiguous = (a,b) => a && b && b[0]===a[0]+1 && a.at(-1)===b.at(-1);
+  const cursor=add("line",{y1:top,y2:bottom,stroke:"currentColor",opacity:.38,"stroke-dasharray":"3 3"});
+  const markers=[];
   for(const col of (percent ? [1] : [1,2])) {
-    const color = col===1 ? "var(--series-ingress)" : "var(--series-egress)";
-    let d="";
+    const color = percent ? "var(--metric-color,var(--series-ingress))" :
+      col===1 ? "var(--series-ingress)" : "var(--series-egress)";
+    const y = r=>bottom-(bottom-top)*r[col]*(percent ? 100 : 8)/max;
+    let d="", segment=[];
     rows.forEach((r,i)=>{
-      const cx=x(r[0]), cy=94-72*r[col]*(percent ? 100 : 8)/max;
-      d+=(contiguous(rows[i-1],r)?"L":"M")+cx+" "+cy;
-      if(!contiguous(rows[i-1],r) && !contiguous(r,rows[i+1]))
-        add("circle",{cx,cy,r:2,fill:color});
+      const cx=x(r[0]), cy=y(r);
+      d+=(segment.length?"L":"M")+cx+" "+cy;
+      segment.push(cx+","+cy);
+      if (contiguous(r,rows[i+1])) return;
+      if (segment.length===1) add("circle",{cx,cy,r:2,fill:color});
+      else {
+        const left=x(rows[i+1-segment.length][0]);
+        add("polygon",{points:[left+","+bottom,...segment,cx+","+bottom].join(" "),fill:card?"url(#ov-fill-"+col+")":color,"fill-opacity":card?1:.1});
+      }
+      segment=[];
     });
-    add("path",{d,fill:"none",stroke:color,"stroke-width":1.8});
+    add("path",{d,fill:"none",stroke:color,"stroke-width":card?(period>60?1.25:2.35):1.9,"stroke-linejoin":"round","stroke-linecap":card?"round":"butt"});
+    markers.push({dot:add("circle",{r:3.4,fill:color,stroke:"var(--surface)","stroke-width":1.5}),y});
+  }
+  const main=plot.closest("main");
+  const select=(minute,row)=>{
+    const cx=x(minute);
+    cursor.setAttribute("x1",cx);
+    cursor.setAttribute("x2",cx);
+    for (const {dot,y} of markers) {
+      dot.setAttribute("visibility",row?"visible":"hidden");
+      if (row) {
+        dot.setAttribute("cx",cx);
+        dot.setAttribute("cy",y(row));
+      }
+    }
+  };
+  if (card) {
+    overviewInspector(plot,{output,select,cursor,rows,byMinute,start,end,x,time,scale,unit});
+    return;
   }
   const show = r => {
-    if (percent) {
-      output.textContent=time(r[0])+" UTC · "+(r[1]*100).toFixed(1)+"% · "+r[2]+(r[2]===1?" node":" nodes");
-      return;
-    }
-    output.textContent=time(r[0])+" UTC · ↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit+" · "+r[3]+(r[3]===1?" node":" nodes");
+    select(r[0],r);
+    const count=r.at(-1);
+    const nodes=count+" "+(count===1?main.dataset.chartOne:main.dataset.chartMany);
+    const reading=percent ? (r[1]*100).toFixed(1)+"%" :
+      "↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit;
+    output.textContent=time(r[0])+" UTC · "+reading+" · "+nodes;
   };
   let index=rows.length-1;
   plot.tabIndex=0;
@@ -2251,13 +2556,14 @@ function overviewPlot(plot, period) {
     index=Math.max(0,Math.min(rows.length-1,index+(e.key==="ArrowLeft"?-1:1)));
     show(rows[index]);
   };
-  plot.onfocus=()=>{ if (!output.textContent) show(rows[index]); };
-  const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
+  plot.onfocus=()=>show(rows[index]);
+  svg.onpointerleave=()=>{ if (!plot.matches(":focus")) show(rows[rows.length-1]); };
   svg.onpointerdown=svg.onpointermove=e=>{
     const rect=svg.getBoundingClientRect(), pos=e.clientX-rect.left;
     const minute=start+Math.round((pos-48)*(period-1)/span);
     if (minute<start || minute>end) return show(rows[index]);
     if (!byMinute.has(minute)) {
+      select(minute,null);
       output.textContent=time(minute)+" UTC · "+plot.dataset.noSamples;
       return;
     }
@@ -2269,10 +2575,12 @@ function overviewPlot(plot, period) {
 
 function bindRateChart(root, signal) {
   let period = 60;
-  let plotWidth = 0;
+  let plotWidth = 0, plotHeight = 0;
+  const overview = root.hasAttribute("data-network-overview");
   const resize = new ResizeObserver(([entry])=>{
     const plot = entry.target;
-    if (!plot.isConnected || plotWidth === plot.clientWidth) return;
+    if (!plot.isConnected || (plotWidth===plot.clientWidth && (!overview || plotHeight===plot.clientHeight))) return;
+    plotHeight = plot.clientHeight;
     plotWidth = plot.clientWidth;
     overviewPlot(plot, period);
   });
@@ -2280,15 +2588,29 @@ function bindRateChart(root, signal) {
   return () => {
     resize.disconnect();
     const plot = root.querySelector(".ov-plot");
-    if (!plot || !plot.dataset.points) return;
+    if (!plot || (!plot.dataset.points && !overview)) return;
+    plotHeight = plot.clientHeight;
     plotWidth = plot.clientWidth;
     resize.observe(plot);
     const interval = root.querySelector("[data-period]");
     if (interval) {
       interval.value = String(period);
-      interval.hidden = false;
+      const group=interval.closest("[data-overview-traffic]")?.querySelector(".nx-period");
+      interval.hidden=!!group;
+      if(group){
+        group.hidden=false;
+        for(const button of group.querySelectorAll("button")){
+          button.setAttribute("aria-pressed",String(button.value===interval.value));
+          button.onclick=()=>{
+            interval.value=button.value;
+            interval.dispatchEvent(new Event("change"));
+          };
+        }
+      }
       interval.onchange = () => {
         period = Number(interval.value);
+        if(group) for(const button of group.querySelectorAll("button"))
+          button.setAttribute("aria-pressed",String(button.value===interval.value));
         overviewPlot(plot, period);
       };
     }
@@ -2296,80 +2618,636 @@ function bindRateChart(root, signal) {
   };
 }
 
+// Enhance the native disclosure in place. Without script the same links and
+// evidence remain accessible, including on error responses.
+function bindOverviewSheet(menu) {
+  const sheet = menu.querySelector(":scope > .ov-sheet");
+  if (!sheet || !window.HTMLDialogElement) return;
+  const trigger = menu.querySelector("summary");
+  const dialog = document.createElement("dialog");
+  dialog.className = "ov-modal";
+  dialog.setAttribute("aria-label",sheet.querySelector("h2").textContent);
+  sheet.querySelectorAll("[data-ov-close]").forEach(b => b.hidden = false);
+  sheet.replaceWith(dialog);
+  dialog.append(sheet);
+  trigger.setAttribute("aria-haspopup","dialog");
+  trigger.onclick = event => {
+    event.preventDefault();
+    menu.open = true;
+    dialog.showModal();
+  };
+  dialog.onclick = event => {
+    if (event.target === dialog || event.target.closest("[data-ov-close],a[href]")) dialog.close();
+  };
+  dialog.onclose = () => { menu.open = false; };
+  if (menu.open) dialog.showModal();
+}
+
+function bindOverviewLayout(root,signal) {
+  const list = root.querySelector("[data-ov-order]");
+  const selectors = {charts:".nx-widgets",board:".ov-board",recent:".ov-bottom"};
+  const defaults = Object.keys(selectors);
+  const widgets = new Map([...list.children].map(row => [row.querySelector("input").dataset.widget,row]));
+  const key = "nodrix-overview-layout";
+  const inputs = () => [...list.querySelectorAll("[data-widget]")];
+  const transient = new Set();
+  function reveal(id) {
+    const panel = root.querySelector(selectors[id]);
+    if (panel?.hidden) {
+      transient.add(id);
+      panel.hidden = false;
+    }
+  }
+  root.addEventListener("overview:filter",()=>reveal("board"),{signal});
+  const apply = () => {
+    const anchor = root.querySelector("#ov-evidence");
+    if (!anchor) return;
+    const enabled = [];
+    for (const input of inputs()) {
+      const panel = root.querySelector(selectors[input.dataset.widget]);
+      const row = widgets.get(input.dataset.widget);
+      row.hidden = !panel;
+      if (!panel) continue;
+      enabled.push(row);
+      panel.hidden = !input.checked && !transient.has(input.dataset.widget);
+      root.insertBefore(panel,anchor);
+    }
+    enabled.forEach((row,i) => {
+      row.querySelector("[data-move=up]").hidden = i === 0;
+      row.querySelector("[data-move=down]").hidden = i === enabled.length-1;
+    });
+  };
+  const save = () => {
+    transient.clear();
+    apply();
+    const rows = inputs().map(input => [input.dataset.widget,input.checked]);
+    try { localStorage.setItem(key,JSON.stringify(rows)); } catch { /* Keep the current page usable. */ }
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved)) {
+      for (const [id,shown] of saved) {
+        const row = widgets.get(id);
+        if (row && typeof shown === "boolean") {
+          list.append(row);
+          row.querySelector("input").checked = shown;
+        }
+      }
+    }
+  } catch { /* Storage is optional. */ }
+  if (document.getElementById("panel-error") || location.hash === "#automatic-checks")
+    widgets.get("charts").querySelector("input").checked = true;
+  list.hidden = false;
+  root.querySelectorAll("[data-layout-only]").forEach(el => el.hidden = false);
+  list.onchange = save;
+  list.onclick = event => {
+    const button = event.target.closest("[data-move]");
+    if (!button) return;
+    const row = button.closest(".ov-widget");
+    const up = button.dataset.move === "up";
+    const other = up ? row.previousElementSibling : row.nextElementSibling;
+    if (!other) return;
+    if (up) other.before(row); else other.after(row);
+    save();
+    (button.hidden ? row.querySelector("button:not([hidden])") : button)?.focus();
+  };
+  root.querySelector("[data-reset-layout]").onclick = () => {
+    for (const id of defaults) {
+      const row = widgets.get(id);
+      row.querySelector("input").checked = true;
+      list.append(row);
+    }
+    save();
+  };
+  // Reveal hidden destinations for this visit without overwriting preferences.
+  root.addEventListener("click",event => {
+    const link = event.target.closest("a");
+    if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const stat = link.dataset.overviewStat;
+    if (link.getAttribute("href") === "#automatic-checks") {
+      widgets.get("charts").querySelector("input").checked = true;
+      apply();
+      return;
+    }
+    if (stat === "delivery" || stat === "ping") {
+      reveal(stat === "ping" ? "charts" : "recent");
+      const to = root.querySelector(stat === "ping" ? "[data-automatic-checks]" : ".ov-ring");
+      if (!to || to.closest("[hidden]")) return;
+      event.preventDefault();
+      if (stat === "ping") to.dispatchEvent(new Event("focusiran"));
+      else {
+        to.scrollIntoView({block:"center"});
+        to.focus({preventScroll:true});
+      }
+    } else if (stat || link.hasAttribute("data-state-jump") || link.hasAttribute("data-engine-jump")) {
+      const view = stat === "nodes" ? "fleet" : "connections";
+      if (!root.querySelector(".ov-board")) return;
+      const detail = {view,state:link.dataset.stateJump,engine:link.dataset.engineJump};
+      if (!root.dispatchEvent(new CustomEvent("overview:filter",{detail,cancelable:true}))) event.preventDefault();
+    }
+  },{signal});
+  if (location.hash === "#customize-overview") root.querySelector("#customize-overview").open = true;
+  return () => {
+    apply();
+    root.querySelectorAll(".nx-menu").forEach(bindOverviewSheet);
+    const time = root.querySelector("[data-ov-time]");
+    if (time) {
+      const date = new Date(time.dateTime);
+      const fmt = new Intl.DateTimeFormat(document.documentElement.lang === "fa" ? "fa-IR-u-nu-latn" : "en-US",
+        {timeZone:"UTC",year:"numeric",month:"short",day:"numeric"});
+      const hours = document.createElement("bdi");
+      hours.textContent = time.dateTime.slice(11,16)+" UTC";
+      time.replaceChildren(fmt.format(date)+" · ",hours);
+    }
+  };
+}
+
+function bindNetworkPanels(root, signal) {
+  let kind="fleet", area="iran", page=0, widgetBindings;
+  signal.addEventListener("abort",()=>widgetBindings?.abort(),{once:true});
+  return () => {
+    const widgets=root.querySelector(".nx-widgets");
+    // On snapshot replacement the dialogs have new, unbound triggers.
+    widgetBindings?.abort();
+    widgetBindings=new AbortController();
+    if(widgets && !widgets.querySelector("#ov-traffic-help.admin-launched"))
+      window.nxAdmin?.(widgets,widgetBindings.signal);
+    const card=widgets?.querySelector("[data-automatic-checks]");
+    if(!card) return;
+    const sets=[...card.querySelectorAll("[data-check-set]")];
+    const views=[...card.querySelectorAll("[data-check-view]")];
+    const matrix=card.querySelector(".oc-matrix"), summary=card.querySelector(".oc-summary");
+    const step=card.querySelector(".ov-step");
+    const pageSize=12;
+    function render() {
+      for(const button of views) {
+        button.closest(".nx-choice").hidden=false;
+        button.setAttribute("aria-pressed",String(button.dataset.checkView===kind));
+      }
+      for(const el of card.querySelectorAll("[data-check-meta]")) el.hidden=el.dataset.checkMeta!==kind;
+      if(!matrix) return;
+      matrix.hidden=false;
+      for(const set of sets) set.hidden=set.dataset.checkSet!==kind;
+      const active=sets.find(set=>!set.hidden);
+      const count=active.querySelectorAll("[data-target]").length;
+      // Two six-target bands per page. CSS puts the bands on one row
+      // only where the entire twelve-column matrix fits.
+      page=Math.max(0,Math.min(page,Math.ceil(count/pageSize)-1));
+      active.querySelectorAll(".oc-band").forEach((band,i)=>band.hidden=Math.floor(i/2)!==page);
+      step.hidden=count<=pageSize;
+      step.querySelector("output").textContent=(page*pageSize+1)+"–"+Math.min((page+1)*pageSize,count)+" / "+count;
+      step.querySelector("[data-previous]").disabled=page===0;
+      step.querySelector("[data-next]").disabled=(page+1)*pageSize>=count;
+      summary.hidden=!count;
+      for(const el of summary.querySelectorAll("[data-check-area]"))
+        el.hidden=el.dataset.checkArea!==area || !!el.dataset.checkKeys && el.dataset.checkKeys!==kind;
+    }
+    card.addEventListener("focusiran",()=>{
+      kind="fleet";
+      area="iran";
+      page=0;
+      render();
+      card.scrollIntoView({block:"center"});
+      const first=card.querySelector("[data-check-set=fleet] [data-target]");
+      (first || views[0] || card.querySelector(".oc-heading a"))?.focus({preventScroll:true});
+    },{signal:widgetBindings.signal});
+    function inspect(button,indices) {
+      const details=card.querySelector("[data-automatic-targets]");
+      if(!details || !indices.length) return;
+      const rows=[...details.querySelectorAll("[data-check-row]")];
+      const selected=new Set(indices);
+      const row=rows.find(el=>selected.has(el.dataset.checkRow));
+      if(!row) return;
+      if(details.classList.contains("admin-launched")) card.querySelector(".oc-latest").click();
+      const dialog=details.closest("dialog");
+      if(dialog) {
+        const reports=[...details.querySelectorAll("[data-check-report]")];
+        const totals=details.querySelector(".auto-regions");
+        totals.hidden=true;
+        for(const el of rows) el.hidden=!selected.has(el.dataset.checkRow);
+        for(const el of reports) {
+          el.hidden=!selected.has(el.dataset.checkReport);
+          el.open=!el.hidden && selected.size===1;
+        }
+        dialog.addEventListener("close",()=>{
+          totals.hidden=false;
+          for(const el of rows) el.hidden=false;
+          for(const el of reports) el.hidden=el.open=false;
+          button.focus({preventScroll:true});
+        },{once:true});
+      } else details.open=true;
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:"nearest"});
+    }
+    card.onclick=event=>{
+      const button=event.target.closest("button");
+      if(!button || button.closest("dialog")) return;
+      const data=button.dataset;
+      if(data.checkView) {
+        kind=data.checkView;
+        page=0;
+      } else if("checkRegion" in data) area=area==="iran"?"other":"iran";
+      else if("previous" in data) page--;
+      else if("next" in data) page++;
+      else if("target" in data) return inspect(button,[data.target]);
+      else if(data.checkFilter) {
+        const detail={view:kind,region:data.checkFilter};
+        if(!root.dispatchEvent(new CustomEvent("overview:filter",{cancelable:true,detail}))) return;
+        const active=sets.find(set=>!set.hidden);
+        const index=area==="iran"?0:1;
+        const matches=[...active.querySelectorAll("[data-target]")].filter(el=>
+          el.querySelectorAll("[data-signal]")[index].dataset.signal===data.checkFilter.split("-")[1]);
+        return inspect(button,matches.map(el=>el.dataset.target));
+      } else return;
+      render();
+      if(button.disabled) step.querySelector("button:enabled")?.focus({preventScroll:true});
+    };
+    render();
+  };
+}
+
+
 function bindOverview(root, signal) {
   if (!root) return;
-  let current = "connections", paused = false, loading = false;
+  let current = "fleet", paused = false, loading = false;
+  const layout=bindOverviewLayout(root,signal);
+  const setupPanels=bindNetworkPanels(root,signal);
+
   const setupChart = bindRateChart(root, signal);
   const saved = history.state?.overview;
-  if (saved?.current==="fleet") current="fleet";
+  if (["fleet","services","connections"].includes(saved?.current)) current=saved.current;
   const exceptions = new Set(saved?.exceptions);
-  let searchOpen = saved?.searchOpen ?? !matchMedia("(max-width: 760px)").matches;
+  let jumpToBoard;
+  root.addEventListener("overview:filter",event=>jumpToBoard?.(event),{signal});
   const filters = new Map(saved?.filters);
+  const sizes=new Map(saved?.sizes),sortBy=new Map(saved?.sortBy);
+  const shown=new Map(saved?.shown),pageBy=new Map(saved?.pageBy),positions=new Map(saved?.positions);
   function remember() {
     if (!root.isConnected || signal.aborted) return;
     try {
-      history.replaceState({...history.state,overview:{current,searchOpen,exceptions:[...exceptions],filters:[...filters]}},"");
+      history.replaceState({...history.state,overview:{current,exceptions:[...exceptions],filters:[...filters],sizes:[...sizes],sortBy:[...sortBy],shown:[...shown],pageBy:[...pageBy],positions:[...positions]}},"");
     } catch { /* Native navigation and local filtering still work. */ }
   }
+  root.addEventListener("click",event=>{if(event.target.closest("a[href]")) remember();},{capture:true,signal});
   const setup = () => {
+    layout();
+    setupPanels();
     setupChart();
+    jumpToBoard=undefined;
     const tools = root.querySelector(".ov-tools");
     if (!tools) return;
     tools.hidden = false;
-    const drawer = tools.querySelector(".pulse-search");
-    drawer.open = searchOpen;
-    drawer.ontoggle = () => { if (drawer.isConnected) { searchOpen = drawer.open; remember(); } };
     const except = tools.querySelector("[data-exceptions]");
     except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
     tools.querySelector("[data-clear]").onclick = () => {
       exceptions.delete(current);
+      filters.delete(current);
       search.value = states.value = "";
+      if (order.value.includes(":")) sort(null);
       filter();
     };
     const search = tools.querySelector("input");
     const states = tools.querySelector("select");
-    let rows = [];
-    const status = row => row.querySelector(current==="connections"?"[data-recorded]":".status")?.textContent.trim() || "";
-    function filter() {
-      const text = search.value.trim().toLowerCase();
-      filters.set(current, [search.value, states.value]);
-      remember();
-      for (const row of rows) {
-        row.hidden = !row.textContent.toLowerCase().includes(text) ||
-          Boolean(states.value && status(row) !== states.value) ||
-          (exceptions.has(current) && (current==="fleet" ? row.dataset.state==="recent" : row.dataset.state==="running" && row.dataset.delivery==="observed" && row.dataset.localReady==="true"));
+    const size=tools.querySelector("[data-window]");
+    const collator=new Intl.Collator(document.documentElement.lang,{numeric:true,sensitivity:"base"});
+    const step=root.querySelector("[data-board-step]");
+    const previous=step.querySelector("[data-ov-prev]");
+    const next=step.querySelector("[data-ov-next]");
+    const more=step.querySelector("[data-ov-more]");
+    const toTop=step.querySelector("[data-ov-top]");
+    const pages=step.querySelector(".ob-pages");
+    const numbers=step.querySelector("[data-ov-pages]");
+    const jump=step.querySelector("[data-ov-jump]");
+    const pageSize=()=>current==="services"?6:100;
+    const windowSize=()=>current==="services"?pageSize():Math.min(pageSize(),shown.get(current)||Number(size.value));
+
+    function renderPages(page,last) {
+      pages.hidden=last<=0;
+      if (pages.hidden) return;
+      previous.disabled=page===0;
+      next.disabled=page===last;
+      if (jump.length!==last+1) {
+        jump.replaceChildren(...Array.from({length:last+1},(_,i)=>new Option(i+1,i)));
       }
-      except.setAttribute("aria-pressed",String(exceptions.has(current)));
-      tools.querySelector("output").textContent = rows.filter(row=>!row.hidden).length+" / "+rows.length;
-      root.querySelector("[data-empty]").hidden = !rows.length || rows.some(row => !row.hidden);
+      jump.value=page;
+      numbers.replaceChildren();
+      let prior=-1;
+      for (const index of new Set([0,page-1,page,page+1,last])) {
+        if (index<0 || index>last) continue;
+        if (index>prior+1) numbers.append("…");
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=index+1;
+        if (index===page) button.setAttribute("aria-current","page");
+        button.onclick=()=>move(index);
+        numbers.append(button);
+        prior=index;
+      }
     }
-    function show(view) {
-      current = view;
-      for (const button of tools.querySelectorAll("[data-view]"))
-        button.setAttribute("aria-pressed", String(button.dataset.view === view));
-      for (const board of root.querySelectorAll("[data-board]")) {
-        board.hidden = board.dataset.board !== view;
-        if (!board.hidden) {
-          rows = [...board.querySelectorAll("tbody tr")];
-          const headers = [...board.querySelectorAll("thead th")];
-          for (const row of rows) {
-            for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
-          }
-          board.classList.add("ov-labelled");
+    function updateTop(viewport) {
+      toTop.hidden=current==="services" || !more.hidden || !viewport || viewport.scrollHeight<=viewport.clientHeight+1;
+    }
+    let rows=[], activeBoard, matches=[];
+    const status = row => row.querySelector("[data-status]")?.textContent.trim() || "";
+    const normalize=text=>text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک")
+      .replace(/[۰-۹٠-٩]/g,ch=>String(ch.charCodeAt(0) & 15)).replace(/[\u200c\s-]+/g,"");
+    function renderWindow(resetScroll=false) {
+      const limit=pageSize();
+      const lastPage=Math.max(0,Math.ceil(matches.length/limit)-1);
+      const page=Math.max(0,Math.min(pageBy.get(current)||0,lastPage));
+      pageBy.set(current,page);
+      const start=page*limit, end=Math.min(matches.length,start+limit);
+      const visible=new Set(matches.slice(start,start+windowSize()));
+      for (const row of rows) row.hidden=!visible.has(row);
+      const last=start+visible.size;
+      step.hidden=!matches.length;
+      renderPages(page,lastPage);
+      more.hidden=last===end;
+      step.querySelector("[data-ov-range]").textContent=(start+1)+"–"+last;
+      step.querySelector("[data-ov-total]").textContent=matches.length;
+      const wrap=activeBoard.querySelector(".table-wrap");
+      if(resetScroll) {
+        positions.set(current,0);
+        if (wrap) wrap.scrollTop=0;
+      }
+      updateTop(wrap);
+      remember();
+    }
+    function reveal() {
+      const unit=Number(size.value);
+      shown.set(current,Math.min(100,(shown.get(current)||unit)+unit));
+      renderWindow();
+    }
+    previous.onclick=()=>move(pageBy.get(current)-1);
+    next.onclick=()=>move(pageBy.get(current)+1);
+    jump.onchange=()=>move(Number(jump.value));
+    function focusRow(index) {
+      // Expanded rows can exceed the window. Keep the focused link in view.
+      const link=matches[index]?.querySelector("td:first-child a");
+      if (!link) return;
+      link.focus({preventScroll:true});
+      link.scrollIntoView({block:"nearest"});
+    }
+    more.onclick=()=>{
+      const first=pageBy.get(current)*pageSize()+windowSize();
+      reveal();
+      const wrap=activeBoard.querySelector(".table-wrap");
+      const top=wrap.getBoundingClientRect().top+wrap.querySelector("thead").getBoundingClientRect().height;
+      wrap.scrollTop+=matches[first].getBoundingClientRect().top-top;
+      focusRow(first);
+    };
+    toTop.onclick=()=>{
+      const wrap=activeBoard.querySelector(".table-wrap");
+      wrap.scrollTop=0;
+      wrap.focus({preventScroll:true});
+    };
+    function move(page) {
+      pageBy.set(current,page);
+      shown.delete(current);
+      renderWindow(true);
+      focusRow(pageBy.get(current)*pageSize());
+    }
+    // History stores stable names, even when regional columns or metadata
+    // appear or disappear between two snapshots. Secondary keys live in the
+    // sort menu so the short rows can keep both directions together.
+    const original=new WeakMap(),terms=new WeakMap();
+    const order=tools.querySelector("[data-board-sort]");
+    let columns;
+    function sortValue(row,column) {
+      const {key,header}=column;
+      if (!header) {
+        if (key==="status") return status(row);
+        if (key==="ipv4") return row.dataset.ipv4;
+        return row.dataset[key]===undefined ? undefined : Number(row.dataset[key]);
+      }
+      const cell=row.cells[header.cellIndex];
+      if (cell.dataset.sortNumber!==undefined) {
+        const value=Number(cell.dataset.sortNumber);
+        // Smaller ages mean more recent timestamps.
+        return key==="status" || key==="checked" ? -value : value;
+      }
+      if (["cpu","ram","disk"].includes(key)) return cell.querySelector("meter")?.value;
+      if (["rx","ping","ping-other","measured","checks","port","checked","status"].includes(key)) return;
+      return cell.dataset.sortText ?? cell.textContent.trim();
+    }
+    function sort(column,asc) {
+      for (const header of activeBoard.querySelectorAll("th[aria-sort]")) header.removeAttribute("aria-sort");
+      if (!column) {
+        sortBy.delete(current);
+        order.selectedIndex=0;
+        rows=[...original.get(activeBoard)];
+      } else {
+        sortBy.set(current,[column.key,asc]);
+        order.value=asc?column.up:column.down;
+        column.header?.setAttribute("aria-sort",asc?"ascending":"descending");
+        const values=new Map(rows.map(row=>[row,sortValue(row,column)]));
+        rows.sort((a,b)=>{
+          const x=values.get(a),y=values.get(b);
+          // Missing evidence stays after measured values (including zero).
+          if (x===undefined || y===undefined) return Number(x===undefined)-Number(y===undefined);
+          return (typeof x==="number"?x-y:collator.compare(x,y))*(asc?1:-1);
+        });
+      }
+      activeBoard.querySelector("tbody")?.append(...rows);
+    }
+    function prepareSort(board) {
+      columns=[];
+      order.length=1;
+      order.selectedIndex=0;
+      const headers=board.querySelectorAll("thead th[data-sort-key]");
+      function add(key,name,header) {
+        const n=header ? header.cellIndex+1 : 0;
+        const column={key,header,up:header?String(n):key+":asc",down:header?String(-n):key+":desc"};
+        columns.push(column);
+        for (const [value,direction] of [[column.up,"asc"],[column.down,"desc"]]) {
+          const option=new Option(name+" · "+order.dataset[direction],value);
+          option.dataset.sortKey=key;
+          order.add(option);
         }
       }
-      drawer.hidden = !rows.length;
-      const [text, state] = filters.get(view) || ["", ""];
-      search.value = text;
-      states.length = 1;
-      for (const name of new Set([...rows.map(status), state].filter(Boolean))) states.add(new Option(name, name));
-      states.value = state;
-      if (!states.value) states.selectedIndex = 0;
-      filter();
+      headers.forEach(h=>{
+        const name=h.textContent.trim(),key=h.dataset.sortKey;
+        add(key,h.title && key==="rx" ? h.title : name,h);
+        if (h.querySelector("button")) return;
+        h.setAttribute("aria-label",name);
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=name;
+        button.onclick=()=>{sort(columns.find(c=>c.header===h),h.getAttribute("aria-sort")!=="ascending");filter();};
+        h.replaceChildren(button);
+      });
+      const extra=board.querySelector("template[data-extra-sort]");
+      if (extra) for (const option of extra.content.querySelectorAll("option")) add(option.value,option.textContent);
+      order.onchange=()=>{
+        const column=columns.find(c=>c.up===order.value || c.down===order.value);
+        sort(column,column?.up===order.value);
+        filter();
+      };
+      const previousOrder=sortBy.get(current);
+      if (previousOrder) sort(columns.find(c=>c.key===previousOrder[0]),previousOrder[1]);
     }
-    for (const button of tools.querySelectorAll("[data-view]"))
-      button.onclick = () => show(button.dataset.view);
-    search.oninput = states.onchange = filter;
+    const engines=row=>row.dataset.engine?.split(" + ").filter(Boolean) || [];
+    function matchesStatus(row,value,targetsOnly=false) {
+      if (!value) return true;
+      if (value.startsWith("state:")) return row.dataset.state===value.slice(6);
+      if (value.startsWith("delivery:")) return row.dataset.deliveryCategory===value.slice(9);
+      if (value.startsWith("engine:")) return engines(row).some(e=>e.toLowerCase()===value.slice(7));
+      if (value==="ready" || value==="incomplete") return (row.dataset.localReady==="true")===(value==="ready");
+      if (value==="load") return row.hasAttribute("data-high-disk") || [...row.querySelectorAll(".ob-gauge meter")].some(m=>m.value>=0.8*m.max);
+      const [region,state]=value.split("-");
+      return [...row.querySelectorAll("[data-region]")].some(cell=>
+        cell.dataset.region===region && (!targetsOnly || cell.querySelector("[data-signal]")) &&
+        cell.dataset.states.split(" ").includes(state));
+    }
+    function filter(reset=true) {
+      const text=normalize(search.value.trim());
+      // Only a legend click narrows a regional result to eligible targets.
+      // A private node with no target is still part of the normal inventory.
+      const targetsOnly=filters.get(current)?.[3]===true;
+      filters.set(current,[search.value,states.value,states.selectedOptions[0]?.text,targetsOnly]);
+      if (reset) {
+        pageBy.delete(current);
+        shown.delete(current);
+      }
+      matches=rows.filter(row=>{
+        if (text && !terms.has(row)) terms.set(row,normalize([row.cells[0].textContent,row.dataset.search,row.dataset.ipv4].join(" ")));
+        if ((text && !terms.get(row).includes(text)) || !matchesStatus(row,states.value,targetsOnly)) return false;
+        if (!exceptions.has(current)) return true;
+        if (current==="fleet") return row.dataset.state!=="recent";
+        if (current==="services") return row.dataset.state!=="active";
+        return row.dataset.state!=="running" || row.dataset.deliveryCategory!=="healthy" || row.dataset.localReady!=="true";
+      });
+      except.setAttribute("aria-pressed",String(exceptions.has(current)));
+      const refine=tools.querySelector(".ob-refine");
+      const secondary=order.value.includes(":");
+      refine.hidden=!text && !states.value && !secondary && !exceptions.has(current);
+      refine.querySelector("output").textContent=[targetsOnly && "Check-Host",states.value && states.selectedOptions[0].text,
+        exceptions.has(current) && except.title,secondary && order.selectedOptions[0].text,matches.length+" / "+rows.length].filter(Boolean).join(" · ");
+      root.querySelector("[data-empty]").hidden=!rows.length || !!matches.length;
+      renderWindow(reset);
+    }
+    const buttons=[...tools.querySelectorAll("[data-view]")];
+    const boards=[...tools.parentElement.querySelectorAll("[data-board]")];
+    function show(view) {
+      current=view;
+      for (const button of buttons) button.setAttribute("aria-pressed",String(button.dataset.view===view));
+      for (const board of boards) board.hidden=board.dataset.board!==view;
+      activeBoard=boards.find(b=>!b.hidden);
+      const board=activeBoard;
+      rows=[...board.querySelectorAll(":scope > .table-wrap > table > tbody > tr")];
+      if (!original.has(board)) original.set(board,[...rows]);
+      size.closest(".ob-window").hidden=view==="services";
+      size.value=sizes.get(view)||"10";
+      size.onchange=()=>{
+        sizes.set(view,size.value);
+        shown.delete(view);
+        renderWindow(true);
+      };
+      const viewport=board.querySelector(".table-wrap");
+      if (viewport) {
+        viewport.onscroll=()=>{
+          if (current!==view || signal.aborted) return;
+          const down=viewport.scrollTop>(positions.get(view)||0);
+          positions.set(view,viewport.scrollTop);
+          if (!more.hidden && down && viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-75) reveal();
+          else updateTop(viewport);
+        };
+        viewport.onkeydown=event=>{
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !matches.length ||
+              event.target.closest("input,textarea,select,[contenteditable]")) return;
+          const start=pageBy.get(current)*pageSize();
+          // Extend before the browser leaves the final visible row, preserving
+          // the normal tab order through its disclosure and expanded links.
+          if (event.key==="Tab" && !more.hidden && event.target.closest("tr")===matches[start+windowSize()-1]) reveal();
+          if (event.key!=="Home" && event.key!=="End") return;
+          event.preventDefault();
+          const last=event.key==="End";
+          if (last && !more.hidden) {
+            shown.set(view,pageSize());
+            renderWindow();
+          }
+          viewport.scrollTop=last?viewport.scrollHeight:0;
+          focusRow(last?Math.min(start+pageSize(),matches.length)-1:start);
+        };
+      }
+      prepareSort(board);
+      tools.querySelector(".ov-controls").hidden=!rows.length;
+      const [text,state,label]=filters.get(view) || ["",""];
+      search.value=text;
+      states.replaceChildren(states.options[0]);
+      states.options[0].text=board.dataset.all;
+      const options=board.querySelector("template[data-status-options]")?.content;
+      if (options) states.append(options.cloneNode(true));
+      if (view==="connections") {
+        const engineLabels=new Map();
+        for (const link of root.querySelectorAll("[data-engine-jump]"))
+          engineLabels.set(link.dataset.engineJump,link.querySelector("bdi").textContent);
+        for (const name of rows.flatMap(engines))
+          if (!engineLabels.has(name.toLowerCase())) engineLabels.set(name.toLowerCase(),name);
+        for (const [key,name] of engineLabels) states.add(new Option(name,"engine:"+key));
+      }
+      const seen=new Set();
+      for (const row of rows) {
+        const value="state:"+row.dataset.state;
+        if (!seen.has(value)) states.add(new Option(status(row),value));
+        seen.add(value);
+      }
+      // On desktop the column headings handle ordinary sorts. Make the
+      // additional measurements available through the same filter menu.
+      const orders=document.createElement("optgroup");
+      orders.dataset.orders="";
+      orders.label=order.getAttribute("aria-label");
+      for (const option of order.options) {
+        if (!option.value || option.value.includes(":")) orders.append(new Option(option.text,"sort:"+option.value));
+      }
+      if (orders.childElementCount>1) states.append(orders);
+      // A refresh that removes the last matching row must not change a
+      // selected status into All. Preserve its label until the user clears it.
+      if (state && label && ![...states.options].some(option=>option.value===state))
+        states.add(new Option(label,state));
+      states.value=state;
+      if (!states.value) states.selectedIndex=0;
+      filter(false);
+      if (viewport) viewport.scrollTop=positions.get(view)||0;
+    }
+    for (const button of buttons) button.onclick=()=>show(button.dataset.view);
+    for (const board of boards) board.onclick=event=>{
+      if (event.defaultPrevented || event.target.closest("a,button,details") ||
+          event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !window.getSelection()?.isCollapsed) return;
+      const link=event.target.closest("tbody tr")?.querySelector("td:first-child a");
+      if (link) {
+        link.focus({preventScroll:true});
+        link.click();
+      }
+    };
+    search.oninput=()=>filter();
+    states.onchange=()=>{
+      if (states.value.startsWith("sort:")) {
+        order.value=states.value.slice(5);
+        states.value=filters.get(current)?.[1] || "";
+        order.onchange();
+      } else {
+        filters.delete(current);
+        filter();
+      }
+    };
+    jumpToBoard=event=>{
+      const {view,state,engine,region}=event.detail || {};
+      const button=buttons.find(b=>b.dataset.view===view);
+      if (!button || tools.closest("[hidden]")) return;
+      const value=region || (engine?"engine:"+engine.toLowerCase():state?"delivery:"+state:"");
+      const target=boards.find(b=>b.dataset.board===view);
+      if (region && ![...target.querySelectorAll("[data-region]")].some(c=>matchesStatus(c.parentElement,region,true))) return;
+      event.preventDefault();
+      exceptions.delete(view);
+      filters.set(view,["",value,"",!!region]);
+      shown.delete(view);
+      pageBy.delete(view);
+      positions.delete(view);
+      show(view);
+      button.focus({preventScroll:true});
+      tools.parentElement.scrollIntoView({block:"start"});
+    };
     show(current);
   };
   const refresh = root.querySelector("[data-refresh]");
@@ -2384,8 +3262,9 @@ function bindOverview(root, signal) {
   };
   // Do not take focus from a reader or interfere with a pending selection.
   const busy = () => paused || document.hidden ||
-    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,.path-evidence[open],[data-overview-recent-operations] details[open]") ||
-    document.querySelector("#nav-drawer[open]");
+    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,[data-overview-recent-operations] details[open]") ||
+    [...root.querySelectorAll(".path-evidence[open]")].some(item=>item.getClientRects().length) ||
+    document.querySelector("#nav-drawer[open],#nx-directory[open],.nx-menu[open],[data-network-overview] dialog[open],.nx-widgets :focus,.ov-board :focus,.ov-bottom :focus");
   async function update(manual) {
     if (loading || signal.aborted || (!manual && busy())) return;
     loading = true;
@@ -2433,8 +3312,8 @@ function bindOverview(root, signal) {
           }
         }
       }
-      for (const selector of ["#overview-link-traffic", ".ov-extra", "[data-overview-management]",
-          "[data-overview-connections]", "[data-overview-findings]", "[data-overview-capacity]"]) {
+      for (const selector of ["#overview-link-traffic", ".ov-extra", ".nx-summary", "[data-overview-management]",
+          "[data-overview-connections]", "[data-overview-findings]"]) {
         const previous = root.querySelectorAll(selector + " details");
         incoming.querySelectorAll(selector + " details").forEach((item, i) => {
           const old = previous[i];
@@ -2442,19 +3321,31 @@ function bindOverview(root, signal) {
             item.open = old.open;
         });
       }
-      if (incoming.querySelector(".ov-extra")) incoming.querySelector(".ov-extra").open = root.querySelector(".ov-extra").open;
+      for (const selector of ["#ov-evidence", ".nx-summary", ".ov-extra", "#ov-evidence > details:last-child"]) {
+        const previous = root.querySelector(selector);
+        const replacement = incoming.querySelector(selector);
+        if (previous && replacement) replacement.open = previous.open;
+      }
       if (root.querySelector("[data-automatic-targets][open]")) {
         const results = incoming.querySelector("[data-automatic-targets]");
         if (results) results.open = true;
       }
       const focusedAction = ["[data-clear]", "[data-exceptions]", ".pulse-search summary"].find(sel=>root.querySelector(sel+":focus"));
-      const expanded = new Set([...root.querySelectorAll(".ov-board .sample-summary[open]")].map(d=>d.closest("tr").querySelector("a").href));
-      for (const item of incoming.querySelectorAll(".ov-board .sample-summary"))
-        item.open = expanded.has(item.closest("tr").querySelector("a").href);
+      const expanded = new Set([...root.querySelectorAll(".ov-board .path-evidence[open]")].map(d=>d.closest("tr").querySelector("a").getAttribute("href")));
+      for (const item of incoming.querySelectorAll(".ov-board .path-evidence"))
+        item.open = expanded.has(item.closest("tr").querySelector("a").getAttribute("href"));
       const focusedTab = root.querySelector("[data-view]:focus")?.dataset.view;
       root.querySelector(".page-head > div").replaceWith(document.importNode(stamp,true));
       while (prev.nextElementSibling) prev.nextElementSibling.remove();
       root.append(incoming);
+      const alerts=document.querySelector(".nx-alerts");
+      const freshAlerts=doc.querySelector(".nx-alerts");
+      if (alerts && freshAlerts) {
+        alerts.setAttribute("aria-label",freshAlerts.getAttribute("aria-label"));
+        alerts.querySelector("bdi")?.remove();
+        const count=freshAlerts.querySelector("bdi");
+        if (count) alerts.append(document.importNode(count,true));
+      }
       prev.hidden = true;
       setup();
       if (focusedAction) root.querySelector(focusedAction)?.focus({preventScroll:true});
@@ -2530,15 +3421,21 @@ function bindConnectionUpdates(signal) {
       if (!response.ok) throw Error("read");
       const doc = parsePanelHTML(await response.text());
       if (signal.aborted || !notice.isConnected) return;
-      const next = new Map([...doc.querySelectorAll(selector)].map(el=>[el.dataset.connectionLive,el]));
+      const next = [...doc.querySelectorAll(selector)];
       const current = [...document.querySelectorAll(selector)];
+      const totals = d=>d.querySelector('[data-inventory="connections"] [data-inventory-footer]')?.dataset;
+      // The order is part of a sorted snapshot. Never publish new values
+      // under the old sort order or a changed page. Keep the focused view,
+      // including open disclosures, and offer the existing refresh notice.
       if (doc.querySelector("#panel-error") || !doc.querySelector(session) ||
           doc.querySelector(session).value !== document.querySelector(session)?.value ||
           doc.documentElement.lang !== document.documentElement.lang ||
-          current.length !== next.size || current.some(el=>!next.has(el.dataset.connectionLive)))
+          totals(doc)?.total !== totals(document)?.total || totals(doc)?.offset !== totals(document)?.offset ||
+          current.length !== next.length ||
+          current.some((el,i)=>el.dataset.connectionLive!==next[i].dataset.connectionLive))
         throw Error("context");
-      for (const el of current) {
-        const fresh = next.get(el.dataset.connectionLive);
+      for (const [index,el] of current.entries()) {
+        const fresh = next[index];
         if (!el.isEqualNode(fresh)) {
           const focused=el.contains(document.activeElement) ? document.activeElement.href : null;
           if (el.querySelector("[data-automatic-targets][open]")) {
@@ -2605,9 +3502,6 @@ function waitForMonitorTargets(signal) {
 function bindGuidedUpdates(listen, signal) {
   const root = document.querySelector("[data-guided-updates]");
   if (!root) return;
-  const current = root.querySelector(".tabs [aria-current=page]");
-  if (current && current.parentElement.scrollWidth > current.parentElement.clientWidth)
-    current.scrollIntoView({block:"nearest", inline:"nearest"});
   if (typeof HTMLDialogElement !== "undefined" && HTMLDialogElement.prototype.showModal) {
     // Keep native POST reviews and direct, resumable operation URLs. Their
     // server-rendered content is also the non-script version of this sheet.

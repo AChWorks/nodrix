@@ -14,6 +14,7 @@
 {{define "monitoring_configuration"}}
 {{with .Ops.TelemetryConfiguration}}{{$v:=.}}
 <div class="page-head section-head"><div><a class="back-link" href="/monitoring?node={{.Node}}">{{template "panel_icon" "chevron-right"}}<bdi>{{.Node}}</bdi></a><h1>{{t $.Lang "monitoring_collection"}}</h1><p>{{t $.Lang "telemetry_configuration_intro"}}</p></div><a class="button" href="/monitoring/nodes/{{.Node}}/collection{{with .Operation}}?operation={{.Request.ID}}{{end}}">{{t $.Lang "refresh"}}</a></div>
+{{template "monitoring_tabs" $}}
 <section class="card"><h2>{{t $.Lang "telemetry_runtime_title"}}</h2>{{with .Runtime}}
 <dl><dt>{{t $.Lang "telemetry_configuration"}}</dt><dd>{{t $.Lang (printf "telemetry_config_%s" .Telemetry.Configuration)}}</dd><dt>{{t $.Lang "telemetry_collector"}}</dt><dd>{{t $.Lang (printf "telemetry_collector_%s" .Telemetry.Collector)}}</dd><dt>{{t $.Lang "telemetry_delivery"}}</dt><dd>{{t $.Lang (printf "telemetry_delivery_%s" .Telemetry.Delivery)}}</dd><dt>{{t $.Lang "telemetry_reported_at"}}</dt><dd><bdi>{{date .ReceivedAt}}</bdi></dd></dl>
 {{with .Telemetry.Settings}}<dl><dt>{{t $.Lang "telemetry_sample_delay"}}</dt><dd><bdi>{{.SampleDelay}}</bdi></dd><dt>{{t $.Lang "telemetry_sample_timeout"}}</dt><dd><bdi>{{.SampleTimeout}}</bdi></dd><dt>{{t $.Lang "telemetry_buffer_budget"}}</dt><dd><bdi>{{.BufferBytes}} B</bdi></dd>{{range telemetrySourceRows .Sources}}<dt>{{t $.Lang .Label}}</dt><dd>{{t $.Lang (printf "telemetry_source_%s" .State)}}</dd>{{end}}</dl>{{end}}

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -156,6 +157,12 @@ func (s *Store) readMonitoringFleet(ctx context.Context, q BrowseQuery, session 
 }
 
 func (s *Store) readMonitoringFleetFrom(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery, principal *accessPrincipal) (MonitoringFleetPage, error) {
+	return s.monitoringFleetSnapshot(ctx, tx, at, q, principal, false)
+}
+
+// The Owner board can retain rows already examined for fleet totals.
+// Never widen a scoped monitoring query or repeat the telemetry scan.
+func (s *Store) monitoringFleetSnapshot(ctx context.Context, tx pgx.Tx, at time.Time, q BrowseQuery, principal *accessPrincipal, board bool) (MonitoringFleetPage, error) {
 	var out MonitoringFleetPage
 	var err error
 	out.Nodes, err = s.listNodesFrom(ctx, tx, at, q)
@@ -208,6 +215,17 @@ func (s *Store) readMonitoringFleetFrom(ctx context.Context, tx pgx.Tx, at time.
 			return MonitoringFleetPage{}, e
 		}
 		out.Summary.include(page.Items, gauges, preview)
+		if board && principal == nil {
+			out.Nodes.Items = append(out.Nodes.Items, page.Items...)
+			out.Nodes.NextCursor = page.NextCursor
+			if out.Resources == nil {
+				out.Resources = make(map[string]*NodeFleetResources)
+			}
+			maps.Copy(out.Resources, gauges)
+			if page.NextCursor == "" {
+				out.Coverage = monitoringFleetCoverage(out.Nodes.Items, out.Resources)
+			}
+		}
 		if page.NextCursor == "" {
 			break
 		}

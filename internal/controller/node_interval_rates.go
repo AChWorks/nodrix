@@ -9,6 +9,11 @@ import (
 // Keep only the last complete interface reading per node and receipt minute.
 // These are local interface counters, never proof of tunnel delivery.
 type NodeIntervalRates struct {
+	// Expose only the latest eligible interface interval on Monitoring.
+	// Keep individual estimates even if other interfaces prevent a total.
+	Interfaces  []evidence.NodeInterfaceRates `json:"-"`
+	From, Until time.Time                     `json:"-"`
+
 	trend         fleetTrend
 	window        time.Duration
 	At            time.Time
@@ -51,6 +56,10 @@ func (r *NodeIntervalRates) collect(src evidence.RetainedSnapshot[evidence.NodeR
 		to, _ := src.Reference(v.To)
 		if from.ReceivedAt.Before(r.At.Add(-window)) || to.ReceivedAt.After(r.At) || !to.ReceivedAt.After(from.ReceivedAt) {
 			continue
+		}
+		if v.To == head && r.trend != nil {
+			r.Interfaces = *v.Reading
+			r.From, r.Until = from.ReceivedAt, to.ReceivedAt
 		}
 		down, up, ok := sumInterfaces(*v.Reading)
 		if !ok {

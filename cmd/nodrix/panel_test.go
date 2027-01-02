@@ -176,7 +176,7 @@ func TestPanelSessionAndOfflineImport(t *testing.T) {
 	_, _ = p.post("/restore/import", url.Values{"paths": {"/not-a-real-path"}}, 401)
 	raw := p.get("/login?lang=fa", 200)
 	requirePanelText(t, raw, `lang="fa" dir="rtl"`)
-	requirePanelText(t, raw, "ورود به پنل")
+	requirePanelText(t, raw, "ورود به نودریکس")
 	for _, part := range []string{`for="user"`, `for="pw"`, `autocomplete="username"`, `autocomplete="current-password"`, `type="submit"`, `/assets/login.js`, `/assets/login.css`} {
 		requirePanelText(t, raw, part)
 	}

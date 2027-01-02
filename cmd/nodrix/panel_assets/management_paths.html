@@ -1,16 +1,22 @@
 {{define "management_inventory"}}
-<div class="page-head"><h1>{{t .Lang "management_nodes"}}</h1><p>{{t .Lang "management_inventory_help"}}</p></div>
+<div class="page-head"><h1>{{t .Lang "settings"}}</h1></div>
 {{template "settings_tabs" .}}
 {{if .Ops}}
-<section class="card"><h2>{{t .Lang "management_reported"}}</h2>
-<form method="get" action="/settings/management" class="inline-form"><label>{{t .Lang "ui_search_nodes"}}{{template "catalog_search" .Ops.Query.Search}}</label><button>{{t .Lang "show"}}</button></form>
+<section class="card admin-pack">
+<div class="section-head"><h2>{{template "panel_icon" "globe"}}{{t .Lang "admin_addresses"}}</h2><a href="/nodes">{{t .Lang "fleet_nodes"}}</a></div>
+<dl class="admin-facts"><dt>{{t .Lang "admin_management_listen"}}</dt><dd><bdi dir="ltr">{{or .Listen (t .Lang "unknown")}}</bdi></dd></dl>
+<p class="sub">{{t .Lang "management_inventory_help"}}</p>
+</section>
+<section class="card admin-catalog">
+<div class="section-head"><h2>{{t .Lang "management_nodes"}}{{if .Ops.ReadComplete}} <span class="admin-count"><span class="admin-page-size">{{t .Lang "admin_on_page"}}</span> {{len .Ops.Nodes}}</span>{{end}}</h2>
+<form method="get" action="/settings/management" class="inline-form"><label>{{t .Lang "ui_search_nodes"}}{{template "catalog_search" .Ops.Query.Search}}</label><button>{{t .Lang "show"}}</button></form></div>
 {{if .Ops.ReadComplete}}
 <p class="sub">{{t .Lang "management_reported_help"}} {{t .Lang "management_cert_help"}} {{t .Lang "as_of"}}: <bdi>{{date .Ops.AsOf}}</bdi></p>
-<div class="table-wrap"><table data-adaptive><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "management_authority"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "review_routes"}}</th></tr></thead><tbody>
-{{range .Ops.Nodes}}<tr><td data-label="{{t $.Lang "node"}}">{{template "node_name" .}}</td><td data-label="{{t $.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $ "node" .)}}{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}
+<div class="table-wrap"><table data-adaptive class="admin-table"><thead><tr><th>{{t .Lang "node"}}</th><th>{{t .Lang "management_reported"}}</th><th>{{t .Lang "management_authority"}}</th><th>{{t .Lang "last_contact"}}</th><th>{{t .Lang "review_routes"}}</th></tr></thead><tbody>
+{{range .Ops.Nodes}}<tr><td data-label="{{t $.Lang "node"}}"><a href="/nodes/{{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td><td data-label="{{t $.Lang "management_reported"}}">{{template "node_reported_route" (dict "page" $ "node" .)}}{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}
 <details class="technical-details"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "node_management"}}</summary>
 {{template "management_route_values" (dict "lang" $.Lang "paths" .)}}
-</details>{{end}}{{end}}</td><td data-label="{{t $.Lang "management_authority"}}">{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}<bdi dir="ltr">{{.ControllerURL}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}{{else}}{{t $.Lang "unknown"}}{{end}}</td><td data-label="{{t $.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</td><td><a class="button" href="/nodes/{{.Node}}/management">{{t $.Lang "review_routes"}}</a>{{if and .LastRuntime .LastRuntime.ManagedRelay}} <a class="button" href="/nodes/{{.Node}}/management#managed-relay">{{t $.Lang "relay_title"}}</a>{{end}}</td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}
+</details>{{end}}{{end}}</td><td data-label="{{t $.Lang "management_authority"}}">{{if nodeReportedRoute .}}{{with .LastRuntime.ManagementPaths}}<bdi dir="ltr">{{.ControllerURL}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}{{else}}{{t $.Lang "unknown"}}{{end}}</td><td data-label="{{t $.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $.Lang "unknown"}}{{end}}</td><td data-label="{{t $.Lang "management"}}"><a class="button" href="/nodes/{{.Node}}/management">{{t $.Lang "review_routes"}}</a>{{if and .LastRuntime .LastRuntime.ManagedRelay}} <a class="button" href="/nodes/{{.Node}}/management#managed-relay">{{t $.Lang "relay_title"}}</a>{{end}}</td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}
 </tbody></table></div>{{with .Ops.Next}}<a class="button" href="/settings/management{{.}}">{{t $.Lang "access_next"}}</a>{{end}}{{end}}</section>
 {{end}}
 {{end}}
@@ -24,7 +30,9 @@
 {{define "node_management_paths"}}
 {{with .Ops.ManagementPaths}}{{$v := .}}
 <div class="page-head section-head"><div><a class="back-link" href="/nodes/{{.Node}}">{{template "panel_icon" "chevron-right"}}<bdi dir="auto">{{if .Name}}{{.Name}}{{else}}{{.Node}}{{end}}</bdi></a>{{if and .Name (ne .Name .Node)}}<small class="sub"><bdi dir="ltr">{{.Node}}</bdi></small>{{end}}<h1>{{t $.Lang "node_management"}}</h1><p>{{t $.Lang "management_intro"}}</p></div><a class="button" href="/nodes/{{.Node}}/management{{with .Operation}}?operation={{.Request.ID}}{{end}}">{{t $.Lang "refresh"}}</a></div>
-<div class="workspace-grid two-col">
+{{template "node_tabs" $}}
+{{with $.Ops.Node}}<div class="nx-path-subject">{{template "inventory_identity" (dict "page" $ "node" .)}}{{with .LastSeen}}<small class="sub">{{t $.Lang "last_contact"}} · <bdi>{{date .}}</bdi></small>{{end}}</div>{{end}}
+<div class="workspace-grid two-col nx-management">
 <section class="card">
 <h2>{{t $.Lang "management_reported"}}</h2>
 {{if .Reported}}{{with .Runtime}}{{with .ManagementPaths}}

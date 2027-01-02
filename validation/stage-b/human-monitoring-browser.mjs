@@ -5,18 +5,37 @@ export async function validateHumanMonitoringBrowser(page, base) {
     const errors=[];
     page.on("pageerror", error=>errors.push(String(error)));
     const assert=(ok,message)=>{if(!ok)throw Error(message);};
-    const login=async user=>{
-        await page.goto(base+"/login?lang=en");
-        await page.locator('form[action="/login"] input[name=owner]').fill(user);
-        await page.locator('form[action="/login"] input[name=password]').fill("fixture-human-password-only");
-        await page.locator('form[action="/login"] button').click();
-        await page.locator("main").waitFor();
-        assert(new URL(page.url()).pathname!=="/login","fixture login failed");
+    const login=async (user,target=page)=>{
+        await target.goto(base+"/login?lang=en");
+        await target.locator('form[action="/login"] input[name=owner]').fill(user);
+        await target.locator('form[action="/login"] input[name=password]').fill("fixture-human-password-only");
+        await target.locator('form[action="/login"] button').click();
+        await target.locator("main").waitFor();
+        assert(new URL(target.url()).pathname!=="/login","fixture login failed");
     };
     const logout=async()=>{
-        await page.locator('form[action="/logout"] button').click();
+        const account = page.locator("#navigation .owner-label");
+        if (!await account.isVisible()) await page.locator("#nav-toggle").click();
+        if (!await account.evaluate(el => el.open)) await account.locator("summary").click();
+        await account.locator('form[action="/logout"] button').click();
         await page.waitForURL("**/login");
     };
+    const plain = await page.context().browser().newPage({javaScriptEnabled:false,ignoreHTTPSErrors:true});
+    plain.setDefaultTimeout(8000);
+    try {
+        await login("operator-associated-service",plain);
+        for (const lang of ["en","fa"]) for (const view of ["services","connections"]) {
+            await plain.goto(base+"/human/monitoring?lang="+lang);
+            await plain.locator('main nav.tabs a[href="/human/monitoring?view='+view+'"]').click();
+            const detail = plain.locator('main details:has(form input[name=id])').last();
+            if (!await detail.evaluate(el=>el.open)) await detail.locator("summary").click();
+            await detail.locator("input[name=id]").fill("fixture-monitor-association");
+            await detail.locator("form button").click();
+            assert(await plain.locator("html").getAttribute("lang")===lang, "Detail language lost");
+            const selector = view==="services" ? "[data-service-monitoring-binding]" : "[data-connection-member]";
+            assert(await plain.locator(selector).count()>0, "No-script detail unavailable "+view+" "+lang);
+        }
+    } finally { await plain.close(); }
     const monitor="/human/monitoring?node=fixture-monitor-a&resource=node%3Aresources";
     await login("operator-monitor");
     await page.goto(base+"/human/resources?lang=en");
@@ -81,6 +100,7 @@ export async function validateHumanMonitoringBrowser(page, base) {
     assert(analyzed.get("capacity_cursor")===capacityCursor && analyzed.get("history_cursor")===historyCursor,
         "analyzing intervals reset an independent page");
     await page.locator('a[lang=fa]').click();
+    await page.locator('html[lang="fa"][dir="rtl"]').waitFor();
     assert(await page.locator("html").getAttribute("dir")==="rtl","locale readback failed");
     await page.goto(base+monitor+"&lang=en");
     assert((await page.locator("main").innerText()).includes("Partial evidence"),"partial read not identified");
@@ -90,6 +110,8 @@ export async function validateHumanMonitoringBrowser(page, base) {
     await page.locator(".stream-list > summary").click();
     assert(response.status()===200&&(await page.locator("main").innerText()).includes("fixture-monitor-native-stream"),"independent stream read");
     assert(!(await page.locator("main").innerText()).includes("30.0%"),"stream grant implied capacity");
+    assert(!await page.locator('main nav.tabs a:is([href$="?view=connections"],[href$="?view=services"])').count(),
+        "stream grant implied catalog links");
     await logout();
     await login("operator-doctor-limited");
     const denied=await page.goto(base+doctor+"&lang=en");
@@ -99,5 +121,5 @@ export async function validateHumanMonitoringBrowser(page, base) {
     await page.setViewportSize({width:1024,height:720});
     await page.goto(base+doctor+"&lang=fa");
     assert(errors.length===0,JSON.stringify(errors));
-    return {matrixCount:matrix.length,matrix,partialEvidence:true,independentPaging:true,localeReadback:true,contextualSelection:true,independentStream:true,deniedDependency:true,ownerActionsAbsent:true,errors};
+    return {exactDetailsWithoutScript:4,matrixCount:matrix.length,matrix,partialEvidence:true,independentPaging:true,localeReadback:true,contextualSelection:true,independentStream:true,deniedDependency:true,ownerActionsAbsent:true,errors};
 }

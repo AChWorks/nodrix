@@ -72,6 +72,11 @@ func TestOperatingOptionsPostgres(t *testing.T) {
 		}
 	}
 	check(64, 8, 8)
+	board, err := s.ReadPanelOverview(ctx)
+	must(err)
+	if len(board.Fleet.Nodes.Items) != 110 || board.Fleet.Nodes.NextCursor != "" || len(board.Fleet.Summary.Preview) != 64 || board.Fleet.Coverage.Total != 110 {
+		t.Fatal("owner board did not retain all authorized rows separately from its preview")
+	}
 	o := OperatingOptions{NodePreview: 105, LinkPreview: 103, JobPreview: 102, BackhaulCertificateSeconds: 432000}
 	must(o.Validate())
 	s.ConfigureOperatingOptions(o)

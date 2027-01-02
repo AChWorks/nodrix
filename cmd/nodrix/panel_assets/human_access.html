@@ -1,10 +1,10 @@
 {{define "human_access"}}
 {{with .HumanView}}
 {{if eq $.Page "human_settings"}}
-<div class="page-head section-head"><div><h1>{{if $.Human}}{{t $.Lang "settings_access"}}{{else}}{{t $.Lang "human_users"}}{{end}}</h1>
-<p>{{t $.Lang "human_access_help"}}</p></div>
+<div class="page-head section-head"><div><h1>{{if $.Human}}{{t $.Lang "settings_access"}}{{else}}{{t $.Lang "settings"}}{{end}}</h1>
+{{if $.Human}}<p>{{t $.Lang "human_access_help"}}</p>{{end}}</div>
 {{if and (not $.Human) .Observed (not .Prepared) (not .Selected)}}
-<a class="button primary" href="#add-user">{{template "panel_icon" "add"}}{{t $.Lang "human_add_account"}}</a>
+<a class="button primary" href="#add-user" data-admin-open data-close="{{t $.Lang "gu_close"}}">{{template "panel_icon" "add"}}{{t $.Lang "human_add_account"}}</a>
 {{else if and (not $.Human) .Selected}}<a class="button" href="/settings/users">{{t $.Lang "human_users"}}</a>
 {{else}}<a class="button" href="{{.Back}}">{{t $.Lang "refresh"}}</a>{{end}}</div>
 {{template "settings_tabs" $}}
@@ -26,15 +26,35 @@
 {{else if or .Observed .AccountDraft}}
 {{if not $.Human}}
 {{if and .Observed (not .Selected)}}
-<section class="card"><h2>{{t $.Lang "human_users"}}</h2>
-<form method="get" action="/settings/users" class="inline-form"><label>{{t $.Lang "search_user_id"}}{{template "catalog_search" .Search}}</label><button>{{t $.Lang "show"}}</button></form>
-<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "human_account"}}</th><th>{{t $.Lang "state"}}</th><th>API</th><th>MCP</th><th>{{t $.Lang "access_grants"}}</th><th>{{t $.Lang "details"}}</th></tr></thead><tbody>
-{{range .Accounts}}<tr><td data-label="{{t $.Lang "human_account"}}"><bdi>{{.ID}}</bdi></td><td data-label="{{t $.Lang "state"}}">{{if .Enabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td data-label="API">{{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td data-label="MCP">{{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</td><td data-label="{{t $.Lang "access_grants"}}">{{template "access_grants_summary" (dict "lang" $.Lang "grants" .Grants)}}</td><td><a class="button" href="/settings/users/{{.ID}}">{{t $.Lang "details"}}</a></td></tr>{{else}}<tr><td colspan="6">{{t $.Lang "human_no_accounts"}}</td></tr>{{end}}</tbody></table></div>
+<section class="card admin-catalog">
+<div class="section-head"><h2>{{t $.Lang "admin_accounts"}} <span class="admin-count"><span class="admin-page-size">{{t $.Lang "admin_on_page"}}</span> {{len .Accounts}}</span></h2>
+<form method="get" action="/settings/users" class="inline-form"><label>{{t $.Lang "search_user_id"}}{{template "catalog_search" .Search}}</label><button>{{t $.Lang "show"}}</button>
+{{if .Search}}<a href="/settings/users">{{t $.Lang "mt_filters"}}</a>{{end}}</form></div>
+{{if .Accounts}}
+<div class="table-wrap"><table data-adaptive class="admin-table"><thead><tr>
+<th>{{t $.Lang "human_account"}}</th><th>{{t $.Lang "admin_channels"}}</th><th>{{t $.Lang "access_grants"}}</th><th>{{t $.Lang "state"}}</th><th>{{t $.Lang "details"}}</th>
+</tr></thead><tbody>
+{{range .Accounts}}<tr>
+<td data-label="{{t $.Lang "human_account"}}"><div class="admin-identity">{{template "panel_icon" "account"}}<a href="/settings/users/{{.ID}}"><bdi>{{.ID}}</bdi></a></div></td>
+<td data-label="{{t $.Lang "admin_channels"}}"><div>API · {{if .APIEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}<br>MCP · {{if .MCPEnabled}}{{t $.Lang "active"}}{{else}}{{t $.Lang "human_disabled"}}{{end}}</div></td>
+<td data-label="{{t $.Lang "access_grants"}}">{{template "access_grants_summary" (dict "lang" $.Lang "grants" .Grants)}}</td>
+<td data-label="{{t $.Lang "state"}}">{{if .Enabled}}<span class="status s-active">{{template "panel_icon" "check"}}{{t $.Lang "active"}}</span>{{else}}<span class="status">{{template "panel_icon" "pause"}}{{t $.Lang "human_disabled"}}</span>{{end}}</td>
+<td data-label="{{t $.Lang "details"}}"><a class="button" href="/settings/users/{{.ID}}">{{t $.Lang "details"}}</a></td></tr>{{end}}
+</tbody></table></div>
+{{else}}<p class="empty">{{if .Search}}{{t $.Lang "admin_no_matches"}}{{else}}{{t $.Lang "human_no_accounts"}}{{end}}</p>{{end}}
 {{if .Next}}<a class="button" href="/settings/users?cursor={{.Next | urlquery}}&amp;q={{.Search | urlquery}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
+<section class="card admin-pack"><h2>{{template "panel_icon" "account"}}{{t $.Lang "admin_effective"}}</h2>
+<p>{{t $.Lang "admin_account_help"}}</p><p class="sub">{{t $.Lang "human_access_help"}}</p></section>
 {{end}}
 {{$fields := or .AccountDraft .Selected}}
 {{$editing := and $fields $fields.Revision}}
-<section class="card"{{if not $editing}} id="add-user" tabindex="-1"{{end}}><h2>{{if $editing}}{{t $.Lang "human_edit_account"}}{{else}}{{t $.Lang "human_add_account"}}{{end}}</h2>
+{{$create := and (not $editing) .Observed (not .AccountDraft) (not $.Error)}}
+{{if $create}}
+<details class="card admin-pack admin-grants" id="add-user" data-admin-editor data-close="{{t $.Lang "gu_close"}}">
+<summary>{{template "panel_icon" "add"}}{{t $.Lang "human_add_account"}}</summary>
+{{else}}
+<section class="card admin-pack admin-grants"{{if not $editing}} id="add-user" tabindex="-1"{{end}}><h2>{{template "panel_icon" "account"}}{{if $editing}}{{t $.Lang "human_edit_account"}}{{else}}{{t $.Lang "human_add_account"}}{{end}}</h2>
+{{end}}
 {{with .Selected}}{{template "human_account_record" (dict "lang" $.Lang "account" .)}}<h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}{{end}}
 <form method="post" action="{{.Base}}/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="account">
@@ -48,46 +68,48 @@
 <p class="sub">{{t $.Lang "access_grant_help"}}</p><fieldset><legend>{{t $.Lang "access_grants"}}</legend><div data-repeat-list><noscript>{{template "access_grant_row" (dict "lang" $.Lang)}}</noscript>{{with $fields}}{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" . "invalid" (or (and $.HumanView.AccountDraft .InvalidField) ""))}}{{end}}{{end}}</div><template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template><button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t $.Lang "access_add_grant"}}</button></fieldset>
 {{template "access_choices" (dict "lang" $.Lang "operations" .Operations "catalogs" .Catalogs)}}
 <button class="primary">{{t $.Lang "review_user_account"}}</button>
-</form></section>
+</form>{{if $create}}</details>{{else}}</section>{{end}}
 {{else}}
-{{with .Selected}}<section class="card"><h2>{{t $.Lang "human_account"}} · <bdi>{{.ID}}</bdi></h2>{{template "human_account_record" (dict "lang" $.Lang "account" .)}}<h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}<p>{{t $.Lang "human_live_grants"}}</p></section>
-<section class="card"><h2>{{t $.Lang "human_channels"}}</h2><p>{{t $.Lang "human_channels_help"}}</p>
+{{with .Selected}}<section class="card admin-pack"><h2>{{template "panel_icon" "account"}}{{t $.Lang "human_account"}} · <bdi>{{.ID}}</bdi></h2>{{template "human_account_record" (dict "lang" $.Lang "account" .)}}<h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}<p>{{t $.Lang "human_live_grants"}}</p></section>
+<section class="card admin-pack"><h2>{{template "panel_icon" "connectivity"}}{{t $.Lang "human_channels"}}</h2><p>{{t $.Lang "human_channels_help"}}</p>
 <form method="post" action="{{$.HumanView.Base}}/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="channels"><input type="hidden" name="expected_revision" value="{{.Revision}}">
 <label class="check"><input type="checkbox" name="api_enabled" value="yes" {{if .APIEnabled}}checked{{end}}>API</label><label class="check"><input type="checkbox" name="mcp_enabled" value="yes" {{if .MCPEnabled}}checked{{end}}>MCP</label><button class="primary">{{t $.Lang "review_user_channels"}}</button>
 </form></section>{{end}}
 {{end}}
 {{if .Selected}}
-<section class="card"><h2>{{t $.Lang "human_connections"}}</h2><p>{{t $.Lang "human_live_grants"}}</p>
+<section class="card admin-pack"><h2>{{template "panel_icon" "path-link"}}{{t $.Lang "human_connections"}}</h2><p>{{t $.Lang "human_live_grants"}}</p>
 {{range .Connections}}<details class="record"><summary>{{template "panel_icon" "chevron-right"}}<bdi>{{.ID}} · {{.Channel}}</bdi><span class="status s-{{.EffectiveState}}">{{t $.Lang .EffectiveState}}</span></summary><dl><dt>{{t $.Lang "state"}}</dt><dd>{{t $.Lang .State}}</dd><dt>{{t $.Lang "human_effective_state"}}</dt><dd>{{t $.Lang .EffectiveState}}</dd><dt>{{t $.Lang "access_revision"}}</dt><dd><bdi>{{.Revision}}</bdi></dd><dt>{{t $.Lang "access_expires"}}</dt><dd>{{if .ExpiresAt}}<bdi>{{accessExpiry .ExpiresAt}}</bdi>{{else}}{{t $.Lang "access_no_expiry"}}{{end}}</dd><dt>{{t $.Lang "access_updated_by"}}</dt><dd>{{template "change_author" .}}</dd></dl>
 {{template "human_connection_form" (dict "page" $ "connection" . "account" $.HumanView.Selected.ID)}}</details>{{else}}<p class="empty">{{t $.Lang "human_no_connections"}}</p>{{end}}
 {{if .ConnectionNext}}<a class="button" href="{{.Back}}?connection_cursor={{.ConnectionNext}}">{{t $.Lang "access_next"}}</a>{{end}}</section>
 <section class="card"><h2>{{t $.Lang "human_add_connection"}}</h2>{{template "human_connection_form" (dict "page" $ "account" .Selected.ID)}}</section>
 {{end}}{{end}}
 {{else}}
-<div class="page-head">{{if and (eq $.Page "human_node") .Node}}{{if .CanNodes}}<a class="back-link" href="/human/nodes">{{template "panel_icon" "chevron-right"}}{{t $.Lang "fleet_nodes"}}</a>{{end}}<h1>{{template "node_name" .Node}}</h1>{{else}}<h1>{{t $.Lang $.Page}}</h1>{{end}}{{if eq $.Page "human_resources"}}<p>{{t $.Lang "connectivity_desc"}}</p>{{else if eq $.Page "human_jobs"}}<p>{{t $.Lang "operations_desc"}}</p><p class="sub">{{t $.Lang "human_job_detail_scope"}}</p>{{end}}</div>
-{{if and (eq $.Page "human_resources") (or .CanConnections .CanConnectionNew .CanServices .CanServiceSave)}}{{template "human_catalog_tabs" $}}{{end}}
+<div class="page-head">{{if and (eq $.Page "human_node") .Node}}{{if .CanNodes}}<a class="back-link" data-inventory-back="nodes" href="/human/nodes">{{template "panel_icon" "chevron-right"}}{{t $.Lang "fleet_nodes"}}</a>{{end}}<h1>{{template "node_name" .Node}}</h1>{{else}}<h1>{{t $.Lang $.Page}}</h1>{{end}}{{if eq $.Page "human_resources"}}<p>{{t $.Lang "connectivity_desc"}}</p>{{else if eq $.Page "human_jobs"}}<p>{{t $.Lang "operations_desc"}}</p><p class="sub">{{t $.Lang "human_job_detail_scope"}}</p>{{end}}</div>
+{{if eq $.Page "human_resources"}}{{template "connection_tabs" $}}{{end}}
 {{if eq $.Page "human_jobs"}}
 {{template "operation_history" (dict "page" $ "query" .Query "complete" .Observed "jobs" .Jobs "next" .Next)}}
-{{else if or (eq $.Page "human_nodes") (eq $.Page "human_resources")}}
-<section class="card"><form method="get" class="inline-form">
-{{if eq $.Page "human_nodes"}}{{template "node_search" (dict "lang" $.Lang "query" .Query "human" true "count" (len .Nodes))}}{{else}}<label>{{t $.Lang "search"}}{{template "catalog_search" .Query.Search}}</label>
-<label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>{{end}}
-{{if eq $.Page "human_resources"}}<label>{{t $.Lang "engine"}}<input name="engine" value="{{.Query.Engine}}" dir="ltr"></label>{{end}}
+{{else if eq $.Page "human_nodes"}}
+{{template "node_inventory_scope" (dict "page" $ "nodes" .Nodes "epoch" .Epoch "at" .AsOf "complete" .Observed "query" .Query "next" .Next)}}
+{{else if eq $.Page "human_resources"}}
+{{if or (eq $.InventoryView "discovery") .ResourcesUnavailable}}
+{{template "inventory_discovery" $}}
+{{else}}
+<section class="card nx-engine-list"><form method="get" class="inline-form">
+<label>{{t $.Lang "search"}}{{template "catalog_search" .Query.Search}}</label>
+<label>{{t $.Lang "node"}}<input name="node" value="{{.Query.Node}}" dir="ltr"></label>
+<label>{{t $.Lang "engine"}}<input name="engine" value="{{.Query.Engine}}" dir="ltr"></label>
 <button>{{t $.Lang "show"}}</button>
 </form>
 {{if .Observed}}
-{{if or (ne $.Page "human_nodes") (not $.NodeSummary)}}<p class="sub">{{t $.Lang "as_of"}}: <bdi>{{date .AsOf}}</bdi></p>{{end}}
-{{if eq $.Page "human_nodes"}}{{template "node_inventory_table" (dict "page" $ "nodes" .Nodes "epoch" .Epoch "at" .AsOf "complete" .Observed)}}{{end}}
-{{if eq $.Page "human_resources"}}
-{{template "engine_fleet_discovery" $}}
+<p class="sub">{{t $.Lang "as_of"}}: <bdi>{{date .AsOf}}</bdi></p>
+{{if or $.EngineDiscovery $.EngineDiscoveryFailed}}<details><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "capability_installations"}}</summary>{{template "engine_fleet_discovery" $}}</details>{{end}}
 {{if $.InventoryInstancesFailed}}<p class="sub">{{t $.Lang "read_unavailable"}}</p>{{end}}
 {{if .ResourcesUnavailable}}<p class="sub">{{t $.Lang "engine_inventory_scope"}}</p>{{else}}
 <div class="table-wrap"><table><thead><tr><th>{{t $.Lang "resource"}}</th><th>{{t $.Lang "node"}}</th><th>{{t $.Lang "authority"}}</th>{{if $.InventoryInstances}}<th>{{t $.Lang "connection_runtime"}}</th>{{end}}<th>{{t $.Lang "central_desired"}}</th><th>{{t $.Lang "returned_state"}}</th></tr></thead><tbody>
-{{range .Resources}}<tr><td data-label="{{t $.Lang "resource"}}"><div>{{template "inventory_resource" (dict "page" $ "row" .)}}{{if and (telemetryKind .Resource) ($.HumanView.Selected.Allows "history" .Node .Resource "")}}<small class="sub"><a class="context-link" href="/human/monitoring?node={{.Node}}&amp;resource={{.Resource}}">{{t $.Lang "monitoring"}}</a></small>{{end}}</div></td><td data-label="{{t $.Lang "node"}}"><bdi>{{if $.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{.Node}}</a>{{else}}{{.Node}}{{end}}</bdi></td><td data-label="{{t $.Lang "authority"}}">{{if .LocalAuthority}}{{t $.Lang "local_authority"}}{{else}}{{t $.Lang "central_authority"}}{{end}}<small class="sub">{{t $.Lang "fence"}} <bdi>{{.Fence}}</bdi></small></td>{{template "inventory_runtime" (dict "page" $ "row" .)}}<td data-label="{{t $.Lang "central_desired"}}">{{template "ops_snapshot_state" (dict "page" $ "snapshot" .CentralDesired "row" . "source" "central")}}{{template "human_resource_diagnosis" (dict "page" $ "snapshot" .CentralDesired "row" . "source" "central")}}{{if .CentralDesired}}{{template "human_member_inspect" (dict "page" $ "node" .Node "resource" .Resource "source" "central" "operation" .CentralDesired.OperationID "fence" .Fence "epoch" $.HumanView.Epoch "writer" $.HumanView.WriterGeneration)}}{{end}}{{if and .CentralDesired $.HumanView.CanServiceSave ($.HumanView.Selected.Allows "service_save" .Node .Resource "")}}<a class="button" href="{{if $.HumanView.CanServices}}{{serviceAttachLink true . .CentralDesired "central" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{else}}{{serviceAttachNewLink . .CentralDesired "central" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{end}}">{{t $.Lang "service_attach"}}</a>{{end}}</td><td data-label="{{t $.Lang "returned_state"}}">{{template "ops_snapshot_state" (dict "page" $ "snapshot" .ReturnedState "row" . "source" "returned")}}{{template "human_resource_diagnosis" (dict "page" $ "snapshot" .ReturnedState "row" . "source" "returned")}}{{if .ReturnedState}}{{template "human_member_inspect" (dict "page" $ "node" .Node "resource" .Resource "source" "returned" "operation" .ReturnedState.OperationID "fence" .Fence "epoch" $.HumanView.Epoch "writer" $.HumanView.WriterGeneration)}}{{end}}{{if and .ReturnedState $.HumanView.CanServiceSave ($.HumanView.Selected.Allows "service_save" .Node .Resource "")}}<a class="button" href="{{if $.HumanView.CanServices}}{{serviceAttachLink true . .ReturnedState "returned" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{else}}{{serviceAttachNewLink . .ReturnedState "returned" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{end}}">{{t $.Lang "service_attach"}}</a>{{end}}</td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}</tbody></table></div>{{end}}
-{{end}}
+{{range .Resources}}<tr><td data-label="{{t $.Lang "resource"}}"><div>{{template "inventory_resource" (dict "page" $ "row" .)}}{{if and (telemetryKind .Resource) ($.HumanView.Selected.Allows "history" .Node .Resource "")}}<small class="sub"><a class="context-link" href="/human/monitoring?node={{.Node}}&amp;resource={{.Resource}}">{{t $.Lang "monitoring"}}</a></small>{{end}}</div></td><td data-label="{{t $.Lang "node"}}">{{$identity:=dict "page" $ "node" ($.InventoryNode .Node)}}{{if $.HumanView.Selected.Allows "node" .Node "*" ""}}<a href="/human/nodes/{{.Node}}">{{template "inventory_identity" $identity}}</a>{{else}}{{template "inventory_identity" $identity}}{{end}}</td><td data-label="{{t $.Lang "authority"}}">{{if .LocalAuthority}}{{t $.Lang "local_authority"}}{{else}}{{t $.Lang "central_authority"}}{{end}}<small class="sub">{{t $.Lang "fence"}} <bdi>{{.Fence}}</bdi></small></td>{{template "inventory_runtime" (dict "page" $ "row" .)}}<td data-label="{{t $.Lang "central_desired"}}">{{template "ops_snapshot_state" (dict "page" $ "snapshot" .CentralDesired "row" . "source" "central")}}{{template "human_resource_diagnosis" (dict "page" $ "snapshot" .CentralDesired "row" . "source" "central")}}{{if .CentralDesired}}{{template "human_member_inspect" (dict "page" $ "node" .Node "resource" .Resource "source" "central" "operation" .CentralDesired.OperationID "fence" .Fence "epoch" $.HumanView.Epoch "writer" $.HumanView.WriterGeneration)}}{{end}}{{if and .CentralDesired $.HumanView.CanServiceSave ($.HumanView.Selected.Allows "service_save" .Node .Resource "")}}<a class="button" href="{{if $.HumanView.CanServices}}{{serviceAttachLink true . .CentralDesired "central" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{else}}{{serviceAttachNewLink . .CentralDesired "central" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{end}}">{{t $.Lang "service_attach"}}</a>{{end}}</td><td data-label="{{t $.Lang "returned_state"}}">{{template "ops_snapshot_state" (dict "page" $ "snapshot" .ReturnedState "row" . "source" "returned")}}{{template "human_resource_diagnosis" (dict "page" $ "snapshot" .ReturnedState "row" . "source" "returned")}}{{if .ReturnedState}}{{template "human_member_inspect" (dict "page" $ "node" .Node "resource" .Resource "source" "returned" "operation" .ReturnedState.OperationID "fence" .Fence "epoch" $.HumanView.Epoch "writer" $.HumanView.WriterGeneration)}}{{end}}{{if and .ReturnedState $.HumanView.CanServiceSave ($.HumanView.Selected.Allows "service_save" .Node .Resource "")}}<a class="button" href="{{if $.HumanView.CanServices}}{{serviceAttachLink true . .ReturnedState "returned" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{else}}{{serviceAttachNewLink . .ReturnedState "returned" $.HumanView.Epoch $.HumanView.WriterGeneration}}{{end}}">{{t $.Lang "service_attach"}}</a>{{end}}</td></tr>{{else}}<tr><td colspan="5">{{t $.Lang "no_operational_records"}}</td></tr>{{end}}</tbody></table></div>{{end}}
 {{if .Next}}<a class="button" href="{{.Next}}">{{t $.Lang "access_next"}}</a>{{end}}
-{{end}}</section>
+{{end}}</section>{{end}}
 {{else if or .Node .Metadata}}{{if .Node}}{{template "node_detail_sections" (dict "page" $ "node" .Node "id" .MetadataNode "draft" .Metadata "base" "/human/nodes")}}{{else if .Metadata}}{{template "node_metadata_fields" (dict "page" $ "node" .Node "id" .MetadataNode "draft" .Metadata "base" "/human/nodes")}}{{end}}
 {{else if .Job}}{{template "ops_job_result" (dict "page" $ "state" .Job.State "receipt" .Job.Receipt "detail" "")}}<section class="card"><div class="section-head"><h2>{{t $.Lang "human_job"}}</h2><div class="context-actions">{{if .CanJobs}}<a class="button" href="/human/jobs">{{t $.Lang "operations"}}</a>{{end}}{{template "configuration_shortcut" $}}<a class="button" href="/human/jobs/{{.Job.Command.ID}}">{{t $.Lang "refresh"}}</a></div></div><dl><dt>{{t $.Lang "action"}}</dt><dd>{{t $.Lang .Job.Command.Action}}</dd><dt>{{t $.Lang "operation_id"}}</dt><dd><bdi class="mono">{{.Job.Command.ID}}</bdi></dd><dt>{{t $.Lang "node"}}</dt><dd><bdi>{{if .Selected.Allows "node" .Job.Command.Node "*" ""}}<a href="/human/nodes/{{.Job.Command.Node}}">{{.Job.Command.Node}}</a>{{else}}{{.Job.Command.Node}}{{end}}</bdi></dd><dt>{{t $.Lang "resource"}}</dt><dd><bdi class="mono">{{.Job.Command.Scope}}</bdi></dd></dl><p class="sub">{{t $.Lang "operations_desc"}}</p></section>{{with .Job.Receipt}}{{if or .DesiredLifecycle .NativeLifecycle}}<section class="card"><h2>{{t $.Lang "receipt"}}</h2><dl>{{if .DesiredLifecycle}}<dt>{{t $.Lang "lifecycle_management"}}</dt><dd>{{t $.Lang (printf "lifecycle_%s" .DesiredLifecycle)}}</dd>{{end}}{{if .NativeLifecycle}}<dt>{{t $.Lang "lifecycle_native"}}</dt><dd>{{t $.Lang (printf "lifecycle_%s" .NativeLifecycle)}}</dd>{{end}}</dl></section>{{end}}{{end}}{{template "instance_lifecycle" (dict "page" $ "job" .Job)}}{{template "native_stl_tuning" (dict "page" $ "job" .Job)}}{{template "native_configuration_edit" (dict "page" $ "job" .Job)}}{{end}}
 {{end}}{{end}}{{end}}

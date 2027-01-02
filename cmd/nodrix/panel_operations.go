@@ -96,6 +96,7 @@ type panelOperations struct {
 	JobWorkflowURL                              string
 	Monitoring                                  *humanMonitoringReads
 	MonitoringFleet                             *controller.MonitoringFleetPage
+	MonitoringChartNode                         string
 	MonitoringCatalog                           *panelMonitoringCatalog
 	MonitoringNode                              *controller.MonitoringNodeSnapshot
 	MonitoringRates                             *controller.MonitoringRates
@@ -267,7 +268,7 @@ func parseOperationQuery(values url.Values, err error, kind string) (controller.
 		}
 	}
 	if kind == "jobs" {
-		allowedEmpty["node"], allowedEmpty["state"] = true, true
+		allowedEmpty["node"], allowedEmpty["state"], allowedEmpty["engine"] = true, true, true
 		allowedEmpty["since"], allowedEmpty["until"] = true, true
 	}
 	if kind == "probe_definitions" || kind == "path_runs" || kind == "connections" || kind == "services" {
@@ -316,7 +317,7 @@ func (p *panel) operationalOverview(w http.ResponseWriter, r *http.Request, s pa
 func (p *panel) renderOverview(w http.ResponseWriter, r *http.Request, v panelPage, status int) {
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	x, err := p.backup.store.ReadMonitoringOverview(ctx)
+	x, err := p.backup.store.ReadPanelOverview(ctx)
 	if err != nil {
 		p.fail(w, r, v, "overview", err)
 		return
@@ -361,29 +362,7 @@ func (p *panel) operationalNodes(w http.ResponseWriter, r *http.Request, s panel
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "nodes")
-	v.Ops.Query = q
-	v.Ops.QueryAttempt = attemptedBrowseFilters(r.URL.RawQuery)
-	if err != nil {
-		p.fail(w, r, v, "nodes", err)
-		return
-	}
-	ctx, cancel := p.operationContext(r)
-	defer cancel()
-	x, err := p.backup.store.ListNodes(ctx, q)
-	if err != nil {
-		p.fail(w, r, v, "nodes", err)
-		return
-	}
-	v.Ops.Query = q
-	v.Ops.ReadComplete = true
-	v.Ops.Nodes = x.Items
-	v.Ops.AsOf = x.AsOf
-	v.Ops.Epoch, v.Ops.WriterGeneration = x.Epoch, x.WriterGeneration
-	v.Ops.Next = nextBrowse(q, x.NextCursor)
-	p.loadNodeSummary(ctx, w, &v, s)
-	p.loadNodeFleet(ctx, w, r, &v, s, x.Items, false)
-	p.render(w, r, v, 200)
+	p.renderNodeInventory(w, r, s, v)
 }
 func (p *panel) operationalNode(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "node")
@@ -407,7 +386,7 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 	if !ok {
 		return
 	}
-	q, err := opQuery(r, "resources")
+	q, err := inventoryQuery(r, &v, "resources")
 	v.Ops.Query = q
 	v.Ops.QueryAttempt = attemptedBrowseFilters(r.URL.RawQuery)
 	if err != nil {
@@ -426,6 +405,24 @@ func (p *panel) operationalResources(w http.ResponseWriter, r *http.Request, s p
 	p.loadInventoryInstances(ctx, &v, s, x)
 	p.render(w, r, v, 200)
 }
+
+// A changed state starts a fresh cursor without dropping a node, engine,
+// search term, custom page size or the selected creation window.
+func (v panelPage) JobListURL(q controller.BrowseQuery, state string) string {
+	base := "/operations"
+	if v.Human {
+		base = "/human/jobs"
+	}
+	q.State, q.Cursor = state, ""
+	if q.Limit == 25 {
+		q.Limit = 0
+	}
+	if query := q.Values().Encode(); query != "" {
+		return base + "?" + query
+	}
+	return base
+}
+
 func (p *panel) operationalJobs(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "operations")
 	if !ok {
@@ -544,6 +541,12 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 		case "node", "resource":
 			if len(v) != 1 {
 				queryErr = controller.ErrBrowseQuery
+			}
+		case "chart_node":
+			if node != "" || len(v) != 1 || v[0] != "" && !protocol.ValidID(v[0]) {
+				queryErr = controller.ErrBrowseQuery
+			} else {
+				ops.MonitoringChartNode = v[0]
 			}
 		case "streams_cursor", "capacity_cursor", "history_cursor":
 			if len(v) != 1 || v[0] == "" {
@@ -976,9 +979,57 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 		}
 		fillOperationForm(v.Ops, j.Command)
 		v.Ops.Form["action"] = "inspect"
+	} else if s.Human == nil && !r.URL.Query().Has("node") && !r.URL.Query().Has("engine") {
+		// A node (including the empty new-operation picker), an engine or a job
+		// enters the existing draft directly. The bare tab is a read-only list.
+		p.nativeActionList(r, s, &v)
 	}
 	p.render(w, r, v, 200)
 }
+
+// Keep catalog filtering separate from the editor's engine and node parameters.
+// A failed supplemental read must leave the manual workflow usable.
+func (p *panel) nativeActionList(r *http.Request, s panelSession, v *panelPage) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	for key, field := range map[string]string{"native": "engine", "native_node": "node"} {
+		if selected, ok := values[key]; ok {
+			values[field] = selected
+			values.Del(key)
+		}
+	}
+	q, err := parseOperationQuery(values, err, "resources")
+	if err != nil || (q.Engine != "" && q.Engine != "stl" && q.Engine != "backhaul" && q.Engine != "frp") {
+		v.InventoryInstancesFailed = true
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	page, err := p.backup.store.ReadMonitoringInstances(ctx, q)
+	if err != nil {
+		v.InventoryInstancesFailed = true
+		return
+	}
+	v.Ops.MonitoringInstances, v.Ops.Query, v.Ops.AsOf = &page, q, page.AsOf
+	if page.NextCursor != "" {
+		next := q.Values()
+		next.Del("engine")
+		next.Del("node")
+		if q.Engine != "" {
+			next.Set("native", q.Engine)
+		}
+		if q.Node != "" {
+			next.Set("native_node", q.Node)
+		}
+		next.Set("cursor", page.NextCursor)
+		v.Ops.Next = "?" + next.Encode()
+	}
+	ids := make([]string, 0, len(page.Items))
+	for _, row := range page.Items {
+		ids = append(ids, row.Node)
+	}
+	p.loadInventoryLabels(ctx, v, s, ids)
+}
+
 func fillOperationForm(o *panelOperations, c protocol.Command) {
 	r := c.Resource
 	f := o.Form

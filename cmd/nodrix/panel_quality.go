@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +17,8 @@ type qualityOption struct {
 	Checked           bool
 }
 type panelQuality struct {
+	Tab, Engine               string
+	selection                 url.Values
 	Automatic                 bool
 	Unavailable               bool
 	Query                     controller.QualityQuery
@@ -28,12 +31,17 @@ type panelQuality struct {
 
 func qualityQuery(v url.Values) (*panelQuality, error) {
 	x := &panelQuality{Window: v.Get("history_window"), From: v.Get("from"), Until: v.Get("until"), Gap: v.Get("gap")}
+	x.Tab, x.Engine = v.Get("tab"), v.Get("engine")
+	selection := maps.Clone(v)
 	bad := controller.ErrBrowseQuery
+	if x.Tab != "" && x.Tab != "comparison" && x.Tab != "measurements" {
+		return x, bad
+	}
 	for k, a := range v {
 		switch k {
 		case "run", "connection":
 			continue
-		case "lang", "view", "history_window", "from", "until", "gap", "speed", "latency", "stability", "comparable", "more_connections", "more_runs", "extra_connections", "extra_runs", "report":
+		case "tab", "engine", "lang", "view", "history_window", "from", "until", "gap", "speed", "latency", "stability", "comparable", "more_connections", "more_runs", "extra_connections", "extra_runs", "report":
 		default:
 			return x, bad
 		}
@@ -100,6 +108,9 @@ func qualityQuery(v url.Values) (*panelQuality, error) {
 		return x, err
 	}
 	x.RunPage, err = controller.ParseBrowseQuery("path_runs", runs.Encode())
+	if err == nil {
+		x.selection = selection
+	}
 	return x, err
 }
 

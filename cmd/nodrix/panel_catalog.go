@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,8 +48,8 @@ func catalogRevision(s string) (int64, error) {
 // Editor projects ordinary labels without changing the signed draft schema.
 // Empty, multiline and duplicate entries remain editable in the full rows.
 type nodeLabelEditor struct {
-	DisplayName, Location string
-	Extra                 []metadataLabelRow
+	DisplayName, Location, Country string
+	Extra                          []metadataLabelRow
 }
 
 func (d nodeMetadataDraft) Editor() nodeLabelEditor {
@@ -58,6 +59,9 @@ func (d nodeMetadataDraft) Editor() nodeLabelEditor {
 			switch {
 			case row.Key == "name" && edit.DisplayName == "":
 				edit.DisplayName = row.Value
+				continue
+			case row.Key == "country_code" && edit.Country == "":
+				edit.Country = row.Value
 				continue
 			case row.Key == "location" && edit.Location == "":
 				edit.Location = row.Value
@@ -71,7 +75,7 @@ func (d nodeMetadataDraft) Editor() nodeLabelEditor {
 
 func readNodeMetadataForm(form url.Values) (*nodeMetadataDraft, error) {
 	d := &nodeMetadataDraft{Writer: form.Get("writer_generation"), Revision: form.Get("expected_revision"), Groups: form["group_id"]}
-	for _, key := range []string{"name", "location"} {
+	for _, key := range []string{"name", "location", "country_code"} {
 		if value := form.Get("display_" + key); value != "" {
 			d.Labels = append(d.Labels, metadataLabelRow{key, value})
 		}
@@ -382,47 +386,127 @@ func (p *panel) serviceBindingOptions(w http.ResponseWriter, r *http.Request, s 
 	_ = json.NewEncoder(w).Encode(result)
 }
 
+func (v panelPage) ServiceTab(view string, reset bool) string {
+	q := url.Values{}
+	if view != "" {
+		q.Set("view", view)
+	}
+	if v.Ops != nil {
+		if v.Ops.ServiceAttach != "" {
+			q.Set("attach", v.Ops.ServiceAttach)
+		}
+		if !reset {
+			if v.Ops.Query.Node != "" {
+				q.Set("node", v.Ops.Query.Node)
+			}
+			if v.Ops.Query.Search != "" {
+				q.Set("q", v.Ops.Query.Search)
+			}
+		}
+	}
+	if len(q) > 0 {
+		return serviceBase(v.Human) + "?" + q.Encode()
+	}
+	return serviceBase(v.Human)
+}
+
+// A binding with no endpoint list is a dependency of the whole service.
+// Do not infer a binding from an address, role or neighboring service.
+func (v panelPage) EndpointNodes(s controller.ServiceSummary, id string) []string {
+	var nodes []string
+	if s.CanDetail && s.Detail != nil {
+		for _, b := range s.Detail.Bindings {
+			if (id == "" || len(b.Endpoints) == 0 || slices.Contains(b.Endpoints, id)) && !slices.Contains(nodes, b.Selection.Node) {
+				nodes = append(nodes, b.Selection.Node)
+			}
+		}
+	}
+	return nodes
+}
+
+func (p *panel) loadServiceLabels(ctx context.Context, v *panelPage, s panelSession) {
+	var nodes []string
+	for _, svc := range v.Ops.Services {
+		nodes = append(nodes, v.EndpointNodes(svc, "")...)
+	}
+	p.loadInventoryLabels(ctx, v, s, nodes)
+}
+
 func (p *panel) operationalServices(w http.ResponseWriter, r *http.Request, s panelSession) {
 	v, ok := p.livePage(w, r, s, "services")
-	if !ok {
-		return
+	if ok {
+		p.renderServiceInventory(w, r, s, v)
 	}
-	q := r.URL.Query()
-	attach := q.Get("attach")
-	q.Del("attach")
-	copy := r.Clone(r.Context())
-	u := *r.URL
-	u.RawQuery = q.Encode()
-	copy.URL = &u
-	browse, e := opQuery(copy, "services")
-	v.Ops.Query = browse
-	if e == nil {
-		v.Ops.ServiceAttachment, e = parseServiceAttach(attach)
+}
+
+func (p *panel) renderServiceInventory(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage) {
+	params := r.URL.Query()
+	attach := params.Get("attach")
+	params.Del("attach")
+	req := r.Clone(r.Context())
+	req.URL.RawQuery = params.Encode()
+	q, err := inventoryQuery(req, &v, "services")
+	v.Ops.Query = q
+	if err == nil {
+		v.Ops.ServiceAttachment, err = parseServiceAttach(attach)
 	}
-	if e != nil {
-		p.fail(w, r, v, "service.list", e)
+	if err != nil {
+		if v.Human {
+			setHumanCatalogFailure(&v, localCatalogFailure(err))
+			p.render(w, r, v, http.StatusUnprocessableEntity)
+		} else {
+			p.fail(w, r, v, "service.list", err)
+		}
 		return
 	}
 	v.Ops.ServiceAttach = attach
+	if attach != "" {
+		v.Inventory.values.Set("attach", attach)
+	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
-	page, e := p.backup.store.ListServices(ctx, browse)
-	if e != nil {
-		p.fail(w, r, v, "service.list", e)
+	page, failure, err := readInventory(ctx, p, s, v.Inventory, "services", q, p.backup.store.ListServices)
+	if failure != nil {
+		setHumanCatalogFailure(&v, failure)
+		p.render(w, r, v, failure.Status)
 		return
 	}
-	v.Ops.ReadComplete = true
-	v.Ops.Services = page.Items
-	v.Ops.AsOf = page.AsOf
+	if err != nil {
+		p.fail(w, r, v, "service.list", err)
+		return
+	}
+
+	// Sort only list-level fields. A missing independent detail grant must not
+	// expose port numbers, protocols or node bindings through their ordering.
+	orderInventory(page.Items, v.Lang, v.Inventory.Sort, func(s controller.ServiceSummary, _ string) string { return s.Name }, func(s controller.ServiceSummary, key string) *float64 {
+		var n float64
+		switch key {
+		case "endpoints":
+			n = float64(s.Endpoints)
+		case "bindings":
+			n = float64(s.Bindings)
+		case "revision":
+			n = float64(s.Revision)
+		default:
+			return nil
+		}
+		return &n
+	})
+	start, end := v.Inventory.window(len(page.Items))
+	v.Ops.ReadComplete, v.Ops.Services, v.Ops.AsOf = true, page.Items[start:end], page.AsOf
+	p.loadServiceLabels(ctx, &v, s)
 	if page.NextCursor != "" {
-		browse.Cursor = page.NextCursor
-		next := browse.Values()
+		q.Cursor = page.NextCursor
+		next := q.Values()
+		if v.InventoryView() == "endpoints" {
+			next.Set("view", "endpoints")
+		}
 		if attach != "" {
 			next.Set("attach", attach)
 		}
 		v.Ops.Next = "?" + next.Encode()
 	}
-	p.render(w, r, v, 200)
+	p.render(w, r, v, http.StatusOK)
 }
 
 func (p *panel) operationalServiceEdit(w http.ResponseWriter, r *http.Request, s panelSession) {

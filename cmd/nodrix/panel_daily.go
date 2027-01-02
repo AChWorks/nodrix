@@ -14,6 +14,7 @@ import (
 )
 
 type dailySettings struct {
+	ManagementListen, Version  string
 	Machine                    panelMachineStatus
 	Build                      *protocol.AgentRuntimeIdentity
 	Alerts                     string
@@ -123,6 +124,10 @@ func (p *panel) dailySettings(ctx context.Context) *dailySettings {
 	}
 	v := &dailySettings{Machine: p.machineStatus(), Build: controllerBuild(), EditPanel: configEditCommand(p.backup.panelPath)}
 	g, applying, uncertain := p.backup.generationState()
+	v.Version = runningPanelVersion()
+	if !applying && !uncertain {
+		v.ManagementListen = g.config.Listen
+	}
 	v.Policies = len(g.probeHealthPolicies)
 	report := g.alertReport(applying, uncertain)
 	switch {

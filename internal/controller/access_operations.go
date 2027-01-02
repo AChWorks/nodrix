@@ -323,7 +323,7 @@ func (s *Store) accessOperations(source AccessCatalogSource) (accessRegistry, er
 		}
 		return s.ListResources(ctx, q)
 	}))
-	add(addAccess(reg, "jobs", "Browse authorized operations. Use state=attention for rejected/uncertain, since (inclusive) and until (exclusive) for RFC3339 creation times. Exact receipt requires separate grants.", "resource", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[OperationSummary], error) {
+	add(addAccess(reg, "jobs", "Browse authorized operations. Use state=attention for rejected/uncertain or state=follow_up to include queued and dispatched as well. Use since (inclusive) and until (exclusive) for RFC3339 creation times. Exact receipt requires separate grants.", "resource", false, func(ctx context.Context, p accessPrincipal, v BrowseQuery) (BrowsePage[OperationSummary], error) {
 		q, e := p.browse("jobs", v, false)
 		if e != nil {
 			return BrowsePage[OperationSummary]{}, e
