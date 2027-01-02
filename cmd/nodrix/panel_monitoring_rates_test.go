@@ -178,7 +178,7 @@ func TestOverviewSummaryPresentation(t *testing.T) {
 			t.Fatalf("%s overview should only link to the public check context", lang)
 		}
 		recent := strings.Index(b.String(), panelText(lang, "recent_operations"))
-		if recent < 0 || !strings.Contains(b.String()[recent:], `href="/operations"`) || !strings.Contains(b.String()[recent:], `href="/operations/new"`) {
+		if recent < 0 || !strings.Contains(b.String()[recent:], `href="/operations"`) || !strings.Contains(b.String()[recent:], `href="/operations/new?node="`) {
 			t.Fatalf("%s missing recent operations navigation", lang)
 		}
 		for _, want := range []string{`data-overview-management`, `3 / 6`, `contact=recent`, `state=active`, `data-overview-connections`, `data-overview-selected-traffic`, `800 bit/s`, `0 bit/s`, `1 / 1`, `data-overview-findings`, "finding-node", "finding-policy", "view=incidents&amp;state=active", panelText(lang, "overview_recorded_findings_notice")} {
