@@ -1,4 +1,5 @@
 /* Owner Overview. The three movable blocks use the full available workspace. */
+:root:has([data-network-overview]) { scroll-padding-block-start:calc(var(--header-height) + 8px); }
 [data-network-overview] { --radius-card:15px; --ov-violet:light-dark(#6352c0,#baadff); }
 [data-network-overview] .page-head { flex-wrap:nowrap; gap:16px; }
 [data-network-overview] .nx-title { flex:1; min-width:0; display:flex; align-items:center; justify-content:space-between; gap:4px 10px; flex-wrap:wrap; }

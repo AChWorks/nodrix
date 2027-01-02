@@ -441,6 +441,17 @@ export async function checkOverviewInteractions(browser,base) {
                 const link=document.activeElement, box=el.getBoundingClientRect(), rect=link.getBoundingClientRect();
                 return link.matches("a.nx-identity") && rect.top>=box.top && rect.bottom<=box.bottom;
             }),"expanded inventory hides focused identity");
+            await click("[data-view=services]");
+            const firstLink=root.locator("[data-board=services] a.nx-identity").first();
+            await firstLink.evaluate(link=>{
+                link.focus({preventScroll:true});
+                window.scrollBy(0,link.getBoundingClientRect().top-12);
+            });
+            await page.keyboard.press("Home");
+            assert.ok(await firstLink.evaluate(link=>{
+                const {top,left,width,height}=link.getBoundingClientRect();
+                return link.contains(document.elementFromPoint(left+width/2,top+height/2));
+            }),"top bar covers focused service");
             await page.setViewportSize({width,height:900});
             const timed=url+"&findings=2";
             await page.goto(timed);
