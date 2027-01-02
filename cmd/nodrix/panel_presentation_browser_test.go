@@ -59,6 +59,12 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v = panelPresentationFixture(lang, "owner_users")
 		v.HumanView.Accounts = []controller.HumanAccount{*v.HumanView.Selected, {ID: "fixture-disabled"}}
 		v.HumanView.Selected = nil
+	case "native_actions":
+		v.Page = "operation_new"
+		v.Ops.Prepared = nil
+		v.Ops.Engine = ""
+		v.Ops.MonitoringInstances = panelPresentationFixture(lang, "monitoring_engines").Ops.MonitoringInstances
+		v.Ops.AsOf = v.Ops.MonitoringInstances.AsOf
 	case "operations_follow":
 		v = panelPresentationFixture(lang, "operations")
 		v.Ops.Query.State = "follow_up"
@@ -855,7 +861,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		"connection_initial_review", "onboarding_command_form", "native_edit",
 		"report_collection", "report_traffic", "report_observers", "report_targets",
 		"report_schedules", "report_stability", "report_comparison", "report_measurements",
-		"inventory_paths", "inventory_discovery", "inventory_history", "inventory_endpoints", "operations_follow", "backup_destinations", "account_inventory")
+		"inventory_paths", "inventory_discovery", "inventory_history", "inventory_endpoints", "operations_follow", "native_actions", "backup_destinations", "account_inventory")
 	mux.HandleFunc("GET /cases", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(cases) })
 	// Synthetic browse data for DOM interaction only. The real authorized
 	// endpoint, scope changes and cursors have independent PostgreSQL tests.

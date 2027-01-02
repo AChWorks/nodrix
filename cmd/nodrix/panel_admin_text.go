@@ -2,6 +2,11 @@ package main
 
 func init() {
 	panelMessageCatalogs = append(panelMessageCatalogs, map[string][2]string{
+		"admin_no_follow":         {"No pending or failed operations", "عملیاتی در انتظار یا ناموفق نیست"},
+		"admin_native":            {"Native engines", "موتورهای بومی"},
+		"admin_channel":           {"Add channel", "افزودن کانال"},
+		"admin_observed_share":    {"Breakdown of measured tables", "سهم جدول‌های اندازه‌گیری‌شده از حجم داده‌ها"},
+		"admin_retention_editor":  {"Retention settings", "تنظیمات نگهداری"},
 		"admin_controller":        {"Controller", "کنترلر"},
 		"admin_addresses":         {"Controller endpoints", "نشانی‌های کنترلر"},
 		"admin_management_listen": {"Configured management listener", "نشانی تعیین‌شده برای درگاه مدیریت"},

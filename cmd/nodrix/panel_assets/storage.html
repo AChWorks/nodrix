@@ -24,9 +24,16 @@
 <div class="admin-indicator"><span>{{t $.Lang "database_size"}}</span>{{with and .DatabaseStorage .DatabaseStorage.DatabaseBytes}}<strong><bdi>{{storageBytes .}}</bdi></strong><small><bdi>{{.}} B</bdi></small>{{else}}<strong>{{t $.Lang "unknown"}}</strong>{{end}}</div>
 {{with .DatabaseStorage}}{{if not .FinishedAt.IsZero}}<small class="sub">{{t $.Lang "observed_at"}}: <bdi>{{date .FinishedAt}}</bdi></small>{{end}}
 {{$max := 0}}{{range .Categories}}{{if and (gt .ObservedRelations 0) (gt .ObservedBytes $max)}}{{$max = .ObservedBytes}}{{end}}{{end}}
+{{with $.StorageSegments}}
+<div class="admin-distribution">
+<small class="sub">{{t $.Lang "admin_observed_share"}}</small>
+<svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+{{range .}}<rect x="{{.Start}}" width="{{.Width}}" height="1" data-category="{{.Category}}"/>{{end}}
+</svg>
+</div>{{end}}
 {{template "storage_scale" (dict "lang" $.Lang "id" "database-storage-scale" "max" $max)}}
 <div class="table-wrap"><table{{if gt $max 0}} aria-describedby="database-storage-scale"{{end}}><thead><tr><th>{{t $.Lang "category"}}</th><th>{{t $.Lang "size"}}</th><th>{{t $.Lang "ds_missing"}}</th></tr></thead><tbody>
-{{range .Categories}}<tr><td data-label="{{t $.Lang "category"}}">{{t $.Lang .Category}}</td><td data-label="{{t $.Lang "size"}}"><div class="storage-reading">{{if and (eq .ObservedRelations 0) (gt .UnobservedRelations 0)}}{{t $.Lang "unknown"}}{{else}}<bdi>{{storageBytes .ObservedBytes}}</bdi>{{if ge .ObservedBytes 1000}}<small class="sub"><bdi>{{.ObservedBytes}} B</bdi></small>{{end}}{{if gt .ObservedRelations 0}}{{template "storage_meter" (dict "value" .ObservedBytes "max" $max)}}{{end}}{{end}}</div></td><td data-label="{{t $.Lang "ds_missing"}}">{{.UnobservedRelations}}</td></tr>{{end}}
+{{range .Categories}}<tr data-category="{{.Category}}"><td data-label="{{t $.Lang "category"}}"><span>{{t $.Lang .Category}}</span></td><td data-label="{{t $.Lang "size"}}"><div class="storage-reading">{{if and (eq .ObservedRelations 0) (gt .UnobservedRelations 0)}}{{t $.Lang "unknown"}}{{else}}<bdi>{{storageBytes .ObservedBytes}}</bdi>{{if ge .ObservedBytes 1000}}<small class="sub"><bdi>{{.ObservedBytes}} B</bdi></small>{{end}}{{if gt .ObservedRelations 0}}{{template "storage_meter" (dict "value" .ObservedBytes "max" $max)}}{{end}}{{end}}</div></td><td data-label="{{t $.Lang "ds_missing"}}">{{.UnobservedRelations}}</td></tr>{{end}}
 </tbody></table></div>
 <p class="sub">{{t $.Lang "ds_relations"}}</p>{{if not $.Offline}}<div class="context-actions"><a href="/monitoring/retention">{{t $.Lang "monitoring_retention"}}</a></div>{{end}}{{end}}</section>
 <section class="card admin-pack" data-storage-scope="backup">
@@ -47,7 +54,7 @@
 <p class="sub">{{t .Lang "ds_limit"}}</p>
 {{if .Catalogs}}<form method="post" action="/storage/preview" class="fields busy-form" data-working="{{t .Lang "working"}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>{{t .Lang "catalog"}}<span class="select-control" dir="ltr"><select name="catalog" dir="ltr">{{range .Catalogs}}<option value="{{.ID}}" {{if eq .ID $.Catalog}}selected{{end}}>{{.Path}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label><label>{{t .Lang "ds_age"}}<input name="age" value="{{.RetentionAge}}" dir="ltr" placeholder="30d"></label><label>{{t .Lang "ds_keep"}}<input name="count" value="{{.RetentionCount}}" type="number" min="0"></label><small class="sub">{{t .Lang "ds_rules"}}</small><button class="primary">{{t .Lang "preview"}}</button></form>{{else}}<p class="sub">{{t .Lang "catalog"}} · {{t .Lang "unavailable"}}</p>{{end}}
 </section>{{end}}
-<section class="card admin-pack"><h2>{{template "panel_icon" "clock"}}{{t .Lang "ds_policies"}} <span class="admin-count">{{if or (not .Revision) .Applying .Uncertain .SettingsErrors}}{{t .Lang "unknown"}}{{else}}{{len .Retention}}{{end}}</span></h2><p class="sub">{{t .Lang "ds_policy_hint"}}</p>
+<section id="backup-policies" class="card admin-pack"><h2>{{template "panel_icon" "clock"}}{{t .Lang "ds_policies"}} <span class="admin-count">{{if or (not .Revision) .Applying .Uncertain .SettingsErrors}}{{t .Lang "unknown"}}{{else}}{{len .Retention}}{{end}}</span></h2><p class="sub">{{t .Lang "ds_policy_hint"}}</p>
 <datalist id="storage-catalogs">{{range .Catalogs}}<option value="{{.Path}}"></option>{{end}}</datalist>
 {{template "config_state" .}}
 {{range .Retention}}<details class="record" {{if policyOpen $ "backup_retention" .ID}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}<bdi dir="ltr">{{.Catalog}}</bdi>{{template "admin_policy_state" (dict "lang" $.Lang "paused" .Paused)}}</summary>

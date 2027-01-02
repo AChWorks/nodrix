@@ -20,7 +20,7 @@ test("approved reference and fixture mapping reject drift", () => {
     assert.equal(views.observers.case, "report_observers");
     for (const spec of Object.values(views)) assert.ok(spec.case, spec.route);
     assert.equal(views.tunnel.case, "operation_tuning");
-    assert.equal(views.nativeActions.case, "operations");
+    assert.equal(views.nativeActions.case, "native_actions");
     assert.deepEqual([views.traffic.case, ...views.traffic.variants], ["report_traffic","monitoring_link_rates","monitoring_rates"]);
     assert.equal(views.editTunnel.case, "native_edit");
     const cases = Object.values(views).flatMap(v => [v.case, ...(v.variants || [])].filter(Boolean));

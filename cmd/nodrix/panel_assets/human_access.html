@@ -48,7 +48,13 @@
 {{end}}
 {{$fields := or .AccountDraft .Selected}}
 {{$editing := and $fields $fields.Revision}}
+{{$create := and (not $editing) .Observed (not .AccountDraft) (not $.Error)}}
+{{if $create}}
+<details class="card admin-pack admin-grants" id="add-user" data-admin-editor data-close="{{t $.Lang "gu_close"}}">
+<summary>{{template "panel_icon" "add"}}{{t $.Lang "human_add_account"}}</summary>
+{{else}}
 <section class="card admin-pack admin-grants"{{if not $editing}} id="add-user" tabindex="-1"{{end}}><h2>{{template "panel_icon" "account"}}{{if $editing}}{{t $.Lang "human_edit_account"}}{{else}}{{t $.Lang "human_add_account"}}{{end}}</h2>
+{{end}}
 {{with .Selected}}{{template "human_account_record" (dict "lang" $.Lang "account" .)}}<h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}{{end}}
 <form method="post" action="{{.Base}}/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="kind" value="account">
@@ -62,7 +68,7 @@
 <p class="sub">{{t $.Lang "access_grant_help"}}</p><fieldset><legend>{{t $.Lang "access_grants"}}</legend><div data-repeat-list><noscript>{{template "access_grant_row" (dict "lang" $.Lang)}}</noscript>{{with $fields}}{{range .Grants}}{{template "access_grant_row" (dict "lang" $.Lang "grant" . "invalid" (or (and $.HumanView.AccountDraft .InvalidField) ""))}}{{end}}{{end}}</div><template data-repeat-template>{{template "access_grant_row" (dict "lang" $.Lang)}}</template><button type="button" data-repeat-add>{{template "panel_icon" "add"}}{{t $.Lang "access_add_grant"}}</button></fieldset>
 {{template "access_choices" (dict "lang" $.Lang "operations" .Operations "catalogs" .Catalogs)}}
 <button class="primary">{{t $.Lang "review_user_account"}}</button>
-</form></section>
+</form>{{if $create}}</details>{{else}}</section>{{end}}
 {{else}}
 {{with .Selected}}<section class="card admin-pack"><h2>{{template "panel_icon" "account"}}{{t $.Lang "human_account"}} · <bdi>{{.ID}}</bdi></h2>{{template "human_account_record" (dict "lang" $.Lang "account" .)}}<h3>{{t $.Lang "access_grants"}}</h3>{{template "access_grants_table" (dict "lang" $.Lang "grants" .Grants)}}<p>{{t $.Lang "human_live_grants"}}</p></section>
 <section class="card admin-pack"><h2>{{template "panel_icon" "connectivity"}}{{t $.Lang "human_channels"}}</h2><p>{{t $.Lang "human_channels_help"}}</p>

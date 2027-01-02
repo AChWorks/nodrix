@@ -27,6 +27,24 @@ window.nxAdmin = (scope, signal) => {
   }
   if (!window.HTMLDialogElement?.prototype.showModal) return;
   for (const trigger of scope.querySelectorAll("[data-admin-open], [data-admin-editor] > summary")) {
+    // A header shortcut replaces only its own closed duplicate. There
+    // is still a native disclosure for no-script and inline corrections.
+    const linked = trigger.hash && document.getElementById(trigger.hash.slice(1));
+    if (linked instanceof HTMLDetailsElement) {
+      linked.classList.add("admin-launched");
+      const nested = linked.querySelector("#test-permissions");
+      if (nested) {
+        // The permission check uses this same draft, including edited rows.
+        // Reveal the parent before the shared fragment handler scrolls.
+        scope.querySelector('a[href="#test-permissions"]')?.addEventListener("click", e => {
+          if (!e.button && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) linked.open = true;
+        }, {signal});
+        if (nested.open) linked.open = true;
+        nested.addEventListener("toggle", () => {
+          if (nested.open) linked.open = true;
+        }, {signal});
+      }
+    }
     trigger.addEventListener("click", event => {
       if (event.defaultPrevented || event.button || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
       const editor = trigger.hash ? document.getElementById(trigger.hash.slice(1)) : trigger.parentElement;
@@ -56,7 +74,14 @@ window.nxAdmin = (scope, signal) => {
         if (trigger.isConnected) trigger.focus({preventScroll:true});
       };
       try { dialog.showModal(); }
-      catch { restore(); return; }
+      catch {
+        restore();
+        if (linked) {
+          linked.classList.remove("admin-launched");
+          if (details) editor.open = true;
+        }
+        return;
+      }
       event.preventDefault();
       dialog.addEventListener("click", e => {
         if (e.target.closest("[data-admin-dismiss]")) {

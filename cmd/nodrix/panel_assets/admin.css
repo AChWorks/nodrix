@@ -201,3 +201,91 @@ body:has(.admin-dialog[open]) { overflow:hidden; }
 .admin-dialog[open] > details > summary:first-child, .admin-dialog[open] > section > h2:first-child { display:none; }
 .admin-dialog .fields { max-width:100%; }
 .admin-dialog :is(input,select,textarea,summary,button) { scroll-margin-block-start:6rem; }
+
+/* Keep empty editors out of the catalog. With scripts off their own
+   disclosure remains available, including on direct links. */
+details.admin-launched:not([open]),
+main:has(#schedule-list[hidden]) [data-schedule-action="schedule-list"],
+main:has(#destinations[hidden]) [data-schedule-action="destinations"] { display:none; }
+#new-destination, #backup-policies { scroll-margin-block-start:calc(var(--header-height) + var(--s4)); }
+.admin-dialog > details.admin-grants { padding:var(--card-inset); }
+.admin-dialog .account-fields { align-items:start; }
+.admin-test-link { display:flex; align-items:center; gap:var(--s2); min-height:36px; color:var(--ink); }
+.admin-test-link .panel-icon:last-child { margin-inline-start:auto; }
+.admin-dialog .admin-grants :is(fieldset,.field,.two-col,.date-fields) { min-inline-size:0; }
+.admin-catalog .admin-identity > .panel-icon {
+  flex:none; color:var(--muted);
+}
+.admin-catalog .admin-table td:first-child .admin-identity > .panel-icon {
+  padding:7px; inline-size:32px; block-size:32px;
+  border:1px solid var(--line); border-radius:9px; background:var(--sub);
+}
+.admin-catalog .admin-table td:first-child .admin-identity summary { padding-block:2px; }
+.admin-catalog .admin-table :is(.nx-identity, .admin-identity) { text-align:start; }
+.admin-catalog .admin-table .nx-identity strong { color:var(--ink); }
+.admin-catalog .admin-table .status { width:fit-content; max-width:100%; }
+.admin-catalog .admin-table td :is(a,.status,.sub) { overflow-wrap:anywhere; }
+.admin-catalog .section-head .network-filters { align-items:center; }
+.admin-catalog .section-head .network-filters label { max-inline-size:16rem; }
+.admin-catalog .section-head .network-filters label:has(select) { flex-basis:8rem; }
+.admin-catalog .admin-job-filters > details { max-width:100%; min-width:0; }
+.admin-job-filters > details > summary { font-size:var(--support-text); color:var(--muted); }
+.admin-job-filters > details[open] { flex-basis:100%; }
+.admin-job-filters .inline-form { align-items:end; flex-wrap:wrap; margin-block-start:var(--s2); }
+.admin-job-filters .test-window { flex:1 1 24rem; }
+.admin-job-filters .test-window input { min-width:0; width:100%; }
+.op-history > .admin-clear {
+  display:grid; justify-items:center; gap:var(--s3); background:transparent;
+}
+.op-history > .admin-clear > .panel-icon { width:34px; height:34px; color:var(--success); }
+.op-history > .admin-clear h2 { font-size:var(--section-title); margin:0; justify-content:center; }
+.admin-usage .admin-distribution { margin-block:var(--s3); }
+.admin-distribution > svg {
+  display:block; width:100%; height:16px; margin-block-start:var(--s2); border-radius:6px;
+}
+[dir=rtl] .admin-distribution > svg { transform:scaleX(-1); }
+.admin-usage [data-category] { --category-color:var(--series-egress); }
+.admin-usage [data-category="telemetry_history"] { --category-color:var(--series-ingress); }
+.admin-distribution rect { fill:var(--category-color); }
+.admin-distribution ~ .table-wrap [data-category] td:first-child span::before {
+  content:""; display:inline-block; inline-size:.65rem; block-size:.65rem;
+  border-radius:3px; background:var(--category-color); margin-inline-end:var(--s2);
+}
+.admin-usage [data-category] .storage-meter { color:var(--category-color); }
+.admin-usage .admin-indicator strong { font-size:1.5rem; }
+.bk-metrics.admin-metrics .metric > span { justify-content:space-between; }
+.bk-metrics.admin-metrics .metric > span > svg { order:1; }
+.bk-metrics.admin-metrics .metric > a { justify-content:start; width:fit-content; }
+@media (min-width:801px) {
+  .admin-catalog > .table-wrap { max-inline-size:none; margin-inline:calc(-1 * (var(--s4) + var(--s1))); }
+  .admin-catalog .table-wrap tr :is(td,th):first-child { padding-inline-start:calc(var(--s4) + var(--s1)); }
+  .admin-catalog .table-wrap tr :is(td,th):last-child { padding-inline-end:calc(var(--s4) + var(--s1)); }
+  .admin-catalog .admin-table th { background:var(--sub); }
+}
+@media (max-width:900px) {
+  .bk-metrics.admin-metrics { grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s2); }
+  .bk-metrics.admin-metrics .metric { padding:var(--s3); gap:var(--s1); }
+  .bk-metrics.admin-metrics .metric > span { font-size:.86rem; gap:2px; }
+  .bk-metrics.admin-metrics .metric > span svg { display:none; }
+  .bk-metrics.admin-metrics .metric strong { font-size:1.14rem; }
+  .bk-metrics.admin-metrics .metric > a { white-space:normal; padding-inline:0; }
+}
+@media (max-width:800px) {
+  .admin-catalog .section-head .network-filters,
+  .op-history.admin-catalog .admin-job-filters {
+    display:grid; gap:var(--s2); grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .admin-catalog .section-head .network-filters label { max-inline-size:none; }
+  .admin-catalog .section-head .network-filters button { width:100%; }
+  .admin-job-filters > details[open], .admin-job-filters .clear-filters { grid-column:1/-1; }
+  .admin-job-filters .inline-form > label { width:100%; }
+  .admin-catalog .table-wrap tr[data-operation-row] {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s2) var(--s3);
+  }
+  .admin-catalog .table-wrap tr[data-operation-row] td { display:block; padding:0; }
+  .admin-catalog .table-wrap tr[data-operation-row] td:first-child { grid-column:1/-1; }
+  .admin-catalog .table-wrap tr[data-operation-row] td:first-child::before { content:none; }
+  .admin-catalog .table-wrap tr[data-operation-row] td::before { display:block; margin-block-end:4px; }
+  .admin-catalog .table-wrap tr[data-operation-row] td:last-child { grid-column:1/-1; }
+  .admin-catalog .table-wrap tr[data-operation-row] td:last-child > div { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s2); }
+}

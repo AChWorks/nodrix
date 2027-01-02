@@ -210,11 +210,18 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	if bytes.Contains(p.get("/nodes?node=unused", 200), []byte("/nodes/"+node+"\"")) {
 		t.Fatal("node filter ignored")
 	}
+	// The node picker always carries a data-empty translation, even on
+	// read failure. Check the rendered result, excluding just that attribute.
+	hasEmptyResult := func(doc []byte) bool {
+		doc = bytes.ReplaceAll(doc, []byte(`data-empty="No matching records."`), nil)
+		return bytes.Contains(doc, []byte("No matching records.")) ||
+			bytes.Contains(doc, []byte("No nodes in this selection. Add a node or change your filters."))
+	}
 	for _, path := range []string{"/nodes?q=%zz", "/nodes?q=&q=duplicate", "/nodes?engine=", "/nodes?limit=0", "/nodes?unsupported=unused", "/nodes?cursor=" + url.QueryEscape(n.NextCursor) + "&q=other", "/monitoring?node=" + node + "&resource=%zz"} {
 		failed := p.get(path, 422)
 		requirePanelText(t, failed, "Read unavailable")
-		if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
-			t.Fatal("failed read rendered absence")
+		if hasEmptyResult(failed) {
+			t.Fatalf("failed read rendered absence on %s", path)
 		}
 	}
 	failed := p.get("/nodes?q=%zz&lang=en", 422)
@@ -224,7 +231,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	requirePanelText(t, localized, `lang="fa" dir="rtl"`)
 	p.get("/nodes?lang=en", 200)
 	empty := p.get("/nodes?q=does-not-exist", 200)
-	requirePanelText(t, empty, "No matching records.")
+	requirePanelText(t, empty, ">No matching records.<")
 	if bytes.Contains(empty, []byte("No nodes in this selection. Add a node or change your filters.")) {
 		t.Fatal("filtered empty result rendered unfiltered empty prompt")
 	}
@@ -232,7 +239,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 	cancelRead.Store(true)
 	failed = p.get("/nodes?q=fixture", 422)
 	requirePanelText(t, failed, "Read unavailable")
-	if bytes.Contains(failed, []byte("No matching records.")) || bytes.Contains(failed, []byte("No nodes in this selection. Add a node or change your filters.")) {
+	if hasEmptyResult(failed) {
 		t.Fatal("unavailable query rendered absence")
 	}
 	rejected, _ := p.post("/operations/preview", url.Values{"node": {node}, "engine": {"address"}, "action": {"ensure"}, "ip": {"invalid-address"}, "draft_id": {"invalid-draft"}}, 422)
@@ -643,6 +650,24 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 
 	// Review is read-only. The ordinary inspection submission owns
 	// authority, epoch, record and operation identity checks.
+	list := p.get("/operations/new?native=stl&q="+link.Instance+"&lang=en", 200)
+	requirePanelText(t, list, `data-native-actions`)
+	selector := regexp.MustCompile(`href="(/operations/new/inspect\?[^"]+)"`).FindSubmatch(list)
+	if len(selector) != 2 {
+		t.Fatal("native action missing its review link")
+	}
+	target, err := url.Parse(html.UnescapeString(string(selector[1])))
+	if err != nil || target.Query().Get("node") != node || target.Query().Get("engine") != "stl" || target.Query().Get("q") != link.Key() {
+		t.Fatal("native action did not preserve its selected node and resource")
+	}
+	requirePanelText(t, p.get(target.RequestURI(), 200), `action="/connectivity/inspect"`)
+	for _, path := range []string{"/operations/new?node=", "/operations/new?node=" + node, "/operations/new?native=invalid"} {
+		picker := p.get(path, 200)
+		requirePanelText(t, picker, `action="/operations/new/inspect"`)
+		if bytes.Contains(picker, []byte(`data-native-actions`)) {
+			t.Fatal("manual picker replaced with inventory")
+		}
+	}
 	p.get("/operations/new/inspect?engine=stl", 422)
 	p.get("/operations/new/inspect?node="+node+"&engine=invalid", 422)
 	targets := p.get("/operations/new/inspect?node="+node+"&engine=stl&q="+link.Instance+"&lang=en", 200)
@@ -918,7 +943,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		}
 		scheduleValues.Set("schedule_interval", "1h")
 		_, loc := p.post(pathBase+"/schedules", scheduleValues, 303)
-		if loc != pathBase {
+		if loc != pathBase+"?tab=schedules" {
 			t.Fatal("schedule redirect", loc)
 		}
 		g, _ := manager.snapshot()
@@ -933,7 +958,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 		// Exact duplicate draft cannot create another configured schedule,
 		// even with the current configuration revision.
 		p.post(pathBase+"/schedules", scheduleValues, 422)
-		list := p.get(pathBase+"?q=panel-scheduled-fixture&lang=en", 200)
+		list := p.get(loc+"&q=panel-scheduled-fixture&lang=en", 200)
 		requirePanelText(t, list, scheduleID)
 		scheduleValues.Set("schedule_revision", opsValue(t, list, "schedule_revision"))
 		duplicate, _ := p.post(pathBase+"/schedules", scheduleValues, 422)
@@ -962,7 +987,7 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 			t.Fatal("schedule worker reservation", st)
 		}
 		admitted := st.LastRunID
-		list = p.get(pathBase+"?q=panel-scheduled-fixture&lang=fa", 200)
+		list = p.get(loc+"&q=panel-scheduled-fixture&lang=fa", 200)
 		requirePanelText(t, list, admitted)
 		requirePanelText(t, list, "بایت تخمینی رزروشده")
 		edit.Set("schedule_revision", opsValue(t, list, "schedule_revision"))

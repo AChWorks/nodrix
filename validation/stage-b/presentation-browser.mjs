@@ -206,7 +206,13 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
     if (!selection.part && !selection.names) await validatePanelControlInk(page,base);
     // Exercise the shared navigation and disclosure controls in both languages.
     if (!selection.part && !selection.names) for (const lang of ["en","fa"]) {
+        await page.goto(url("restore",lang));
+        const archive=page.locator("#upload-archive");
+        if (await archive.evaluate(el=>el.open)) failures.push({lang,issue:"upload expanded before selection"});
+        await archive.locator("summary").click();
+        await archive.locator('form[enctype="multipart/form-data"] input[type=file]').waitFor();
         await page.goto(url("monitoring_retention",lang));
+        await page.locator("#retention-settings > summary").click();
         const duration = page.locator("[data-duration-options]").filter({has:page.locator("input[name=max_age]")});
         const preset = duration.locator("select"), custom = duration.locator("input");
         if (await preset.inputValue() !== "720h" || await custom.isVisible())
@@ -582,7 +588,29 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     failures.push({lang,kind,issue:"sample disclosure or horizontal overflow"});
             }
         }
+        const sheet=page.locator("dialog.admin-dialog[open]");
+        for (const [view,id] of [["account_inventory","add-user"],["schedules","new-schedule"],
+            ["backup_destinations","new-destination"],["settings_alerts","add-channel"]]) {
+            await page.goto(url(view,lang));
+            const trigger=page.locator('a[data-admin-open][href="#'+id+'"]');
+            const editor=page.locator("#"+id);
+            if (await editor.isVisible() || !await trigger.isVisible())
+                failures.push({lang,view,issue:"editor stacked below catalog or trigger hidden"});
+            await trigger.press("Enter");
+            await sheet.waitFor();
+            if (!await editor.isVisible() || await sheet.evaluate(d=>d.scrollWidth>d.clientWidth+1))
+                failures.push({lang,view,issue:"inaccessible or overflowing editor"});
+            await page.keyboard.press("Escape");
+            await sheet.waitFor({state:"detached"});
+            if (!await trigger.evaluate(el=>document.activeElement===el))
+                failures.push({lang,view,issue:"editor did not return focus"});
+            await page.goto(url(view,lang)+"#"+id);
+            await editor.waitFor();
+            if (!await editor.evaluate(el=>el.open))
+                failures.push({lang,view,issue:"direct editor link"});
+        }
         await page.goto(url("settings_access",lang));
+        const addClient=page.locator('a[data-admin-open][href="#add-client"]');
         for (const width of [390,1024]) {
             await page.setViewportSize({width,height:720});
             const summary=page.locator("[data-grant-summary]").first();
@@ -593,9 +621,13 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                 if (!scope.includes("fixture-node") || await page.evaluate(()=>document.documentElement.scrollWidth)>width+1)
                     failures.push({lang,width,issue:"grant summary scope or responsive overflow"});
             }
+            if (await page.locator("#add-client").isVisible())
+                failures.push({lang,width,issue:"blank client editor should start closed"});
+            await addClient.click();
+            await sheet.waitFor();
             for (const theme of ["light","dark"]) {
                 await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
-                const grant = page.locator("[data-repeat-row]").first();
+                const grant = sheet.locator("[data-repeat-row]").first();
                 const geometry = await grant.evaluate(row => {
                     const fields=[...row.querySelectorAll("input:not([type=hidden])")].filter(x=>x.getClientRects().length);
                     const remove=row.querySelector("[data-repeat-remove]"), list=row.closest("[data-repeat-list]");
@@ -609,7 +641,13 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     geometry.removeHeight < 36 || !geometry.icon)
                     failures.push({lang,width,theme,issue:"editable grant row spacing",geometry});
             }
+            await sheet.locator('input[name="id"]').fill("draft-client");
+            await sheet.locator("header button").click();
+            await sheet.waitFor({state:"detached"});
         }
+        await addClient.press("Enter");
+        if (await sheet.locator('input[name="id"]').inputValue()!=="draft-client")
+            failures.push({lang,issue:"client draft lost after closing editor"});
         const rowCount=await page.locator("[data-repeat-row]").count();
         await page.locator("[data-repeat-add]").click();
         if (await page.locator("[data-repeat-row]").count() !== rowCount+1 ||
@@ -618,6 +656,12 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.locator("[data-repeat-remove]").last().click();
         if (await page.locator("[data-repeat-row]").count() !== rowCount)
             failures.push({lang,issue:"removing grant row does not restore count"});
+        await sheet.locator("header button").click();
+        await sheet.waitFor({state:"detached"});
+        await page.locator('a[href="#test-permissions"]').click();
+        await page.locator('#test-permissions [name="test_operation"]').waitFor();
+        if (await page.locator('#add-client input[name="id"]').inputValue()!=="draft-client")
+            failures.push({lang,issue:"test permissions lost existing draft"});
         await page.setViewportSize({width:390,height:844});
         await validateConnectionIntent(page,base,lang);
         await page.goto(url("connection_new",lang));

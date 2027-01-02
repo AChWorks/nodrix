@@ -979,9 +979,51 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 		}
 		fillOperationForm(v.Ops, j.Command)
 		v.Ops.Form["action"] = "inspect"
+	} else if s.Human == nil && !r.URL.Query().Has("node") && !r.URL.Query().Has("engine") {
+		// A node (including the empty new-operation picker), an engine or a job
+		// enters the existing draft directly. The bare tab is a read-only list.
+		p.nativeActionList(r, s, &v)
 	}
 	p.render(w, r, v, 200)
 }
+
+// Keep catalog filtering separate from the editor's engine and node parameters.
+// A failed supplemental read must leave the manual workflow usable.
+func (p *panel) nativeActionList(r *http.Request, s panelSession, v *panelPage) {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if kinds, ok := values["native"]; ok {
+		values["engine"] = kinds
+		values.Del("native")
+	}
+	q, err := parseOperationQuery(values, err, "resources")
+	if err != nil || (q.Engine != "" && q.Engine != "stl" && q.Engine != "backhaul" && q.Engine != "frp") {
+		v.InventoryInstancesFailed = true
+		return
+	}
+	ctx, cancel := p.operationContext(r)
+	defer cancel()
+	page, err := p.backup.store.ReadMonitoringInstances(ctx, q)
+	if err != nil {
+		v.InventoryInstancesFailed = true
+		return
+	}
+	v.Ops.MonitoringInstances, v.Ops.Query, v.Ops.AsOf = &page, q, page.AsOf
+	if page.NextCursor != "" {
+		next := q.Values()
+		next.Del("engine")
+		if q.Engine != "" {
+			next.Set("native", q.Engine)
+		}
+		next.Set("cursor", page.NextCursor)
+		v.Ops.Next = "?" + next.Encode()
+	}
+	ids := make([]string, 0, len(page.Items))
+	for _, row := range page.Items {
+		ids = append(ids, row.Node)
+	}
+	p.loadInventoryLabels(ctx, v, s, ids)
+}
+
 func fillOperationForm(o *panelOperations, c protocol.Command) {
 	r := c.Resource
 	f := o.Form

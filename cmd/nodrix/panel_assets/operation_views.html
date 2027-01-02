@@ -22,23 +22,38 @@
 {{$base := "/operations"}}{{if .page.Human}}{{$base = "/human/jobs"}}{{end}}
 {{$lang := .page.Lang}}
 {{if .page.Human}}{{template "operation_tabs" .}}{{end}}
+{{$scoped := or .query.Search .query.Node .query.Engine .query.Cursor .query.Since .query.Until}}
+{{$clear := and .complete (not .jobs) (not $scoped) (not .next) (eq .query.State "follow_up")}}
 <section class="card network-list op-history admin-catalog">
+{{if $clear}}
+<div class="empty admin-clear">
+{{template "panel_icon" "check"}}
+<h2>{{t $lang "admin_no_follow"}}</h2>
+<a class="button" href="{{.page.JobListURL .query ""}}">{{t $lang "daily_log"}}</a>
+</div>
+{{else}}
 <div class="section-head"><h2>{{if eq .query.State "follow_up"}}{{t $lang "nx_follow"}}{{else}}{{t $lang "daily_log"}}{{end}}{{if .complete}} <span class="admin-count">{{len .jobs}}</span>{{end}}</h2>
 <a class="button" href="{{.page.JobListURL .query "attention"}}">{{template "panel_icon" "alert"}}{{t $lang "daily_attention"}}</a></div>
-<form method="get" action="{{$base}}" class="inline-form network-filters">
+<form method="get" action="{{$base}}" class="inline-form network-filters admin-job-filters">
 {{if and .query.Limit (ne .query.Limit 25)}}<input type="hidden" name="limit" value="{{.query.Limit}}">{{end}}
-{{with .query.Engine}}<label>{{t $lang "engine"}}<input name="engine" dir="ltr" value="{{.}}"></label>{{end}}
-{{template "network_search" (dict "Lang" $lang "query" .query "key" "op_search")}}
+<label><span class="net-label">{{t $lang "op_search"}}</span><span class="catalog-search"><input type="search" name="q" value="{{.query.Search}}" placeholder="{{t $lang "op_search"}}" dir="auto">{{template "panel_icon" "search"}}</span></label>
 <label><span class="net-label">{{t $lang "state"}}</span><span class="select-control"><select name="state">
 <option value="">{{t $lang "all_resources"}}</option>
 <option value="follow_up" {{if eq .query.State "follow_up"}}selected{{end}}>{{t $lang "nx_follow"}}</option>
 <option value="attention" {{if eq .query.State "attention"}}selected{{end}}>{{t $lang "daily_attention"}}</option>
 {{range $state := jobStates}}<option value="{{$state}}" {{if eq $.query.State $state}}selected{{end}}>{{t $lang $state}}</option>{{end}}
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
+<details {{if or .query.Engine .query.Node .query.Since .query.Until .page.Error}}open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $lang "ops_more_filters"}}</summary>
+<div class="inline-form">
+<label>{{t $lang "node"}}<input name="node" value="{{.query.Node}}" dir="ltr"></label>
+{{with .query.Engine}}<label>{{t $lang "engine"}}<input name="engine" dir="ltr" value="{{.}}"></label>{{end}}
 {{template "creation_window" (dict "lang" $lang "query" .query)}}
+</div></details>
 <button>{{t $lang "ui_filter"}}</button>
-{{if or .query.Search .query.Node .query.Engine .query.State .query.Cursor .query.Since .query.Until}}<a class="clear-filters" href="{{$base}}">{{t $lang "mt_filters"}}</a>{{end}}
+{{if or $scoped .query.State}}<a class="clear-filters" href="{{$base}}">{{t $lang "mt_filters"}}</a>{{end}}
 </form>
+{{end}}
 {{if .page.Human}}{{if .complete}}<small class="sub">{{t $lang "as_of"}} · <bdi>{{date .page.HumanView.AsOf}}</bdi></small>{{end}}{{else}}{{template "ops_asof" .page}}{{end}}
 {{if and .complete .jobs}}
 <div class="op-counts" data-page-operation-summary>
@@ -62,7 +77,7 @@
 </div></td>
 </tr>{{end}}
 </tbody></table></div>
-{{else if .complete}}<p class="empty">{{t $lang "no_operational_records"}}</p>{{else}}<p class="empty">{{t $lang "read_unavailable"}}</p>{{end}}
+{{else if not .complete}}<p class="empty">{{t $lang "read_unavailable"}}</p>{{else if not $clear}}<p class="empty">{{t $lang "no_operational_records"}}</p>{{end}}
 {{if .next}}<nav class="pagination"><a class="button" href="{{.next}}">{{t $lang "next_page"}} ›</a></nav>{{end}}
 </section>
 {{end}}
@@ -152,3 +167,39 @@
 {{end}}
 
 {{define "operation_shortcuts"}}<div class="context-actions"><a class="button" href="/connectivity/connections/new">{{t .Lang "connection_new"}}</a><a class="button" href="/connectivity">{{t .Lang "ops_inspect_resource"}}</a><a class="button" href="/monitoring/reachability">{{t .Lang "ops_probe_task"}}</a></div>{{end}}
+
+{{define "native_action_list"}}
+{{$p := .}}
+<section class="card admin-catalog network-list" data-native-actions>
+<div class="section-head"><h2>{{t .Lang "admin_native"}} <span class="admin-count"><span class="admin-page-size">{{t .Lang "admin_on_page"}}</span> {{len .Ops.MonitoringInstances.Items}}</span></h2>
+<form class="inline-form network-filters" method="get" action="/operations/new">
+<label><span class="net-label">{{t .Lang "op_find"}}</span><span class="catalog-search"><input type="search" dir="auto" name="q" value="{{.Ops.Query.Search}}" placeholder="{{t .Lang "op_find"}}">{{template "panel_icon" "search"}}</span></label>
+<label><span class="net-label">{{t .Lang "engine"}}</span><span class="select-control"><select name="native">
+<option value="">{{t .Lang "all_resources"}}</option>
+{{range $engine := connectionOptions "stl" "backhaul" "frp"}}<option value="{{$engine}}" {{if eq $p.Ops.Query.Engine $engine}}selected{{end}}>{{nativeEngineLabel $engine}}</option>{{end}}
+</select>{{template "panel_icon" "chevron-down"}}</span></label>
+<button>{{t .Lang "ui_filter"}}</button>
+{{if or .Ops.Query.Search .Ops.Query.Engine .Ops.Query.Cursor}}<a href="/operations/new" class="clear-filters">{{t .Lang "mt_filters"}}</a>{{end}}
+</form></div>
+{{with .Ops.MonitoringInstances}}{{if .Items}}
+<div class="table-wrap"><table class="admin-table" data-adaptive>
+<thead><tr>{{range $key := connectionOptions "resource" "node" "nx_tunnels" "instance_local"}}<th scope="col">{{t $p.Lang $key}}</th>{{end}}</tr></thead>
+<tbody>{{range .Items}}
+<tr><td data-label="{{t $p.Lang "resource"}}"><div class="admin-identity">{{template "panel_icon" "settings"}}<div>
+<a href="/operations/new/inspect?node={{.Node}}&amp;engine={{engine .Resource}}&amp;q={{.Resource}}">{{nativeEngineLabel (engine .Resource)}}{{if .Mode}} · <bdi>{{.Mode}}</bdi>{{end}}</a>
+<div class="sub">{{if .Role}}<bdi>{{.Role}}</bdi> · {{end}}{{template "resource_reference" (dict "lang" $p.Lang "id" .Resource)}}</div>
+</div></div></td>
+<td data-label="{{t $p.Lang "node"}}"><a href="/nodes/{{.Node}}">{{template "inventory_identity" (dict "page" $p "node" ($p.InventoryNode .Node))}}</a></td>
+<td data-label="{{t $p.Lang "nx_tunnels"}}"><div>
+{{if .ConnectionsRead}}{{range .Connections}}<div>{{if .CanDetail}}<a href="{{connectionLink false .Kind .ID}}"><bdi dir="auto">{{.Name}}</bdi></a>{{else}}<bdi dir="auto">{{.Name}}</bdi>{{end}}</div>{{else}}{{t $p.Lang "instances_no_visible_links"}}{{end}}{{else}}{{t $p.Lang "instances_links_unavailable"}}{{end}}
+</div></td>
+<td data-label="{{t $p.Lang "instance_local"}}"><div>
+{{if eq .LocalState "not_read"}}{{t $p.Lang "monitoring_diagnosis_scope"}}{{else}}
+<span class="status {{if eq .LocalState "local_ready"}}s-verified{{else if eq .LocalState "local_not_ready"}}s-failed{{end}}">{{t $p.Lang (printf "instance_state_%s" .LocalState)}}</span>
+{{with .Runtime}}{{with .Candidate}}<small class="sub"><bdi>{{date .Reference.ReceivedAt}}</bdi></small>{{end}}{{end}}
+{{end}}</div></td></tr>
+{{end}}</tbody></table></div>
+{{else}}<p class="empty">{{t $p.Lang "mt_no_engine"}}</p>{{end}}{{end}}
+{{template "ops_asof" .}}{{template "ops_pagination" .}}
+</section>
+{{end}}

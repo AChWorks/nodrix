@@ -184,3 +184,34 @@ var panelRecoveryMessages = map[string][2]string{
 	"bk_time_hint":     {"The first run starts at the next UTC slot. Missed slots are skipped.", "اولین اجرا در نوبت بعدی به وقت UTC است. نوبت‌های از دست رفته تکرار نمی‌شوند."},
 	"bk_interval_hint": {"A new interval schedule starts immediately unless paused.", "برنامهٔ فاصله‌ای جدید در صورت فعال بودن بلافاصله اجرا می‌شود."},
 }
+
+// Compare only fully observed category subtotals. PostgreSQL also accounts
+// for objects outside these categories, so DatabaseBytes is not the scale.
+type storageSegment struct {
+	Category     string
+	Start, Width float64
+}
+
+func (v panelPage) StorageSegments() []storageSegment {
+	if v.DatabaseStorage == nil {
+		return nil
+	}
+	var total float64
+	for _, c := range v.DatabaseStorage.Categories {
+		if c.UnobservedRelations != 0 || c.ObservedRelations == 0 || c.ObservedBytes < 0 {
+			return nil
+		}
+		total += float64(c.ObservedBytes)
+	}
+	if total == 0 {
+		return nil
+	}
+	var segments []storageSegment
+	var start float64
+	for _, c := range v.DatabaseStorage.Categories {
+		width := float64(c.ObservedBytes) / total
+		segments = append(segments, storageSegment{c.Category, start, width})
+		start += width
+	}
+	return segments
+}

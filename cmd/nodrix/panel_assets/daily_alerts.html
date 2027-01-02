@@ -95,13 +95,17 @@
 </div></details>
 <button class="primary" name="action" value="add_policy">{{t $.Lang "al_review"}}</button></form></details>{{end}}
 {{if .NextChecks}}<a class="button" href="{{.NextChecks}}">{{t $.Lang "al_check_more"}}</a>{{end}}</section>
-<div class="admin-grid"><section class="card admin-pack"><h2>{{template "panel_icon" "globe"}}{{t $.Lang "al_channels"}}</h2>
+<div class="admin-grid"><section class="card admin-pack">
+<div class="section-head"><h2>{{template "panel_icon" "globe"}}{{t $.Lang "al_channels"}}</h2>
+{{if $.ConfigWritable}}<a class="button primary" href="#add-channel" data-admin-open>{{template "panel_icon" "add"}}{{t $.Lang "admin_channel"}}</a>{{end}}</div>
 {{range .Config.Channels}}<div class="record"><div class="section-head"><strong><bdi>{{.Destination.ID}} · {{.Destination.Kind}}</bdi></strong>{{template "admin_policy_state" (dict "lang" $.Lang "paused" .Paused)}}</div>
 <form method="post" action="/settings/alerts" class="context-actions">{{template "alert_fields" $}}<input type="hidden" name="channel" value="{{.Destination.ID}}">
 {{if not (or $.Applying $.Uncertain)}}<button name="action" value="test">{{t $.Lang "al_test"}}</button>{{end}}
 {{if $.ConfigWritable}}{{if .Paused}}<button name="action" value="resume_channel">{{t $.Lang "al_resume_channel"}}</button>{{else}}<button name="action" value="pause_channel">{{t $.Lang "al_pause_channel"}}</button>{{end}}{{end}}</form></div>
 {{else}}<p>{{t $.Lang "al_no_channels"}}</p>{{end}}
 {{if $.ConfigWritable}}
+<details id="add-channel" class="record" data-admin-editor data-close="{{t $.Lang "gu_close"}}">
+<summary>{{template "panel_icon" "add"}}{{t $.Lang "admin_channel"}}</summary>
 <details class="record"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "al_telegram"}}</summary>
 <p>{{t $.Lang "al_credentials"}}</p><bdi class="mono">alert-credentials/telegram-&lt;bot_id&gt;.token</bdi>
 <form method="post" action="/settings/alerts" class="fields">{{template "alert_fields" $}}
@@ -119,7 +123,7 @@
 <label>{{t $.Lang "al_username"}}<input name="username" dir="ltr" autocomplete="off"></label>
 <label>{{t $.Lang "al_from"}}<input name="from" type="email" required dir="ltr"></label>
 <label>{{t $.Lang "al_to"}}<input name="to" type="email" required dir="ltr"></label></div>
-{{template "alert_cadence" $}}<button name="action" value="smtp">{{t $.Lang "al_review"}}</button></form></details>
+{{template "alert_cadence" $}}<button name="action" value="smtp">{{t $.Lang "al_review"}}</button></form></details></details>
 {{end}}</section>
 <section class="card admin-pack" id="routes"><h2>{{template "panel_icon" "path-link"}}{{t $.Lang "al_routes"}}</h2><p>{{t $.Lang "al_route_help"}}</p>
 {{range .Config.Routing.Routes}}<div class="record"><strong><bdi>{{.Match.Policy}} → {{.Channel}}</bdi></strong><p class="sub"><bdi>{{range .Match.Events}}{{.}} {{end}}{{.Match.Severity}} {{.Match.Node}} {{.Match.Resource}}</bdi></p>

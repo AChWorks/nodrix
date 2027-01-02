@@ -91,7 +91,14 @@ MCP · Streamable HTTP · /mcp</pre>
 </section>
 {{end}}
 {{with .Draft}}
+{{$create := and (not .ExpectedRevision) $.Access.ListObserved (not $.Error)}}
+{{if $create}}
+<section class="card admin-pack"><a class="admin-test-link" href="#test-permissions">{{template "panel_icon" "terminal"}}{{t $.Lang "access_test"}}{{template "panel_icon" "chevron-right"}}</a></section>
+<details class="card admin-pack admin-grants" id="add-client" data-admin-editor data-close="{{t $.Lang "gu_close"}}">
+<summary>{{template "panel_icon" "add"}}{{t $.Lang "access_add"}}</summary>
+{{else}}
 <section class="card admin-pack admin-grants"{{if not .ExpectedRevision}} id="add-client" tabindex="-1"{{end}}><h2>{{template "panel_icon" "terminal"}}{{if .ExpectedRevision}}{{t $.Lang "access_change"}}{{else}}{{t $.Lang "access_add"}}{{end}}</h2>
+{{end}}
 <form method="post" action="/settings/access/preview" class="fields">
 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="expected_revision" value="{{.ExpectedRevision}}">
 <label>{{t $.Lang "id"}}<input name="id" dir="ltr" value="{{.ID}}" required {{if .ExpectedRevision}}readonly{{end}}></label>
@@ -129,7 +136,7 @@ MCP · Streamable HTTP · /mcp</pre>
 <p class="sub">{{t $.Lang "access_before_issue"}}</p>
 <button class="primary" type="submit">{{t $.Lang "access_prepare"}}</button>
 </form>
-</section>{{end}}
+{{if $create}}</details>{{else}}</section>{{end}}{{end}}
 {{end}}
 {{end}}
 {{end}}
