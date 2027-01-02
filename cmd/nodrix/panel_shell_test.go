@@ -119,8 +119,19 @@ func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 	if view.OverviewPingCount() != 0 || view.OverviewColumns("ping")[0].Iran.Class != "stale" {
 		t.Fatal("old reply counted as current")
 	}
+	// Each address must stay with its reported target. Never fold a TCP
+	// service observation into a node or infer a single blended response.
+	targets := view.Ops.Automatic.Targets
+	targets[2].Node = targets[0].Node
+	peers := view.OverviewNodePings()
+	readings := peers[targets[0].Node]
+	if len(peers) != 2 || len(readings) != 2 || readings[0].Address != targets[0].Address ||
+		readings[0].Iran.Class != "stale" || readings[1].Address != targets[2].Address ||
+		readings[1].Other.Class != view.OverviewColumns("ping")[1].Other.Class {
+		t.Fatalf("wrong destination or region: %+v", peers)
+	}
 	view.Human = true
-	if len(view.OverviewColumns("ping")) > 0 {
+	if len(view.OverviewColumns("ping")) > 0 || len(view.OverviewNodePings()) != 0 {
 		t.Fatal("owner-only columns rendered")
 	}
 }

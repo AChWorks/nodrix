@@ -1,7 +1,7 @@
 {{define "network_overview"}}
 <div data-network-overview>
 <div class="page-head section-head">
-<div><h1>{{t .Lang "nx_overview"}}</h1>{{template "ops_asof" .}}</div>
+<div class="nx-title"><h1>{{t .Lang "nx_overview"}}</h1>{{template "ops_asof" .}}</div>
 <div class="context-actions">
 <details class="nx-menu" id="customize-overview"><summary aria-label="{{t .Lang "nx_tools"}}" title="{{t .Lang "nx_tools"}}">{{template "panel_icon" "sliders"}}</summary>
 <div>
@@ -22,7 +22,9 @@
 <section class="overview-signal" data-overview-findings>
 {{template "panel_icon" "alert"}}<div>
 {{if .DeliveryIssues}}<strong>{{t $.Lang "nx_issue_count"}} · {{.DeliveryIssues}}</strong>
-<small>{{t $.Lang "nx_preview"}} · {{len .ConnectionPreview}}</small>{{end}}
+{{range .ConnectionPreview}}{{if or .Issue (eq .Delivery "issue")}}
+<a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi>{{with .Issue}} · {{t $.Lang .State}}{{with .HTTPStatus}} · HTTP {{.}}{{end}}{{end}}</a>
+{{break}}{{end}}{{end}}{{end}}
 {{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL false .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
 </div><a class="nx-count" href="/monitoring?view=incidents&amp;state=active">{{t $.Lang "nx_active_issues"}} ({{.RecordedFindings}})</a>
 <a class="button" href="{{if .DeliveryIssues}}/monitoring?view=quality{{else}}/monitoring?view=incidents&amp;state=active{{end}}">{{t $.Lang "nx_investigate"}}{{template "panel_icon" "arrow-right"}}</a>
@@ -65,11 +67,13 @@
 <tr data-search="{{range .BoardNodes}}{{index $nodeTerms .}} {{end}}" data-state="{{.State}}" data-delivery="{{.Delivery}}" data-local-ready="{{.LocalReady}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
 <td>{{if .Issue}}{{template "path_issue" (dict "lang" $.Lang "tile" .)}}{{else}}<span class="pulse-state" data-signal="{{.Delivery}}">{{t $.Lang (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span>{{end}}</td>
 <td><div class="pulse-pair">{{template "pulse_speed" (dict "lang" $.Lang "base" "/monitoring" "rows" .Latest)}}</div></td>
-<td><details class="path-evidence"><summary>{{t $.Lang "qt_stability"}} · {{t $.Lang "ov_evidence"}}</summary>
+<td>{{with $checks:=.Samples}}{{range .}}{{if .Outcomes}}
+<div class="nx-attempts"><span class="pulse-strip" dir="ltr" title="{{.Check.ID}} · {{t $.Lang "qt_samples"}}">{{range .Outcomes}}<i data-outcome="{{.}}" aria-hidden="true"></i>{{end}}</span>
+<small><bdi dir="ltr">{{.Successful}} / {{len .Outcomes}}</bdi> {{t $.Lang "qt_pass"}}{{if gt (len $checks) 1}} · <bdi>{{.Check.ID}}</bdi>{{end}}</small></div>
+{{end}}{{end}}{{end}}<details class="path-evidence"><summary>{{t $.Lang "qt_stability"}} · {{t $.Lang "ov_evidence"}}</summary>
 <bdi dir="ltr">{{.Kind}}:{{.ID}}</bdi>
 <a class="pulse-history" href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}" title="{{t $.Lang "qt_detail"}} · {{or .Name .ID}}">{{range .Samples}}
-<span class="pulse-strip" dir="ltr" title="{{.Check.ID}} · {{t $.Lang "qt_samples"}}">{{range .Outcomes}}<i data-outcome="{{.}}" aria-hidden="true"></i>{{end}}</span>
-<small>{{if .Outcomes}}<bdi dir="ltr">{{.Successful}} / {{len .Outcomes}}</bdi> {{t $.Lang "qt_pass"}} · {{end}}<bdi>{{.Check.ID}}</bdi>{{if not .Check.ObservedAt.IsZero}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi>{{end}}</small>
+<small><bdi>{{.Check.ID}}</bdi>{{if not .Check.ObservedAt.IsZero}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi>{{end}}</small>
 {{else}}{{t $.Lang "qt_detail"}}{{end}}</a>{{if .Traffic}}<div>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · Rx · {{if .Ingress}}{{overviewMbps .Ingress}} Mbps{{else}}{{t $.Lang "ov_gap"}}{{end}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</div><div>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · Tx · {{if .Egress}}{{overviewMbps .Egress}} Mbps{{else}}{{t $.Lang "ov_gap"}}{{end}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</div>{{end}}
 {{template "connection_local_checks" (dict "lang" $.Lang "evidence" .NativeEvidence)}}<small class="pulse-meta"><a data-recorded href="{{connectionLink false .Kind .ID}}">{{t $.Lang "ov_recorded"}} · {{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></small>
 </details></td></tr>{{end}}
@@ -77,18 +81,21 @@
 <small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
 <div data-board="fleet" data-overview-capacity>
 {{if gt (countTotal .Contacts) (len .Fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .Fleet.Nodes.Items) (countTotal .Contacts)}} <a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></div>{{end}}
-{{$fleet:=.Fleet}}{{$ipv4:=false}}
+{{$fleet:=.Fleet}}{{$ipv4:=false}}{{$pings:=$.OverviewNodePings}}
 {{range .Fleet.Nodes.Items}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
 {{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
-<th>{{t $.Lang "node"}}</th><th>{{t $.Lang "status"}}</th><th>CPU</th><th>RAM</th><th>{{t $.Lang "ov_disk"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th><th>{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th>IPv4</th>{{end}}</tr></thead><tbody>
+<th>{{t $.Lang "node"}}</th><th>{{t $.Lang "status"}}</th><th>CPU</th><th>RAM</th><th>{{t $.Lang "ov_disk"}}</th><th dir="ltr">Rx · Mbps</th><th dir="ltr">Tx · Mbps</th>{{if $pings}}<th>{{t $.Lang "nx_node_ping"}}</th>{{end}}<th>{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th>IPv4</th>{{end}}</tr></thead><tbody>
 {{range .Fleet.Nodes.Items}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
 {{$contact:=nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}
 <tr data-state="{{$contact}}" data-search="{{index $nodeTerms .Node}}"><td><a href="/monitoring?node={{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td>
-<td><span class="status s-{{$contact}}">{{if $contact}}{{t $.Lang (printf "node_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
+<td><span class="status s-{{$contact}}" {{if $contact}}title="{{t $.Lang (printf "node_contact_%s" $contact)}}"{{end}}>{{if $contact}}{{t $.Lang (printf "monitoring_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
 <td>{{with $rate}}{{percent .CPU}}{{if ne .CPU nil}} <meter aria-label="CPU" min="0" max="1" value="{{.CPU}}"></meter>{{end}}{{else}}—{{end}}</td>
 {{if and $res $res.Capacity}}<td data-memory>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
 <td data-disk>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{template "fleet_rates" $rate}}
+{{if $pings}}<td class="nx-regions">{{range index $pings .Node}}
+<span><bdi dir="ltr">{{.Address}}</bdi><span data-signal="{{.Iran.Class}}" title="{{t $.Lang "external_iran"}} · {{.Iran.Label}}" aria-label="{{t $.Lang "external_iran"}} · {{.Iran.Label}}" class="nx-cell" role="img">{{.Iran.Mark}}</span><span data-signal="{{.Other.Class}}" title="{{t $.Lang "external_other"}} · {{.Other.Label}}" aria-label="{{t $.Lang "external_other"}} · {{.Other.Label}}" class="nx-cell" role="img">{{.Other.Mark}}</span></span>
+{{else}}—{{end}}</td>{{end}}
 <td class="ov-sample">{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
 {{if $ipv4}}<td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}

@@ -498,7 +498,7 @@
 <div class="section-head">
 {{if .overview}}<h2>Check-Host</h2>
 {{if and $p.Ops.Automatic $p.Ops.Automatic.Targets}}<div class="nx-choice" hidden role="group" aria-label="{{t $lang "auto_targets"}}">
-<button data-check-view="ping" type="button">{{t $lang "nx_inventory_nodes"}}</button><button data-check-view="tcp" type="button">{{t $lang "nx_inventory_services"}}</button></div>{{end}}
+<button data-check-view="ping" type="button">{{t $lang "nx_target_ips"}}</button><button data-check-view="tcp" type="button">{{t $lang "nx_services"}}</button></div>{{end}}
 {{else}}<h2>{{t $lang "auto_title"}}</h2><a href="/overview#automatic-checks">{{t $lang "auto_schedule"}}</a>{{end}}
 </div>
 {{with $p.Ops.Automatic}}

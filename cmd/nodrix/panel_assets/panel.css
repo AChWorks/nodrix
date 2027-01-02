@@ -2,14 +2,16 @@
    Keep component geometry consistent across themes and writing directions. */
 :root {
   color-scheme: light;
-  --bg: #f5f8fb;
+  --bg: #f4f7fa;
   --surface: #fff;
-  --sub: #f4f7fa;
-  --ink: #19293c;
+  --sub: #f6f8fb;
+  --ink: #152538;
   --muted: #596b7e;
-  --line: #e2e8ed;
+  --line: #dfe6ed;
   --control-line: #b9c5d3;
   --accent: #057867;
+  --primary-surface: #057867;
+  --primary-text: #fff;
   --accent-ink: #fff;
   --hover: #e2f5ee;
   --success: #007763;
@@ -49,7 +51,7 @@
   --control-end: calc(2 * var(--s3) + var(--control-icon));
   --check-size: 18px;
   --control-text: .93rem;
-  --page-title: clamp(18px, 2vw, 24px);
+  --page-title: clamp(20px, 2vw, 26px);
   --section-title: 1.13rem;
   --group-title: 1rem;
   --axis-size: 11px;
@@ -60,22 +62,22 @@
 }
 :root[data-theme=dark] {
   color-scheme: dark;
-  --bg: #0e1922;
-  --surface: #162531;
-  --sub: #1e303e;
-  --ink: #e4edf4;
-  --muted: #abc0d1;
-  --line: #304350;
+  --bg: #0c1420;
+  --surface: #141f2f;
+  --sub: #192637;
+  --ink: #eff6fc;
+  --muted: #a2b4ca;
+  --line: #28374b;
   --control-line: #60728a;
-  --accent: #65e1bd;
+  --accent: #58e0bf;
   --accent-ink: #0e1930;
   --hover: #103f3b;
-  --success: #65e1bd;
+  --success: #58e0bf;
   --danger: #ff96a5;
   --danger-surface: #382730;
   --success-surface: #20392f;
   --warning-surface: #352c24;
-  --meter-fill: #89afff; --series-ingress: #54c5bf;
+  --meter-fill: #89afff; --series-ingress: #36d7b4;
   --series-egress: #89afff;
   --warning: #ffd183;
   --focus: #acc3ff;
@@ -85,11 +87,11 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) {
     color-scheme: dark;
-    --bg: #0e1922; --surface: #162531; --sub: #1e303e;
-    --ink: #e4edf4; --muted: #abc0d1; --line: #304350; --control-line: #60728a;
-    --accent: #65e1bd; --accent-ink: #0e1930; --hover: #103f3b;
-    --success: #65e1bd; --danger: #ff96a5; --danger-surface: #382730;
-    --warning: #ffd183; --success-surface: #20392f; --warning-surface: #352c24; --meter-fill: #89afff; --series-ingress: #54c5bf; --series-egress: #89afff; --focus: #acc3ff; --shadow: 0 2px 8px #00000016; --control-shadow: none;
+    --bg: #0c1420; --surface: #141f2f; --sub: #192637;
+    --ink: #eff6fc; --muted: #a2b4ca; --line: #28374b; --control-line: #60728a;
+    --accent: #58e0bf; --accent-ink: #0e1930; --hover: #103f3b;
+    --success: #58e0bf; --danger: #ff96a5; --danger-surface: #382730;
+    --warning: #ffd183; --success-surface: #20392f; --warning-surface: #352c24; --meter-fill: #89afff; --series-ingress: #36d7b4; --series-egress: #89afff; --focus: #acc3ff; --shadow: 0 2px 8px #00000016; --control-shadow: none;
   }
 }
 @font-face {
@@ -147,8 +149,8 @@ button,.button {
   box-shadow: var(--control-shadow);
 }
 button:hover,.button:hover { background: var(--hover); border-color: var(--accent); text-decoration: none; }
-.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; }
-.primary:hover { background: var(--accent); filter: brightness(.95); }
+.primary { background: var(--primary-surface); color: var(--primary-text); border-color: var(--primary-surface); font-weight: 650; }
+.primary:hover { background: var(--primary-surface); filter: brightness(.95); }
 .danger-button { color: var(--danger); }
 .danger-button:hover { background: var(--danger-surface); border-color: var(--danger); }
 button:disabled { opacity: .6; cursor: not-allowed; }
@@ -156,7 +158,7 @@ button:disabled { opacity: .6; cursor: not-allowed; }
 button .panel-icon,.button .panel-icon { width: var(--control-icon); height: var(--control-icon); }
 
 /* Application shell */
-:root { --rail:218px; --nav-bg:#101f31; --nav-text:#c9d4df; --nav-active:#163f3b; --nav-ink:#74edd0 }
+:root { --rail:226px; --nav-bg:#101f31; --nav-text:#c9d4df; --nav-active:#163f3b; --nav-ink:#74edd0 }
 .topbar {
   min-height:var(--header-height); background:var(--surface); border-block-end:1px solid var(--line);
   display:flex; align-items:center; gap:8px; padding:6px 26px; margin-inline-start:var(--rail);
@@ -190,6 +192,7 @@ button .panel-icon,.button .panel-icon { width: var(--control-icon); height: var
 .nx-home:hover { text-decoration:none; color:var(--nav-ink) }
 #navigation nav { display:flex; flex-direction:column; gap:3px; margin-block-end:18px }
 .nav-caption { color:#a6b4c4; font-size:11.5px; margin:15px 13px 5px; font-weight:500 }
+html[lang=en] .nav-caption { text-transform:uppercase; font-size:10.5px; font-weight:650; letter-spacing:.09em }
 .nav-caption:first-child { margin-block-start:9px }
 #navigation nav a { padding:8px 13px; display:flex; align-items:center; gap:12px; color:var(--nav-text); text-decoration:none; border-radius:9px; font-size:14px; font-weight:500; min-height:41px }
 #navigation nav .panel-icon { width:18px; height:18px }
@@ -284,6 +287,15 @@ main.focused-page > .card,main.focused-page > .workspace-grid { width:100%; max-
   border-start-start-radius: var(--radius-small); border-start-end-radius: var(--radius-small);
 }
 .tabs a[aria-current=page],.tabs a[aria-current=location] { color: var(--accent); border-block-end-color: var(--accent); background: transparent; }
+.tabs .tabs-toggle {
+  position:sticky; inset-inline-end:0; flex:none; align-self:center; z-index:1;
+  margin-inline-start:auto; padding:0; width:38px; min-height:38px;
+  border-color:var(--line); background:var(--surface); color:var(--muted);
+}
+.tabs:has(.tabs-toggle:not([hidden])) { scroll-padding-inline-end:44px; scrollbar-width:none }
+nav.tabs.tabs-expanded { flex-wrap:wrap; row-gap:2px; overflow:visible }
+.tabs-expanded .tabs-toggle svg { transform:rotate(180deg) }
+.tabs :focus-visible { outline-offset:-3px }
 .tabs a:hover { color: var(--accent); background: var(--sub); text-decoration: none; }
 .resource-tabs { font-size: .9rem; border-block-end: 0; }
 .resource-tabs a { border-radius: var(--radius-small); padding: var(--s2) var(--s3); }
@@ -601,8 +613,8 @@ main.focused-page > .connection-draft { max-inline-size:76rem; }
   .node-counts dd { margin-block-end: 0; }
   details summary span { float: none; display: block; }
   .inline-form > button { width: 100%; }
-  .tabs { gap: var(--s1); }
-  .tabs a { padding: var(--s2); font-size: .85rem; }
+  .tabs { gap: var(--s1); align-items:center }
+  .tabs a { padding:10px var(--s2); min-height:40px; font-size: .9rem; }
 }
 @media (forced-colors: active) {
   .select-control > select { appearance: auto; padding-inline-end: var(--s3); }
@@ -1758,7 +1770,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .automatic-checks .fields { justify-items:start; }
 .automatic-checks form input[type=number] { width:10rem; }
 .automatic-checks form input[type=checkbox] { min-height:var(--check-size); width:var(--check-size); padding:0; }
-.automatic-checks form button.primary { color:var(--accent-ink); background:var(--accent); }
+
 
 /* A report can contain long, user-defined connection and test IDs. */
 .quality { overflow-wrap:anywhere }
@@ -2119,7 +2131,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .nx-menu { position:relative }
 .nx-menu summary { display:flex; align-items:center; justify-content:center; gap:8px; padding:8px 11px; min-height:40px; background:var(--surface); border:1px solid var(--line); border-radius:10px; box-shadow:var(--control-shadow) }
 .nx-menu summary > .panel-icon { width:17px; height:17px; margin:0; color:inherit; transform:none!important }
-.nx-create summary { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); padding-inline:14px }
+.nx-create summary { background:var(--primary-surface); color:var(--primary-text); border-color:var(--primary-surface); padding-inline:14px }
 .nx-menu > div { position:absolute; z-index:5; inset-inline-end:0; top:100%; display:grid; gap:4px; width:210px; max-width:72vw; background:var(--surface); border:1px solid var(--line); padding:8px; border-radius:12px; box-shadow:0 10px 24px #0a213322 }
 .nx-menu > div :is(a,button,label) { margin:0; color:var(--ink); padding:7px 10px; text-align:start; display:flex; justify-content:start; align-items:center; gap:9px; font-size:13px; border-radius:7px; width:100%; min-height:38px }
 .nx-menu > div :is(a,button,label):hover { background:var(--hover); text-decoration:none }
@@ -2236,4 +2248,49 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 
 [data-board-step] { display:flex; padding:12px; align-items:center; justify-content:center; gap:16px; border-top:1px solid var(--line) }
 .ov-board [data-board] .table-wrap { overscroll-behavior:contain; scrollbar-gutter:stable }
+.nx-title { display:flex; flex:1; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:4px 16px }
+.nx-title small { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; margin:0; font-size:12px }
+.nx-title small bdi { direction:ltr; unicode-bidi:isolate }
+.nx-stats a { align-content:space-between }
+.nx-stats a span { min-height:24px }
+.nx-regions { white-space:normal; overflow-wrap:anywhere; max-width:212px }
+.nx-regions > span { display:flex; align-items:center; gap:4px; font-size:11px }
+.nx-regions bdi { min-width:0; flex:1; white-space:normal; overflow-wrap:anywhere }
+.nx-regions .nx-cell { min-height:24px; min-width:24px; font-size:13px; line-height:24px; text-align:center }
+.nx-attempts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px }
+.nx-attempts .pulse-strip { flex:1; margin:0 }
+.nx-attempts small { color:var(--muted); font-size:12px; overflow-wrap:anywhere }
+.ov-board .ov-labelled .status { padding-inline:8px; border-radius:16px; line-height:1.6 }
+.ov-board .ov-labelled td:first-child { font-size:13px }
+.ov-board [data-board] th { font-size:12px; font-weight:580 }
+.ov-board [data-board] td { font-size:13px }
+.ov-board .ov-controls output { white-space:nowrap }
+@media (max-width:980px) {
+  .ov-board [data-board=fleet].ov-labelled tbody tr:not([hidden]) {
+    display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px 8px;
+    align-items:start; padding:14px 16px;
+  }
+  .ov-board [data-board=fleet].ov-labelled tbody tr td:nth-child(n) {
+    display:flex; flex-direction:column; align-items:flex-start; gap:3px;
+    grid-column:span 3; min-width:0; max-width:none; padding:0; min-height:0;
+  }
+  .ov-board [data-board=fleet].ov-labelled tbody tr td:is(:nth-child(3),:nth-child(4),:nth-child(5)) { grid-column:span 2 }
+  .ov-board [data-board=fleet].ov-labelled tbody tr td:nth-child(2) { align-items:flex-end }
+  .ov-board [data-board=fleet].ov-labelled tbody tr td:is(.nx-regions,.ov-sample) { grid-column:1/-1; flex-direction:row; flex-wrap:wrap; gap:4px 12px }
+  .ov-board [data-board=fleet].ov-labelled tbody tr td:nth-child(-n+2):before { display:none }
+  .ov-board [data-board=fleet] .capacity-reading { max-width:100%; gap:2px }
+  .ov-board [data-board=fleet] meter { width:min(64px,100%) }
+  .ov-board [data-board=fleet] td.ov-sample { font-size:12px; color:var(--muted) }
+  .ov-board [data-board=fleet] .nx-regions > span { max-width:100% }
+  .ov-board [data-board=fleet] td:before { font-size:12px }
+}
+@media(max-width:480px) {
+  .nx-title small bdi { font-size:11px }
+  .nx-stats a { gap:3px 6px }
+  .nx-stats a span { min-height:0 }
+  .nx-stats a small { font-size:11px }
+}
+@media(max-width:359px) {
+  .ov-board [data-board=fleet].ov-labelled tbody tr:not([hidden]) { padding-inline:10px }
+}
 .ov-board .table-wrap:focus-visible { outline-offset:-3px }

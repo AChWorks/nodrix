@@ -654,10 +654,51 @@ function fragmentTarget(hash) {
   try { return document.getElementById(decodeURIComponent(hash.slice(1))); }
   catch (_) { return null; }
 }
+// Keep the native links and fragment navigation intact. On a narrow row
+// the last control opens the full list in place, including offscreen links.
+function bindTabOverflow(main, listen, signal) {
+  const prototype=main.querySelector("#tabs-toggle");
+  if (!prototype) return;
+  for (const nav of main.querySelectorAll("nav.tabs")) {
+    const links=[...nav.querySelectorAll(":scope > a")];
+    if (links.length < 2) continue;
+    const toggle=nav.querySelector(".tabs-toggle") || prototype.content.firstElementChild.cloneNode(true);
+    if (!toggle.isConnected) nav.append(toggle);
+    const expand=open=>{
+      nav.classList.toggle("tabs-expanded",open);
+      toggle.setAttribute("aria-expanded",String(open));
+      toggle.title=open ? toggle.dataset.collapse : toggle.dataset.expand;
+      toggle.setAttribute("aria-label",toggle.title);
+      const current=nav.querySelector("a[aria-current]");
+      if (!open && current) revealCurrentTab(current);
+    };
+    const measure=()=>{
+      const visible=links.filter(a=>a.offsetWidth);
+      const gap=parseFloat(getComputedStyle(nav).columnGap)||0;
+      const width=visible.reduce((w,a)=>w+a.getBoundingClientRect().width,0)+gap*(visible.length-1);
+      toggle.hidden=width<=nav.clientWidth+0.5;
+      expand(!toggle.hidden && nav.classList.contains("tabs-expanded"));
+    };
+    listen(toggle,"click",()=>expand(!nav.classList.contains("tabs-expanded")));
+    listen(nav,"keydown",e=>{
+      if (e.key==="Escape" && nav.classList.contains("tabs-expanded")) {
+        expand(false);
+        toggle.focus({preventScroll:true});
+      }
+    });
+    measure();
+    const resize=new ResizeObserver(measure);
+    for(const el of [nav,...links]) resize.observe(el);
+    signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
+  }
+}
 function revealCurrentTab(active) {
   const tablist = active.closest("nav.tabs");
-  if (tablist && tablist.scrollWidth > tablist.clientWidth)
-    tablist.scrollLeft += active.getBoundingClientRect().left - tablist.getBoundingClientRect().left - (tablist.clientWidth-active.offsetWidth)/2;
+  if (!tablist || tablist.scrollWidth<=tablist.clientWidth) return;
+  const end=tablist.querySelector(".tabs-toggle")?.offsetWidth || 0;
+  const offset=getComputedStyle(tablist).direction==="rtl" ? end : 0;
+  tablist.scrollLeft += active.getBoundingClientRect().left - tablist.getBoundingClientRect().left
+    - offset - (tablist.clientWidth-end-active.offsetWidth)/2;
 }
 function bindDetailViews(listen) {
   const views=[];
@@ -937,7 +978,7 @@ function bindPanelView() {
   window.nxInventory?.(main, viewBindings.signal);
   window.nxAdmin?.(main, viewBindings.signal);
   window.nxMonitor?.(main, viewBindings.signal);
-  for (const active of main.querySelectorAll("nav.tabs [aria-current=page]")) revealCurrentTab(active);
+  bindTabOverflow(main,listen,viewBindings.signal);
   bindDurationChoices(listen);
   bindFieldDescriptions(document);
   bindConnectionUpdates(viewBindings.signal);
@@ -1922,7 +1963,7 @@ function enableReadNavigation() {
   }
   function markEdited(form) {
     if (!form?.closest("main")) return;
-    if (form.method.toLowerCase()==="post" || form.matches("[data-connection-selection]")) {
+    if (formMethod(form)==="post" || form.matches("[data-connection-selection]")) {
       if (changed(form)) {
         if (!dirty.size) addEventListener("beforeunload",beforeUnload);
         dirty.add(form);
@@ -1956,6 +1997,12 @@ function enableReadNavigation() {
   }
   // Named controls (e.g. the SSH retry's hidden action) can shadow
   // form.action. Resolve the actual native destination attributes instead.
+  // method and target are also valid control names (the public-check
+  // filter is named "method"). Read attributes consistently for drafts
+  // and submissions so native and enhanced navigation agree.
+  function formMethod(form, submitter) {
+    return (submitter?.getAttribute("formmethod") ?? form.getAttribute("method") ?? "get").toLowerCase();
+  }
   function formDestination(form, submitter) {
     return eligibleURL((submitter?.getAttribute("formaction") ?? form.getAttribute("action")) || activeURL);
   }
@@ -2199,8 +2246,8 @@ function enableReadNavigation() {
   document.addEventListener("submit",event=>{
     const form=event.target, submitter=event.submitter;
     if(!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
-    const method=(submitter?.getAttribute("formmethod") || form.method).toLowerCase();
-    const target=submitter?.getAttribute("formtarget") || form.target;
+    const method=formMethod(form,submitter);
+    const target=submitter?.getAttribute("formtarget") ?? form.getAttribute("target");
     if(target && target!=="_self") return;
     if(managed && method==="get" && form.closest("[data-panel-navigation]") && !form.hasAttribute("data-native-navigation")) {
       const url=formDestination(form,submitter);
@@ -2321,6 +2368,7 @@ function overviewPlot(plot, period) {
   const max = percent ? 100 : Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
   const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
   const unit = percent ? "%" : ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
+  const height=Math.max(100,svg.clientHeight || 121), top=21, bottom=height-25;
   const span = Math.max(1, plot.clientWidth - 54);
   const x = t => 48+span*(t-start)/(period-1);
   const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
@@ -2329,34 +2377,60 @@ function overviewPlot(plot, period) {
   }
   label(0,10,unit);
   for (const f of [0,.5,1]) {
-    const y = 94-72*f;
+    const y = bottom-(bottom-top)*f;
     add("line",{x1:46,x2:x(end),y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
     label(0,y+3,Number((max*f/scale).toPrecision(3)));
   }
-  const ticks = Math.min(6, Math.max(2, Math.floor(span / 78)));
-  for(let i=0;i<=ticks;i++) {
+  const ticks = Math.min(6, Math.max(1, Math.floor(span / 60)));
+  for(let i=span<54?ticks:0;i<=ticks;i++) {
     const t = start + Math.round((period-1)*i/ticks);
-    label(x(t),114,time(t),i===ticks?"end":"middle");
+    label(x(t),height-6,time(t),i===ticks?"end":"middle");
   }
-  // A change in sample coverage can masquerade as a sudden rate change.
+  // Close the shaded area separately for each uninterrupted sequence.
+  // Missing minutes and changes in reporting coverage are actual gaps.
   const contiguous = (a,b) => a && b && b[0]===a[0]+1 && a.at(-1)===b.at(-1);
+  const cursor=add("line",{y1:top,y2:bottom,stroke:"currentColor",opacity:.38,"stroke-dasharray":"3 3"});
+  const markers=[];
   for(const col of (percent ? [1] : [1,2])) {
-    const color = col===1 ? "var(--series-ingress)" : "var(--series-egress)";
-    let d="";
+    const color = percent ? "var(--metric-color,var(--series-ingress))" :
+      col===1 ? "var(--series-ingress)" : "var(--series-egress)";
+    const y = r=>bottom-(bottom-top)*r[col]*(percent ? 100 : 8)/max;
+    let d="", segment=[];
     rows.forEach((r,i)=>{
-      const cx=x(r[0]), cy=94-72*r[col]*(percent ? 100 : 8)/max;
-      d+=(contiguous(rows[i-1],r)?"L":"M")+cx+" "+cy;
-      if(!contiguous(rows[i-1],r) && !contiguous(r,rows[i+1]))
-        add("circle",{cx,cy,r:2,fill:color});
+      const cx=x(r[0]), cy=y(r);
+      d+=(segment.length?"L":"M")+cx+" "+cy;
+      segment.push(cx+","+cy);
+      if (contiguous(r,rows[i+1])) return;
+      if (segment.length===1) add("circle",{cx,cy,r:2,fill:color});
+      else {
+        const left=x(rows[i+1-segment.length][0]);
+        add("polygon",{points:[left+","+bottom,...segment,cx+","+bottom].join(" "),fill:color,"fill-opacity":.1});
+      }
+      segment=[];
     });
-    add("path",{d,fill:"none",stroke:color,"stroke-width":1.8});
+    add("path",{d,fill:"none",stroke:color,"stroke-width":1.9,"stroke-linejoin":"round"});
+    markers.push({dot:add("circle",{r:3.4,fill:color,stroke:"var(--surface)","stroke-width":1.5}),y});
   }
-  const show = r => {
-    if (percent) {
-      output.textContent=time(r[0])+" UTC · "+(r[1]*100).toFixed(1)+"% · "+r[2]+(r[2]===1?" node":" nodes");
-      return;
+  const main=plot.closest("main");
+  const select=(minute,row)=>{
+    const cx=x(minute);
+    cursor.setAttribute("x1",cx);
+    cursor.setAttribute("x2",cx);
+    for (const {dot,y} of markers) {
+      dot.setAttribute("visibility",row?"visible":"hidden");
+      if (row) {
+        dot.setAttribute("cx",cx);
+        dot.setAttribute("cy",y(row));
+      }
     }
-    output.textContent=time(r[0])+" UTC · ↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit+" · "+r[3]+(r[3]===1?" node":" nodes");
+  };
+  const show = r => {
+    select(r[0],r);
+    const count=r.at(-1);
+    const nodes=count+" "+(count===1?main.dataset.chartOne:main.dataset.chartMany);
+    const reading=percent ? (r[1]*100).toFixed(1)+"%" :
+      "↓ "+(r[1]*8/scale).toFixed(2)+" ↑ "+(r[2]*8/scale).toFixed(2)+" "+unit;
+    output.textContent=time(r[0])+" UTC · "+reading+" · "+nodes;
   };
   let index=rows.length-1;
   plot.tabIndex=0;
@@ -2366,13 +2440,15 @@ function overviewPlot(plot, period) {
     index=Math.max(0,Math.min(rows.length-1,index+(e.key==="ArrowLeft"?-1:1)));
     show(rows[index]);
   };
-  plot.onfocus=()=>{ if (!output.textContent) show(rows[index]); };
+  plot.onfocus=()=>show(rows[index]);
   const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
+  svg.onpointerleave=()=>{ if (!plot.matches(":focus")) show(rows[rows.length-1]); };
   svg.onpointerdown=svg.onpointermove=e=>{
     const rect=svg.getBoundingClientRect(), pos=e.clientX-rect.left;
     const minute=start+Math.round((pos-48)*(period-1)/span);
     if (minute<start || minute>end) return show(rows[index]);
     if (!byMinute.has(minute)) {
+      select(minute,null);
       output.textContent=time(minute)+" UTC · "+plot.dataset.noSamples;
       return;
     }
@@ -2962,9 +3038,6 @@ function waitForMonitorTargets(signal) {
 function bindGuidedUpdates(listen, signal) {
   const root = document.querySelector("[data-guided-updates]");
   if (!root) return;
-  const current = root.querySelector(".tabs [aria-current=page]");
-  if (current && current.parentElement.scrollWidth > current.parentElement.clientWidth)
-    current.scrollIntoView({block:"nearest", inline:"nearest"});
   if (typeof HTMLDialogElement !== "undefined" && HTMLDialogElement.prototype.showModal) {
     // Keep native POST reviews and direct, resumable operation URLs. Their
     // server-rendered content is also the non-script version of this sheet.

@@ -1016,8 +1016,13 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 				return
 			}
 			selected := view
-			if view == "monitoring" && r.URL.Query().Get("view") == "quality" {
-				selected = "monitoring_quality"
+			if view == "monitoring" {
+				switch section := r.URL.Query().Get("view"); section {
+				case "quality":
+					selected = "monitoring_quality"
+				case "observers", "targets":
+					selected = "report_" + section
+				}
 			}
 			serveFixture(w, r, selected, true)
 		})

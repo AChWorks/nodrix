@@ -1,6 +1,64 @@
 // Exercise only the local read-only panel fixture. Never submit credentials.
 import {strict as assert} from "node:assert";
 
+// The local navigation is still an ordinary list of authorized anchors.
+// Expand overflowing rows by keyboard and touch, then change the width.
+async function checkResponsiveViews(page, base, lang) {
+    await page.setViewportSize({width:320,height:740});
+    await page.goto(base+"/settings/access?lang="+lang);
+    const nav=page.locator("[data-settings-navigation]");
+    const toggle=nav.locator(".tabs-toggle");
+    await toggle.waitFor();
+    const inside=()=>nav.evaluate(n=>{
+        const r=n.getBoundingClientRect();
+        const t=n.querySelector(".tabs-toggle").getBoundingClientRect();
+        const a=n.querySelector("[aria-current=page]").getBoundingClientRect();
+        return a.left>=r.left-1 && a.right<=r.right+1 &&
+            (a.right<=t.left+1 || a.left>=t.right-1);
+    });
+    await page.evaluate(()=>document.fonts.ready);
+    await page.waitForFunction(()=>document.querySelector(".tabs-toggle:not([hidden])"));
+    assert.ok(await inside(), "current tab obscured by toggle");
+    await toggle.tap();
+    assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+    assert.ok(await nav.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && [...n.querySelectorAll("a")].every(a=>a.offsetWidth)));
+    await toggle.press("Escape");
+    assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+    assert.ok(await inside());
+    await toggle.press("Enter");
+    await page.setViewportSize({width:1440,height:900});
+    await toggle.waitFor({state:"hidden"});
+    assert.equal(await nav.locator("a").count(),6);
+
+    // The public check's filter named "method" shadows form.method in DOM.
+    // Submitting a read must preserve the page shell and chosen method.
+    for (const view of ["observers","targets"]) {
+        await page.goto(base+"/monitoring?view="+view+"&lang="+lang);
+        const input=page.locator('main select[name=method]').first();
+        await page.evaluate(()=>window.navigationMarker=true);
+        await input.selectOption("ping");
+        await input.evaluate(el=>el.form.requestSubmit());
+        await page.waitForURL(u=>u.searchParams.get("method")==="ping" && u.searchParams.get("view")===view);
+        assert.equal(await page.evaluate(()=>window.navigationMarker),true);
+    }
+
+    // The chart must show separate fills for separated sample runs. A
+    // change in reporting population also ends a run, even at zero rate.
+    await page.goto(base+"/?case=overview&lang="+lang);
+    const plot=page.locator("[data-overview-traffic] .ov-plot");
+    const data=await plot.evaluate(el=>{
+        const end=Math.floor(Number(el.dataset.end)/60);
+        el.dataset.points=[[end-5,1,0,2],[end-4,0,1,2],[end-2,1,2,2],[end-1,2,2,1],[end,0,2,1]].join(";");
+        window.overviewPlot(el,15);
+        return {fills:el.querySelectorAll("polygon").length,value:el.querySelector("output").textContent};
+    });
+    assert.equal(data.fills,4);
+    assert.ok(data.value.endsWith(lang==="fa"?"1 نود":"1 node"));
+    await plot.press("ArrowLeft");
+    await plot.press("ArrowLeft");
+    assert.ok((await plot.locator("output").textContent()).endsWith(lang==="fa"?"2 نود":"2 nodes"));
+}
+
 export async function checkApprovedShell(browser, base) {
     const errors=[];
     let runs=0;
@@ -65,6 +123,7 @@ export async function checkApprovedShell(browser, base) {
             assert.ok(await page.locator("#navigation nav").isVisible());
             await page.keyboard.press("Escape");
             assert.equal(await page.locator("#navigation").isVisible(),false);
+            await checkResponsiveViews(page,base,lang);
             await go("human_nodes");
             await page.locator("[data-directory=all]").tap();
             const hrefs=await page.locator("#nx-directory a[href]").evaluateAll(xs=>xs.map(a=>a.pathname));

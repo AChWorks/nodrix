@@ -195,6 +195,20 @@ func (v panelPage) OverviewColumns(kind string) []checkColumn {
 	}
 	return out
 }
+
+// A node may advertise several public addresses. Keep each address and
+// its two observer regions together. A service check is not a node ping.
+func (v panelPage) OverviewNodePings() map[string][]checkColumn {
+	byNode := make(map[string][]checkColumn)
+	for _, c := range v.OverviewColumns("ping") {
+		t := v.Ops.Automatic.Targets[c.Index]
+		if t.Node != "" && t.Service == "" {
+			byNode[t.Node] = append(byNode[t.Node], c)
+		}
+	}
+	return byNode
+}
+
 func (v panelPage) OverviewPingCount() int {
 	successful := 0
 	for _, t := range v.OverviewColumns("ping") {
@@ -206,6 +220,10 @@ func (v panelPage) OverviewPingCount() int {
 }
 
 var panelShellMessages = map[string][2]string{
+	"nx_expand_tabs":    {"Show all tabs", "نمایش همهٔ زبانه‌ها"},
+	"nx_collapse_tabs":  {"Collapse tabs", "جمع کردن زبانه‌ها"},
+	"nx_one_node":       {"node", "نود"},
+	"nx_many_nodes":     {"nodes", "نود"},
 	"shell_more":        {"Show more", "نمایش بیشتر"},
 	"nx_network":        {"Network", "شبکه"},
 	"nx_analysis":       {"Monitoring & analysis", "پایش و تحلیل"},
@@ -285,6 +303,8 @@ var panelShellMessages = map[string][2]string{
 	"nx_activity":       {"Recent activity", "فعالیت اخیر"},
 	"nx_directory":      {"Resource status", "وضعیت منابع"},
 	"nx_traffic_down":   {"Inbound", "دریافتی"},
+	"nx_target_ips":     {"Node IPs", "آی‌پی نودها"},
+	"nx_node_ping":      {"Ping · Iran / other", "پینگ · ایران / سایر نقاط"},
 	"nx_traffic_up":     {"Outbound", "ارسالی"},
 	"nx_pulse":          {"Check-Host", "Check-Host"},
 	"nx_prior":          {"Previous", "قبلی"},
