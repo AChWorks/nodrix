@@ -124,8 +124,8 @@ async function checkWideWorkspace(page,base,lang) {
         }
         if (name==="nodes") {
             const ping=page.locator("td.nx-regions a");
-            assert.equal(await ping.count(),1);
-            const target=new URL(await ping.getAttribute("href"),base);
+            assert.equal(await ping.count(),2);
+            const target=new URL(await ping.first().getAttribute("href"),base);
             assert.equal(target.searchParams.get("method"),"ping");
             assert.equal(target.searchParams.get("q"),"192.0.2.11");
             assert.ok(await page.locator(".node-evidence td[colspan]").first().evaluate(cell=>{
@@ -218,6 +218,25 @@ export async function checkApprovedShell(browser, base) {
 export async function checkLargeOverview(page,base) {
     for(const lang of ["en","fa"]) {
         await page.setViewportSize({width:1440,height:910});
+        await page.goto(base+"?case=overview&lang="+lang+"&inventory=300&regions=yes");
+        await page.locator("[data-view=fleet]").click();
+        const selected=page.locator(".ov-controls select").first();
+        const visible=page.locator("[data-board=fleet] tbody tr:visible");
+        for (const [filter,name] of [["iran-mixed","example-002"],["other-mixed","example-217"]]) {
+            await selected.selectOption(filter);
+            assert.equal(await visible.count(),1);
+            assert.ok((await visible.innerText()).includes(name));
+        }
+        await selected.selectOption("");
+        for(const [key,name] of [["ping","example-217"],["ping-other","example-002"]]) {
+            await page.locator("[data-board=fleet] th[data-sort-key="+key+"] button").click();
+            assert.ok((await visible.first().innerText()).includes(name));
+        }
+        await page.locator("[data-view=services]").click();
+        await selected.selectOption("iran-stale");
+        const service=page.locator("[data-board=services] tbody tr:visible");
+        assert.equal(await service.count(),1);
+        assert.match(await service.innerText(),/svc-1/);
         await page.goto(base+"?case=overview&lang="+lang+"&inventory=300");
         for(const tab of ["connections","fleet"]) {
             await page.locator("[data-view="+tab+"]").click();

@@ -20,16 +20,17 @@ const inventoryPageSize = 100
 // The panel's progressive row window is independent of both the API
 // cursor and the server-side 100-result grouping.
 type panelInventory struct {
-	View, Sort, Filter        string
-	Step, Page, Start, Total  int
-	Previous, Next            string
-	LabelsUnavailable         bool
-	Groups                    []string
-	Engines                   []inventoryEngine
-	Hot, Measured, Candidates int
-	labels                    map[string]protocol.NodeInventory
-	values                    url.Values
-	nativePage                bool
+	View, Sort, Filter, Region string
+	Pings                      regionalTable
+	Step, Page, Start, Total   int
+	Previous, Next             string
+	LabelsUnavailable          bool
+	Groups                     []string
+	Engines                    []inventoryEngine
+	Hot, Measured, Candidates  int
+	labels                     map[string]protocol.NodeInventory
+	values                     url.Values
+	nativePage                 bool
 }
 
 func (v panelPage) InventoryView() string {
@@ -58,6 +59,15 @@ func inventoryQuery(r *http.Request, v *panelPage, kind string) (controller.Brow
 		values.Del("view")
 	}
 	if kind == "nodes" || kind == "connections" || kind == "services" {
+		regions := kind == "nodes" && x.View != "paths" && !v.Human && !v.Offline
+		if vs, ok := values["region"]; ok && regions {
+			if len(vs) != 1 || (vs[0] != "" && !slices.ContainsFunc(v.RegionalOptions(), func(o inventorySortOption) bool { return o.Value == vs[0] })) {
+				err = controller.ErrBrowseQuery
+			} else {
+				x.Region = vs[0]
+			}
+			values.Del("region")
+		}
 		for _, key := range []string{"rows", "sort", "page", "filter"} {
 			if vs, ok := values[key]; ok {
 				if len(vs) != 1 || kind == "services" && (key == "rows" || key == "filter") {
@@ -86,6 +96,9 @@ func inventoryQuery(r *http.Request, v *panelPage, kind string) (controller.Brow
 						allowed = []string{"name", "endpoints", "bindings", "revision"}
 					} else if kind == "connections" {
 						allowed = []string{"name", "path", "engine", "delivery", "progress", "traffic", "checks"}
+					}
+					if regions {
+						allowed = append(allowed, "ping", "ping-other")
 					}
 					if vs[0] == "" || slices.Contains(allowed, field) {
 						x.Sort = vs[0]
@@ -143,6 +156,15 @@ func (v panelPage) NodeTab(view string) string {
 		return base + "?" + q.Encode()
 	}
 	return base
+}
+
+func (x panelInventory) HasRegionCriteria() bool {
+	key := strings.TrimPrefix(x.Sort, "-")
+	return x.Region != "" || key == "ping" || key == "ping-other"
+}
+
+func (x panelInventory) HasRegionControls() bool {
+	return len(x.Pings) > 0 || x.HasRegionCriteria()
 }
 
 func (x panelInventory) Range(count int) string {
@@ -332,7 +354,19 @@ func (v *panelPage) summarizeNodes(rows []protocol.NodeInventory) {
 
 func (v *panelPage) nodeInventoryWindow(rows []protocol.NodeInventory) []protocol.NodeInventory {
 	x := v.Inventory
+	x.Pings = v.NodePings()
+	if x.Region != "" && x.Pings != nil {
+		rows = slices.DeleteFunc(rows, func(n protocol.NodeInventory) bool { return !x.Pings[n.Node].Matches(x.Region) })
+	}
 	metric := func(n protocol.NodeInventory, key string) *float64 {
+		if key == "ping" || key == "ping-other" {
+			r := x.Pings[n.Node]
+			rank := float64(r.Iran.Rank)
+			if key == "ping-other" {
+				rank = float64(r.Other.Rank)
+			}
+			return &rank
+		}
 		if key == "contact" && n.LastSeen != nil {
 			at := float64(n.LastSeen.UnixMicro())
 			return &at
@@ -360,7 +394,7 @@ func (v *panelPage) nodeInventoryWindow(rows []protocol.NodeInventory) []protoco
 
 // The detail row spans the identity, contact and last contact columns.
 // With telemetry, five resource/rate columns precede the sample time.
-func (v panelPage) NodeTableColumns(ipv4 bool, pings map[string][]checkColumn) int {
+func (v panelPage) NodeTableColumns(ipv4 bool, pings regionalTable) int {
 	count := 3
 	if v.NodeFleet != nil {
 		count += 5
@@ -369,7 +403,7 @@ func (v panelPage) NodeTableColumns(ipv4 bool, pings map[string][]checkColumn) i
 		count++
 	}
 	if len(pings) > 0 {
-		count++
+		count += 2
 	}
 	return count
 }
@@ -410,13 +444,13 @@ func (p *panel) renderNodeInventory(w http.ResponseWriter, r *http.Request, s pa
 	if v.Inventory.View != "paths" || v.Inventory.Filter == "load" || slices.Contains([]string{"cpu", "ram", "disk", "rx", "tx"}, field) {
 		p.loadNodeFleet(ctx, w, r, &v, s, page.Items, false)
 	}
-	v.summarizeNodes(page.Items)
-	items := v.nodeInventoryWindow(page.Items)
 	// Use the retained public observations. These do not run a probe or
 	// change the result of the inventory read if the source is unavailable.
-	if s.Human == nil && len(items) > 0 {
+	if s.Human == nil && len(page.Items) > 0 {
 		p.readAutomaticChecks(ctx, &v)
 	}
+	v.summarizeNodes(page.Items)
+	items := v.nodeInventoryWindow(page.Items)
 	next := nextBrowse(q, page.NextCursor)
 	if s.Human != nil {
 		h := v.HumanView
@@ -440,6 +474,9 @@ func (v panelPage) InventorySortOptions() []inventorySortOption {
 		fields = [][2]string{{"name", "net_connection"}, {"path", "nx_path"}, {"engine", "nx_engines"}, {"delivery", "nx_inventory_delivery"}, {"checks", "nx_attempts"}, {"traffic", "nx_rx_order"}, {"progress", "connection_list_progress"}}
 	} else if v.InventoryView() != "paths" {
 		fields = append(fields, [2]string{"cpu", "CPU"}, [2]string{"ram", "RAM"}, [2]string{"disk", "fleet_root"}, [2]string{"rx", "Rx"}, [2]string{"tx", "Tx"})
+	}
+	if v.InventoryControls().HasRegionControls() {
+		fields = append(fields, [2]string{"ping", "external_iran"}, [2]string{"ping-other", "external_other"})
 	}
 	var out []inventorySortOption
 	for _, field := range fields {

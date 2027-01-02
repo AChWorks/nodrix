@@ -124,10 +124,11 @@ func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 	targets := view.Ops.Automatic.Targets
 	targets[2].Node = targets[0].Node
 	peers := view.NodePings()
-	readings := peers[targets[0].Node]
+	pair := peers[targets[0].Node]
+	readings := pair.Iran.Items
 	if len(peers) != 2 || len(readings) != 2 || readings[0].Address != targets[0].Address ||
-		readings[0].Iran.Class != "stale" || readings[1].Address != targets[2].Address ||
-		readings[1].Other.Class != view.OverviewColumns("ping")[1].Other.Class {
+		readings[0].Class != "stale" || readings[1].Address != targets[2].Address ||
+		pair.Other.Items[1].Class != view.OverviewColumns("ping")[1].Other.Class {
 		t.Fatalf("wrong destination or region: %+v", peers)
 	}
 	view.Human = true

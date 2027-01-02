@@ -981,6 +981,14 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 					o.ConnectionPreview = append(o.ConnectionPreview, controller.OverviewConnectionTile{Kind: "group", ID: id, Name: "Connection " + id, State: "unknown", BoardNodes: []string{id}})
 				}
 				if size == 300 {
+					// Opposite outcomes for two identically managed nodes.
+					// The only Other mixed match is outside the first window.
+					if r.URL.Query().Get("regions") == "yes" {
+						targets := v.Ops.Automatic.Targets
+						targets[0].Node, targets[0].Report.Other = "example-002", "observed"
+						targets[2].Node, targets[2].Report.Iran, targets[2].Report.Other = "example-217", "observed", "mixed"
+						targets[1].Service = "svc-1"
+					}
 					// Include valid zero, missing samples, fractions, scientific
 					// notation and the largest reading outside the first page.
 					rates := []float64{0, 142500, 237500, 112500000, 125000000}

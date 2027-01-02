@@ -2699,6 +2699,14 @@ function bindOverview(root, signal) {
       });
       board.querySelector("tbody").append(...rows);
     }
+    function matchesStatus(row, value) {
+      if (!value || value===status(row)) return true;
+      if (value==="load" && current==="fleet")
+        return [...row.querySelectorAll("meter")].some(m=>m.value>=0.8*m.max);
+      const [region,signal]=value.split("-");
+      return [...row.querySelectorAll("[data-region]")].some(cell=>
+        cell.dataset.region===region && cell.dataset.states.split(" ").includes(signal));
+    }
     function filter(reset=true) {
       const text = normalize(search.value.trim());
       filters.set(current,[search.value,states.value]);
@@ -2707,7 +2715,7 @@ function bindOverview(root, signal) {
         shown.delete(current);
       }
       matches=rows.filter(row=>{
-        if (!normalize(row.textContent+" "+(row.dataset.search || "")).includes(text) || (states.value && status(row)!==states.value)) return false;
+        if (!normalize(row.textContent+" "+(row.dataset.search || "")).includes(text) || !matchesStatus(row,states.value)) return false;
         if (!exceptions.has(current)) return true;
         if (current==="fleet") return row.dataset.state!=="recent";
         if (current==="services") return row.dataset.state!=="active";
@@ -2784,7 +2792,11 @@ function bindOverview(root, signal) {
       const [text, state] = filters.get(view) || ["", ""];
       search.value = text;
       states.length = 1;
-      for (const name of new Set([...rows.map(status), state].filter(Boolean))) states.add(new Option(name, name));
+      const options=activeBoard.querySelector("template[data-status-options]")?.content;
+      for (const name of new Set(rows.map(status).filter(Boolean))) states.add(new Option(name, name));
+      if (options) states.append(options.cloneNode(true));
+      if (state && !/^(iran-|other-|load$)/.test(state) && ![...states.options].some(o=>o.value===state))
+        states.add(new Option(state,state));
       states.value = state;
       if (!states.value) states.selectedIndex = 0;
       filter(false);

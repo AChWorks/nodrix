@@ -131,8 +131,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
                     for (const choice of document.querySelectorAll("a.method-choice")) {
                         if (!visible(choice)) continue;
                         const group = choice.parentElement;
-                        const columns = getComputedStyle(group).gridTemplateColumns.split(" ").length;
-                        const available = group.querySelector("h2").offsetWidth;
+                        const columns = getComputedStyle(group).gridTemplateColumns.split(" ").filter(t=>t!=="0px").length;
+                        const available = choice.closest(".node-methods").querySelector("h2").offsetWidth;
                         const gap = parseFloat(getComputedStyle(group).columnGap);
                         if (getComputedStyle(choice).display !== "grid" || !Number.isFinite(gap) ||
                             Math.abs(choice.getBoundingClientRect().width * columns + gap * (columns-1) - available) > 1)

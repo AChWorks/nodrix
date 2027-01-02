@@ -80,11 +80,13 @@
 </tbody></table></div><div class="pulse-key"><span>{{t $.Lang "qt_samples"}}</span><span class="pulse-state" data-signal="observed">{{t $.Lang "qt_pass"}}</span><span class="pulse-state" data-signal="issue">{{t $.Lang "path_result_issue"}}</span><span class="pulse-state" data-signal="unconfirmed">{{t $.Lang "path_result_unconfirmed"}}</span><span class="pulse-state">{{t $.Lang "unknown"}}</span></div>
 <small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
 <div data-board="fleet" data-overview-capacity>
+{{$pings:=$.NodePings}}
+<template data-status-options><option value="load">{{t $.Lang "nx_load_title"}}</option>{{if $pings}}{{template "regional_options" $}}{{end}}</template>
 {{if gt (countTotal .Contacts) (len .Fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .Fleet.Nodes.Items) (countTotal .Contacts)}} <a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></div>{{end}}
-{{$fleet:=.Fleet}}{{$ipv4:=false}}{{$pings:=$.NodePings}}
+{{$fleet:=.Fleet}}{{$ipv4:=false}}
 {{range .Fleet.Nodes.Items}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
 {{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
-<th data-sort-key="node">{{t $.Lang "node"}}</th><th data-sort-key="status">{{t $.Lang "status"}}</th><th data-sort-key="cpu">CPU</th><th data-sort-key="ram">RAM</th><th data-sort-key="disk">{{t $.Lang "ov_disk"}}</th><th data-sort-key="rx" dir="ltr">Rx · Mbps</th><th data-sort-key="tx" dir="ltr">Tx · Mbps</th>{{if $pings}}<th data-sort-key="ping">{{t $.Lang "nx_node_ping"}}</th>{{end}}<th data-sort-key="sample">{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th data-sort-key="ipv4">IPv4</th>{{end}}</tr></thead><tbody>
+<th data-sort-key="node">{{t $.Lang "node"}}</th><th data-sort-key="status">{{t $.Lang "status"}}</th><th data-sort-key="cpu">CPU</th><th data-sort-key="ram">RAM</th><th data-sort-key="disk">{{t $.Lang "ov_disk"}}</th><th data-sort-key="rx" dir="ltr">Rx · Mbps</th><th data-sort-key="tx" dir="ltr">Tx · Mbps</th>{{if $pings}}<th data-sort-key="ping">{{t $.Lang "external_iran"}}</th><th data-sort-key="ping-other">{{t $.Lang "external_other"}}</th>{{end}}<th data-sort-key="sample">{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th data-sort-key="ipv4">IPv4</th>{{end}}</tr></thead><tbody>
 {{range .Fleet.Nodes.Items}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
 {{$contact:=nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}
 <tr data-state="{{$contact}}" data-search="{{index $nodeTerms .Node}}"><td><a href="/monitoring?node={{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td>
@@ -93,15 +95,17 @@
 {{if and $res $res.Capacity $res.Fresh}}<td data-memory>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
 <td data-disk>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{template "fleet_rates" $rate}}
-{{if $pings}}<td class="nx-regions">{{template "node_ping_signals" (dict "lang" $.Lang "readings" (index $pings .Node))}}</td>{{end}}
+{{if $pings}}{{template "regional_signals" (dict "lang" $.Lang "row" (index $pings .Node))}}{{end}}
 <td class="ov-sample">{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
 {{if $ipv4}}<td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}
 </div>
 <div data-board="services">
+{{$ingress:=$.ServiceSignals}}
+{{if $ingress}}<template data-status-options>{{template "regional_options" $}}</template>{{end}}
 {{if gt (countTotal .Services) (len .ServicePreview)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .ServicePreview) (countTotal .Services)}} <a href="/connectivity/services">{{t $.Lang "nx_board_more"}}</a></div>{{end}}
-{{if .ServicePreview}}<div class="table-wrap"><table><thead><tr><th data-sort-key="service">{{t $.Lang "service_title"}}</th><th data-sort-key="status">{{t $.Lang "status"}}</th><th data-sort-key="endpoints">{{t $.Lang "nx_endpoints"}}</th><th data-sort-key="bindings">{{t $.Lang "nx_bindings"}}</th><th data-sort-key="revision">{{t $.Lang "record_revision"}}</th></tr></thead><tbody>
-{{range .ServicePreview}}<tr data-state="{{if .Retired}}retired{{else}}active{{end}}"><td><a href="{{serviceEditLink false .ID ""}}"><bdi>{{.Name}}</bdi></a><small><bdi>{{.ID}}</bdi></small></td><td><span class="status">{{if .Retired}}{{t $.Lang "service_retired"}}{{else}}{{t $.Lang "service_catalog_active"}}{{end}}</span></td><td>{{.Endpoints}}</td><td>{{.Bindings}}</td><td>{{.Revision}}</td></tr>{{end}}
+{{if .ServicePreview}}<div class="table-wrap"><table><thead><tr><th data-sort-key="service">{{t $.Lang "service_title"}}</th><th data-sort-key="status">{{t $.Lang "status"}}</th><th data-sort-key="endpoints">{{t $.Lang "nx_endpoints"}}</th><th data-sort-key="bindings">{{t $.Lang "nx_bindings"}}</th><th data-sort-key="revision">{{t $.Lang "record_revision"}}</th>{{if $ingress}}<th data-sort-key="ping">{{t $.Lang "external_iran"}}</th><th data-sort-key="ping-other">{{t $.Lang "external_other"}}</th>{{end}}</tr></thead><tbody>
+{{range .ServicePreview}}<tr data-state="{{if .Retired}}retired{{else}}active{{end}}"><td><a href="{{serviceEditLink false .ID ""}}"><bdi>{{.Name}}</bdi></a><small><bdi>{{.ID}}</bdi></small></td><td><span class="status">{{if .Retired}}{{t $.Lang "service_retired"}}{{else}}{{t $.Lang "service_catalog_active"}}{{end}}</span></td><td>{{.Endpoints}}</td><td>{{.Bindings}}</td><td>{{.Revision}}</td>{{if $ingress}}{{template "regional_signals" (dict "lang" $.Lang "row" (index $ingress .ID))}}{{end}}</tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}
 </div><p hidden data-empty class="empty">{{t $.Lang "ov_empty"}}</p>
 <div data-board-step hidden><button type="button" data-ov-more>{{t $.Lang "shell_more"}}</button><button type="button" data-ov-prev>{{t $.Lang "nx_prior"}}</button>
@@ -185,3 +189,5 @@
 <output dir="ltr"></output><button type="button" data-next aria-label="{{t .Lang "nx_next"}}">{{template "panel_icon" "chevron-right"}}</button></div>
 </div>
 {{end}}
+
+{{define "regional_options"}}{{range .RegionalOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}{{end}}

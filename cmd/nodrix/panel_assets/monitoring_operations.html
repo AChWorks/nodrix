@@ -113,7 +113,7 @@
 <input type="hidden" name="view" value="{{$c.View}}">
 <label><span class="net-label">{{t $l "nx_public_search"}}</span><span class="catalog-search"><input type="search" name="q" value="{{.Ops.Query.Search}}" placeholder="{{t $l "nx_public_search"}}" dir="auto">{{template "panel_icon" "search"}}</span></label>
 <label><span class="net-label">{{t $l "external_method"}}</span><span class="select-control"><select name="method">
-<option value="">{{t $l "all_resources"}}</option><option value="ping" {{if eq $c.Method "ping"}}selected{{end}}>{{t $l "nx_public_node"}} · Ping</option><option value="tcp" {{if eq $c.Method "tcp"}}selected{{end}}>{{t $l "nx_public_service"}} · TCP</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
+<option value="">{{t $l "all_resources"}}</option><option value="ping" {{if eq $c.Method "ping"}}selected{{end}}>Ping</option><option value="tcp" {{if eq $c.Method "tcp"}}selected{{end}}>TCP</option></select>{{template "panel_icon" "chevron-down"}}</span></label>
 <button>{{t $l "ui_filter"}}</button>
 {{if or $c.Method .Ops.Query.Search}}<a class="clear-filters" href="/monitoring?view={{$c.View}}">{{t $l "monitoring_clear_filters"}}</a>{{end}}
 </form>
@@ -166,7 +166,7 @@
 {{if eq $c.View "observers"}}<bdi class="chip">{{printf "%02d" (fleetOrdinal $i)}}</bdi>{{end}}
 {{if .Node}}<a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a>{{else}}<a href="/monitoring?view=services&amp;id={{.Service}}"><bdi>{{.Service}}</bdi></a> · <bdi>{{.Endpoint}}</bdi>{{end}}
 <small class="sub"><bdi dir="ltr">{{externalTarget .Address .Port}}</bdi></small></div></td>
-<td data-label="{{t $l "external_method"}}"><div>{{if eq .Method "tcp"}}TCP<small class="sub">{{t $l "nx_public_service"}}</small>{{else}}Ping<small class="sub">{{t $l "nx_public_node"}}</small>{{end}}</div></td>
+<td data-label="{{t $l "external_method"}}"><div>{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}}<small class="sub">{{if .Service}}{{t $l "nx_public_service"}}{{else if .Node}}{{t $l "nx_public_node"}}{{end}}</small></div></td>
 <td data-label="{{t $l "external_iran"}}">{{template "monitor_public_state" $column.Iran}}</td>
 <td data-label="{{t $l "external_other"}}">{{template "monitor_public_state" $column.Other}}</td>
 <td data-label="{{t $l "external_result"}}"><div>

@@ -177,19 +177,6 @@ func (v panelPage) OverviewColumns(kind string) []checkColumn {
 	return out
 }
 
-// A node may advertise several public addresses. Keep each address and
-// its two observer regions together. A service check is not a node ping.
-func (v panelPage) NodePings() map[string][]checkColumn {
-	byNode := make(map[string][]checkColumn)
-	for _, c := range v.OverviewColumns("ping") {
-		t := v.Ops.Automatic.Targets[c.Index]
-		if t.Node != "" && t.Service == "" {
-			byNode[t.Node] = append(byNode[t.Node], c)
-		}
-	}
-	return byNode
-}
-
 func (v panelPage) OverviewPingCount() int {
 	successful := 0
 	for _, t := range v.OverviewColumns("ping") {
@@ -284,7 +271,7 @@ var panelShellMessages = map[string][2]string{
 	"nx_activity":       {"Recent activity", "فعالیت اخیر"},
 	"nx_directory":      {"Resource status", "وضعیت منابع"},
 	"nx_traffic_down":   {"Inbound", "دریافتی"},
-	"nx_target_ips":     {"Node IPs", "آی‌پی نودها"},
+	"nx_ping_unknown":   {"Regional readings are unavailable. Showing the inventory without the regional filter or sort.", "نتایج منطقه‌ای در دسترس نیست. فهرست بدون فیلتر و مرتب‌سازی منطقه‌ای نمایش داده می‌شود."},
 	"nx_node_ping":      {"Ping · Iran / other", "پینگ · ایران / سایر نقاط"},
 	"nx_traffic_up":     {"Outbound", "ارسالی"},
 	"nx_pulse":          {"Check-Host", "Check-Host"},

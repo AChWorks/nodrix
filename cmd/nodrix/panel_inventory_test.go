@@ -268,6 +268,7 @@ func TestNodeInventoryRegionalPingScope(t *testing.T) {
 		targets[2].Node = targets[0].Node
 		targets[2].Report.Freshness = "stale"
 		targets[2].Report.Iran = "observed"
+		v.Ops.Nodes = v.nodeInventoryWindow(v.Ops.Nodes)
 		raw := render(v)
 		for _, s := range []string{`data-signal="mixed"`, `data-signal="unconfirmed"`, `data-signal="stale"`,
 			`/monitoring?view=observers&amp;method=ping&amp;q=192.0.2.11`, `&amp;q=192.0.2.12`, panelText(lang, "nx_node_ping")} {
@@ -285,9 +286,122 @@ func TestNodeInventoryRegionalPingScope(t *testing.T) {
 			}
 			if scope == "nodes" {
 				other.Ops.Automatic = nil
+				other.Ops.Nodes = other.nodeInventoryWindow(other.Ops.Nodes)
 			}
 			if body := render(other); strings.Contains(body, `class="nx-regions"`) || strings.Contains(body, `&amp;method=ping`) {
 				t.Errorf("%s: unexpected owner ping column", scope)
+			}
+		}
+	}
+}
+
+func TestRegionalInventoryOrderAndScope(t *testing.T) {
+	at, _ := inventoryPresentationFixture()
+	zero, slow := 0.0, 12.345
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "nodes")
+		a := v.Ops.Automatic
+		x, y := a.Targets[0], a.Targets[2]
+		x.Report.Other = "observed"
+		y.Report.Iran, y.Report.Other = "observed", "mixed"
+		y.Report.Observations = []evidence.ExternalObservation{{ID: "ir-a", Location: evidence.ProbeLocation{Country: "ir"}, Outcome: "observed", LatencyMS: &zero}, {ID: "other-b", Location: evidence.ProbeLocation{Country: "de"}, Outcome: "observed", LatencyMS: &slow}}
+		rows := make([]protocol.NodeInventory, 110)
+		for i := range rows {
+			rows[i] = protocol.NodeInventory{Node: fmt.Sprintf("n-%03d", i), LastSeen: &at}
+		}
+		rows[0].Node, rows[105].Node = x.Node, y.Node
+		window := func(query string, in []protocol.NodeInventory) []protocol.NodeInventory {
+			t.Helper()
+			if _, err := inventoryQuery(httptest.NewRequest("GET", "/nodes?"+query, nil), &v, "nodes"); err != nil {
+				t.Fatal(err)
+			}
+			return v.nodeInventoryWindow(slices.Clone(in))
+		}
+		for query, id := range map[string]string{"region=iran-mixed": x.Node, "region=other-mixed": y.Node, "region=iran-observed": y.Node, "region=other-observed": x.Node} {
+			if got := window(query, rows); len(got) != 1 || got[0].Node != id {
+				t.Fatalf("%s %s: pre-window selection %d", lang, query, len(got))
+			}
+		}
+		if got := window("region=iran-unmeasured&page=2", rows); len(got) != 8 {
+			t.Fatal("missing targets not paged separately", len(got))
+		}
+		pair := []protocol.NodeInventory{rows[0], rows[105]}
+		for order, id := range map[string]string{"ping": y.Node, "-ping": x.Node, "ping-other": x.Node, "-ping-other": y.Node} {
+			if got := window("sort="+order, pair); got[0].Node != id {
+				t.Error("wrong regional order", order, got[0].Node)
+			}
+		}
+		x.Report.Iran = "observed"
+		x.Report.Observations = []evidence.ExternalObservation{{ID: "ir-x", Location: evidence.ProbeLocation{Country: "ir"}, Outcome: "observed", LatencyMS: &slow}}
+		if window("sort=ping", rows)[0].Node != y.Node || window("sort=-ping", pair)[0].Node != x.Node {
+			t.Error("measured zero and fractional latency order")
+		}
+		if got := v.Inventory.Pings[y.Node].Iran.Items[0].Latencies; !slices.Equal(got, []float64{0}) {
+			t.Fatal("cross-region latency", got)
+		}
+		x.Report.Observations = nil
+		if window("sort=ping", pair)[0].Node != y.Node {
+			t.Error("unknown latency treated as zero")
+		}
+		x.Report.Freshness = "stale"
+		if got := window("region=iran-stale", rows); len(got) != 1 || got[0].Node != x.Node {
+			t.Error("stale signal hidden")
+		}
+		for _, q := range []string{"region=iran-fake", "region=iran-issue&region=other-observed", "view=paths&region=iran-mixed", "view=paths&sort=ping"} {
+			if _, err := inventoryQuery(httptest.NewRequest("GET", "/nodes?"+q, nil), &v, "nodes"); err == nil {
+				t.Error("unexpected regional query", q)
+			}
+		}
+		v.Human = true
+		for _, q := range []string{"sort=ping", "region=iran-observed"} {
+			if _, err := inventoryQuery(httptest.NewRequest("GET", "/human/nodes?"+q, nil), &v, "nodes"); err == nil {
+				t.Error("owner control accepted", q)
+			}
+		}
+	}
+}
+
+func TestRegionalServicePingIdentity(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		for _, page := range []string{"report_observers", "report_targets", "overview"} {
+			v := panelPresentationFixture(lang, page)
+			a := v.Ops.Automatic
+			node := a.Targets[0]
+			service := node
+			service.Node, service.Service, service.Endpoint = "", "svc-1", "shared-udp"
+			a.Targets = append(a.Targets, service)
+			if len(v.NodePings()[node.Node].Iran.Items) != 1 || len(v.ServiceSignals()[service.Service].Other.Items) != 1 {
+				t.Fatal("mixed subject scope")
+			}
+			if page != "overview" {
+				v.Ops.MonitoringCatalog.Method = "ping"
+				v.Ops.Query.Search = node.Address
+			}
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			body := b.String()
+			if page == "overview" {
+				if !strings.Contains(body, "shared-udp · Ping") || !strings.Contains(body, `data-check-view="ping" type="button">Ping`) {
+					t.Errorf("%s service method missing", lang)
+				}
+			} else {
+				for i, kind := range []string{"nx_public_node", "nx_public_service"} {
+					_, rest, _ := strings.Cut(body, fmt.Sprintf(`<tr id="target-%d"`, i))
+					row, _, _ := strings.Cut(rest, "</tr>")
+					if !strings.Contains(row, node.Address) || !strings.Contains(row, `Ping<small class="sub">`+panelText(lang, kind)) {
+						t.Errorf("%s %s wrong subject %s", page, lang, kind)
+					}
+				}
+			}
+			v.Human = true
+			if len(v.ServiceSignals()) != 0 || len(v.NodePings()) != 0 {
+				t.Fatal("restricted view exposed automatic results")
 			}
 		}
 	}
