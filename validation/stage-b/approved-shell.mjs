@@ -59,6 +59,34 @@ async function checkResponsiveViews(page, base, lang) {
     assert.ok((await plot.locator("output").textContent()).endsWith(lang==="fa"?"2 نود":"2 nodes"));
 }
 
+// A page can fit the viewport while two fields occupy the same pixels.
+// Exercise the complete engine inventory form, including the page count.
+export async function checkEngineFilters(page,base) {
+    for (const lang of ["en","fa"]) {
+        await page.goto(base+"?case=connectivity&lang="+lang);
+        await page.evaluate(()=>document.fonts.ready);
+        const form=page.locator(".nx-engine-list form.network-filters");
+        assert.ok(await form.locator(".inventory-size").isVisible());
+        for (const width of [320,360,390,480,600,601,800,1081,1440]) {
+            await page.setViewportSize({width,height:850});
+            const usable=await form.evaluate(f=>{
+                const boxes=["[name=q]","[name=node]","button",".inventory-size",".clear-filters"]
+                    .map(s=>f.querySelector(s).getBoundingClientRect());
+                if (boxes[0].width<100 || boxes[1].width<90) return false;
+                const outer=f.getBoundingClientRect();
+                return boxes.every((b,i)=>b.width>0 && b.left>=outer.left-1 && b.right<=outer.right+1 &&
+                    boxes.slice(i+1).every(c=>Math.min(b.right,c.right)-Math.max(b.left,c.left)<=1 ||
+                        Math.min(b.bottom,c.bottom)-Math.max(b.top,c.top)<=1));
+            });
+            assert.ok(usable,"engine filters overlap or collapse at "+lang+" "+width);
+        }
+        await form.locator("[name=q]").fill("frp");
+        await form.locator("[name=node]").fill("example");
+        assert.deepEqual(await form.evaluate(f=>[...new FormData(f)].filter(([k])=>k==="q"||k==="node")),
+            [["q","frp"],["node","example"]]);
+    }
+}
+
 export async function checkApprovedShell(browser, base) {
     const errors=[];
     let runs=0;
@@ -124,6 +152,7 @@ export async function checkApprovedShell(browser, base) {
             await page.keyboard.press("Escape");
             assert.equal(await page.locator("#navigation").isVisible(),false);
             await checkResponsiveViews(page,base,lang);
+            if (lang==="en" && theme==="light") await checkEngineFilters(page,base);
             await go("human_nodes");
             await page.locator("[data-directory=all]").tap();
             const hrefs=await page.locator("#nx-directory a[href]").evaluateAll(xs=>xs.map(a=>a.pathname));

@@ -244,8 +244,17 @@ a:hover .nx-identity strong, a:focus-visible .nx-identity strong { color:var(--a
   .nx-inventory.card .nx-filters:has(.nx-list-name):not(:has(.nx-step)) {
     display:grid; grid-template-columns:minmax(0,1fr) auto auto;
   }
-  .nx-inventory.card .nx-filters:not(:has(.nx-step:not([hidden]))) .nx-list-name { grid-column:1/-1; }
+  .nx-inventory.card:not(:where(.nx-engine-list)) .nx-filters:not(:has(.nx-step:not([hidden]))) .nx-list-name { grid-column:1/-1; }
   .nx-inventory.card .nx-filters:not(:has(.nx-step)) label:has(input[name=q]) { max-inline-size:none; }
+  /* The engine view has two text inputs. Keep the count on the title row
+     so neither input must compete with a content-sized column. */
+  .nx-engine-list.nx-inventory.card .nx-filters:has(.nx-list-name) {
+    grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 40px;
+  }
+  .nx-engine-list.nx-inventory.card .nx-filters .nx-list-name { grid-column:1; }
+  .nx-engine-list.nx-inventory.card .nx-filters .inventory-size {
+    grid-column:2/-1; grid-row:1; justify-self:end;
+  }
   .nx-window .nx-tunnels tr[data-inventory-row],.nx-window :is(.service-table,.nx-paths) tr {
     display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:start; padding:12px;
   }
@@ -289,6 +298,14 @@ a:hover .nx-identity strong, a:focus-visible .nx-identity strong { color:var(--a
   .nx-window [data-node-inventory] td > .sample-summary { display:inline-block; }
   .nx-window [data-node-inventory] .sample-summary + small { display:block; color:var(--muted); }
   .nx-inventory.card > .nx-footer { padding-inline:12px; }
+}
+@media(max-width:480px) {
+  .nx-inventory.card .nx-filters:has(.nx-step):has(.nx-refine) > label:has(input[name=q]) {
+    grid-column:1/-1; max-inline-size:none;
+  }
+  .nx-inventory.card .nx-filters:has(.nx-step) > label:has(select:is([name=contact],[name=filter])) {
+    grid-column:1/3; max-inline-size:none;
+  }
 }
 .nx-checks { display:flex; align-items:center; flex-wrap:wrap; gap:3px; }
 .nx-checks bdi { margin-inline-end:4px; }
