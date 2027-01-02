@@ -2341,13 +2341,109 @@ function enableReadNavigation() {
 }
 enableReadNavigation();
 
+// Raw traffic uses bytes per second. Show an explicit axis unit whenever
+// current and historical rates have different scales or coverage.
+function overviewLegend(card, peak) {
+  const labels=[...card.querySelectorAll("[data-rate]")];
+  const rate=el=>Number(el.dataset.rate)*8;
+  const units=["bps","Kbps","Mbps","Gbps","Tbps"];
+  const powerFor=value=>Math.max(0,Math.min(units.length-1,Math.floor(Math.log10(value||1)/3)));
+  const power=powerFor(peak || Math.max(0,...labels.map(el=>rate(el)||0)));
+  const scale=1000**power, unit=units[power];
+  let showUnit=false;
+  for(const el of labels) {
+    const bits=rate(el);
+    if(!Number.isFinite(bits) || !el.dataset.rate) {
+      showUnit=true;
+      continue;
+    }
+    const index=bits/scale>=1000 || (bits && bits/scale<.01) ? powerFor(bits) : power;
+    if(index!==power) showUnit=true;
+    const v=bits/(1000**index), suffix=document.createElement("small");
+    suffix.textContent=units[index];
+    el.replaceChildren(v>0 && v<.1?String(Number(v.toPrecision(2))):v.toFixed(1)," ",suffix);
+  }
+  const step=10**Math.floor(Math.log10((peak||scale)/4));
+  const max=4*step*Math.ceil((peak||scale)/(4*step));
+  const digits=[.25,.5,.75,1].map(f=>String(Number((max*f/scale).toPrecision(3))).length);
+  return {max,scale,unit,showUnit,left:Math.max(showUnit?48:33,9+6*Math.max(...digits))};
+}
+
+function overviewFills(add,top,bottom) {
+  const defs=add("defs",{});
+  const gap=add("pattern",{id:"ov-gap",width:5,height:5,patternUnits:"userSpaceOnUse"},defs);
+  add("line",{x1:0,y1:5,x2:5,y2:0,stroke:"var(--muted)",opacity:.18},gap);
+  for (const [idx,color] of ["var(--series-ingress)","var(--series-egress)"].entries()) {
+    const gradient=add("linearGradient",{id:"ov-fill-"+(idx+1),x1:0,x2:0,y1:top,y2:bottom,gradientUnits:"userSpaceOnUse"},defs);
+    add("stop",{offset:0,"stop-color":color,"stop-opacity":.23},gradient);
+    add("stop",{offset:1,"stop-color":color,"stop-opacity":.015},gradient);
+  }
+}
+
+function overviewInspector(plot,{output,select,cursor,rows,byMinute,start,end,x,time,scale,unit}) {
+  const main=plot.closest("main"), labels=[...plot.closest("[data-overview-traffic]").querySelectorAll(".ov-rates strong span")];
+  plot.setAttribute("role","slider");
+  plot.setAttribute("aria-valuemin",0);
+  plot.setAttribute("aria-valuemax",end-start);
+  let minute=end;
+  const inspect=(at,visible=true)=>{
+    minute=Math.max(start,Math.min(end,at));
+    const row=rows[byMinute.get(minute)], cx=x(minute);
+    select(minute,row);
+    cursor.setAttribute("visibility",visible?"visible":"hidden");
+    const parts=[time(minute)+" UTC"];
+    if(row) {
+      labels.forEach((label,i)=>{
+        const rate=row[i+1]*8/scale;
+        parts.push(label.textContent.trim()+" "+(rate>0 && rate<.01?Number(rate.toPrecision(2)):rate.toFixed(2))+" "+unit);
+      });
+      const count=row.at(-1);
+      parts.push(count+" "+(count===1?main.dataset.chartOne:main.dataset.chartMany));
+    } else parts.push(plot.dataset.noSamples);
+    output.textContent=parts.join("\n");
+    plot.setAttribute("aria-valuenow",minute-start);
+    plot.setAttribute("aria-valuetext",parts.join(" · "));
+    output.hidden=!visible;
+    if (visible) {
+      const width=output.offsetWidth;
+      output.style.left=Math.max(0,cx+width+14>plot.clientWidth?cx-width-10:cx+10)+"px";
+    }
+  };
+  const hide=()=>inspect(end,false);
+  plot.tabIndex=0;
+  plot.onkeydown=e=>{
+    if (!["ArrowLeft","ArrowRight","Home","End","Escape"].includes(e.key)) return;
+    e.preventDefault();
+    if(e.key==="Escape") return hide();
+    inspect(e.key==="Home"?start:e.key==="End"?end:minute+(e.key==="ArrowLeft"?-1:1));
+  };
+  plot.onfocus=()=>{if(plot.matches(":focus-visible")) inspect(end);};
+  plot.onblur=hide;
+  const svg=plot.querySelector("svg");
+  svg.onpointerleave=e=>{if(e.pointerType==="mouse") hide();};
+  svg.onpointerdown=svg.onpointermove=e=>{
+    if (e.type==="pointermove" && e.pointerType!=="mouse") return;
+    const pos=e.clientX-svg.getBoundingClientRect().left;
+    inspect(start+Math.round((pos-x(start))*(end-start)/(x(end)-x(start))));
+  };
+  hide();
+}
+
 function overviewPlot(plot, period) {
+  const card = plot.closest("[data-overview-traffic]");
   plot.onfocus = plot.onkeydown = null;
+  if (card) {
+    plot.onblur = null;
+    for (const name of ["role","aria-valuemin","aria-valuemax","aria-valuenow","aria-valuetext"]) plot.removeAttribute(name);
+    card.querySelector("[data-rate-gap]").hidden = true;
+  }
   plot.removeAttribute("tabindex");
   const end = Math.floor(Number(plot.dataset.end)/60);
   const start = end - period + 1;
   const rows = plot.dataset.points.split(";").filter(Boolean)
     .map(row => row.split(",").map(Number)).filter(row => row[0]>=start && row[0]<=end);
+  const peak = card && Math.max(0,...rows.flatMap(r=>[r[1],r[2]]))*8;
+  const chartScale = card && overviewLegend(card, peak);
   if (!plot.dataset.points) return;
   const output = document.createElement("output");
   plot.replaceChildren(output);
@@ -2358,33 +2454,49 @@ function overviewPlot(plot, period) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
   svg.setAttribute("aria-hidden","true");
   plot.prepend(svg);
-  function add(tag, attrs) {
+  function add(tag, attrs, parent=svg) {
     const el = document.createElementNS(svg.namespaceURI,tag);
     for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
-    svg.append(el);
+    parent.append(el);
     return el;
   }
   const percent = plot.hasAttribute("data-percent");
-  const max = percent ? 100 : Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
-  const scale = max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
-  const unit = percent ? "%" : ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
-  const height=Math.max(100,svg.clientHeight || 121), top=21, bottom=height-25;
-  const span = Math.max(1, plot.clientWidth - 54);
-  const x = t => 48+span*(t-start)/(period-1);
+  const max = card ? chartScale.max : percent ? 100 : Math.max(1,...rows.flatMap(r=>[r[1],r[2]]))*8;
+  const scale = card ? chartScale.scale : max>=1e9 ? 1e9 : max>=1e6 ? 1e6 : max>=1e3 ? 1e3 : 1;
+  const unit = card ? chartScale.unit : percent ? "%" : ({1:"bps",1000:"Kbps",1000000:"Mbps",1000000000:"Gbps"})[scale];
+  const height=Math.max(100,svg.clientHeight || 121), top=card?9:21, bottom=height-(card?24:25);
+  const left=card?chartScale.left:48;
+  const span = Math.max(1, plot.clientWidth - left - (card?17:6));
+  const x = t => left+span*(t-start)/(period-1);
   const time = t => new Date(t*60000).toLocaleTimeString("en-GB",{timeZone:"UTC",hour:"2-digit",minute:"2-digit"});
   function label(x,y,value,anchor="start") {
     add("text",{x,y,"text-anchor":anchor}).textContent=value;
   }
-  label(0,10,unit);
-  for (const f of [0,.5,1]) {
+  if (!card) label(0,10,unit);
+  else if (chartScale.showUnit) label(0,height-4,unit);
+  for (const f of (card?[0,.25,.5,.75,1]:[0,.5,1])) {
     const y = bottom-(bottom-top)*f;
-    add("line",{x1:46,x2:x(end),y1:y,y2:y,stroke:"currentColor",opacity:.18,"stroke-dasharray":"3 3"});
-    label(0,y+3,Number((max*f/scale).toPrecision(3)));
+    add("line",{x1:card?left:46,x2:x(end),y1:y,y2:y,stroke:card?"var(--line)":"currentColor",
+      opacity:card?1:.18,"stroke-dasharray":card?(f?"3 4":"none"):"3 3"});
+    label(card?left-7:0,y+3,Number((max*f/scale).toPrecision(3)),card?"end":"start");
   }
-  const ticks = Math.min(6, Math.max(1, Math.floor(span / 60)));
+  const ticks = card ? (period===15?3:span<400?4:6) : Math.min(6, Math.max(1, Math.floor(span / 60)));
   for(let i=span<54?ticks:0;i<=ticks;i++) {
     const t = start + Math.round((period-1)*i/ticks);
-    label(x(t),height-6,time(t),i===ticks?"end":"middle");
+    label(x(t),height-(card?4:6),time(t),!card && i===ticks?"end":"middle");
+  }
+  const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
+  if (card) {
+    overviewFills(add,top,bottom);
+    // A missing receipt minute is not a zero or a membership change.
+    for (let t=start;t<=end;t++) {
+      if (byMinute.has(t)) continue;
+      const from=t;
+      while (t<end && !byMinute.has(t+1)) t++;
+      const a=x(Math.max(start,from-.5)), b=x(Math.min(end,t+.5));
+      add("rect",{x:a,y:top,width:b-a,height:bottom-top,fill:"url(#ov-gap)"});
+      card.querySelector("[data-rate-gap]").hidden=false;
+    }
   }
   // Close the shaded area separately for each uninterrupted sequence.
   // Missing minutes and changes in reporting coverage are actual gaps.
@@ -2404,11 +2516,11 @@ function overviewPlot(plot, period) {
       if (segment.length===1) add("circle",{cx,cy,r:2,fill:color});
       else {
         const left=x(rows[i+1-segment.length][0]);
-        add("polygon",{points:[left+","+bottom,...segment,cx+","+bottom].join(" "),fill:color,"fill-opacity":.1});
+        add("polygon",{points:[left+","+bottom,...segment,cx+","+bottom].join(" "),fill:card?"url(#ov-fill-"+col+")":color,"fill-opacity":card?1:.1});
       }
       segment=[];
     });
-    add("path",{d,fill:"none",stroke:color,"stroke-width":1.9,"stroke-linejoin":"round"});
+    add("path",{d,fill:"none",stroke:color,"stroke-width":card?(period>60?1.25:2.35):1.9,"stroke-linejoin":"round","stroke-linecap":card?"round":"butt"});
     markers.push({dot:add("circle",{r:3.4,fill:color,stroke:"var(--surface)","stroke-width":1.5}),y});
   }
   const main=plot.closest("main");
@@ -2424,6 +2536,10 @@ function overviewPlot(plot, period) {
       }
     }
   };
+  if (card) {
+    overviewInspector(plot,{output,select,cursor,rows,byMinute,start,end,x,time,scale,unit});
+    return;
+  }
   const show = r => {
     select(r[0],r);
     const count=r.at(-1);
@@ -2441,7 +2557,6 @@ function overviewPlot(plot, period) {
     show(rows[index]);
   };
   plot.onfocus=()=>show(rows[index]);
-  const byMinute = new Map(rows.map((row,i)=>[row[0],i]));
   svg.onpointerleave=()=>{ if (!plot.matches(":focus")) show(rows[rows.length-1]); };
   svg.onpointerdown=svg.onpointermove=e=>{
     const rect=svg.getBoundingClientRect(), pos=e.clientX-rect.left;
@@ -2460,10 +2575,12 @@ function overviewPlot(plot, period) {
 
 function bindRateChart(root, signal) {
   let period = 60;
-  let plotWidth = 0;
+  let plotWidth = 0, plotHeight = 0;
+  const overview = root.hasAttribute("data-network-overview");
   const resize = new ResizeObserver(([entry])=>{
     const plot = entry.target;
-    if (!plot.isConnected || plotWidth === plot.clientWidth) return;
+    if (!plot.isConnected || (plotWidth===plot.clientWidth && (!overview || plotHeight===plot.clientHeight))) return;
+    plotHeight = plot.clientHeight;
     plotWidth = plot.clientWidth;
     overviewPlot(plot, period);
   });
@@ -2471,7 +2588,8 @@ function bindRateChart(root, signal) {
   return () => {
     resize.disconnect();
     const plot = root.querySelector(".ov-plot");
-    if (!plot || !plot.dataset.points) return;
+    if (!plot || (!plot.dataset.points && !overview)) return;
+    plotHeight = plot.clientHeight;
     plotWidth = plot.clientWidth;
     resize.observe(plot);
     const interval = root.querySelector("[data-period]");
@@ -2500,88 +2618,238 @@ function bindRateChart(root, signal) {
   };
 }
 
-// All controls address a snapshot. Paused, stale and missing readings retain
-// their own semantics even when the active board or time window changes.
-function bindNetworkPanels(root, signal) {
-  const controls = [...root.querySelectorAll("[data-widget]")];
-  const panels = {directory:".ov-board",traffic:"[data-overview-traffic]",check:"[data-automatic-checks]"};
-  const display = () => {
-    for (const input of controls) {
-      const target=root.querySelector(panels[input.dataset.widget]);
-      input.closest("label").hidden = !target;
-      if (target) target.hidden = !input.checked;
-    }
+// Enhance the native disclosure in place. Without script the same links and
+// evidence remain accessible, including on error responses.
+function bindOverviewSheet(menu) {
+  const sheet = menu.querySelector(":scope > .ov-sheet");
+  if (!sheet || !window.HTMLDialogElement) return;
+  const trigger = menu.querySelector("summary");
+  const dialog = document.createElement("dialog");
+  dialog.className = "ov-modal";
+  dialog.setAttribute("aria-label",sheet.querySelector("h2").textContent);
+  sheet.querySelectorAll("[data-ov-close]").forEach(b => b.hidden = false);
+  sheet.replaceWith(dialog);
+  dialog.append(sheet);
+  trigger.setAttribute("aria-haspopup","dialog");
+  trigger.onclick = event => {
+    event.preventDefault();
+    menu.open = true;
+    dialog.showModal();
   };
-  for (const input of controls) {
-    const key="nodrix-show-"+input.dataset.widget;
-    try { input.checked=localStorage.getItem(key)!=="false"; } catch (_) {}
-    // An actionable server error must remain visible.
-    if (document.getElementById("panel-error") || location.hash==="#automatic-checks") input.checked=true;
-    input.onchange=()=>{
-      try { localStorage.setItem(key,String(input.checked)); } catch (_) {}
-      display();
-    };
-  }
-  const menus=[...root.querySelectorAll(".nx-menu")];
-  const closeMenus = except => {
-    for (const menu of menus) if(menu!==except) menu.open=false;
+  dialog.onclick = event => {
+    if (event.target === dialog || event.target.closest("[data-ov-close],a[href]")) dialog.close();
   };
-  document.addEventListener("click",evt=>{
-    const menu=evt.target.closest(".nx-menu");
-    closeMenus(evt.target.closest("a")?null:menu);
-    if(evt.target.closest('a[href="#automatic-checks"]')) {
-      const toggle=root.querySelector('[data-widget=check]');
-      if(toggle) { toggle.checked=true; display(); }
+  dialog.onclose = () => { menu.open = false; };
+  if (menu.open) dialog.showModal();
+}
+
+function bindOverviewLayout(root,signal) {
+  const list = root.querySelector("[data-ov-order]");
+  const selectors = {charts:".nx-widgets",board:".ov-board",recent:".ov-bottom"};
+  const defaults = Object.keys(selectors);
+  const widgets = new Map([...list.children].map(row => [row.querySelector("input").dataset.widget,row]));
+  const key = "nodrix-overview-layout";
+  const inputs = () => [...list.querySelectorAll("[data-widget]")];
+  const apply = () => {
+    const anchor = root.querySelector("#ov-evidence");
+    if (!anchor) return;
+    const enabled = [];
+    for (const input of inputs()) {
+      const panel = root.querySelector(selectors[input.dataset.widget]);
+      const row = widgets.get(input.dataset.widget);
+      row.hidden = !panel;
+      if (!panel) continue;
+      enabled.push(row);
+      panel.hidden = !input.checked;
+      root.insertBefore(panel,anchor);
     }
-  },{signal});
-  root.addEventListener("keydown",evt=>{
-    const menu=evt.target.closest(".nx-menu");
-    if (evt.key==="Escape" && menu?.open) { closeMenus(); menu.querySelector("summary").focus(); }
-  },{signal});
-  let kind="ping",offset=0;
-  const narrow=matchMedia("(max-width:680px)");
-  let board;
-  function render() {
-    if(!board) return;
-    const size=narrow.matches?6:12;
-    const active=board.querySelector('[data-check-set="'+kind+'"]');
-    const columns=[...active.querySelectorAll("button")];
-    for (const button of root.querySelectorAll("[data-check-view]")) {
-      button.closest(".nx-choice").hidden=false;
-      button.setAttribute("aria-pressed",String(button.dataset.checkView===kind));
-      button.onclick=()=>{kind=button.dataset.checkView;offset=0;render();};
-    }
-    for (const set of board.querySelectorAll("[data-check-set]")) set.hidden=set!==active;
-    offset=columns.length ? Math.min(Math.floor(offset/size),Math.floor((columns.length-1)/size))*size : 0;
-    columns.forEach((column,i)=>column.hidden=i<offset || i>=offset+size);
-    board.querySelector(".nx-matrix-labels").hidden=!columns.length;
-    board.querySelector(".ov-step").hidden=columns.length<=size;
-    board.querySelector("output").textContent=(offset+1)+"–"+Math.min(offset+size,columns.length)+" / "+columns.length;
-    board.querySelector("[data-previous]").disabled=!offset;
-    board.querySelector("[data-next]").disabled=offset+size>=columns.length;
-  }
-  narrow.addEventListener("change",render,{signal});
-  return () => {
-    display();
-    board=root.querySelector(".nx-check-board");
-    if (!board) return;
-    board.hidden=false;
-    board.onclick=evt=>{
-      const button=evt.target.closest("button");
-      if(!button) return;
-      if (button.hasAttribute("data-target")) {
-        const details=root.querySelector("[data-automatic-targets]");
-        const row=details?.querySelectorAll("tbody tr")[Number(button.dataset.target)];
-        if (row) {
-          details.open=true;
-          row.tabIndex=-1;
-          row.focus();
-          row.scrollIntoView({block:"center"});
+    enabled.forEach((row,i) => {
+      row.querySelector("[data-move=up]").hidden = i === 0;
+      row.querySelector("[data-move=down]").hidden = i === enabled.length-1;
+    });
+  };
+  const save = () => {
+    apply();
+    const rows = inputs().map(input => [input.dataset.widget,input.checked]);
+    try { localStorage.setItem(key,JSON.stringify(rows)); } catch { /* Keep the current page usable. */ }
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved)) {
+      for (const [id,shown] of saved) {
+        const row = widgets.get(id);
+        if (row && typeof shown === "boolean") {
+          list.append(row);
+          row.querySelector("input").checked = shown;
         }
-        return;
       }
-      offset=Math.max(0,offset+(button.hasAttribute("data-next")?1:-1)*(narrow.matches?6:12));
+    }
+  } catch { /* Storage is optional. */ }
+  if (document.getElementById("panel-error") || location.hash === "#automatic-checks")
+    widgets.get("charts").querySelector("input").checked = true;
+  list.hidden = false;
+  root.querySelectorAll("[data-layout-only]").forEach(el => el.hidden = false);
+  list.onchange = save;
+  list.onclick = event => {
+    const button = event.target.closest("[data-move]");
+    if (!button) return;
+    const row = button.closest(".ov-widget");
+    const up = button.dataset.move === "up";
+    const other = up ? row.previousElementSibling : row.nextElementSibling;
+    if (!other) return;
+    if (up) other.before(row); else other.after(row);
+    save();
+    (button.hidden ? row.querySelector("button:not([hidden])") : button)?.focus();
+  };
+  root.querySelector("[data-reset-layout]").onclick = () => {
+    for (const id of defaults) {
+      const row = widgets.get(id);
+      row.querySelector("input").checked = true;
+      list.append(row);
+    }
+    save();
+  };
+  // Keep the href as a fallback for hidden sections, alternate clicks and no JS.
+  root.addEventListener("click",event => {
+    const link = event.target.closest("a");
+    if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const stat = link.dataset.overviewStat;
+    if (link.getAttribute("href") === "#automatic-checks") {
+      widgets.get("charts").querySelector("input").checked = true;
+      apply();
+      return;
+    }
+    if (stat === "delivery" || stat === "ping") {
+      const to = root.querySelector(stat === "ping" ? "[data-automatic-checks]" : ".ov-ring");
+      if (!to || to.closest("[hidden]")) return;
+      event.preventDefault();
+      if (stat === "ping") to.dispatchEvent(new Event("focusiran"));
+      else {
+        to.scrollIntoView({block:"center"});
+        to.focus({preventScroll:true});
+      }
+    } else if (stat || link.hasAttribute("data-state-jump") || link.hasAttribute("data-engine-jump")) {
+      const view = stat === "nodes" ? "fleet" : "connections";
+      if (!root.querySelector(".ov-board:not([hidden])")) return;
+      const detail = {view,state:link.dataset.stateJump,engine:link.dataset.engineJump};
+      if (!root.dispatchEvent(new CustomEvent("overview:filter",{detail,cancelable:true}))) event.preventDefault();
+    }
+  },{signal});
+  if (location.hash === "#customize-overview") root.querySelector("#customize-overview").open = true;
+  return () => {
+    apply();
+    root.querySelectorAll(".nx-menu").forEach(bindOverviewSheet);
+    const time = root.querySelector("[data-ov-time]");
+    if (time) {
+      const date = new Date(time.dateTime);
+      const fmt = new Intl.DateTimeFormat(document.documentElement.lang === "fa" ? "fa-IR-u-nu-latn" : "en-US",
+        {timeZone:"UTC",year:"numeric",month:"short",day:"numeric"});
+      const hours = document.createElement("bdi");
+      hours.textContent = time.dateTime.slice(11,16)+" UTC";
+      time.replaceChildren(fmt.format(date)+" · ",hours);
+    }
+  };
+}
+
+function bindNetworkPanels(root, signal) {
+  let kind="fleet", area="iran", page=0, widgetBindings;
+  signal.addEventListener("abort",()=>widgetBindings?.abort(),{once:true});
+  return () => {
+    const widgets=root.querySelector(".nx-widgets");
+    // On snapshot replacement the dialogs have new, unbound triggers.
+    widgetBindings?.abort();
+    widgetBindings=new AbortController();
+    if(widgets && !widgets.querySelector("#ov-traffic-help.admin-launched"))
+      window.nxAdmin?.(widgets,widgetBindings.signal);
+    const card=widgets?.querySelector("[data-automatic-checks]");
+    if(!card) return;
+    const sets=[...card.querySelectorAll("[data-check-set]")];
+    const views=[...card.querySelectorAll("[data-check-view]")];
+    const matrix=card.querySelector(".oc-matrix"), summary=card.querySelector(".oc-summary");
+    const step=card.querySelector(".ov-step");
+    const pageSize=12;
+    function render() {
+      for(const button of views) {
+        button.closest(".nx-choice").hidden=false;
+        button.setAttribute("aria-pressed",String(button.dataset.checkView===kind));
+      }
+      for(const el of card.querySelectorAll("[data-check-meta]")) el.hidden=el.dataset.checkMeta!==kind;
+      if(!matrix) return;
+      matrix.hidden=false;
+      for(const set of sets) set.hidden=set.dataset.checkSet!==kind;
+      const active=sets.find(set=>!set.hidden);
+      const count=active.querySelectorAll("[data-target]").length;
+      // Two six-target bands per page. CSS puts the bands on one row
+      // only where the entire twelve-column matrix fits.
+      page=Math.max(0,Math.min(page,Math.ceil(count/pageSize)-1));
+      active.querySelectorAll(".oc-band").forEach((band,i)=>band.hidden=Math.floor(i/2)!==page);
+      step.hidden=count<=pageSize;
+      step.querySelector("output").textContent=(page*pageSize+1)+"–"+Math.min((page+1)*pageSize,count)+" / "+count;
+      step.querySelector("[data-previous]").disabled=page===0;
+      step.querySelector("[data-next]").disabled=(page+1)*pageSize>=count;
+      summary.hidden=!count;
+      for(const el of summary.querySelectorAll("[data-check-area]"))
+        el.hidden=el.dataset.checkArea!==area || !!el.dataset.checkKeys && el.dataset.checkKeys!==kind;
+    }
+    card.addEventListener("focusiran",()=>{
+      kind="fleet";
+      area="iran";
+      page=0;
       render();
+      card.scrollIntoView({block:"center"});
+      const first=card.querySelector("[data-check-set=fleet] [data-target]");
+      (first || views[0] || card.querySelector(".oc-heading a"))?.focus({preventScroll:true});
+    },{signal:widgetBindings.signal});
+    function inspect(button,indices) {
+      const details=card.querySelector("[data-automatic-targets]");
+      if(!details || !indices.length) return;
+      const rows=[...details.querySelectorAll("[data-check-row]")];
+      const selected=new Set(indices);
+      const row=rows.find(el=>selected.has(el.dataset.checkRow));
+      if(!row) return;
+      if(details.classList.contains("admin-launched")) card.querySelector(".oc-latest").click();
+      const dialog=details.closest("dialog");
+      if(dialog) {
+        const reports=[...details.querySelectorAll("[data-check-report]")];
+        const totals=details.querySelector(".auto-regions");
+        totals.hidden=true;
+        for(const el of rows) el.hidden=!selected.has(el.dataset.checkRow);
+        for(const el of reports) {
+          el.hidden=!selected.has(el.dataset.checkReport);
+          el.open=!el.hidden && selected.size===1;
+        }
+        dialog.addEventListener("close",()=>{
+          totals.hidden=false;
+          for(const el of rows) el.hidden=false;
+          for(const el of reports) el.hidden=el.open=false;
+          button.focus({preventScroll:true});
+        },{once:true});
+      } else details.open=true;
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:"nearest"});
+    }
+    card.onclick=event=>{
+      const button=event.target.closest("button");
+      if(!button || button.closest("dialog")) return;
+      const data=button.dataset;
+      if(data.checkView) {
+        kind=data.checkView;
+        page=0;
+      } else if("checkRegion" in data) area=area==="iran"?"other":"iran";
+      else if("previous" in data) page--;
+      else if("next" in data) page++;
+      else if("target" in data) return inspect(button,[data.target]);
+      else if(data.checkFilter) {
+        const detail={view:kind,region:data.checkFilter};
+        if(!root.dispatchEvent(new CustomEvent("overview:filter",{cancelable:true,detail}))) return;
+        const active=sets.find(set=>!set.hidden);
+        const index=area==="iran"?0:1;
+        const matches=[...active.querySelectorAll("[data-target]")].filter(el=>
+          el.querySelectorAll("[data-signal]")[index].dataset.signal===data.checkFilter.split("-")[1]);
+        return inspect(button,matches.map(el=>el.dataset.target));
+      } else return;
+      render();
+      if(button.disabled) step.querySelector("button:enabled")?.focus({preventScroll:true});
     };
     render();
   };
@@ -2591,52 +2859,51 @@ function bindNetworkPanels(root, signal) {
 function bindOverview(root, signal) {
   if (!root) return;
   let current = "fleet", paused = false, loading = false;
+  const layout=bindOverviewLayout(root,signal);
   const setupPanels=bindNetworkPanels(root,signal);
 
   const setupChart = bindRateChart(root, signal);
   const saved = history.state?.overview;
   if (["fleet","services","connections"].includes(saved?.current)) current=saved.current;
   const exceptions = new Set(saved?.exceptions);
-  let searchOpen = saved?.searchOpen ?? !matchMedia("(max-width: 760px)").matches;
+  let jumpToBoard;
+  root.addEventListener("overview:filter",event=>jumpToBoard?.(event),{signal});
   const filters = new Map(saved?.filters);
   const sizes=new Map(saved?.sizes),sortBy=new Map(saved?.sortBy);
   const shown=new Map(saved?.shown),pageBy=new Map(saved?.pageBy),positions=new Map(saved?.positions);
-  const editor=root.querySelector("#customize-overview");
-  if (location.hash==="#customize-overview" && editor) editor.open=true;
   function remember() {
     if (!root.isConnected || signal.aborted) return;
     try {
-      history.replaceState({...history.state,overview:{current,searchOpen,exceptions:[...exceptions],filters:[...filters],sizes:[...sizes],sortBy:[...sortBy],shown:[...shown],pageBy:[...pageBy],positions:[...positions]}},"");
+      history.replaceState({...history.state,overview:{current,exceptions:[...exceptions],filters:[...filters],sizes:[...sizes],sortBy:[...sortBy],shown:[...shown],pageBy:[...pageBy],positions:[...positions]}},"");
     } catch { /* Native navigation and local filtering still work. */ }
   }
   root.addEventListener("click",event=>{if(event.target.closest("a[href]")) remember();},{capture:true,signal});
   const setup = () => {
+    layout();
     setupPanels();
     setupChart();
+    jumpToBoard=undefined;
     const tools = root.querySelector(".ov-tools");
     if (!tools) return;
     tools.hidden = false;
-    const drawer = tools.querySelector(".pulse-search");
-    drawer.open = searchOpen;
-    drawer.ontoggle = () => { if (drawer.isConnected) { searchOpen = drawer.open; remember(); } };
     const except = tools.querySelector("[data-exceptions]");
     except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
     tools.querySelector("[data-clear]").onclick = () => {
       exceptions.delete(current);
       search.value = states.value = "";
+      if (order.value.includes(":")) sort(null);
       filter();
     };
     const search = tools.querySelector("input");
     const states = tools.querySelector("select");
     const size=tools.querySelector("[data-window]");
-    const mobileSort=tools.querySelector("[data-board-sort]");
     const collator=new Intl.Collator(document.documentElement.lang,{numeric:true,sensitivity:"base"});
     const step=root.querySelector("[data-board-step]");
     const previous=step.querySelector("[data-ov-prev]");
     const next=step.querySelector("[data-ov-next]");
     const more=step.querySelector("[data-ov-more]");
     let rows=[], activeBoard, matches=[];
-    const status = row => row.querySelector(current==="connections"?"[data-recorded]":".status")?.textContent.trim() || "";
+    const status = row => row.querySelector("[data-status]")?.textContent.trim() || "";
     const normalize=text=>text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک");
     function renderWindow(resetScroll=false) {
       const page=Math.min(pageBy.get(current)||0, Math.max(0,Math.ceil(matches.length/100)-1));
@@ -2673,139 +2940,207 @@ function bindOverview(root, signal) {
       renderWindow(true);
       activeBoard.querySelector(".table-wrap")?.focus({preventScroll:true});
     }
-    function sort(board,idx,asc) {
-      const headers=[...board.querySelectorAll("thead th")];
-      // Ping and IPv4 can appear or disappear between successive readings.
-      // Only the current select uses positional values, history stores stable keys.
-      sortBy.set(current,[headers[idx].dataset.sortKey,asc]);
-      mobileSort.value=String(asc ? idx+1 : -idx-1);
-      headers.forEach(h=>h.removeAttribute("aria-sort"));
-      headers[idx].setAttribute("aria-sort",asc?"ascending":"descending");
-      const values = new Map(rows.map(row=>{
-        const cell=row.cells[idx];
-        // Sort the original reading, never its rounded Mbps label. Missing
-        // readings stay after measured values (including zero) either way.
-        const raw=Number(cell.dataset.sortNumber);
-        if (Number.isFinite(raw)) return [row,raw];
-        const meter=cell.querySelector("meter");
-        if (meter) return [row,meter.value];
-        const label=idx===0 && cell.querySelector(".nx-identity strong, a > bdi");
-        return [row,(label || cell).textContent.trim()];
-      }));
-      rows.sort((a,b)=>{
-        const x=values.get(a),y=values.get(b);
-        if(typeof x!==typeof y) return typeof x==="number"?-1:1;
-        return (typeof x==="number"?x-y:collator.compare(x,y))*(asc?1:-1);
-      });
-      board.querySelector("tbody").append(...rows);
+    // History stores stable names, even when regional columns or metadata
+    // appear or disappear between two snapshots. Secondary keys live in the
+    // sort menu so the short rows can keep both directions together.
+    const original=new WeakMap(),terms=new WeakMap();
+    const order=tools.querySelector("[data-board-sort]");
+    let columns;
+    function sortValue(row,column) {
+      const {key,header}=column;
+      if (!header) {
+        if (key==="status") return status(row);
+        if (key==="ipv4") return row.dataset.ipv4;
+        return row.dataset[key]===undefined ? undefined : Number(row.dataset[key]);
+      }
+      const cell=row.cells[header.cellIndex];
+      if (cell.dataset.sortNumber!==undefined) {
+        const value=Number(cell.dataset.sortNumber);
+        // Smaller ages mean more recent timestamps.
+        return key==="status" || key==="checked" ? -value : value;
+      }
+      if (["cpu","ram","disk"].includes(key)) return cell.querySelector("meter")?.value;
+      if (["rx","ping","ping-other","measured","checks","port","checked","status"].includes(key)) return;
+      return cell.dataset.sortText ?? cell.textContent.trim();
     }
-    function matchesStatus(row, value) {
-      if (!value || value===status(row)) return true;
-      if (value==="load" && current==="fleet")
-        return [...row.querySelectorAll("meter")].some(m=>m.value>=0.8*m.max);
-      const [region,signal]=value.split("-");
+    function sort(column,asc) {
+      for (const header of activeBoard.querySelectorAll("th[aria-sort]")) header.removeAttribute("aria-sort");
+      if (!column) {
+        sortBy.delete(current);
+        order.selectedIndex=0;
+        rows=[...original.get(activeBoard)];
+      } else {
+        sortBy.set(current,[column.key,asc]);
+        order.value=asc?column.up:column.down;
+        column.header?.setAttribute("aria-sort",asc?"ascending":"descending");
+        const values=new Map(rows.map(row=>[row,sortValue(row,column)]));
+        rows.sort((a,b)=>{
+          const x=values.get(a),y=values.get(b);
+          // Missing evidence stays after measured values (including zero).
+          if (x===undefined || y===undefined) return Number(x===undefined)-Number(y===undefined);
+          return (typeof x==="number"?x-y:collator.compare(x,y))*(asc?1:-1);
+        });
+      }
+      activeBoard.querySelector("tbody")?.append(...rows);
+    }
+    function prepareSort(board) {
+      columns=[];
+      order.length=1;
+      order.selectedIndex=0;
+      const headers=board.querySelectorAll("thead th[data-sort-key]");
+      function add(key,name,header) {
+        const n=header ? header.cellIndex+1 : 0;
+        const column={key,header,up:header?String(n):key+":asc",down:header?String(-n):key+":desc"};
+        columns.push(column);
+        for (const [value,direction] of [[column.up,"asc"],[column.down,"desc"]]) {
+          const option=new Option(name+" · "+order.dataset[direction],value);
+          option.dataset.sortKey=key;
+          order.add(option);
+        }
+      }
+      headers.forEach(h=>{
+        const name=h.textContent.trim(),key=h.dataset.sortKey;
+        add(key,h.title && key==="rx" ? h.title : name,h);
+        if (h.querySelector("button")) return;
+        h.setAttribute("aria-label",name);
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=name;
+        button.onclick=()=>{sort(columns.find(c=>c.header===h),h.getAttribute("aria-sort")!=="ascending");filter();};
+        h.replaceChildren(button);
+      });
+      const extra=board.querySelector("template[data-extra-sort]");
+      if (extra) for (const option of extra.content.querySelectorAll("option")) add(option.value,option.textContent);
+      order.onchange=()=>{
+        const column=columns.find(c=>c.up===order.value || c.down===order.value);
+        sort(column,column?.up===order.value);
+        filter();
+      };
+      const previousOrder=sortBy.get(current);
+      if (previousOrder) sort(columns.find(c=>c.key===previousOrder[0]),previousOrder[1]);
+    }
+    const engines=row=>row.dataset.engine?.split(" + ").filter(Boolean) || [];
+    function matchesStatus(row,value) {
+      if (!value) return true;
+      if (value.startsWith("state:")) return row.dataset.state===value.slice(6);
+      if (value.startsWith("delivery:")) return row.dataset.deliveryCategory===value.slice(9);
+      if (value.startsWith("engine:")) return engines(row).some(e=>e.toLowerCase()===value.slice(7));
+      if (value==="ready" || value==="incomplete") return (row.dataset.localReady==="true")===(value==="ready");
+      if (value==="load") return [...row.querySelectorAll(".ob-gauge meter")].some(m=>m.value>=0.8*m.max);
+      const [region,state]=value.split("-");
       return [...row.querySelectorAll("[data-region]")].some(cell=>
-        cell.dataset.region===region && cell.dataset.states.split(" ").includes(signal));
+        cell.dataset.region===region && cell.dataset.states.split(" ").includes(state));
     }
     function filter(reset=true) {
-      const text = normalize(search.value.trim());
+      const text=normalize(search.value.trim());
       filters.set(current,[search.value,states.value]);
       if (reset) {
         pageBy.delete(current);
         shown.delete(current);
       }
       matches=rows.filter(row=>{
-        if (!normalize(row.textContent+" "+(row.dataset.search || "")).includes(text) || !matchesStatus(row,states.value)) return false;
+        if (text && !terms.has(row)) terms.set(row,normalize(row.textContent+" "+(row.dataset.search || "")));
+        if ((text && !terms.get(row).includes(text)) || !matchesStatus(row,states.value)) return false;
         if (!exceptions.has(current)) return true;
         if (current==="fleet") return row.dataset.state!=="recent";
         if (current==="services") return row.dataset.state!=="active";
         return row.dataset.state!=="running" || row.dataset.delivery!=="observed" || row.dataset.localReady!=="true";
       });
       except.setAttribute("aria-pressed",String(exceptions.has(current)));
-      tools.querySelector("output").textContent=matches.length+" / "+rows.length;
+      const refine=tools.querySelector(".ob-refine");
+      const secondary=order.value.includes(":");
+      refine.hidden=!text && !states.value && !secondary && !exceptions.has(current);
+      refine.querySelector("output").textContent=[states.value && states.selectedOptions[0].text,
+        exceptions.has(current) && except.title,secondary && order.selectedOptions[0].text,matches.length+" / "+rows.length].filter(Boolean).join(" · ");
       root.querySelector("[data-empty]").hidden=!rows.length || !!matches.length;
       renderWindow(reset);
     }
-
+    const buttons=[...tools.querySelectorAll("[data-view]")];
+    const boards=[...tools.parentElement.querySelectorAll("[data-board]")];
     function show(view) {
-      current = view;
-      for (const button of tools.querySelectorAll("[data-view]"))
-        button.setAttribute("aria-pressed", String(button.dataset.view === view));
-      for (const board of root.querySelectorAll("[data-board]")) {
-        board.hidden = board.dataset.board !== view;
-        if (!board.hidden) {
-          activeBoard=board;
-          rows = [...board.querySelectorAll(":scope > .table-wrap > table > tbody > tr")];
-          const headers = [...board.querySelectorAll("thead th")];
-          for (const row of rows) {
-            for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
-          }
-          board.classList.add("ov-labelled");
-          size.value=sizes.get(current)||"10";
-          board.dataset.window=size.value;
-          size.onchange=()=>{
-            sizes.set(view,size.value);
-            board.dataset.window=size.value;
-            shown.delete(view);
-            renderWindow(true);
-          };
-          const viewport=board.querySelector(".table-wrap");
-          if(viewport) {
-            viewport.tabIndex=0;
-            viewport.onscroll=()=>{
-              if (current!==view || signal.aborted) return;
-              positions.set(view,viewport.scrollTop);
-              if (!more.hidden && viewport.scrollTop>0 && viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-8) reveal();
-            };
-          }
-          mobileSort.length=1;
-          mobileSort.selectedIndex=0;
-          mobileSort.disabled=!rows.length;
-          mobileSort.onchange=()=>{
-            const key=Number(mobileSort.value);
-            if (!key || !rows.length) return;
-            sort(board,Math.abs(key)-1,key>0);
-            filter();
-          };
-          headers.forEach((h,index)=>{
-            const name=h.textContent.trim();
-            if (!name) return;
-            mobileSort.add(new Option(name+" · "+mobileSort.dataset.asc, String(index+1)));
-            mobileSort.add(new Option(name+" · "+mobileSort.dataset.desc, String(-index-1)));
-            if (h.querySelector("button")) return;
-            h.setAttribute("aria-label",name);
-            const button=document.createElement("button");
-            button.type="button";
-            button.textContent=h.textContent;
-            button.onclick=()=>{sort(board,index,h.getAttribute("aria-sort")!=="ascending");filter();};
-            h.replaceChildren(button);
-          });
-          const order=sortBy.get(view);
-          if (order && rows.length) {
-            const index=headers.findIndex(h=>h.dataset.sortKey===order[0]);
-            if (index>=0) sort(board,index,order[1]);
-            else sortBy.delete(view);
-          }
-        }
-      }
-      drawer.hidden = !rows.length;
-      const [text, state] = filters.get(view) || ["", ""];
-      search.value = text;
-      states.length = 1;
-      const options=activeBoard.querySelector("template[data-status-options]")?.content;
-      for (const name of new Set(rows.map(status).filter(Boolean))) states.add(new Option(name, name));
+      current=view;
+      for (const button of buttons) button.setAttribute("aria-pressed",String(button.dataset.view===view));
+      for (const board of boards) board.hidden=board.dataset.board!==view;
+      activeBoard=boards.find(b=>!b.hidden);
+      const board=activeBoard;
+      rows=[...board.querySelectorAll(":scope > .table-wrap > table > tbody > tr")];
+      if (!original.has(board)) original.set(board,[...rows]);
+      size.value=sizes.get(view)||"10";
+      size.onchange=()=>{
+        sizes.set(view,size.value);
+        shown.delete(view);
+        renderWindow(true);
+      };
+      const viewport=board.querySelector(".table-wrap");
+      if (viewport) viewport.onscroll=()=>{
+        if (current!==view || signal.aborted) return;
+        positions.set(view,viewport.scrollTop);
+        if (!more.hidden && viewport.scrollTop>0 && viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-8) reveal();
+      };
+      prepareSort(board);
+      tools.querySelector(".ov-controls").hidden=!rows.length;
+      const [text,state]=filters.get(view) || ["",""];
+      search.value=text;
+      states.replaceChildren(states.options[0]);
+      states.options[0].text=board.dataset.all;
+      const options=board.querySelector("template[data-status-options]")?.content;
       if (options) states.append(options.cloneNode(true));
-      if (state && !/^(iran-|other-|load$)/.test(state) && ![...states.options].some(o=>o.value===state))
-        states.add(new Option(state,state));
-      states.value = state;
-      if (!states.value) states.selectedIndex = 0;
+      for (const name of new Set(rows.flatMap(engines))) states.add(new Option(name,"engine:"+name.toLowerCase()));
+      const seen=new Set();
+      for (const row of rows) {
+        const value="state:"+row.dataset.state;
+        if (!seen.has(value)) states.add(new Option(status(row),value));
+        seen.add(value);
+      }
+      // On desktop the column headings handle ordinary sorts. Make the
+      // additional measurements available through the same filter menu.
+      const orders=document.createElement("optgroup");
+      orders.dataset.orders="";
+      orders.label=order.getAttribute("aria-label");
+      for (const option of order.options) {
+        if (!option.value || option.value.includes(":")) orders.append(new Option(option.text,"sort:"+option.value));
+      }
+      if (orders.childElementCount>1) states.append(orders);
+      states.value=state;
+      if (!states.value) states.selectedIndex=0;
       filter(false);
-      const viewport=activeBoard.querySelector(".table-wrap");
-      if(viewport) viewport.scrollTop=positions.get(view)||0;
+      if (viewport) viewport.scrollTop=positions.get(view)||0;
     }
-    for (const button of tools.querySelectorAll("[data-view]"))
-      button.onclick = () => show(button.dataset.view);
-    search.oninput = states.onchange = filter;
+    for (const button of buttons) button.onclick=()=>show(button.dataset.view);
+    for (const board of boards) board.onclick=event=>{
+      if (event.defaultPrevented || event.target.closest("a,button,details") ||
+          event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !window.getSelection()?.isCollapsed) return;
+      const link=event.target.closest("tbody tr")?.querySelector("td:first-child a");
+      if (link) {
+        link.focus({preventScroll:true});
+        link.click();
+      }
+    };
+    search.oninput=()=>filter();
+    states.onchange=()=>{
+      if (states.value.startsWith("sort:")) {
+        order.value=states.value.slice(5);
+        states.value=filters.get(current)?.[1] || "";
+        order.onchange();
+      } else filter();
+    };
+    jumpToBoard=event=>{
+      const {view,state,engine,region}=event.detail || {};
+      const button=buttons.find(b=>b.dataset.view===view);
+      if (!button || tools.closest("[hidden]")) return;
+      const value=region || (engine?"engine:"+engine.toLowerCase():state?"delivery:"+state:"");
+      const target=boards.find(b=>b.dataset.board===view);
+      if (region && ![...target.querySelectorAll("[data-region]")].some(c=>matchesStatus(c.parentElement,region))) return;
+      event.preventDefault();
+      exceptions.delete(view);
+      filters.set(view,["",value]);
+      shown.delete(view);
+      pageBy.delete(view);
+      positions.delete(view);
+      show(view);
+      button.focus({preventScroll:true});
+      tools.parentElement.scrollIntoView({block:"start"});
+    };
     show(current);
   };
   const refresh = root.querySelector("[data-refresh]");
@@ -2821,7 +3156,7 @@ function bindOverview(root, signal) {
   // Do not take focus from a reader or interfere with a pending selection.
   const busy = () => paused || document.hidden ||
     root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,.path-evidence[open],[data-overview-recent-operations] details[open]") ||
-    document.querySelector("#nav-drawer[open],#nx-directory[open],.nx-menu[open],.nx-widgets :focus,.ov-board :focus");
+    document.querySelector("#nav-drawer[open],#nx-directory[open],.nx-menu[open],[data-network-overview] dialog[open],.nx-widgets :focus,.ov-board :focus,.ov-bottom :focus");
   async function update(manual) {
     if (loading || signal.aborted || (!manual && busy())) return;
     loading = true;
@@ -2870,7 +3205,7 @@ function bindOverview(root, signal) {
         }
       }
       for (const selector of ["#overview-link-traffic", ".ov-extra", ".nx-summary", "[data-overview-management]",
-          "[data-overview-connections]", "[data-overview-findings]", "[data-overview-capacity]"]) {
+          "[data-overview-connections]", "[data-overview-findings]"]) {
         const previous = root.querySelectorAll(selector + " details");
         incoming.querySelectorAll(selector + " details").forEach((item, i) => {
           const old = previous[i];
@@ -2878,16 +3213,19 @@ function bindOverview(root, signal) {
             item.open = old.open;
         });
       }
-      if (incoming.querySelector(".nx-summary")) incoming.querySelector(".nx-summary").open = root.querySelector(".nx-summary")?.open || false;
-      if (incoming.querySelector(".ov-extra")) incoming.querySelector(".ov-extra").open = root.querySelector(".ov-extra").open;
+      for (const selector of ["#ov-evidence", ".nx-summary", ".ov-extra", "#ov-evidence > details:last-child"]) {
+        const previous = root.querySelector(selector);
+        const replacement = incoming.querySelector(selector);
+        if (previous && replacement) replacement.open = previous.open;
+      }
       if (root.querySelector("[data-automatic-targets][open]")) {
         const results = incoming.querySelector("[data-automatic-targets]");
         if (results) results.open = true;
       }
       const focusedAction = ["[data-clear]", "[data-exceptions]", ".pulse-search summary"].find(sel=>root.querySelector(sel+":focus"));
-      const expanded = new Set([...root.querySelectorAll(".ov-board .sample-summary[open]")].map(d=>d.closest("tr").querySelector("a").href));
-      for (const item of incoming.querySelectorAll(".ov-board .sample-summary"))
-        item.open = expanded.has(item.closest("tr").querySelector("a").href);
+      const expanded = new Set([...root.querySelectorAll(".ov-board .path-evidence[open]")].map(d=>d.closest("tr").querySelector("a").getAttribute("href")));
+      for (const item of incoming.querySelectorAll(".ov-board .path-evidence"))
+        item.open = expanded.has(item.closest("tr").querySelector("a").getAttribute("href"));
       const focusedTab = root.querySelector("[data-view]:focus")?.dataset.view;
       root.querySelector(".page-head > div").replaceWith(document.importNode(stamp,true));
       while (prev.nextElementSibling) prev.nextElementSibling.remove();

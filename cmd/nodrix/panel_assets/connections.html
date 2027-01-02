@@ -521,22 +521,19 @@
 {{define "automatic_checks"}}
 {{$p:=.page}}{{$lang:=$p.Lang}}
 {{if not (or $p.Human $p.Offline)}}
-<section class="card automatic-checks" data-automatic-checks id="automatic-checks"{{with .connection}} data-connection-live="automatic-{{.Kind}}-{{.ID}}-{{.Revision}}"{{end}}>
-<div class="section-head">
-{{if .overview}}<h2>Check-Host</h2>
-{{if and $p.Ops.Automatic $p.Ops.Automatic.Targets}}<div class="nx-choice" hidden role="group" aria-label="{{t $lang "auto_targets"}}">
-<button data-check-view="ping" type="button">Ping</button><button data-check-view="tcp" type="button">TCP</button></div>{{end}}
-{{else}}<h2>{{t $lang "auto_title"}}</h2><a href="/overview#automatic-checks">{{t $lang "auto_schedule"}}</a>{{end}}
-</div>
+<section class="card automatic-checks{{if .overview}} summary-card{{end}}" data-automatic-checks id="automatic-checks"{{with .connection}} data-connection-live="automatic-{{.Kind}}-{{.ID}}-{{.Revision}}"{{end}}>
+{{if .overview}}{{template "overview_check_head" $p}}{{else}}
+<div class="section-head"><h2>{{t $lang "auto_title"}}</h2><a href="/overview#automatic-checks">{{t $lang "auto_schedule"}}</a>
+</div>{{end}}
 {{with $p.Ops.Automatic}}
-<div class="mt-links">
+{{if $.overview}}{{template "check_columns" $p}}{{else}}<div class="mt-links">
 <span class="chip">{{if .Policy.Enabled}}{{t $lang "auto_enabled"}}{{else}}{{t $lang "paused"}}{{end}} · {{if .Minutes}}<bdi>{{.Minutes}}</bdi> {{t $lang "auto_min"}}{{else}}<bdi>{{.Policy.IntervalSeconds}}</bdi> {{t $lang "auto_sec"}}{{end}}</span>
 <span>{{t $lang "auto_targets"}} <strong>{{len .Targets}}</strong></span>
 <span class="sub">{{t $lang "auto_last"}} · {{if .Last.IsZero}}{{t $lang "path_result_unmeasured"}}{{else}}<bdi>{{date .Last}}</bdi>{{end}}</span>
 </div>
+{{end}}
 {{if .Targets}}
-{{if $.overview}}{{template "check_columns" $p}}{{end}}
-{{if $.overview}}<details data-automatic-targets><summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_results"}}</summary>{{end}}
+{{if $.overview}}<details id="ov-targets" data-automatic-targets><summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_results"}}</summary>{{end}}
 <div class="auto-regions">
 {{template "automatic_counts" (dict "label" "external_iran" "lang" $lang "counts" .Iran)}}
 {{template "automatic_counts" (dict "label" "external_other" "lang" $lang "counts" .Other)}}
@@ -547,10 +544,11 @@
 <p class="sub">{{t $lang "external_scope"}}</p>
 <div class="table-wrap"><table data-adaptive>
 <thead><tr>{{range connectionOptions "auto_target" "external_method" "external_iran" "external_other" "external_result" "auto_next"}}<th>{{t $lang .}}</th>{{end}}</tr></thead><tbody>
-{{range .Targets}}
-<tr>
-<td data-label="{{t $lang "auto_target"}}"><div>{{if .Node}}<bdi>{{.Node}}</bdi>{{else}}<bdi>{{.Service}} · {{.Endpoint}}</bdi>{{end}}<small class="sub"><bdi dir="ltr">{{externalTarget .Address .Port}}</bdi></small></div></td>
-<td data-label="{{t $lang "external_method"}}"><bdi>{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}}</bdi></td>
+{{range $i, $_ := .Targets}}
+<tr{{if $.overview}} data-check-row="{{$i}}" tabindex="-1"{{end}}>
+<td data-label="{{t $lang "auto_target"}}"><div>{{if $.overview}}{{if .Service}}<a href="/monitoring?view=services&amp;id={{.Service}}"><bdi>{{.Service}}</bdi></a> · <bdi>{{.Endpoint}}</bdi>{{else}}<a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a>{{end}}
+{{else if .Node}}<bdi>{{.Node}}</bdi>{{else}}<bdi>{{.Service}} · {{.Endpoint}}</bdi>{{end}}<small class="sub"><bdi dir="ltr">{{externalTarget .Address .Port}}</bdi></small></div></td>
+<td data-label="{{t $lang "external_method"}}"><bdi>{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}}</bdi>{{if $.overview}}<small class="sub">{{if .Service}}{{t $lang "nx_public_service"}}{{else}}{{t $lang "nx_public_node"}}{{end}}</small>{{end}}</td>
 <td data-label="{{t $lang "external_iran"}}">{{with .Report}}<span data-state="{{.Iran}}">{{t $lang (printf "path_result_%s" .Iran)}}</span>{{else}}{{t $lang "path_result_unmeasured"}}{{end}}</td>
 <td data-label="{{t $lang "external_other"}}">{{with .Report}}<span data-state="{{.Other}}">{{t $lang (printf "path_result_%s" .Other)}}</span>{{else}}{{t $lang "path_result_unmeasured"}}{{end}}</td>
 <td data-label="{{t $lang "external_result"}}">{{with .Pending}}<small class="sub">{{t $lang (printf "external_state_%s" .State)}} · <bdi>{{date .StartedAt}}</bdi></small>{{end}}{{with .Report}}<div>{{t $lang (printf "external_state_%s" .State)}}
@@ -560,10 +558,15 @@
 </tr>
 {{end}}
 </tbody></table></div>
+{{if $.overview}}
+{{range $i,$target := .Targets}}{{with .Report}}
+<details data-check-report="{{$i}}"><summary>{{template "panel_icon" "chevron-right"}}{{t $lang "external_observer"}} · <bdi>{{or $target.Service $target.Node}}</bdi> · <bdi dir="ltr">{{externalTarget $target.Address $target.Port}}</bdi></summary>
+{{template "external_report" (dict "lang" $lang "report" . "page" $p)}}</details>
+{{end}}{{end}}{{end}}
 </details>
 {{else}}<p class="sub">{{t $lang "auto_empty"}}</p>{{end}}
 {{if $.overview}}
-<details data-automatic-policy{{if $p.Error}} open{{end}}>
+<details id="ov-policy" data-automatic-policy{{if $p.Error}} open{{end}}>
 <summary>{{template "panel_icon" "chevron-right"}}{{t $lang "auto_schedule"}}</summary>
 <p class="sub">{{t $lang "auto_disclosure"}}</p>
 <form class="fields" method="post" action="/overview/automatic-checks" autocomplete="off">

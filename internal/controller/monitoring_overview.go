@@ -22,6 +22,7 @@ type MonitoringOverview struct {
 	WorkflowProgress    []OperationalCount
 	Services            []OperationalCount
 	ServicePreview      []ServiceSummary
+	BoardServices       map[string]OverviewService `json:"-"`
 	Instances           []MonitoringInstanceCount
 	Contacts            []OperationalCount
 	IncidentDomains     int64
@@ -173,25 +174,6 @@ func (s *Store) readMonitoringOverview(ctx context.Context, board bool) (Monitor
 	if err != nil {
 		return MonitoringOverview{}, err
 	}
-	if board {
-		// One transaction also covers the entire service list. This board
-		// needs names and counts only. Do not retain endpoint definitions.
-		q := BrowseQuery{Limit: 100}
-		for {
-			services, e := s.listServicesFrom(ctx, tx, at, q, nil)
-			if e != nil {
-				return MonitoringOverview{}, e
-			}
-			for _, entry := range services.Items {
-				entry.Detail = nil
-				out.ServicePreview = append(out.ServicePreview, entry)
-			}
-			if services.NextCursor == "" {
-				break
-			}
-			q.Cursor = services.NextCursor
-		}
-	}
 	out.Links, err = s.listResourcesFrom(ctx, tx, at, BrowseQuery{Limit: s.operatingDefaults().LinkPreview, Engine: "stl"}, false)
 	if err != nil {
 		return MonitoringOverview{}, err
@@ -277,5 +259,8 @@ func (s *Store) overviewConnectionCounts(ctx context.Context, tx pgx.Tx, out *Mo
 	}
 	sort.Slice(workflowProgress, func(i, j int) bool { return workflowProgress[i].State < workflowProgress[j].State })
 	out.Connections, out.WorkflowProgress, out.ConnectionLifecycle, out.ConnectionPreview = connections, workflowProgress, lifecycle, tiles
+	if board {
+		return s.overviewServices(ctx, tx, out, members)
+	}
 	return nil
 }

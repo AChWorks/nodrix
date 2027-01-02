@@ -1,0 +1,333 @@
+/* The same semantic rows serve the desktop, narrow and script-free views.
+   The row count controls progressive disclosure, independently of height. */
+[data-network-overview] .ov-board {
+  --ob-row:59px;
+  --ob-tab:61px;
+  --ob-pad:9px;
+  --ob-old:light-dark(#7543bd,#c2a5ff);
+  container-type:inline-size;
+  scroll-margin-block-start:14px;
+}
+.ov-board .ov-tools {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  column-gap:10px;
+  padding-inline:18px;
+  box-shadow:inset 0 -1px var(--line);
+}
+.ov-board .ov-tools .ov-switch,.ov-board .ov-tools .ov-controls {
+  flex-wrap:nowrap;
+  min-inline-size:0;
+  padding:0;
+  border:0;
+  display:flex;
+  gap:9px;
+}
+.ov-board .ov-tools .ov-switch { gap:23px }
+.ov-board .ov-tools .ov-switch button {
+  height:var(--ob-tab);
+  flex:none;
+  gap:7px;
+  color:var(--muted);
+  background:none;
+  font-size:14px;
+  font-weight:550;
+}
+.ov-board .ov-switch button:hover { color:var(--accent) }
+.ov-board .ov-switch button[aria-pressed=true] { font-weight:640 }
+.ov-board .ov-switch button svg { width:17px; height:17px }
+.ov-board .ov-switch button bdi { padding:1px 6px; font-size:11px; font-weight:600 }
+.ov-board .ov-tools:not([hidden]) ~ [data-board] > h2 { display:none }
+.ov-board .ov-tools[hidden] ~ [data-board] > h2 { padding:12px 18px }
+.ov-board .ov-controls label {
+  display:flex;
+  position:relative;
+  align-items:center;
+  margin:0;
+  min-inline-size:0;
+  width:fit-content;
+}
+.ov-board .ov-controls label svg {
+  position:absolute;
+  pointer-events:none;
+  width:16px;
+  height:16px;
+  inset-inline-start:11px;
+  color:var(--muted);
+  z-index:1;
+}
+.ov-board .ov-controls label svg:last-child { inset-inline:auto 9px }
+.ov-board .ov-controls .ob-search input[type=search],
+.ov-board .ov-controls label select {
+  appearance:none;
+  min-inline-size:0;
+  padding-block:0;
+  height:40px;
+  min-height:40px;
+  font-size:13px;
+  font-weight:450;
+  width:100%;
+  border-radius:9px;
+  box-shadow:none;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+.ov-board .ov-controls .ob-search input[type=search] { padding-inline:34px 8px; width:190px; cursor:text }
+.ov-board .ov-controls .ob-filter select { width:166px; padding-inline:34px 27px }
+.ov-board .ov-controls .ob-window select { width:96px; padding-inline:12px 27px }
+.ov-board .ov-controls .ob-sort select { width:40px; padding:0; color:var(--muted) }
+.ov-board .ov-controls .ob-sort select { color:transparent }
+.ov-board .ov-controls .ob-sort option { color:var(--ink); background:var(--surface) }
+.ov-board .ov-controls .ob-sort:has(option:checked:not(:first-child)) svg { color:var(--accent) }
+/* Keep exceptions independently toggleable inside the status field. */
+.ov-board .ob-filter { position:relative; min-width:0 }
+[data-network-overview] .ov-board .ob-filter [data-exceptions] {
+  position:absolute; inset:0 auto 0 auto; inset-inline-start:1px; z-index:2; margin:auto;
+  width:32px; min-height:34px; height:34px; padding:0; border:0; background:transparent; color:var(--muted)
+}
+[data-network-overview] .ov-board .ob-filter :is([data-exceptions]:hover,[data-exceptions][aria-pressed=true]) { background:var(--hover); color:var(--accent) }
+.ov-board .ob-filter [data-exceptions] svg { margin:0; width:var(--control-icon); height:var(--control-icon) }
+@container (min-width:695px) {
+  .ov-board .ov-controls .ob-sort { display:none }
+}
+@container (max-width:694px) {
+  .ov-board .ob-filter optgroup[data-orders] { display:none }
+}
+.ov-board .ob-refine {
+  flex-basis:100%; display:flex; align-items:center; justify-content:space-between;
+  gap:12px; padding-block:4px; font-size:12px; color:var(--muted);
+}
+.ov-board .ob-refine button { min-height:32px; font-size:13px }
+.ov-board .ob-refine output { min-width:0; overflow-wrap:anywhere }
+.ov-board [data-board] .table-wrap {
+  max-block-size:min(560px,58dvh);
+  overflow-anchor:none;
+  scrollbar-gutter:auto;
+  scroll-padding-block:44px 6px;
+}
+.ov-board [data-board] table { width:100%; table-layout:fixed }
+.ov-board [data-board] .table-wrap thead { position:sticky; top:0; z-index:2 }
+.ov-board [data-board] :is(td,th):first-child { position:static; max-width:none; padding-inline-start:19px }
+.ov-board [data-board] th {
+  height:41px; padding:8px var(--ob-pad); font-weight:550;
+  background:var(--sub); vertical-align:middle; white-space:normal;
+}
+[data-network-overview] .ov-board [data-board] thead button {
+  min-height:24px; gap:4px; text-align:start; line-height:1.35; box-shadow:none;
+}
+.ov-board thead button:after { font-size:13px; opacity:.64 }
+[data-network-overview] .ov-board thead :is(button:hover,[aria-sort] button) { color:var(--accent) }
+.ov-board [data-board] th:last-child { width:43px }
+.ov-board [data-board=fleet] th[data-sort-key=status] { width:10% }
+.ov-board [data-board=fleet] th:is([data-sort-key=cpu],[data-sort-key=ram],[data-sort-key=disk]) { width:10% }
+.ov-board [data-board=fleet] th[data-sort-key=rx] { width:14% }
+.ov-board [data-board=fleet] th[data-sort-key=ping] { width:11% }
+.ov-board [data-board=fleet] th[data-sort-key=ping-other] { width:13% }
+.ov-board [data-board=connections] th[data-sort-key=tunnel] { width:19% }
+.ov-board [data-board=connections] th[data-sort-key=path] { width:21% }
+.ov-board [data-board=connections] th[data-sort-key=evidence] { width:12% }
+.ov-board [data-board=connections] th[data-sort-key=delivery] { width:12% }
+.ov-board [data-board=connections] th[data-sort-key=measured] { width:15% }
+.ov-board [data-board=services] th[data-sort-key=service] { width:24% }
+.ov-board [data-board=services] th[data-sort-key=port] { width:13% }
+.ov-board [data-board] td {
+  height:var(--ob-row);
+  padding:8px var(--ob-pad);
+  white-space:normal;
+  line-height:1.45;
+  overflow-wrap:anywhere;
+}
+.ov-board [data-board] td small { color:var(--muted); font-size:11.5px; font-weight:400; line-height:17px }
+.ov-board [data-board] td small.ob-label { display:none }
+.ov-board .ov-tools:not([hidden]) ~ [data-board] tbody tr { cursor:pointer }
+.ov-board .ob-info { cursor:auto }
+.ov-board [data-board] td a.nx-identity {
+  display:flex; align-items:center; gap:9px; padding:0; min-height:38px;
+  font-weight:550; min-width:0; text-decoration:none;
+}
+.ov-board .nx-identity strong { line-height:21px; font-size:13.5px }
+.ov-board .nx-identity :is(strong,small),.ov-board .ob-route bdi,.ov-board .ob-tunnel {
+  display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; max-inline-size:100%;
+}
+.ov-board .nx-identity small { color:var(--muted) }
+.ov-board .ob-symbol {
+  display:grid; place-items:center; width:34px; height:34px; border-radius:9px;
+  flex:none; background:var(--sub); color:var(--muted); border:1px solid var(--line);
+}
+.ov-board .ob-symbol svg { width:17px; height:17px }
+.ov-board .ob-contact { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; font-weight:550 }
+.ov-board .ob-contact:before { content:""; width:7px; height:7px; flex:none; border-radius:50%; background:currentColor }
+.ov-board [data-state=recent] .ob-contact { color:var(--success) }
+.ov-board [data-state=stale] .ob-contact,.ov-board [data-board] td .ob-stale { color:var(--ob-old) }
+.ov-board .ob-gauge { display:flex; align-items:center; gap:8px; max-inline-size:101px; font-size:12.5px; font-weight:550 }
+.ov-board .ob-gauge meter { width:0; min-width:0; height:9px; flex:1; color:var(--series-ingress) }
+.ov-board .ob-gauge meter::-webkit-meter-bar { border:none; background:var(--line) }
+.ov-board .ob-gauge meter::-webkit-meter-suboptimum-value { background:var(--warning) }
+.ov-board .ob-gauge meter::-webkit-meter-even-less-good-value { background:var(--danger) }
+.ov-board .ob-speed,.ov-board .ob-speed bdi,.ov-board .ob-attempts,.ov-board .ob-route,.ov-board .ob-route > span,
+.ov-board .ob-region > span,.ov-board .ob-badge { display:flex; align-items:center; gap:5px; min-width:0 }
+.ov-board .ob-speed { gap:9px; font-variant-numeric:tabular-nums; font-size:12.5px; font-weight:550; flex-wrap:wrap }
+.ov-board:dir(rtl) .ob-speed { justify-content:end }
+.ov-board .ob-speed bdi { gap:2px }
+.ov-board .ob-speed svg { width:14px; height:14px; color:var(--series-ingress); flex:none }
+.ov-board .ob-speed [data-rate=tx] svg { color:var(--series-egress) }
+.ov-board .ob-region > span { font-size:12px; font-weight:530 }
+.ov-board .ob-region > span+span { margin-block-start:3px }
+.ov-board .ob-region .nx-cell {
+  min-height:19px; width:19px; flex:none; font-size:13px; border-radius:5px; text-align:center; line-height:19px;
+}
+.ov-board .ob-route { gap:7px; justify-content:start; font-size:12.5px }
+.ov-board .ob-route .nx-flag { width:16px; font-size:14px }
+.ov-board .ob-route .nx-flag svg { width:14px; height:14px }
+.ov-board .ob-badge { width:fit-content; max-width:100%; border-radius:7px; padding:3px 7px; background:var(--sub); color:var(--muted); font-size:12px; font-weight:550 }
+.ov-board .ob-badge svg { width:14px; height:14px; flex:none }
+.ov-board [data-tone=healthy] { color:var(--success); background:var(--success-surface) }
+.ov-board [data-tone=failed] { color:var(--danger); background:var(--danger-surface) }
+.ov-board [data-tone=degraded] { color:var(--warning); background:var(--warning-surface) }
+.ov-board [data-tone=stale],.ov-board .ob-region [data-signal=stale] { color:var(--ob-old); background:color-mix(in srgb,var(--ob-old) 10%,var(--surface)) }
+.ov-board .ob-attempts { gap:9px }
+.ov-board .ob-attempts .pulse-strip { min-width:0; max-width:138px; flex:1; margin:0; gap:3px }
+.ov-board .ob-attempts .pulse-strip i { height:20px; flex:0 1 9px }
+.ov-board .ob-attempts small { flex:none }
+.ov-board [data-delivery-category=stale] .ob-attempts .pulse-strip { opacity:.52 }
+.ov-board .ob-key { color:var(--muted); font-size:12px; padding-inline:18px; border-block-start:1px solid var(--line) }
+.ov-board .ob-key summary { padding-block:8px; width:fit-content; color:var(--accent) }
+.ov-board .ob-key[open] { padding-block-end:12px }
+.ov-board .ob-info {
+  position:relative;
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));
+  gap:12px; align-items:start;
+  border:1px solid var(--line); border-radius:10px; padding:14px;
+  background:var(--surface); white-space:normal; overflow-wrap:anywhere; color:var(--ink); font-size:13px;
+}
+.ov-board .ob-info > div > span:not(.nx-identity) { display:block }
+.ov-board .ob-info .nx-identity :is(strong,small) { white-space:normal; overflow-wrap:anywhere }
+.ov-board .ob-info > .pulse-key,.ov-board .ob-info > .pulse-pair { grid-column:1/-1 }
+.ov-board [data-board] td.ob-more { padding-inline:0 10px }
+.ov-board .ob-more summary { display:grid; place-items:center; min-width:30px; height:36px; padding:0; color:var(--muted); border-radius:7px }
+.ov-board .ob-more summary svg { margin:0 }
+.ov-board .ob-more summary:hover { background:var(--hover) }
+.ov-board .ob-more .ob-info {
+  --detail-size:calc(100cqi - 38px);
+  inline-size:var(--detail-size); margin-inline-start:calc(100% - var(--detail-size)); margin-block-start:12px;
+}
+.ov-board [data-board] tr:has(.ob-more details[open]) td { vertical-align:top }
+.ov-board [data-board-step] { justify-content:space-between; padding:9px 18px; min-height:53px; gap:10px }
+.ov-board [data-board-step] button { min-height:33px; font-size:12.5px; padding:4px 7px }
+.ov-board [data-ov-more] { color:var(--accent); background:transparent; border:none }
+@media(min-width:1600px) {
+  [data-network-overview] .ov-board { --ob-tab:66px; --ob-row:65px }
+}
+@container (max-width:1060px) {
+  .ov-board .ov-tools .ov-switch { gap:16px }
+  .ov-board .ov-controls .ob-search input[type=search] { width:154px }
+  .ov-board .ov-controls .ob-filter select { width:151px }
+  .ov-board .ob-gauge { gap:5px }
+  .ov-board .ob-attempts small,.ov-board .ob-symbol { display:none }
+  .ov-board .ob-route { gap:4px }
+  .ov-board .ob-speed { gap:5px }
+}
+@container (max-width:920px) {
+  .ov-board .ov-tools .ov-switch button svg { display:none }
+  .ov-board .ov-tools .ov-switch { gap:12px }
+  .ov-board .ov-tools .ov-switch button { font-size:12.5px }
+  .ov-board .ov-controls .ob-search input[type=search] { width:130px }
+  .ov-board .ov-controls .ob-filter select { width:138px }
+  .ov-board .ov-tools { padding-inline:10px }
+  .ov-board [data-board] { --ob-pad:5px }
+  .ov-board [data-board] :is(td,th):first-child { padding-inline-start:10px }
+  .ov-board [data-board] th { font-size:11px; padding-block:4px }
+  .ov-board [data-board] th:last-child { width:34px }
+  .ov-board [data-board] td.ob-more { padding-inline-end:4px }
+  .ov-board .ob-speed,.ov-board .ob-gauge { flex-direction:column; align-items:start; gap:2px; font-size:12px }
+  .ov-board .ob-gauge meter { flex:none; width:min(48px,100%) }
+  .ov-board .ob-badge { font-size:11.5px; padding:3px 5px }
+}
+@container (max-width:800px) {
+  .ov-board .ov-tools .ov-switch button bdi { display:none }
+  .ov-board .ov-tools .ov-controls { gap:6px }
+  .ov-board .ob-route .nx-flag { display:none }
+}
+@container (max-width:694px) {
+  .ov-board .ov-tools {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) 42px;
+    gap:9px 7px; padding:0 13px 13px;
+  }
+  .ov-board .ov-tools .ov-controls { display:contents }
+  .ov-board .ov-tools .ov-switch { grid-column:1/-1; grid-row:1; gap:14px; padding-inline-end:96px }
+  .ov-board .ov-tools .ov-switch button { height:51px; min-height:51px; font-size:13px; gap:4px }
+  .ov-board .ov-controls .ob-window { grid-column:1/-1; grid-row:1; justify-self:end }
+  .ov-board .ov-controls .ob-window select { width:90px; font-size:12px; padding-inline:8px 21px }
+  .ov-board .ov-controls label { width:100% }
+  .ov-board .ov-controls .ob-window { width:fit-content }
+  .ov-board .ov-controls label svg { inset-inline-start:9px }
+  .ov-board .ov-controls label svg:last-child { inset-inline-end:6px }
+  .ov-board .ov-controls .ob-search input[type=search],.ov-board .ov-controls .ob-filter select {
+    width:100%; height:42px; padding-inline-start:29px; font-size:13px;
+  }
+  .ov-board .ov-controls .ob-filter select { padding-inline-end:22px }
+  .ov-board .ov-controls .ob-sort select { width:38px; height:42px }
+  .ov-board .ob-refine { grid-column:1/-1; padding-block:0 }
+  .ov-board [data-board] .table-wrap { max-block-size:52dvh; scroll-padding-block:8px }
+  .ov-board [data-board] :is(table,tbody) { display:block; inline-size:100% }
+  .ov-board [data-board] .table-wrap thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; display:block }
+  [data-network-overview] .ov-board [data-board] .table-wrap thead button { display:none }
+  .ov-board [data-board] tbody tr {
+    display:grid; grid-template-columns:repeat(6,minmax(0,1fr));
+    padding:14px 15px; gap:11px 8px; position:relative; align-items:start;
+  }
+  .ov-board [data-board] tbody tr+tr { border-block-start:1px solid var(--line) }
+  .ov-board [data-board] tbody tr:hover { background:var(--sub) }
+  .ov-board [data-board] tbody tr td:nth-child(n) {
+    display:block; height:auto; min-width:0; max-width:none; padding:0; border:0;
+    white-space:normal; grid-column:span 3; background:none;
+  }
+  .ov-board [data-board] tbody td small.ob-label {
+    display:block; font-weight:450; color:var(--muted);
+    font-size:11.5px; line-height:17px; margin-block-end:3px;
+  }
+  .ov-board [data-board] tbody tr td:first-child { grid-column:1/5 }
+  .ov-board [data-board] tbody tr td:nth-child(2) { grid-column:5/7; text-align:end }
+  .ov-board [data-board=fleet] tbody tr td:nth-child(n+3) { grid-column:span 2 }
+  .ov-board [data-board=connections] tbody tr td:nth-child(2) { grid-area:2/1/3/5; text-align:start }
+  .ov-board [data-board=connections] tbody tr td:nth-child(3) { grid-area:2/5/3/7 }
+  .ov-board [data-board=connections] tbody tr td:nth-child(4) { grid-area:1/5/2/7 }
+  .ov-board [data-board=connections] tbody tr td:nth-child(5) { grid-column:1/4 }
+  .ov-board [data-board=connections] tbody tr td:nth-child(6) { grid-column:4/7 }
+  .ov-board [data-board=services] tbody tr td:nth-child(even) { text-align:end }
+  .ov-board [data-board=services] tbody td.ob-region:nth-child(even) > span { justify-content:end }
+  .ov-board [data-board] tbody tr td.ob-more { grid-column:1/-1; margin-top:-11px }
+  .ov-board .ob-more summary { position:absolute; inset-block-start:14px; inset-inline-start:10px; min-width:28px }
+  .ov-board [data-board] td:first-child a.nx-identity { margin-inline-start:26px; max-width:calc(100% - 26px); gap:6px }
+  .ov-board .ob-speed { gap:1px }
+  .ov-board .ob-gauge { flex-direction:row; gap:5px; max-width:120px }
+  .ov-board .ob-gauge meter { width:0; flex:1 }
+  .ov-board .ob-region > span { font-size:11.5px; gap:4px }
+  .ov-board .ob-route .nx-flag { display:inline-grid }
+  .ov-board .ob-more .ob-info { margin-inline:0; inline-size:100%; padding:10px }
+  .ov-board [data-board-step] { font-size:11.5px; padding:8px 10px; gap:6px; flex-wrap:wrap }
+}
+@container (max-width:410px) {
+  .ov-board .ov-tools { gap:9px 5px; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) 42px; padding-inline:10px }
+  .ov-board .ov-tools .ov-switch { gap:9px; justify-content:space-between; padding-inline-end:92px }
+  .ov-board .ov-tools .ov-switch button { font-size:12px }
+  .ov-board .ov-controls .ob-window select { width:80px; font-size:11.5px; padding-inline:6px 17px }
+  .ov-board .ov-controls .ob-window svg:last-child { inset-inline-end:3px; width:12px }
+  .ov-board .ov-controls .ob-sort select { width:34px }
+
+  .ov-board .ov-controls .ob-filter select { padding-inline-start:31px }
+  .ov-board [data-board] tbody tr { padding-inline:12px }
+  .ov-board .ob-more summary { inset-inline-start:6px }
+}
+@container (max-width:325px) {
+  .ov-board .ov-tools .ov-switch { gap:4px; padding-inline-end:86px }
+  .ov-board .ov-tools .ov-switch button { font-size:11.5px }
+  .ov-board .ov-controls .ob-search input[type=search],.ov-board .ov-controls .ob-filter select { font-size:11.5px }
+  .ov-board .ov-controls .ob-search input[type=search] { padding-inline-end:1px }
+  .ov-board [data-board] tbody tr { padding-inline:9px; gap:9px 5px }
+  .ov-board [data-board] td:first-child a.nx-identity { margin-inline-start:22px }
+}

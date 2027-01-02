@@ -1,0 +1,209 @@
+/* Overview cards follow the width of the workspace, including a folded rail. */
+.nx-widgets {
+  grid-template-columns:minmax(0,1fr) minmax(0,1.17fr);
+  gap:16px;
+  --chart-inset:17px 19px 14px;
+  --chart-height:300px;
+  --check-row:32px;
+}
+.nx-widgets > :is([data-overview-traffic],[data-automatic-checks]) {
+  padding:var(--chart-inset);
+  min-height:var(--chart-height);
+  margin:0;
+  gap:0;
+  font-size:14px; line-height:1.5;
+  container-type:inline-size;
+}
+.nx-widgets [data-automatic-checks] { order:0 }
+.oc-heading,.oc-heading > div:first-child,.oc-heading a,.oc-policy,.oc-policy a,.oc-coverage,
+.oc-summary,.oc-axis > span,.oc-cell,.oc-summary [data-check-area]:is(span) {
+  display:flex; align-items:center; gap:5px;
+}
+.oc-heading { justify-content:space-between; flex-wrap:wrap }
+.oc-heading h2 { margin:0; font-size:17px; line-height:1.5; font-weight:660; letter-spacing:-.35px }
+[lang=fa] .oc-heading h2 { letter-spacing:normal }
+.oc-heading a { justify-content:center; width:24px; min-height:24px; border-radius:6px; color:var(--muted) }
+.oc-heading a:hover,.oc-summary button:hover,.oc-policy a:hover { background:var(--sub); color:var(--accent) }
+.oc-heading a svg { width:14px; height:14px }
+.oc-heading .nx-choice { border-radius:9px }
+[data-network-overview] .oc-heading .nx-choice button {
+  min-height:25px; font-weight:550; line-height:1.5; padding:0 10px; border-radius:6px; box-shadow:none;
+}
+[data-network-overview] .oc-heading .nx-period button { padding-inline:11px }
+[data-network-overview] .oc-heading .nx-choice button[aria-pressed=true] {
+  box-shadow:0 1px 4px #13213d15,0 0 0 1px var(--line);
+}
+
+/* Current rates and minute history have independent coverage. */
+.nx-widgets [data-overview-traffic] {
+  --series-ingress:light-dark(#03a586,#36d7b4);
+  --series-egress:light-dark(#576eed,#8298ff);
+}
+.nx-widgets .ov-rates { margin:9px 0 4px; gap:5px 34px; line-height:1.5; flex-wrap:nowrap }
+.nx-widgets .ov-rates strong {
+  min-width:0; min-height:0; flex-wrap:wrap; gap:0 7px; align-items:baseline; line-height:1.5; font-weight:400;
+}
+.nx-widgets .ov-rates span { display:inline-flex; align-items:center; color:var(--muted); gap:5px }
+.nx-widgets .ov-rates svg { width:16px; height:16px; stroke-width:2.35; color:light-dark(#3e58c5,#a1b4ff) }
+.nx-widgets .ov-rates strong:first-child svg { color:var(--accent) }
+.nx-widgets .ov-rates bdi { font-size:22px; font-weight:670; line-height:1.42; letter-spacing:-.75px }
+.nx-widgets .ov-rates small { font-size:12px; font-weight:500; letter-spacing:normal; color:var(--muted) }
+.nx-widgets .ov-plot {
+  position:relative; display:grid; place-items:center; min-height:140px; flex:1; margin:5px 0 0;
+  touch-action:pan-y; font-size:13px;
+}
+.nx-widgets .ov-plot[tabindex] { cursor:crosshair }
+.nx-widgets .ov-plot svg { position:absolute; inset:0; height:100%; width:100% }
+.nx-widgets .ov-plot svg text { font-size:11px; font-weight:400; font-variant-numeric:normal }
+.nx-widgets .ov-plot[tabindex] output {
+  position:absolute; z-index:1; top:0; min-width:139px; max-width:100%; border-radius:8px;
+  box-shadow:0 5px 18px #0002; background:#11243a; color:white; font-size:12px; line-height:1.75;
+  pointer-events:none; padding:10px 12px; text-align:start; white-space:pre-line;
+}
+.nx-widgets .ov-plot output::first-line { font-weight:650 }
+.oc-coverage { gap:4px 6px; flex-wrap:wrap; color:var(--muted); font-size:11.5px; margin-top:9px }
+.oc-coverage svg { width:14px; height:14px }
+.oc-coverage bdi:last-child { margin-inline-start:auto }
+.oc-coverage [data-rate-gap] { display:inline-flex; align-items:center; gap:6px }
+.oc-coverage [data-rate-gap]::before {
+  content:""; width:12px; height:12px; margin-inline-start:8px; border:1px solid var(--line);
+  background:repeating-linear-gradient(135deg,transparent 0 3px,var(--line) 3px 4px);
+}
+
+/* Each probe button pairs both observers on the same target and run. */
+.oc-policy { gap:7px; margin-top:6px; font-size:12px; color:var(--muted); flex-wrap:wrap }
+.oc-policy a { font-weight:540; min-height:26px; border-radius:4px }
+.oc-policy svg,.oc-axis svg { width:14px; height:14px }
+.oc-policy .oc-latest { margin-inline-start:auto; color:var(--muted); font-size:11.5px; font-weight:400 }
+.oc-matrix { margin:9px 0 14px; flex:1; display:flex; flex-direction:column; justify-content:center }
+.oc-matrix [data-check-set] { grid-template-columns:minmax(69px,1.83fr) repeat(12,minmax(0,1fr)); gap:7px 4px }
+.oc-band,.oc-summary [data-check-keys] { display:contents }
+.oc-matrix [data-check-set] > p { grid-column:1/-1 }
+.oc-matrix [data-check-set=services] { grid-template-columns:68px repeat(6,minmax(0,1fr)) }
+@container (min-width:435px) {
+  [data-check-set=fleet] .oc-band:nth-child(even) .oc-axis { display:none }
+}
+.oc-axis,[data-network-overview] .oc-matrix button[data-target] {
+  display:grid; grid-template-rows:33px var(--check-row) var(--check-row); gap:5px;
+  align-items:center; text-align:start; color:var(--muted); border-radius:6px; box-shadow:none;
+}
+.oc-axis { grid-template-rows:var(--check-row) var(--check-row); align-self:end; font-size:12px; font-weight:530; white-space:nowrap }
+.oc-flag { font-size:15px; line-height:1; font-family:"Apple Color Emoji","Noto Color Emoji","Segoe UI Emoji",sans-serif }
+.oc-band button b {
+  min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:3px; line-height:1.23; font-weight:560; font-size:10.5px;
+}
+.oc-band button bdi { max-width:100%; font-variant-numeric:tabular-nums }
+.oc-band button b .panel-icon { width:13px; height:13px }
+[data-network-overview] .oc-matrix button[data-target]:is(:hover,:focus-visible) { box-shadow:0 0 0 2px var(--accent); color:var(--accent) }
+.oc-cell {
+  width:100%; height:var(--check-row); border-radius:6px; justify-content:center;
+  color:var(--muted); background:light-dark(#eff2f6,#263446); font-size:16px;
+}
+.oc-cell .panel-icon { width:16px; height:16px; stroke-width:2.3 }
+.oc-cell[data-signal=mixed] .panel-icon { stroke-width:1 }
+.oc-cell[data-signal=observed] { color:var(--accent); background:color-mix(in srgb,#0aa885 16%,var(--surface)) }
+.oc-cell[data-signal=mixed] { color:var(--warning); background:color-mix(in srgb,#efa939 23%,var(--surface)) }
+.oc-cell[data-signal=issue] { color:var(--danger); background:color-mix(in srgb,#eb5965 15%,var(--surface)) }
+.oc-cell[data-signal=stale] { color:light-dark(#6255aa,#c7b8ff); background:light-dark(#f1efff,#322b51) }
+.oc-cell[data-signal=unconfirmed] { color:var(--warning); background:var(--warning-surface) }
+.nx-widgets .ov-step { margin-top:8px; gap:5px; font-size:12px; color:var(--muted) }
+.nx-widgets .ov-step button { width:29px; min-height:26px; padding:0; border-color:var(--line); color:var(--muted); box-shadow:none }
+.oc-summary { flex-wrap:wrap; gap:6px clamp(12px,1.55vw,26px); border-top:1px solid var(--line); padding-top:11px }
+.nx-widgets .oc-summary button {
+  border:0; padding:0; background:none; color:var(--muted); gap:5px; font-size:12px;
+  font-weight:470; min-height:25px; box-shadow:none; line-height:1.5; border-radius:6px;
+}
+.oc-summary button[data-check-region] { color:var(--ink); font-weight:590; background:var(--sub); padding:4px 7px }
+.oc-summary button[data-check-region]:hover { background:var(--hover) }
+.oc-summary .oc-cell { height:18px; width:18px; border-radius:5px; font-size:13px }
+.oc-summary .panel-icon { width:13px; height:13px }
+.oc-summary bdi { color:var(--ink); font-weight:630 }
+.nx-widgets .admin-dialog { width:min(100%,34rem) }
+.nx-widgets .admin-dialog:has([data-automatic-targets]) { width:min(100%,60rem) }
+.nx-widgets .admin-dialog > details { font-size:14px; line-height:1.65 }
+.nx-widgets .admin-dialog p { font-size:14px; margin-bottom:12px }
+.nx-widgets [data-automatic-checks] > p.sub { margin:auto 0 }
+.nx-widgets [data-automatic-targets] tr:focus { outline:2px solid var(--accent); outline-offset:-2px }
+.nx-widgets [data-automatic-policy] { scroll-margin-top:6rem }
+
+@media (min-width:1600px) {
+  .nx-widgets { --chart-inset:21px 25px 16px; --chart-height:322px; --check-row:40px }
+}
+@media (max-width:1330px) {
+  .nx-widgets { --chart-inset:15px; --chart-height:298px }
+}
+@media (max-width:1000px) {
+  .nx-widgets { grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr); --chart-inset:14px; gap:13px }
+  .nx-widgets .ov-rates { column-gap:15px }
+  .nx-widgets .ov-rates strong { flex-direction:column; align-items:flex-start }
+  .nx-widgets .ov-rates bdi { font-size:21px }
+}
+@media (min-width:731px) and (max-width:900px) {
+  [data-network-overview] .oc-heading .nx-period button { padding-inline:6px }
+  .oc-heading h2 { font-size:15px }
+}
+@media (max-width:730px) {
+  .nx-widgets { grid-template-columns:minmax(0,1fr); --chart-height:0px; --check-row:33px }
+  .nx-widgets [data-automatic-checks] { order:-1 }
+  .nx-widgets .ov-plot { min-height:126px }
+  .nx-widgets .ov-rates { column-gap:23px; flex-wrap:wrap }
+  .oc-heading h2 { font-size:16px }
+  .oc-policy a { min-height:34px }
+  .nx-widgets .ov-step { margin-bottom:5px }
+  .nx-widgets .ov-step button { width:32px; min-height:32px }
+  .nx-widgets .oc-summary { padding-top:10px; row-gap:8px }
+  .nx-widgets .oc-matrix { margin-top:3px }
+  [data-network-overview] .oc-heading .nx-period button { min-height:31px; padding-inline:7px }
+  [data-network-overview] .oc-heading .nx-choice:not(.nx-period) button { min-height:29px }
+  .oc-coverage { font-size:11px }
+}
+@media (max-width:500px) {
+  .oc-coverage { column-gap:4px }
+  .oc-coverage svg { display:none }
+}
+@media (max-width:355px) {
+  .nx-widgets { --chart-inset:12px }
+  .oc-heading h2 { font-size:15px }
+}
+@container (max-width:510px) {
+  .oc-matrix [data-check-set] { column-gap:3px }
+  .oc-axis { font-size:11.5px }
+  .oc-matrix [data-check-set=fleet] { grid-template-columns:57px repeat(12,minmax(0,1fr)) }
+  .oc-axis svg { display:none }
+  .oc-summary { column-gap:10px }
+  .nx-widgets .oc-summary button { font-size:11.5px }
+  [data-network-overview] .oc-heading .nx-choice:not(.nx-period) button { padding-inline:7px }
+}
+@container (width < 435px) {
+  [data-automatic-checks] .oc-heading h2 { font-size:15px }
+  .oc-heading > div:first-child { gap:1px }
+  [data-network-overview] .oc-heading .nx-choice:not(.nx-period) button { min-height:30px; padding-inline:6px; font-size:11px }
+  .oc-policy { gap:4px; font-size:11.5px }
+  .oc-policy .oc-latest { font-size:10.5px }
+  .oc-matrix { margin:8px 0 11px }
+  .oc-matrix [data-check-set] { grid-template-columns:68px repeat(6,minmax(0,1fr)) }
+  .oc-axis,[data-network-overview] .oc-matrix button[data-target] { gap:3px }
+  .oc-summary { gap:6px 5px; justify-content:space-between }
+  .oc-summary button[data-check-region] { align-self:start; min-height:32px }
+  .oc-summary button[data-check-filter] {
+    display:grid; grid-template-columns:18px auto; justify-content:center; padding-inline:2px; gap:3px;
+    min-width:39px; font-size:11px; line-height:1.4;
+  }
+  .oc-summary button[data-check-filter] span:nth-child(2) { grid-area:2/1/3/3 }
+}
+@media (min-width:731px) {
+  @container (max-width:432px) {
+    .oc-matrix { --check-row:28px }
+  }
+}
+@container (max-width:340px) {
+  [data-automatic-checks] .oc-heading h2 { font-size:14px }
+  .oc-heading .nx-choice:not(.nx-period) { padding:2px }
+  [data-network-overview] .oc-heading .nx-choice:not(.nx-period) button { padding-inline:5px }
+  .oc-policy .oc-latest > span { display:none }
+  .oc-matrix [data-check-set] { grid-template-columns:54px repeat(6,minmax(0,1fr)) }
+  .oc-axis { font-size:10.5px }
+  .oc-summary button[data-check-region] { padding-inline:4px; font-size:11px }
+  [data-check-set=services] .oc-band button bdi { font-size:9px }
+}

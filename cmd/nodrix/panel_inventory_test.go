@@ -400,7 +400,7 @@ func TestRegionalServicePingIdentity(t *testing.T) {
 			}
 			body := b.String()
 			if page == "overview" {
-				if !strings.Contains(body, "shared-udp · Ping") || !strings.Contains(body, `data-check-view="ping" type="button">Ping`) {
+				if !strings.Contains(body, "shared-udp · Ping") || !strings.Contains(body, `data-check-view="services">`+panelText(lang, "nx_services")) {
 					t.Errorf("%s service method missing", lang)
 				}
 			} else {

@@ -169,16 +169,17 @@ nodrix ops -help</pre></details></section>
 {{define "fleet_rates"}}<td data-label="Rx · Mbps" dir="ltr"{{if and . .Down}} data-sort-number="{{.Down}}"{{end}}>{{with .}}{{overviewMbps .Down}}{{else}}—{{end}}</td><td data-label="Tx · Mbps" dir="ltr"{{if and . .Up}} data-sort-number="{{.Up}}"{{end}}>{{with .}}{{overviewMbps .Up}}{{else}}—{{end}}</td>{{end}}
 
 {{define "traffic_card"}}
-<section class="card summary-card" {{if .overview}}data-overview-traffic{{else}}data-fleet-traffic{{end}}>
+{{if .overview}}{{template "overview_traffic" .}}{{else}}
+<section class="card summary-card" data-fleet-traffic>
 {{with .traffic}}
 <div class="section-head"><h2>{{t $.Lang "ov_traffic"}}</h2>
-{{if $.overview}}<div class="nx-choice nx-period" hidden role="group" aria-label="{{t $.Lang "ov_interval"}}"><button type="button" value="15">15m</button><button type="button" value="60">1h</button><button type="button" value="1440">24h</button></div>{{end}}
 <span class="select-control"><select hidden data-period aria-label="{{t $.Lang "ov_interval"}}"><option value="15">{{t $.Lang "ov_quarter"}}</option><option selected value="60">{{t $.Lang "ov_hour"}}</option><option value="1440">{{t $.Lang "ov_day"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></div>
 <div class="ov-rates"><strong>{{template "panel_icon" "down"}}{{t $.Lang "nx_traffic_down"}} <bdi dir="ltr">{{monitoringBitrate .Down}}</bdi></strong><strong>{{template "panel_icon" "up"}}{{t $.Lang "nx_traffic_up"}} <bdi dir="ltr">{{monitoringBitrate .Up}}</bdi></strong></div>
 <div class="ov-plot" aria-label="{{t $.Lang "ov_data"}} · UTC" data-no-samples="{{t $.Lang "ov_gap"}}" dir="ltr" data-end="{{$.at.Unix}}" data-points="{{range .Points}}{{.Minute}},{{.Down}},{{.Up}},{{.Count}};{{end}}">
-{{if .Points}}<noscript>{{if $.overview}}<a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a>{{else}}<a href="#monitoring-fleet">{{t $.Lang "monitoring_fleet"}}</a>{{end}}</noscript>{{else}}<span>{{t $.Lang "ov_gap"}}</span>{{end}}</div>
-<small class="sub">{{.Count}} / {{$.total}} {{if $.overview}}{{t $.Lang "ov_rate_note"}}{{else}}{{t $.Lang "fleet_rate_note"}}{{end}}{{if gt ($.total) ($.preview)}} · {{t $.Lang "ov_preview"}}: {{$.preview}}{{end}}</small>
+{{if .Points}}<noscript><a href="#monitoring-fleet">{{t $.Lang "monitoring_fleet"}}</a></noscript>{{else}}<span>{{t $.Lang "ov_gap"}}</span>{{end}}</div>
+<small class="sub">{{.Count}} / {{$.total}} {{t $.Lang "fleet_rate_note"}}{{if gt ($.total) ($.preview)}} · {{t $.Lang "ov_preview"}}: {{$.preview}}{{end}}</small>
 {{end}}</section>
+{{end}}
 {{end}}
 
 

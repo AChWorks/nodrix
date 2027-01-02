@@ -1,0 +1,192 @@
+{{define "overview_board"}}
+{{$o:=.Ops.MonitoringOverview}}{{$l:=.Lang}}{{$nodes:=.BoardNodes}}{{$terms:=.OverviewNodeTerms}}
+<section class="card ov-board" aria-label="{{t $l "board_inventory"}}">
+<div class="ov-tools" hidden>
+<div class="ov-switch" role="group" aria-label="{{t $l "board_inventory"}}">
+<button type="button" data-view="fleet">{{template "panel_icon" "nodes"}}{{t $l "nx_nodes"}} <bdi>{{countTotal $o.Contacts}}</bdi></button>
+<button type="button" data-view="connections">{{template "panel_icon" "connectivity"}}{{t $l "nx_tunnels"}} <bdi>{{countTotal $o.Connections}}</bdi></button>
+<button type="button" data-view="services">{{template "panel_icon" "layers"}}{{t $l "nx_services"}} <bdi>{{countTotal $o.Services}}</bdi></button>
+</div>
+<div class="ov-controls pulse-search">
+<label class="ob-search">{{template "panel_icon" "search"}}<input type="search" aria-label="{{t $l "ov_search"}}" placeholder="{{t $l "nx_search"}}"></label>
+<div class="ob-filter"><button type="button" data-exceptions aria-pressed="false" title="{{t $l "ov_except"}}" aria-label="{{t $l "ov_except"}}">{{template "panel_icon" "sliders"}}</button><label><select data-board-filter aria-label="{{t $l "status"}}"><option value="">{{t $l "ov_filter"}}</option></select>{{template "panel_icon" "chevron-down"}}</label></div>
+<label class="ob-sort" title="{{t $l "nx_sort"}}">{{template "panel_icon" "sort"}}<select data-board-sort aria-label="{{t $l "nx_sort"}}" data-asc="{{t $l "nx_ascending"}}" data-desc="{{t $l "nx_descending"}}"><option value="">{{t $l "nx_order"}}</option></select></label>
+<label class="ob-window"><select data-window aria-label="{{t $l "nx_inventory_rows"}}">{{range connectionOptions "10" "30" "50" "100"}}<option value="{{.}}">{{.}} {{t $l "nx_row_unit"}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</label>
+</div>
+<div class="ob-refine" hidden><output></output><button type="button" data-clear>{{template "panel_icon" "close"}}{{t $l "ov_clear"}}</button></div>
+</div>
+{{template "board_fleet" (dict "page" $ "nodes" $nodes "terms" $terms)}}
+{{template "board_connections" (dict "page" $ "nodes" $nodes "terms" $terms)}}
+{{template "board_services" $}}
+<p hidden data-empty class="empty" role="status">{{t $l "ov_empty"}}</p>
+<div data-board-step hidden><output dir="ltr"></output><button type="button" data-ov-more>{{template "panel_icon" "chevron-down"}}{{t $l "nx_more"}}</button><button type="button" data-ov-prev>{{t $l "nx_prior"}}</button><button type="button" data-ov-next>{{t $l "nx_next"}}</button></div>
+</section>
+{{end}}
+
+{{define "board_fleet"}}
+{{$p:=.page}}{{$l:=$p.Lang}}{{$o:=$p.Ops.MonitoringOverview}}{{$fleet:=$o.Fleet}}{{$pings:=$p.NodePings}}
+<div data-board="fleet" data-overview-capacity data-all="{{t $l "board_all_fleet"}}">
+<h2>{{t $l "nx_nodes"}}</h2>
+<template data-status-options><option value="load">{{t $l "nx_load_title"}}</option>{{if $pings}}{{template "regional_options" $p}}{{end}}</template>
+<template data-extra-sort><option value="tx">Tx · Mbps</option><option value="sample">{{t $l "ov_sample"}}</option>
+{{range $fleet.Nodes.Items}}{{with .Metadata}}{{if index .Labels "ipv4"}}<option value="ipv4">IPv4</option>{{break}}{{end}}{{end}}{{end}}</template>
+{{if gt (countTotal $o.Contacts) (len $fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $l "ov_scope") (len $fleet.Nodes.Items) (countTotal $o.Contacts)}} <a href="/monitoring">{{t $l "monitoring_fleet"}}</a></div>{{end}}
+{{if $fleet.Nodes.Items}}<div class="table-wrap" role="region" tabindex="0" aria-label="{{t $l "nx_nodes"}}"><table data-overview-node-capacity>
+<thead><tr>
+<th data-sort-key="node">{{t $l "node"}}</th><th data-sort-key="status">{{t $l "nx_contact"}}</th>
+<th data-sort-key="cpu">CPU</th><th data-sort-key="ram">RAM</th><th data-sort-key="disk" title="{{t $l "board_disk_peak"}}">{{t $l "board_disk"}}</th>
+<th data-sort-key="rx" title="Rx · Mbps">{{t $l "nx_traffic"}} · Mbps</th>
+{{if $pings}}<th data-sort-key="ping">{{t $l "external_iran"}} · Ping</th><th data-sort-key="ping-other">{{t $l "external_other"}}</th>{{end}}<th aria-label="{{t $l "details"}}"></th>
+</tr></thead>
+<tbody>{{range $fleet.Nodes.Items}}
+{{$node:=index $.nodes .Node}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
+{{$contact:=or (nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf) "unknown"}}{{$ping:=index $pings .Node}}
+<tr data-state="{{$contact}}" data-search="{{index $.terms .Node}}"{{with .Metadata}}{{with index .Labels "ipv4"}} data-ipv4="{{.}}"{{end}}{{end}}{{if and $res (not $res.ObservedAt.IsZero)}} data-sample="{{$res.ObservedAt.UnixMilli}}"{{end}}{{if and $rate $rate.Up}} data-tx="{{$rate.Up}}"{{end}}>
+<td data-sort-text="{{$node.Name}}"><a class="nx-identity" href="/monitoring?node={{.Node}}">
+{{template "board_flag" $node}}<span><strong title="{{$node.Name}} · {{.Node}}">{{template "node_name" .}}</strong>
+<small title="{{$node.Place}}"><bdi>{{$node.Place}}</bdi>{{if ne $node.Name .Node}} · <bdi dir="ltr">{{.Node}}</bdi>{{end}}</small></span></a></td>
+<td{{if and .LastSeen (ne $contact "unknown")}} data-sort-number="{{.LastSeen.UnixMilli}}"{{end}}>
+<span class="ob-contact" data-status title="{{t $l (printf "node_contact_%s" $contact)}}">{{if eq $contact "unknown"}}{{t $l "net_pending"}}{{else}}{{t $l (printf "board_%s" $contact)}}{{end}}</span>
+<small>{{if ne $contact "unknown"}}{{$p.BoardContactAge $fleet.Nodes.AsOf .LastSeen}}{{else}}—{{end}}</small></td>
+<td><small class="ob-label">CPU</small>{{if $rate}}{{template "board_resource" (dict "label" "CPU" "value" $rate.CPU)}}{{else}}—{{end}}</td>
+<td{{if $node.RAM}} data-memory{{end}}><small class="ob-label">RAM</small>{{template "board_resource" (dict "label" (t $l "memory_unavailable") "value" $node.RAM "stale" $node.Stale "lang" $l)}}</td>
+<td{{if $node.Disk}} data-disk{{end}}><small class="ob-label">{{t $l "board_disk"}}</small>{{template "board_resource" (dict "label" (t $l "board_disk_peak") "value" $node.Disk "stale" $node.Stale "lang" $l)}}</td>
+<td{{if and $rate $rate.Down}} data-sort-number="{{$rate.Down}}"{{end}}><small class="ob-label">{{t $l "nx_traffic"}} · Mbps</small><span class="ob-speed" dir="ltr">
+<bdi data-rate="rx" aria-label="{{t $l "ov_recv"}} · {{if $rate}}{{overviewMbps $rate.Down}}{{else}}—{{end}} Mbps" title="{{t $l "ov_recv"}} · Mbps">{{template "panel_icon" "down"}}{{if $rate}}{{overviewMbps $rate.Down}}{{else}}—{{end}}</bdi>
+<bdi data-rate="tx" aria-label="{{t $l "ov_send"}} · {{if $rate}}{{overviewMbps $rate.Up}}{{else}}—{{end}} Mbps" title="{{t $l "ov_send"}} · Mbps">{{template "panel_icon" "up"}}{{if $rate}}{{overviewMbps $rate.Up}}{{else}}—{{end}}</bdi></span></td>
+{{if $pings}}{{template "board_regions" (dict "lang" $l "row" $ping "ping" true)}}{{end}}
+<td class="ob-more"><details class="path-evidence">{{template "board_summary" (dict "lang" $l "name" .Node)}}<div class="ob-info">
+<div>{{template "inventory_identity" (dict "page" $p "node" .)}}{{with .Metadata}}{{with index .Labels "ipv4"}} · IPv4 <bdi dir="ltr">{{.}}</bdi>{{end}}{{end}}</div>
+<div>{{t $l "contact"}} · {{if and .LastSeen (ne $contact "unknown")}}<bdi dir="ltr">{{date .LastSeen}}</bdi>{{else}}—{{end}}</div>
+<div>{{t $l "ov_sample"}} · {{with $res}}{{if not .ObservedAt.IsZero}}<bdi dir="ltr">{{date .ObservedAt}}</bdi>{{else}}—{{end}}
+{{template "node_fleet_observation" (dict "page" $p "ob" .)}}{{else}}{{t $l "ov_gap"}}{{end}}</div>
+{{if and $res $res.Capacity $res.Fresh}}
+{{template "ops_capacity" (dict "lang" $l "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}
+{{template "fleet_disks" (dict "lang" $l "capacity" $res.Capacity)}}{{end}}
+{{if $pings}}{{template "board_region_detail" (dict "lang" $l "row" $ping)}}{{end}}
+</div></details></td>
+</tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $l "monitoring_no_nodes"}}</p>{{end}}
+</div>
+{{end}}
+
+{{define "board_flag"}}<span class="nx-flag" aria-hidden="true">{{if .Flag}}{{.Flag}}{{else}}{{template "panel_icon" "globe"}}{{end}}</span>{{end}}
+{{define "board_summary"}}<summary title="{{t .lang "details"}} · {{.name}}" aria-label="{{t .lang "details"}} · {{.name}}">{{template "panel_icon" "chevron-right"}}</summary>{{end}}
+{{define "board_resource"}}
+{{if ne .value nil}}<span class="ob-gauge" title="{{.label}} · {{percent .value}}"><bdi dir="ltr">{{percent .value}}</bdi><meter min="0" max="1" value="{{.value}}" aria-label="{{.label}}" low="0.8" high="0.9" optimum="0"></meter></span>
+{{else if .stale}}<small class="ob-stale">{{t .lang "board_stale"}}</small>{{else}}—{{end}}
+{{end}}
+
+{{define "board_regions"}}
+{{template "board_region" (dict "lang" .lang "cell" .row.Iran "region" "iran" "ping" .ping)}}
+{{template "board_region" (dict "lang" .lang "cell" .row.Other "region" "other")}}
+{{end}}
+{{define "board_region"}}
+<td class="ob-region" data-region="{{.region}}" data-states="{{.cell.States}}"{{if .cell.Rank}} data-sort-number="{{.cell.Rank}}"{{end}}>
+<small class="ob-label">{{t .lang (printf "external_%s" .region)}}{{if and .ping (eq .region "iran")}} · Ping{{end}}</small>
+{{range .cell.Items}}<span title="{{.Endpoint}} {{.Method}} · {{.Address}} · {{.Label}}">
+<span class="nx-cell" role="img" data-signal="{{.Class}}" aria-label="{{.Label}}">{{.Mark}}</span>
+{{if and .Endpoint (eq .Method "ping")}}Ping · {{end}}{{if .Latencies}}<bdi dir="ltr">{{range $i,$ms:=.Latencies}}{{if $i}}, {{end}}{{$ms}}{{end}} ms</bdi>{{else}}{{.Label}}{{end}}</span>
+{{else}}—{{end}}</td>
+{{end}}
+{{define "board_region_detail"}}
+{{range $i,$cell:=dict "iran" .row.Iran "other" .row.Other}}
+<div><strong>{{t $.lang (printf "external_%s" $i)}}</strong>
+{{range $cell.Items}}<span><bdi dir="ltr">{{if .Endpoint}}{{.Endpoint}} · {{end}}{{if eq .Method "tcp"}}TCP{{else}}Ping{{end}} · {{.Address}}</bdi> · {{.Label}}
+{{if .Latencies}}<bdi dir="ltr">{{range $i,$ms:=.Latencies}}{{if $i}}, {{end}}{{$ms}}{{end}} ms</bdi>{{end}}{{if not .CompletedAt.IsZero}} · <bdi dir="ltr">{{date .CompletedAt}}</bdi>{{end}}</span>{{else}}—{{end}}</div>
+{{end}}
+{{end}}
+
+{{define "board_connections"}}
+{{$p:=.page}}{{$l:=$p.Lang}}{{$o:=$p.Ops.MonitoringOverview}}
+<div data-board="connections" data-all="{{t $l "board_all_connections"}}">
+<h2>{{t $l "nx_tunnels"}}</h2>
+<template data-status-options>
+{{range connectionOptions "healthy" "degraded" "failed" "stale" "unknown"}}<option value="delivery:{{.}}">{{t $l (printf "home_%s" .)}}</option>{{end}}
+<option value="ready">{{t $l "board_engines_ready"}}</option><option value="incomplete">{{t $l "board_engines_incomplete"}}</option>
+</template>
+{{if gt (countTotal $o.Connections) (len $o.ConnectionPreview)}}<div class="ov-scope">{{printf (t $l "ov_scope") (len $o.ConnectionPreview) (countTotal $o.Connections)}} <a href="/connectivity/connections?state=active">{{t $l "ov_all"}}</a></div>{{end}}
+{{if $o.ConnectionPreview}}<div class="table-wrap" role="region" tabindex="0" aria-label="{{t $l "nx_tunnels"}}"><table><thead><tr>
+<th data-sort-key="tunnel">{{t $l "board_tunnel"}}</th><th data-sort-key="path">{{t $l "ov_path"}}</th><th data-sort-key="evidence">{{t $l "nx_engines"}}</th>
+<th data-sort-key="delivery">{{t $l "board_delivery"}}</th><th data-sort-key="checks">{{t $l "board_attempts"}}</th><th data-sort-key="measured">{{t $l "board_speed"}} · Mbps</th><th aria-label="{{t $l "details"}}"></th>
+</tr></thead><tbody>
+{{range $o.ConnectionPreview}}
+{{$category:=.DeliveryCategory}}{{$ready:=.LocalReady}}{{$speed:=$p.BoardSpeed .}}{{$sample:=$p.BoardSample .Samples}}
+<tr data-search="{{range .BoardNodes}}{{.}} {{index $.terms .}} {{end}}" data-state="{{.State}}" data-delivery="{{.Delivery}}" data-local-ready="{{$ready}}" data-delivery-category="{{$category}}" data-engine="{{.Engine}}">
+<td data-sort-text="{{or .Name .ID}}"><a class="nx-identity" href="{{connectionLink false .Kind .ID}}">
+<span class="ob-symbol" aria-hidden="true">{{template "panel_icon" "connectivity"}}</span><span><strong title="{{or .Name .ID}}"><bdi>{{or .Name .ID}}</bdi></strong><small><bdi dir="ltr">{{or .Engine "—"}}</bdi></small></span></a></td>
+<td><div class="ob-route" dir="ltr" title="{{.Path}}">{{range $i,$id:=.BoardNodes}}{{$peer:=index $.nodes $id}}
+{{if $i}}<span aria-hidden="true">↔</span>{{end}}<span title="{{$id}} · {{$peer.Place}}">{{template "board_flag" $peer}}<bdi>{{or $peer.Name $id}}</bdi></span>
+{{else}}<bdi>{{or .Path "—"}}</bdi>{{end}}</div></td>
+<td data-sort-number="{{if $ready}}1{{else}}0{{end}}"><small class="ob-label">{{t $l "nx_engines"}}</small>{{if $ready}}<span class="ob-badge" data-tone="healthy">{{template "panel_icon" "check"}}{{t $l "board_ready"}}</span>
+{{else}}{{$checks:=localChecks .NativeEvidence}}{{if $checks}}{{$first:=index $checks 0}}
+<span class="ob-badge" data-tone="{{if eq $first.Key "net_failed"}}failed{{else}}unknown{{end}}">{{t $l $first.Key}}</span>
+{{else}}<span class="ob-badge">{{t $l "net_pending"}}</span>{{end}}{{end}}</td>
+<td><small class="ob-label">{{t $l "board_delivery"}}</small><span class="ob-badge" data-tone="{{$category}}">{{t $l (printf "home_%s" $category)}}</span></td>
+<td{{if $sample}} data-sort-number="{{$sample.Successful}}"{{end}}><small class="ob-label">{{t $l "board_attempts"}}</small>{{if $sample}}{{template "board_attempts" (dict "lang" $l "row" $sample)}}{{else}}—{{end}}</td>
+<td{{if $speed.In}} data-sort-number="{{$speed.In.GoodputBPS}}"{{else if $speed.Out}} data-sort-number="{{$speed.Out.GoodputBPS}}"{{end}}>
+<small class="ob-label">{{t $l "board_speed"}} · Mbps</small>{{if or $speed.In $speed.Out}}<span class="ob-speed" dir="ltr">
+{{with $speed.In}}<bdi data-rate="rx" title="{{.Sender}} → {{.Receiver}} · {{.Protocol}} · {{date .ReceivedAt}}">{{template "panel_icon" "down"}}{{qualityValue .GoodputBPS 0.000001 ""}}</bdi>{{end}}
+{{with $speed.Out}}<bdi data-rate="tx" title="{{.Sender}} → {{.Receiver}} · {{.Protocol}} · {{date .ReceivedAt}}">{{template "panel_icon" "up"}}{{qualityValue .GoodputBPS 0.000001 ""}}</bdi>{{end}}</span>
+{{with $speed.ReceivedAt}}<small dir="ltr">{{.UTC.Format "15:04:05 UTC"}}</small>{{end}}
+{{else if .Latest}}<small>{{t $l "ov_more"}}</small>{{else}}<small>{{t $l "board_speed_missing"}}</small>{{end}}</td>
+<td class="ob-more"><details class="path-evidence">{{template "board_summary" (dict "lang" $l "name" (or .Name .ID))}}<div class="ob-info">
+<div><bdi>{{or .Name .ID}}</bdi> · <bdi dir="ltr">{{.Kind}}:{{.ID}}</bdi>{{if .Engine}} · <bdi dir="ltr">{{.Engine}}</bdi>{{end}}{{if .Path}} · <bdi dir="ltr">{{.Path}}</bdi>{{end}}</div>
+<a data-status data-recorded href="{{connectionLink false .Kind .ID}}">{{t $l "ov_recorded"}} · {{if eq .State "running"}}{{t $l "ov_on"}}{{else}}{{t $l (printf "overview_lifecycle_%s" .State)}}{{end}}</a>
+{{template "connection_local_checks" (dict "lang" $l "evidence" .NativeEvidence)}}
+{{if .Issue}}{{template "path_issue" (dict "lang" $l "tile" .)}}{{else}}<span>{{t $l (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span>{{end}}
+<a class="pulse-history" href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}">{{t $l "qt_detail"}}</a>
+{{range .Samples}}<div><bdi>{{.Check.ID}}</bdi>{{if not .Check.ObservedAt.IsZero}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi>{{end}}
+{{if .Outcomes}}{{template "board_attempts" (dict "lang" $l "row" .)}}{{end}}</div>{{end}}
+{{if .Latest}}<div class="pulse-pair">{{template "pulse_speed" (dict "lang" $l "base" "/monitoring" "rows" .Latest)}}</div>{{end}}
+{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · Rx · {{if .Ingress}}{{overviewMbps .Ingress}} Mbps{{else}}{{t $l "ov_gap"}}{{end}} · Tx · {{if .Egress}}{{overviewMbps .Egress}} Mbps{{else}}{{t $l "ov_gap"}}{{end}}{{if not .ReceivedAt.IsZero}} · {{date .ReceivedAt}}{{end}}</div>{{end}}
+</div></details></td></tr>{{end}}
+</tbody></table></div>
+<details class="ob-key"><summary>{{t $l "ov_counts"}}</summary>
+<div class="ob-info">
+{{with $o.DeliveryIssues}}<span>{{t $l "ov_issues"}} <bdi>{{.}}</bdi></span>{{end}}
+<span>{{t $l "qt_responding"}} <bdi dir="ltr">{{$o.Responding}} / {{len $o.ConnectionPreview}}</bdi></span>
+<a href="/monitoring?view=quality">{{t $l "qt_title"}}</a>
+<div class="pulse-key"><span>{{t $l "qt_samples"}}</span><span class="pulse-state" data-signal="observed">{{t $l "qt_pass"}}</span><span class="pulse-state" data-signal="issue">{{t $l "path_result_issue"}}</span><span class="pulse-state" data-signal="unconfirmed">{{t $l "path_result_unconfirmed"}}</span><span class="pulse-state">{{t $l "unknown"}}</span></div>
+<small>{{t $l "ov_note"}} {{t $l "qt_recent_scope"}}</small>
+</div></details>
+{{else}}<p class="empty">{{t $l "no_operational_records"}}</p>{{end}}
+</div>
+{{end}}
+
+{{define "board_attempts"}}
+<div class="ob-attempts" title="{{.row.Check.ID}} · {{t .lang "qt_samples"}}"><span class="pulse-strip" dir="ltr">{{range .row.Outcomes}}<i data-outcome="{{.}}" aria-hidden="true"></i>{{end}}</span>
+<small aria-label="{{t .lang "qt_pass"}}"><bdi dir="ltr">{{.row.Successful}}/{{len .row.Outcomes}}</bdi></small></div>
+{{end}}
+
+{{define "board_services"}}
+{{$l:=.Lang}}{{$o:=.Ops.MonitoringOverview}}{{$services:=.BoardServices}}{{$ingress:=.ServiceSignals}}
+<div data-board="services" data-all="{{t $l "board_all_services"}}">
+<h2>{{t $l "nx_services"}}</h2>
+{{if $ingress}}<template data-status-options>{{template "regional_options" $}}</template>{{end}}
+<template data-extra-sort><option value="status">{{t $l "status"}}</option><option value="endpoints">{{t $l "nx_endpoints"}}</option><option value="bindings">{{t $l "nx_bindings"}}</option><option value="revision">{{t $l "record_revision"}}</option></template>
+{{if gt (countTotal $o.Services) (len $o.ServicePreview)}}<div class="ov-scope">{{printf (t $l "ov_scope") (len $o.ServicePreview) (countTotal $o.Services)}} <a href="/connectivity/services">{{t $l "nx_board_more"}}</a></div>{{end}}
+{{if $o.ServicePreview}}<div class="table-wrap" role="region" tabindex="0" aria-label="{{t $l "nx_services"}}"><table><thead><tr>
+<th data-sort-key="service">{{t $l "service_title"}}</th><th data-sort-key="port">{{t $l "board_port"}}</th>
+{{if $ingress}}<th data-sort-key="ping">{{t $l "external_iran"}}</th><th data-sort-key="ping-other">{{t $l "external_other"}}</th>{{end}}
+<th data-sort-key="tunnel">{{t $l "board_tunnel"}}</th><th data-sort-key="checked">{{t $l "board_last_check"}}</th><th aria-label="{{t $l "details"}}"></th>
+</tr></thead><tbody>
+{{range $o.ServicePreview}}{{$row:=index $services .ID}}{{$signals:=index $ingress .ID}}
+<tr data-state="{{if .Retired}}retired{{else}}active{{end}}" data-endpoints="{{.Endpoints}}" data-bindings="{{.Bindings}}" data-revision="{{.Revision}}">
+<td data-sort-text="{{.Name}}"><a class="nx-identity" href="{{serviceEditLink false .ID ""}}"><span class="ob-symbol" aria-hidden="true">{{template "panel_icon" "layers"}}</span>
+<span><strong title="{{.Name}}"><bdi>{{.Name}}</bdi></strong><small>{{if .Retired}}{{t $l "service_retired"}} · {{end}}{{if $row.Primary}}<bdi dir="ltr">{{$row.Primary.Address}}</bdi>{{else}}<bdi>{{.ID}}</bdi>{{end}}</small></span></a></td>
+<td{{if $row.Port}} data-sort-number="{{$row.Primary.Port}}"{{end}}><bdi dir="ltr">{{or $row.Port "—"}}</bdi></td>
+{{if $ingress}}{{template "board_regions" (dict "lang" $l "row" $signals)}}{{end}}
+<td><small class="ob-label">{{t $l "board_tunnel"}}</small>{{range $row.Tunnels}}<a class="ob-tunnel" title="{{t $l "board_shared"}}" href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a>{{else}}—{{end}}</td>
+<td{{if not $row.Last.IsZero}} data-sort-number="{{$row.Last.UnixMilli}}"{{end}}><small class="ob-label">{{t $l "board_last_check"}}</small>{{if $row.Last.IsZero}}—{{else}}<bdi dir="ltr" title="{{date $row.Last}}">{{$row.Last.UTC.Format "15:04:05 UTC"}}</bdi>{{end}}</td>
+<td class="ob-more"><details class="path-evidence">{{template "board_summary" (dict "lang" $l "name" .ID)}}<div class="ob-info">
+<div><bdi>{{.Name}}</bdi> · <bdi>{{.ID}}</bdi> · <span data-status>{{if .Retired}}{{t $l "service_retired"}}{{else}}{{t $l "service_catalog_active"}}{{end}}</span></div>
+<div>{{t $l "nx_endpoints"}} · {{.Endpoints}} · {{t $l "nx_bindings"}} · {{.Bindings}} · {{t $l "record_revision"}} · {{.Revision}}</div>
+{{range $row.Endpoints}}<div><bdi>{{.ID}}</bdi> · {{t $l (printf "service_role_%s" (or .Role "unspecified"))}} · <bdi dir="ltr">{{.Protocol}} · {{.Address}}{{if .Port}} · {{.Port}}{{end}}</bdi></div>{{end}}
+{{with $row.Tunnels}}<div>{{t $l "board_shared"}}{{range .}} · <bdi>{{.Name}} · {{.Kind}}:{{.ID}}</bdi>{{end}}</div>{{end}}
+{{if $ingress}}{{if not $row.Last.IsZero}}<div>{{t $l "board_last_check"}} · <bdi dir="ltr">{{date $row.Last}}</bdi></div>{{end}}
+{{template "board_region_detail" (dict "lang" $l "row" $signals)}}<small>{{t $l "board_host_ping"}}</small>{{end}}
+</div></details></td>
+</tr>{{end}}</tbody></table></div>
+{{else}}<p class="empty">{{t $l "no_operational_records"}}</p>{{end}}
+</div>
+{{end}}

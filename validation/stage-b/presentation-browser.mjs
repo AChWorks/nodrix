@@ -254,7 +254,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         await page.setViewportSize({width:1024,height:720});
         await page.goto(url("overview",lang));
         // Findings and the four summaries precede traffic and Check-Host.
-        // Detailed lifecycle evidence remains reachable below the board.
+        // Detailed lifecycle and operation evidence remain available in the footer.
         await page.setViewportSize({width:1440,height:900});
         const tiles=page.locator("[data-overview-connections] [data-lifecycle]");
         if (await tiles.count()!==2 || await tiles.first().getAttribute("href")!=="/connectivity/connections/group/fixture" ||
@@ -277,6 +277,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
         });
         if (!overview.weighted || !overview.inOrder || !overview.chartValues || overview.navGroups!==3 || overview.memoryMeters!==1 || overview.diskMeters!==1)
             failures.push({lang,issue:"overview evidence hierarchy",overview});
+        await page.locator("#ov-evidence").evaluate(el=>el.open=true);
         await page.locator(".chart-values summary").click();
         if (!await page.locator(".chart-values tbody tr").first().isVisible())
             failures.push({lang,issue:"chart keyboard-readable data equivalent"});
@@ -290,7 +291,8 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             await page.locator("[data-view="+view+"]").click();
             if (view==="fleet" && await exceptions.getAttribute("aria-pressed") !== "true")
                 failures.push({lang,issue:"node filter not restored"});
-            await page.locator(".ov-tools [data-clear]").click();
+            const clear=page.locator(".ov-tools [data-clear]");
+            if (await clear.isVisible()) await clear.click();
             if (await page.locator("[data-board="+view+"] .table-wrap").evaluate(el=>el.scrollWidth>el.clientWidth+1))
                 failures.push({lang,view,issue:"mobile overview table overflow"});
         }
@@ -1389,9 +1391,8 @@ export async function checkOverviewReturn(browser, base) {
                 else { await element.focus(); await element.press("Enter"); }
             };
             await act(page.locator("[data-view=connections]"));
-            const drawer = page.locator(".ov-tools details");
-            if (!await drawer.evaluate(x=>x.open)) await act(drawer.locator("summary"));
-            const width=size===2?390:768;
+            const drawer = page.locator(".ov-tools .pulse-search");
+            const width=size===2?390:720;
             await page.setViewportSize({width,height:840});
             const sort=drawer.locator("[data-board-sort]");
             const table=page.locator("[data-board=connections]");
@@ -1406,7 +1407,7 @@ export async function checkOverviewReturn(browser, base) {
             if (await heading.getAttribute("aria-sort")!=="descending" || await first.textContent()===ascending)
                 throw Error("card order did not reverse");
             await page.setViewportSize({width:1440,height:900});
-            if (await sort.isVisible() || !await heading.locator("button").isVisible())
+            if (!await heading.locator("button").isVisible())
                 throw Error("desktop sort unavailable");
             await page.setViewportSize({width,height:840});
             const name = "example-"+String(size).padStart(3,"0");
@@ -1414,8 +1415,9 @@ export async function checkOverviewReturn(browser, base) {
             await input.fill(name);
             await act(drawer.locator("[data-exceptions]"));
             const item = page.locator("[data-board=connections] tbody tr:visible");
-            if (await item.count()!==1 || !(await item.innerText()).includes("503")) throw Error("selection");
+            if (await item.count()!==1) throw Error("selection");
             await act(item.locator(".path-evidence summary"));
+            if (!(await item.innerText()).includes("503")) throw Error("missing response evidence");
             if (!await item.locator(".pulse-history").isVisible()) throw Error("expand");
             const link = item.locator(".path-symptom a");
             if (!(await link.getAttribute("href")).includes(name)) throw Error("link");
@@ -1427,7 +1429,7 @@ export async function checkOverviewReturn(browser, base) {
             await page.locator("[data-network-overview] .ov-tools").waitFor();
             if (await sort.inputValue()!=="-1" || await heading.getAttribute("aria-sort")!=="descending" ||
                 await input.inputValue()!==name || await item.count()!==1 ||
-                !await drawer.evaluate(x=>x.open) ||
+                !await drawer.isVisible() ||
                 await drawer.locator("[data-exceptions]").getAttribute("aria-pressed")!=="true" ||
                 await page.evaluate(()=>!window.samePanel || document.documentElement.scrollWidth>innerWidth+1))
                 throw Error("lost filter or overflow "+lang+size+touch);
@@ -1544,7 +1546,7 @@ export async function checkShellRefresh(browser, base) {
 }
 
 // Check both refresh and history with the two optional columns inserted or
-// removed. A saved index would restore Sample on the Ping or IPv4 header.
+// removed. A saved index must not retarget the sample-time sort.
 export async function checkOverviewColumnOrder(page,base) {
     for (const [lang,width] of [["en",1440],["fa",390]]) {
         await page.setViewportSize({width,height:900});
@@ -1561,22 +1563,20 @@ export async function checkOverviewColumnOrder(page,base) {
         try {
             await page.goto(url);
             const board=page.locator("[data-board=fleet]");
-            const sorted=board.locator('thead th[data-sort-key="sample"]');
             const positions=()=>board.locator("tbody tr td:first-child a").evaluateAll(as=>as.map(a=>a.href).join("|"));
             const drawer=page.locator(".ov-tools .pulse-search");
-            if (!await drawer.evaluate(el=>el.open)) await drawer.locator("summary").click();
             const sort=drawer.locator("[data-board-sort]");
-            const index=()=>sorted.evaluate(h=>h.cellIndex+1);
-            if (width===390) await sort.selectOption(String(-await index()));
-            else { await sorted.locator("button").click(); await sorted.locator("button").click(); }
+            if (width===390) await sort.selectOption("sample:desc");
+            else await drawer.locator("[data-board-filter]").selectOption("sort:sample:desc");
             const initial=await positions();
             const verify=async ()=>{
                 await page.waitForFunction(full=>{
                     const table=document.querySelector("[data-board=fleet] table");
-                    return table && ["ping","ipv4"].every(key=>!!table.querySelector('[data-sort-key="'+key+'"]')===full)
+                    return table && !!table.querySelector('[data-sort-key="ping"]')===full &&
+                        !!document.querySelector('[data-board-sort] option[value="ipv4:asc"]')===full
                         && !document.querySelector("[data-refresh][aria-busy=true]");
                 },current==="full");
-                if (await sorted.getAttribute("aria-sort")!=="descending" || await sort.inputValue()!==String(-await index()) ||
+                if (await sort.inputValue()!=="sample:desc" || await board.locator("th[aria-sort]").count() ||
                     await positions()!==initial || !initial.includes("|")) throw Error("Sample sort moved: "+[lang,current]);
             };
             await verify();
@@ -1597,7 +1597,6 @@ export async function checkOverviewColumnOrder(page,base) {
             await verify();
             const ping=board.locator('th[data-sort-key="ping"]');
             if (width===390) {
-                if (!await drawer.evaluate(el=>el.open)) await drawer.locator("summary").click();
                 await sort.selectOption(String(await ping.evaluate(h=>h.cellIndex+1)));
             } else await ping.locator("button").click();
             if (await ping.getAttribute("aria-sort")!=="ascending") throw Error("Ping sort unavailable");
@@ -1620,11 +1619,10 @@ export async function checkOverviewRateOrder(page,base) {
         await page.locator("[data-view=fleet]").click();
         const board=page.locator("[data-board=fleet]");
         const drawer=page.locator(".ov-tools .pulse-search");
-        if (width===390 && !await drawer.evaluate(el=>el.open)) await drawer.locator("summary").click();
         const rows=board.locator("tbody tr:visible");
         const verify=async (column,ids)=>{
             const visible=await rows.locator("td:first-child strong").allTextContents();
-            const rates=await rows.locator("td:nth-child("+column+")").allTextContents();
+            const rates=await rows.locator(column===6?"td:nth-child(6) [data-rate=rx]":"td:nth-child(6) [data-rate=tx]").allTextContents();
             if (ids.some((id,i)=>visible[i]!=="example-"+String(id).padStart(3,"0")) ||
                 !rates.slice(5).every(value=>value.trim()==="—"))
                 throw Error("Unexpected rate order "+[lang,width,column,visible,rates].join(" "));
@@ -1632,7 +1630,12 @@ export async function checkOverviewRateOrder(page,base) {
         for (const column of [6,7]) {
             const asc=column===6?[2,5,6,9,217]:[217,9,6,5,2];
             for (const sign of [1,-1]) {
-                if (width===390) await drawer.locator("[data-board-sort]").selectOption(String(sign*column));
+                if (column===7) {
+                    const value=sign===1?"tx:asc":"tx:desc";
+                    if (width===390) await drawer.locator("[data-board-sort]").selectOption(value);
+                    else await drawer.locator("[data-board-filter]").selectOption("sort:"+value);
+                }
+                else if (width===390) await drawer.locator("[data-board-sort]").selectOption(String(sign*column));
                 else await board.locator("thead th").nth(column-1).locator("button").click();
                 await verify(column,sign===1?asc:[...asc].reverse());
             }
@@ -1654,7 +1657,6 @@ export async function checkOverviewDensity(page, base) {
         for (const tab of ["fleet","connections"]) {
             await page.locator("[data-view="+tab+"]").click();
             const tools = page.locator(".ov-tools .pulse-search");
-            if (!await tools.evaluate(e => e.open)) await tools.locator("summary").click();
             await tools.locator("input[type=search]").fill(country);
             const visible = page.locator("[data-board="+tab+"] tbody tr:visible");
             if (await visible.count() !== 1 || !(await visible.innerText()).includes("example-217"))

@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/assets/panel.css">
 {{range connectionOptions "inventory" "monitor" "admin"}}<link rel="stylesheet" href="/assets/{{.}}.css">
 <script src="/assets/{{.}}.js" defer></script>
+{{end}}{{range connectionOptions "overview" "overview_board" "overview_charts"}}<link rel="stylesheet" href="/assets/{{.}}.css">
 {{end}}<script src="/assets/panel.js" defer></script>
 </head>
 <body{{if .ReadNavigation}} data-panel-view="{{if .Human}}human{{else if .Offline}}offline{{else}}owner{{end}}" data-nav-loading="{{t .Lang "nav_loading"}}" data-nav-error="{{t .Lang "nav_error"}}" data-nav-retry="{{t .Lang "nav_retry"}}" data-nav-discard="{{t .Lang "nav_discard"}}" data-nav-restore-error="{{t .Lang "nav_restore_error"}}" data-nav-restore-missing="{{t .Lang "nav_restore_missing"}}"{{end}}>

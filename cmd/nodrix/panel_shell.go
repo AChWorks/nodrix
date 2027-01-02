@@ -161,33 +161,29 @@ func overviewSignal(lang, signal string) regionCell {
 	return regionCell{panelText(lang, "path_result_"+signal), signal, mark}
 }
 
-// A column describes one public destination, never an observer or a
-// whole node. A stale success is not a current reachability observation.
-func (v panelPage) OverviewColumns(kind string) []checkColumn {
-	if v.Human || v.Offline || v.Ops == nil || v.Ops.Automatic == nil {
-		return nil
-	}
-	var out []checkColumn
-	for i, t := range v.Ops.Automatic.Targets {
-		if t.Method != kind {
-			continue
-		}
-		out = append(out, targetColumn(v.Lang, i, t))
-	}
-	return out
-}
-
-func (v panelPage) OverviewPingCount() int {
-	successful := 0
-	for _, t := range v.OverviewColumns("ping") {
-		if t.Iran.Class == "observed" {
-			successful++
-		}
-	}
-	return successful
-}
-
 var panelShellMessages = map[string][2]string{
+	"ov_chart_help":        {"About these rates", "دربارهٔ نرخ ترافیک"},
+	"ov_chart_scope":       {"Current inbound and outbound rates sum node interfaces, excluding loopback. Both ends can report the same traffic. The chart uses receipt minutes in UTC and shows each minute’s reporting node count. Lines stop at missing samples and changes in that count. The same count can include different nodes.", "نرخ فعلی ورودی و خروجی از مجموع رابط‌های نودها به‌جز loopback محاسبه می‌شود. ممکن است هر دو سر ارتباط یک ترافیک را گزارش کنند. زمان نمودار بر پایهٔ دقیقهٔ دریافت به وقت UTC است. خط در نبود نمونه یا تغییر تعداد نودهای گزارش‌دهنده قطع می‌شود. تعداد یکسان به معنی یکسان بودن نودها نیست."},
+	"ov_chart_minute":      {"Traffic by minute", "ترافیک در هر دقیقه"},
+	"ov_chart_in":          {"Inbound", "ورودی"},
+	"ov_chart_out":         {"Outbound", "خروجی"},
+	"ov_chart_gap":         {"No data", "بدون داده"},
+	"ov_check_help":        {"Observation methods", "روش‌های بررسی"},
+	"ov_check_scope":       {"Each column compares Iran and other locations for one target, method and run. Totals include all targets on this tab. A service Ping checks its ingress host only, including for UDP. It does not test a service port.", "هر ستون نتایج ایران و سایر نقاط را برای یک مقصد، روش و نوبت بررسی مقایسه می‌کند. آمار همهٔ مقصدهای این زبانه را در بر می‌گیرد. پینگ سرویس، از جمله برای UDP، فقط دسترسی به میزبان ورودی را می‌سنجد و پورت سرویس را آزمایش نمی‌کند."},
+	"ov_check_nodes":       {"Node IPs", "نودها"},
+	"ov_check_other":       {"Other", "سایر نقاط"},
+	"ov_check_latest":      {"Latest", "آخرین بررسی"},
+	"ov_check_every":       {"Every", "هر"},
+	"ov_check_switch":      {"Switch region totals", "تغییر منطقهٔ آمار"},
+	"ov_check_observed":    {"Reply", "موفق"},
+	"ov_check_issue":       {"Issue", "خطا"},
+	"ov_check_mixed":       {"Mixed", "متفاوت"},
+	"ov_check_unconfirmed": {"Unconfirmed", "تأییدنشده"},
+	"ov_check_stale":       {"Stale", "قدیمی"},
+	"ov_check_unmeasured":  {"No data", "بی‌داده"},
+	"ov_check_no_nodes":    {"No eligible public node IPs.", "برای نودها IP عمومی قابل بررسی وجود ندارد."},
+	"ov_check_no_services": {"No eligible public service addresses.", "برای ورودی سرویس‌ها نشانی عمومی قابل بررسی وجود ندارد."},
+
 	"nx_expand_tabs":    {"Show all tabs", "نمایش همهٔ زبانه‌ها"},
 	"nx_collapse_tabs":  {"Collapse tabs", "جمع کردن زبانه‌ها"},
 	"nx_one_node":       {"node", "نود"},

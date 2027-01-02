@@ -1,117 +1,95 @@
 {{define "network_overview"}}
 <div data-network-overview>
 <div class="page-head section-head">
-<div class="nx-title"><h1>{{t .Lang "nx_overview"}}</h1>{{template "ops_asof" .}}</div>
+<div class="nx-title"><h1>{{t .Lang "nx_overview"}}</h1>
+{{if and .Error .Ops.QueryAttempt}}<p class="sub">{{t .Lang "attempted_filters"}} <bdi>{{.Ops.QueryAttempt}}</bdi></p>{{end}}
+{{if not .Ops.AsOf.IsZero}}<small title="{{t .Lang "as_of"}} · {{date .Ops.AsOf}}">{{template "panel_icon" "clock"}}<time data-ov-time datetime="{{.Ops.AsOf.UTC.Format "2006-01-02T15:04:05Z"}}"><bdi>{{date .Ops.AsOf}}</bdi></time></small>{{end}}</div>
 <div class="context-actions">
-<details class="nx-menu" id="customize-overview"><summary aria-label="{{t .Lang "nx_tools"}}" title="{{t .Lang "nx_tools"}}">{{template "panel_icon" "sliders"}}</summary>
-<div>
-<button type="button" data-auto hidden><span>{{template "panel_icon" "pause"}}{{t .Lang "ov_pause"}}</span><span hidden>{{template "panel_icon" "play"}}{{t .Lang "ov_resume"}}</span></button>
-<button type="button" data-refresh hidden>{{template "panel_icon" "refresh"}}{{t .Lang "ov_refresh"}}</button>
-{{range connectionOptions "traffic" "check" "directory"}}<label hidden><input type="checkbox" checked data-widget="{{.}}">{{t $.Lang (printf "nx_%s" .)}}</label>{{end}}
-<a href="#automatic-checks">{{t .Lang "auto_schedule"}}</a>
-</div></details>
+<details id="customize-overview" class="nx-menu"><summary aria-label="{{t .Lang "home_customize"}}" title="{{t .Lang "home_customize"}}">{{template "panel_icon" "sliders"}}</summary>
+<div class="ov-sheet">
+<div class="ov-heading"><h2>{{t .Lang "home_customize"}}</h2>
+<button type="button" data-auto hidden><span title="{{t .Lang "ov_pause"}}">{{template "panel_icon" "pause"}}<span class="sr-only">{{t .Lang "ov_pause"}}</span></span><span title="{{t .Lang "ov_resume"}}" hidden>{{template "panel_icon" "play"}}<span class="sr-only">{{t .Lang "ov_resume"}}</span></span></button>
+<button type="button" data-refresh hidden title="{{t .Lang "ov_refresh"}}" aria-label="{{t .Lang "ov_refresh"}}">{{template "panel_icon" "refresh"}}</button>
+{{template "ov_close" .Lang}}</div>
+<div class="ov-body">
+<p class="ov-note" data-layout-only hidden>{{template "ov_info" .}}{{t .Lang "home_customize_note"}}</p>
+<div data-ov-order hidden>
+{{range connectionOptions "charts" "board" "recent"}}<div class="ov-widget">
+<label><input type="checkbox" checked data-widget="{{.}}">{{t $.Lang (printf "home_%s" .)}}</label>
+{{range connectionOptions "up" "down"}}<button type="button" data-move="{{.}}" title="{{t $.Lang (printf "home_%s" .)}}" aria-label="{{t $.Lang (printf "home_%s" .)}}">{{template "panel_icon" .}}</button>{{end}}
+</div>{{end}}</div>
+<div class="ov-actions" data-layout-only hidden><button type="button" data-reset-layout>{{t .Lang "home_reset"}}</button><button class="primary" type="button" data-ov-close>{{t .Lang "home_done"}}</button></div>
+<noscript><a href="#automatic-checks">{{t .Lang "auto_schedule"}}</a> · <a href="#ov-evidence">{{t .Lang "ov_more"}}</a></noscript>
+</div></div></details>
 <details class="nx-menu nx-create"><summary>{{template "panel_icon" "add"}}{{t .Lang "nx_create"}}{{template "panel_icon" "chevron-down"}}</summary>
-<div><a href="/node-onboarding">{{t .Lang "node_add"}}</a>
-<a href="/connectivity/connections/new">{{t .Lang "nx_tunnel_new"}}</a>
-<a href="/connectivity/services/edit">{{t .Lang "nx_service_new"}}</a>
-<a href="/operations/new?node=">{{t .Lang "nx_op_new"}}</a></div></details>
+<div class="ov-sheet"><div class="ov-heading"><h2>{{t .Lang "nx_create"}}</h2>{{template "ov_close" .Lang}}</div>
+<div class="ov-body">
+{{template "ov_create_link" (dict "lang" .Lang "link" "/node-onboarding" "icon" "nodes" "title" "node_add" "hint" "home_new_node")}}
+{{template "ov_create_link" (dict "lang" .Lang "link" "/connectivity/connections/new" "icon" "connectivity" "title" "home_tunnel" "hint" "home_new_tunnel")}}
+{{template "ov_create_link" (dict "lang" .Lang "link" "/connectivity/services/edit" "icon" "layers" "title" "home_service" "hint" "home_new_service")}}
+{{template "ov_create_link" (dict "lang" .Lang "link" "/connectivity/path-qualification/new" "icon" "gauge" "title" "home_test" "hint" "home_new_test")}}
+</div></div></details>
 </div></div>
 <p role="status" data-retry hidden>{{t .Lang "ov_retry"}}</p>
-{{with .Ops.MonitoringOverview}}{{$o:=.}}
+{{with .Ops.MonitoringOverview}}{{$o:=.}}{{$d:=overviewDelivery .ConnectionPreview}}
 {{if or .RecordedFindings .DeliveryIssues}}
 <section class="overview-signal" data-overview-findings>
-{{template "panel_icon" "alert"}}<div>
-{{if .DeliveryIssues}}<strong>{{t $.Lang "nx_issue_count"}} · {{.DeliveryIssues}}</strong>
-{{range .ConnectionPreview}}{{if or .Issue (eq .Delivery "issue")}}
-<a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi>{{with .Issue}} · {{t $.Lang .State}}{{with .HTTPStatus}} · HTTP {{.}}{{end}}{{end}}</a>
-{{break}}{{end}}{{end}}{{end}}
+<span class="ov-symbol">{{template "panel_icon" "alert"}}</span>
+<div>{{if .DeliveryIssues}}{{range .ConnectionPreview}}{{if eq .DeliveryCategory "failed"}}
+<a href="{{connectionLink false .Kind .ID}}"><strong>{{t $.Lang "home_failure_on"}} <bdi>{{or .Name .ID}}</bdi></strong></a>
+<small>{{if .LocalReady}}{{t $.Lang "home_local"}}{{else}}{{t $.Lang "home_notready"}}{{end}}{{with .Issue}} · <bdi>{{.Kind}}</bdi> {{t $.Lang .State}}{{with .HTTPStatus}} · HTTP {{.}}{{end}}{{end}}</small>
+{{break}}{{end}}{{end}}{{else}}
+<strong>{{t $.Lang "nx_active_issues"}} · {{.RecordedFindings}}</strong>
 {{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL false .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
-</div><a class="nx-count" href="/monitoring?view=incidents&amp;state=active">{{t $.Lang "nx_active_issues"}} ({{.RecordedFindings}})</a>
+{{end}}</div>
+{{if .RecordedFindings}}<a class="nx-count" href="/monitoring?view=incidents&amp;state=active">{{t $.Lang "home_all_alerts"}} ({{.RecordedFindings}})</a>
+{{else}}<a class="nx-count" href="/monitoring?view=quality">{{t $.Lang "nx_issue_count"}} ({{.DeliveryIssues}})</a>{{end}}
 <a class="button" href="{{if .DeliveryIssues}}/monitoring?view=quality{{else}}/monitoring?view=incidents&amp;state=active{{end}}">{{t $.Lang "nx_investigate"}}{{template "panel_icon" "arrow-right"}}</a>
 </section>
 {{end}}
+{{$contacts:=countTotal .Contacts}}{{$ping:=$.OverviewIranCounts}}
 <section class="nx-stats" aria-label="{{t $.Lang "nx_overview"}}">
-<a href="/monitoring" data-overview-stat="nodes"><span>{{template "panel_icon" "nodes"}}{{t $.Lang "nx_management_kpi"}}{{template "panel_icon" "chevron-right"}}</span><bdi dir="ltr">{{if countTotal .Contacts}}<strong>{{countState .Contacts "recent"}}</strong> / {{countTotal .Contacts}}{{else}}—{{end}}</bdi></a>
-<a href="/connectivity/connections?state=active" data-overview-stat="tunnels"><span>{{template "panel_icon" "connectivity"}}{{t $.Lang "nx_running"}}{{template "panel_icon" "chevron-right"}}</span><bdi dir="ltr">{{if countTotal .Connections}}<strong>{{countState .ConnectionLifecycle "running"}}</strong> / {{countTotal .Connections}}{{else}}—{{end}}</bdi></a>
-<a href="/monitoring?view=quality" data-overview-stat="delivery"><span>{{template "panel_icon" "monitoring"}}{{t $.Lang "nx_delivery"}}{{template "panel_icon" "chevron-right"}}</span>
-{{if .ConnectionPreview}}<bdi dir="ltr"><strong>{{.Responding}}</strong> / {{len .ConnectionPreview}}</bdi><small>{{t $.Lang "nx_preview"}}</small>{{else}}<small>{{t $.Lang "path_result_unmeasured"}}</small>{{end}}</a>
-<a href="/monitoring?view=observers" data-overview-stat="ping"><span>{{template "panel_icon" "globe"}}{{t $.Lang "nx_ping"}}{{template "panel_icon" "chevron-right"}}</span>
-{{with $.OverviewColumns "ping"}}<bdi dir="ltr"><strong>{{$.OverviewPingCount}}</strong> / {{len .}}</bdi>{{else}}<small>{{t $.Lang "path_result_unmeasured"}}</small>{{end}}</a>
+<a href="/monitoring" data-overview-stat="nodes">
+<span>{{template "panel_icon" "nodes"}}{{t $.Lang "home_contact"}}{{template "panel_icon" "chevron-right"}}</span>
+<div>{{template "ov_number" (dict "n" (countState .Contacts "recent") "total" $contacts)}}{{if $contacts}}<small{{if eq (countState .Contacts "recent") $contacts}} class="ov-calm"{{end}}>{{countState .Contacts "stale"}} {{t $.Lang "home_old"}}{{with countState .Contacts "unknown"}}{{t $.Lang "home_sep"}}{{.}} {{t $.Lang "home_missing"}}{{end}}</small>{{end}}</div></a>
+<a href="/connectivity/connections?state=active" data-overview-stat="tunnels">
+<span>{{template "panel_icon" "connectivity"}}{{t $.Lang "home_ready"}}{{template "panel_icon" "chevron-right"}}</span>
+<div>{{template "ov_number" (dict "n" $d.Ready "total" $d.Total)}}{{if $d.Total}}<small{{if not $d.NotReady}} class="ov-calm"{{end}}>{{$d.NotReady}} {{t $.Lang "home_unconfirmed"}}</small>{{end}}</div></a>
+<a href="/monitoring?view=quality" data-overview-stat="delivery">
+<span>{{template "panel_icon" "monitoring"}}{{t $.Lang "home_success"}}{{template "panel_icon" "chevron-right"}}</span>
+<div>{{template "ov_number" (dict "n" $d.Healthy "total" $d.Total)}}{{if $d.Total}}<small{{if not (or $d.Failed $d.Degraded)}} class="ov-calm"{{end}}>{{$d.Failed}} {{t $.Lang "home_failure"}}{{t $.Lang "home_sep"}}{{$d.Degraded}} {{t $.Lang "home_unstable"}}</small>{{end}}</div></a>
+<a href="/monitoring?view=observers" data-overview-stat="ping">
+<span><i aria-hidden="true">{{($.CountryPlace "IR").Flag}}</i>{{t $.Lang "nx_ping"}}{{template "panel_icon" "chevron-right"}}</span>
+<div>{{if $ping.Total}}{{template "ov_number" (dict "n" $ping.Observed "total" $ping.Total)}}<small{{if eq $ping.Observed $ping.Total}} class="ov-calm"{{end}}>{{$ping.Review}} {{t $.Lang "home_review"}}{{t $.Lang "home_sep"}}{{$ping.Unknown}} {{t $.Lang "home_missing"}}</small>{{else}}<small class="ov-calm">{{t $.Lang "path_result_unmeasured"}}</small>{{end}}</div></a>
 </section>
 <div class="nx-widgets">
 {{template "traffic_card" (dict "Lang" $.Lang "overview" true "traffic" .Traffic "at" .AsOf "total" (countTotal .Contacts) "preview" (len .Fleet.Nodes.Items))}}
 {{template "automatic_checks" (dict "page" $ "overview" true)}}
 </div>
-<section class="card ov-board">
-<div class="ov-tools" hidden><div class="ov-switch">
-<button type="button" data-view="fleet">{{template "panel_icon" "nodes"}}{{t $.Lang "nx_nodes"}} <bdi>{{countTotal .Contacts}}</bdi></button>
-<button type="button" data-view="connections">{{template "panel_icon" "connectivity"}}{{t $.Lang "nx_tunnels"}} <bdi>{{countTotal .Connections}}</bdi></button>
-<button type="button" data-view="services">{{template "panel_icon" "layers"}}{{t $.Lang "nx_services"}} <bdi>{{countTotal .Services}}</bdi></button>
+{{template "overview_board" $}}
+<div class="ov-bottom">
+<section class="card ov-health" id="delivery">
+<div class="ov-heading"><h2>{{t $.Lang "home_health"}}</h2>
+<details class="nx-menu ov-meaning"><summary aria-label="{{t $.Lang "home_title"}}" title="{{t $.Lang "home_title"}}">{{template "ov_info" .}}</summary>
+<div class="ov-sheet"><div class="ov-heading"><h2>{{t $.Lang "home_health"}}</h2>{{template "ov_close" $.Lang}}</div>
+<div class="ov-body"><p>{{t $.Lang "home_help"}}</p>
+{{range $d.States}}<a class="ov-item" data-state-jump="{{.Key}}" href="/monitoring?view=quality"><i class="ov-swatch" data-tone="{{.Key}}"></i><span>{{t $.Lang (printf "home_%s" .Key)}}<small>{{t $.Lang (printf "home_def_%s" .Key)}}</small></span>{{template "panel_icon" "chevron-right"}}</a>{{end}}</div></div></details>
+<a href="/connectivity/connections?state=active" data-state-jump="">{{t $.Lang "nx_tunnels"}}{{template "panel_icon" "chevron-right"}}</a></div>
+<div class="ov-gauge">
+<a class="ov-ring" href="/connectivity/connections?state=active" data-state-jump="" aria-label="{{t $.Lang "home_open_all"}} · {{$d.Total}}">
+<svg aria-hidden="true" viewBox="0 0 120 120" fill="none" stroke-width="12"><g transform="rotate(-90 60 60)">
+{{if not $d.Total}}<circle cx="60" cy="60" r="51" stroke="var(--line)"/>{{end}}
+{{range $d.States}}{{if .Count}}<circle cx="60" cy="60" r="51" pathLength="100" data-tone="{{.Key}}" stroke="currentColor" stroke-dasharray="{{.Stroke}}" stroke-dashoffset="{{.Offset}}"/>{{end}}{{end}}
+</g></svg>
+<span><strong>{{$d.Total}}</strong><small>{{t $.Lang "nx_tunnels"}}</small></span></a>
+<div class="ov-legend-list">{{range $d.States}}
+<a href="/monitoring?view=quality" data-state-jump="{{.Key}}"><i class="ov-swatch" data-tone="{{.Key}}"></i>{{t $.Lang (printf "home_%s" .Key)}}<b>{{.Count}}</b></a>{{end}}</div>
 </div>
-<details class="pulse-search"><summary>{{t $.Lang "qt_search"}}</summary><div class="ov-controls">
-<input type="search" aria-label="{{t $.Lang "ov_search"}}" placeholder="{{t $.Lang "ov_search"}}">
-<span class="select-control"><select aria-label="{{t $.Lang "status"}}"><option value="">{{t $.Lang "ov_filter"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>
-<button type="button" data-exceptions aria-pressed="false">{{t $.Lang "ov_except"}}</button>
-<span class="select-control ov-sort"><select data-board-sort aria-label="{{t $.Lang "nx_sort"}}" data-asc="{{t $.Lang "nx_ascending"}}" data-desc="{{t $.Lang "nx_descending"}}"><option value="" disabled>{{t $.Lang "nx_sort"}}</option></select>{{template "panel_icon" "chevron-down"}}</span>
-<label class="ov-window"><select data-window aria-label="{{t $.Lang "nx_rows"}}">{{range connectionOptions "10" "30" "50" "100"}}<option value="{{.}}">{{.}} {{t $.Lang "nx_rows"}}</option>{{end}}</select></label>
-<output dir="ltr"></output><button type="button" data-clear>{{t $.Lang "ov_clear"}}</button></div></details></div>
-<div data-board="connections">
-<div class="section-head"><h2>{{t $.Lang "qt_overview"}}</h2>
-{{with .DeliveryIssues}}<span class="pulse-state" data-signal="issue">{{t $.Lang "ov_issues"}} <bdi>{{.}}</bdi></span>{{end}}
-{{if .ConnectionPreview}}<span class="pulse-state" data-signal="{{if eq .Responding (len .ConnectionPreview)}}observed{{else}}unconfirmed{{end}}">{{t $.Lang "qt_responding"}} <bdi dir="ltr">{{.Responding}} / {{len .ConnectionPreview}}</bdi></span>{{end}}<a class="pulse-link" href="/monitoring?view=quality">{{t $.Lang "qt_title"}} {{template "panel_icon" "chevron-right"}}</a></div>
-{{if gt (countTotal .Connections) (len .ConnectionPreview)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .ConnectionPreview) (countTotal .Connections)}} <a href="/connectivity/connections?state=active">{{t $.Lang "ov_all"}}</a></div>{{end}}
-{{$nodeTerms:=$.OverviewNodeTerms}}
-{{if .ConnectionPreview}}<div class="table-wrap"><table><thead><tr>
-<th data-sort-key="tunnel">{{t $.Lang "ov_tunnel"}}</th><th data-sort-key="delivery">{{t $.Lang "ov_delivery"}}</th><th data-sort-key="measured">{{t $.Lang "qt_measured"}}</th><th data-sort-key="evidence">{{t $.Lang "ov_evidence"}}</th>
-</tr></thead><tbody>{{range .ConnectionPreview}}
-<tr data-search="{{range .BoardNodes}}{{index $nodeTerms .}} {{end}}" data-state="{{.State}}" data-delivery="{{.Delivery}}" data-local-ready="{{.LocalReady}}"><td><a href="{{connectionLink false .Kind .ID}}"><bdi>{{or .Name .ID}}</bdi></a><small class="pulse-meta"><bdi>{{.Engine}}</bdi> · <bdi dir="ltr">{{.Path}}</bdi></small></td>
-<td>{{if .Issue}}{{template "path_issue" (dict "lang" $.Lang "tile" .)}}{{else}}<span class="pulse-state" data-signal="{{.Delivery}}">{{t $.Lang (printf "path_result_%s" (or .Delivery "unmeasured"))}}</span>{{end}}</td>
-<td><div class="pulse-pair">{{template "pulse_speed" (dict "lang" $.Lang "base" "/monitoring" "rows" .Latest)}}</div></td>
-<td>{{with $checks:=.Samples}}{{range .}}{{if .Outcomes}}
-<div class="nx-attempts"><span class="pulse-strip" dir="ltr" title="{{.Check.ID}} · {{t $.Lang "qt_samples"}}">{{range .Outcomes}}<i data-outcome="{{.}}" aria-hidden="true"></i>{{end}}</span>
-<small><bdi dir="ltr">{{.Successful}} / {{len .Outcomes}}</bdi> {{t $.Lang "qt_pass"}}{{if gt (len $checks) 1}} · <bdi>{{.Check.ID}}</bdi>{{end}}</small></div>
-{{end}}{{end}}{{end}}<details class="path-evidence"><summary>{{t $.Lang "qt_stability"}} · {{t $.Lang "ov_evidence"}}</summary>
-<bdi dir="ltr">{{.Kind}}:{{.ID}}</bdi>
-<a class="pulse-history" href="/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}" title="{{t $.Lang "qt_detail"}} · {{or .Name .ID}}">{{range .Samples}}
-<small><bdi>{{.Check.ID}}</bdi>{{if not .Check.ObservedAt.IsZero}} · <bdi dir="ltr">{{date .Check.ObservedAt}}</bdi>{{end}}</small>
-{{else}}{{t $.Lang "qt_detail"}}{{end}}</a>{{if .Traffic}}<div>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · Rx · {{if .Ingress}}{{overviewMbps .Ingress}} Mbps{{else}}{{t $.Lang "ov_gap"}}{{end}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</div><div>{{range .Traffic}}<div dir="ltr"><bdi>{{.Node}} · {{.Resource}}</bdi> · Tx · {{if .Egress}}{{overviewMbps .Egress}} Mbps{{else}}{{t $.Lang "ov_gap"}}{{end}}{{if not .ReceivedAt.IsZero}}<small>{{date .ReceivedAt}}</small>{{end}}</div>{{else}}—{{end}}</div>{{end}}
-{{template "connection_local_checks" (dict "lang" $.Lang "evidence" .NativeEvidence)}}<small class="pulse-meta"><a data-recorded href="{{connectionLink false .Kind .ID}}">{{t $.Lang "ov_recorded"}} · {{if eq .State "running"}}{{t $.Lang "ov_on"}}{{else}}{{t $.Lang (printf "overview_lifecycle_%s" .State)}}{{end}}</a></small>
-</details></td></tr>{{end}}
-</tbody></table></div><div class="pulse-key"><span>{{t $.Lang "qt_samples"}}</span><span class="pulse-state" data-signal="observed">{{t $.Lang "qt_pass"}}</span><span class="pulse-state" data-signal="issue">{{t $.Lang "path_result_issue"}}</span><span class="pulse-state" data-signal="unconfirmed">{{t $.Lang "path_result_unconfirmed"}}</span><span class="pulse-state">{{t $.Lang "unknown"}}</span></div>
-<small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
-<div data-board="fleet" data-overview-capacity>
-{{$pings:=$.NodePings}}
-<template data-status-options><option value="load">{{t $.Lang "nx_load_title"}}</option>{{if $pings}}{{template "regional_options" $}}{{end}}</template>
-{{if gt (countTotal .Contacts) (len .Fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .Fleet.Nodes.Items) (countTotal .Contacts)}} <a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></div>{{end}}
-{{$fleet:=.Fleet}}{{$ipv4:=false}}
-{{range .Fleet.Nodes.Items}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
-{{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
-<th data-sort-key="node">{{t $.Lang "node"}}</th><th data-sort-key="status">{{t $.Lang "status"}}</th><th data-sort-key="cpu">CPU</th><th data-sort-key="ram">RAM</th><th data-sort-key="disk">{{t $.Lang "ov_disk"}}</th><th data-sort-key="rx" dir="ltr">Rx · Mbps</th><th data-sort-key="tx" dir="ltr">Tx · Mbps</th>{{if $pings}}<th data-sort-key="ping">{{t $.Lang "external_iran"}}</th><th data-sort-key="ping-other">{{t $.Lang "external_other"}}</th>{{end}}<th data-sort-key="sample">{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th data-sort-key="ipv4">IPv4</th>{{end}}</tr></thead><tbody>
-{{range .Fleet.Nodes.Items}}{{$rate:=index $o.NodeRates .Node}}{{$res:=index $fleet.Resources .Node}}
-{{$contact:=nodeContact . $fleet.Nodes.Epoch $fleet.Nodes.AsOf}}
-<tr data-state="{{$contact}}" data-search="{{index $nodeTerms .Node}}"><td><a href="/monitoring?node={{.Node}}">{{template "inventory_identity" (dict "page" $ "node" .)}}</a></td>
-<td><span class="status s-{{$contact}}" {{if $contact}}title="{{t $.Lang (printf "node_contact_%s" $contact)}}"{{end}}>{{if $contact}}{{t $.Lang (printf "monitoring_contact_%s" $contact)}}{{else}}{{t $.Lang "unknown"}}{{end}}</span></td>
-<td>{{with $rate}}{{percent .CPU}}{{if ne .CPU nil}} <meter aria-label="CPU" min="0" max="1" value="{{.CPU}}"></meter>{{end}}{{else}}—{{end}}</td>
-{{if and $res $res.Capacity $res.Fresh}}<td data-memory>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
-<td data-disk>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
-{{template "fleet_rates" $rate}}
-{{if $pings}}{{template "regional_signals" (dict "lang" $.Lang "row" (index $pings .Node))}}{{end}}
-<td class="ov-sample">{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
-{{if $ipv4}}<td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}
-</tbody></table></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}
-</div>
-<div data-board="services">
-{{$ingress:=$.ServiceSignals}}
-{{if $ingress}}<template data-status-options>{{template "regional_options" $}}</template>{{end}}
-{{if gt (countTotal .Services) (len .ServicePreview)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .ServicePreview) (countTotal .Services)}} <a href="/connectivity/services">{{t $.Lang "nx_board_more"}}</a></div>{{end}}
-{{if .ServicePreview}}<div class="table-wrap"><table><thead><tr><th data-sort-key="service">{{t $.Lang "service_title"}}</th><th data-sort-key="status">{{t $.Lang "status"}}</th><th data-sort-key="endpoints">{{t $.Lang "nx_endpoints"}}</th><th data-sort-key="bindings">{{t $.Lang "nx_bindings"}}</th><th data-sort-key="revision">{{t $.Lang "record_revision"}}</th>{{if $ingress}}<th data-sort-key="ping">{{t $.Lang "external_iran"}}</th><th data-sort-key="ping-other">{{t $.Lang "external_other"}}</th>{{end}}</tr></thead><tbody>
-{{range .ServicePreview}}<tr data-state="{{if .Retired}}retired{{else}}active{{end}}"><td><a href="{{serviceEditLink false .ID ""}}"><bdi>{{.Name}}</bdi></a><small><bdi>{{.ID}}</bdi></small></td><td><span class="status">{{if .Retired}}{{t $.Lang "service_retired"}}{{else}}{{t $.Lang "service_catalog_active"}}{{end}}</span></td><td>{{.Endpoints}}</td><td>{{.Bindings}}</td><td>{{.Revision}}</td>{{if $ingress}}{{template "regional_signals" (dict "lang" $.Lang "row" (index $ingress .ID))}}{{end}}</tr>{{end}}
-</tbody></table></div>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}
-</div><p hidden data-empty class="empty">{{t $.Lang "ov_empty"}}</p>
-<div data-board-step hidden><button type="button" data-ov-more>{{t $.Lang "shell_more"}}</button><button type="button" data-ov-prev>{{t $.Lang "nx_prior"}}</button>
-<output dir="ltr"></output><button type="button" data-ov-next>{{t $.Lang "nx_next"}}</button></div>
+<div class="ov-engines">{{range $d.Engines}}<a href="/connectivity/connections?engine={{.Key}}" data-engine-jump="{{.Key}}"><bdi>{{nativeEngineLabel .Key}}</bdi><b>{{.Count}}</b>{{template "panel_icon" "chevron-right"}}</a>{{end}}</div>
 </section>
-
+{{template "ov_recent" $}}
+</div>
+<details id="ov-evidence" {{if or $.Ops.MonitoringRates $.Ops.OverviewLinkUnavailable}}open{{end}}><summary><bdi>NODRIX · {{overviewVersion}}</bdi><span>{{t $.Lang "ov_more"}}{{template "panel_icon" "chevron-down"}}</span></summary>
 <details class="card nx-summary"><summary>{{template "panel_icon" "chevron-right"}}{{t $.Lang "nx_overviewlinks"}}</summary>
 <div class="workspace-grid overview-grid">
 <section class="card summary-card" data-overview-management data-overview-contact>
@@ -123,7 +101,7 @@
 </div></section>
 <section class="card summary-card" data-overview-connections>
 <div class="section-head"><h2>{{t $.Lang "ov_connections"}}</h2><a href="/connectivity/connections?state=active">{{t $.Lang "ov_all"}}</a></div>
-<div class="ov-number"><strong dir="ltr">{{countState .ConnectionLifecycle "running"}}<span> / {{countTotal .Connections}}</span></strong><small>{{t $.Lang "ov_running"}}</small></div>
+<div class="ov-number" title="{{t $.Lang "nx_running"}}"><strong dir="ltr">{{countState .ConnectionLifecycle "running"}}<span> / {{countTotal .Connections}}</span></strong><small>{{t $.Lang "ov_running"}}</small></div>
 {{if .ConnectionPreview}}<div class="fleet-tiles" role="group" aria-label="{{t $.Lang "overview_lifecycle_recorded"}}">
 {{range $i,$item:=.ConnectionPreview}}
 {{$label:=printf "%02d · %s · %s · %s" (fleetOrdinal $i) .Name .ID (t $.Lang (printf "overview_lifecycle_%s" .State))}}
@@ -164,30 +142,121 @@
 <section class="card" data-overview-instances><div class="section-head"><h2>{{t $.Lang "overview_instances_title"}}</h2><a href="/monitoring?view=engines">{{t $.Lang "native_resources"}}</a></div><p class="sub">{{t $.Lang "overview_instances_notice"}}</p>
 {{if .Instances}}<div class="table-wrap"><table><thead><tr><th>{{t $.Lang "engine"}}</th><th>{{t $.Lang "present"}}</th><th>{{t $.Lang "absent"}}</th><th>{{t $.Lang "unknown"}}</th></tr></thead><tbody>{{range .Instances}}<tr><td data-label="{{t $.Lang "engine"}}"><a href="/monitoring?view=engines&amp;engine={{.Engine}}">{{nativeEngineLabel .Engine}}</a></td><td data-label="{{t $.Lang "present"}}"><bdi>{{.Present}}</bdi></td><td data-label="{{t $.Lang "absent"}}"><bdi>{{.Absent}}</bdi></td><td data-label="{{t $.Lang "unknown"}}"><bdi>{{.Unqualified}}</bdi></td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</section>
 </div>
-</details>{{end}}
-<section class="card" data-overview-recent-operations><div class="section-head"><h2>{{t .Lang "recent_operations"}}</h2><div class="context-actions"><a class="button" href="/operations">{{t .Lang "operations"}}</a><a class="button" href="/operations/new?node=">{{t .Lang "operation_new"}}</a></div></div>{{template "ops_jobs_table" .}}</section></div>
-
-{{end}}
-
-{{define "check_columns"}}
-{{$page:=.}}
-<div class="nx-check-board" hidden>
-
-{{range $kind:=connectionOptions "ping" "tcp"}}
-<div data-check-set="{{$kind}}">
-{{range $page.OverviewColumns $kind}}
-<button type="button" data-target="{{.Index}}" title="{{.Target}} · {{.Address}}" aria-label="{{.Target}} · {{.Address}} · {{t $page.Lang "external_iran"}} {{.Iran.Label}} · {{t $page.Lang "external_other"}} {{.Other.Label}}">
-<bdi>{{.Target}}</bdi>
-<span class="nx-cell" data-signal="{{.Iran.Class}}" aria-label="{{t $page.Lang "external_iran"}} · {{.Iran.Label}}">{{.Iran.Mark}}</span>
-<span class="nx-cell" data-signal="{{.Other.Class}}" aria-label="{{t $page.Lang "external_other"}} · {{.Other.Label}}">{{.Other.Mark}}</span>
-</button>
-{{else}}<small class="sub">{{t $page.Lang "auto_empty"}}</small>{{end}}
+</details>
+<div class="ov-links"><a href="/operations/new?node=">{{t $.Lang "operation_new"}}</a><a href="#automatic-checks">{{t $.Lang "auto_schedule"}}</a></div>
+<details class="card"><summary>{{t $.Lang "recent_operations"}}</summary>{{template "ops_jobs_table" $}}</details>
+</details>
+{{else}}{{template "ov_recent" .}}{{end}}
 </div>
 {{end}}
-<div class="nx-matrix-labels"><span>{{t .Lang "external_iran"}}</span><span>{{t .Lang "external_other"}}</span></div>
-<div class="ov-step"><button type="button" data-previous aria-label="{{t .Lang "nx_prior"}}">{{template "panel_icon" "chevron-right"}}</button>
-<output dir="ltr"></output><button type="button" data-next aria-label="{{t .Lang "nx_next"}}">{{template "panel_icon" "chevron-right"}}</button></div>
-</div>
+
+{{define "ov_close"}}<button type="button" data-ov-close hidden aria-label="{{t . "nx_close"}}">{{template "panel_icon" "close"}}</button>{{end}}
+{{define "ov_info"}}<svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>{{end}}
+{{define "ov_create_link"}}<a href="{{.link}}" class="ov-item">{{template "panel_icon" .icon}}<span>{{t .lang .title}}<small>{{t .lang .hint}}</small></span>{{template "panel_icon" "chevron-right"}}</a>{{end}}
+{{define "ov_number"}}<bdi dir="ltr">{{if .total}}<strong>{{.n}}</strong> / {{.total}}{{else}}—{{end}}</bdi>{{end}}
+
+{{define "ov_recent"}}
+<section class="card ov-recent" data-overview-recent-operations>
+<div class="ov-heading"><h2>{{t .Lang "recent_operations"}}</h2><a href="/operations">{{t .Lang "home_all_jobs"}}{{template "panel_icon" "chevron-right"}}</a></div>
+<div class="ov-events">{{range $i,$job:=.Ops.Jobs}}{{if ge $i 4}}{{break}}{{end}}
+<a class="ov-item" href="/operations/{{.ID}}" title="{{.ID}} · {{date .CreatedAt}}">
+{{template "panel_icon" "operations"}}<span>{{t $.Lang (or .Action "details")}}<small><bdi>{{.Node}}</bdi> · <bdi>{{.CreatedAt.UTC.Format "15:04:05 UTC"}}</bdi>{{if not .CurrentWriter}} · {{t $.Lang "historical_writer"}}{{end}}</small></span>
+<b class="status s-{{.State}}">{{if or (eq .State "verified") (eq .State "applied")}}{{template "panel_icon" "check"}}{{end}}{{t $.Lang .State}}</b>{{template "panel_icon" "chevron-right"}}</a>
+{{else}}<p class="empty">{{if .Ops.ReadComplete}}{{t .Lang "no_operational_records"}}{{else}}{{t .Lang "read_unavailable"}}{{end}}</p>{{end}}</div>
+</section>
 {{end}}
 
 {{define "regional_options"}}{{range .RegionalOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}{{end}}
+
+{{define "overview_traffic"}}
+<section class="card summary-card" data-overview-traffic>
+{{with .traffic}}
+<div class="oc-heading">
+<div><h2>{{t $.Lang "ov_traffic"}}</h2>
+<a data-admin-open href="#ov-traffic-help" aria-label="{{t $.Lang "ov_chart_help"}}" title="{{t $.Lang "ov_chart_help"}}" data-close="{{t $.Lang "nx_close"}}">{{template "ov_info" .}}</a></div>
+<div class="nx-choice nx-period" hidden role="group" aria-label="{{t $.Lang "ov_interval"}}"><button type="button" value="15">15m</button><button type="button" value="60">1h</button><button type="button" value="1440">24h</button></div>
+<select hidden data-period aria-label="{{t $.Lang "ov_interval"}}"><option value="15">{{t $.Lang "ov_quarter"}}</option><option selected value="60">{{t $.Lang "ov_hour"}}</option><option value="1440">{{t $.Lang "ov_day"}}</option></select>
+</div>
+<div class="ov-rates">
+<strong><span>{{template "panel_icon" "down"}}{{t $.Lang "ov_chart_in"}}</span><bdi dir="ltr" data-rate="{{with .Down}}{{.}}{{end}}">{{monitoringBitrate .Down}}</bdi></strong>
+<strong><span>{{template "panel_icon" "up"}}{{t $.Lang "ov_chart_out"}}</span><bdi dir="ltr" data-rate="{{with .Up}}{{.}}{{end}}">{{monitoringBitrate .Up}}</bdi></strong>
+</div>
+<div class="ov-plot" aria-label="{{t $.Lang "ov_chart_minute"}} · UTC" data-no-samples="{{t $.Lang "ov_gap"}}" dir="ltr" data-end="{{$.at.Unix}}" data-points="{{range .Points}}{{.Minute}},{{.Down}},{{.Up}},{{.Count}};{{end}}">
+{{if .Points}}<noscript><a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></noscript>{{else}}<span>{{t $.Lang "ov_gap"}}</span>{{end}}</div>
+<div class="oc-coverage">{{template "panel_icon" "nodes"}}<bdi dir="ltr">{{if $.total}}{{.Count}}/{{$.total}}{{else}}—{{end}}</bdi> {{t $.Lang "nx_nodes"}}
+<span data-rate-gap hidden>{{t $.Lang "ov_chart_gap"}}</span><bdi dir="ltr">1 min · UTC</bdi></div>
+<details id="ov-traffic-help"><summary>{{t $.Lang "ov_chart_help"}}</summary>
+<p>{{t $.Lang "ov_chart_scope"}}</p>
+<p><bdi dir="ltr">{{.Count}} / {{$.total}}</bdi> {{t $.Lang "ov_rate_note"}}{{if gt ($.total) ($.preview)}} · {{t $.Lang "ov_preview"}} <bdi>{{$.preview}}</bdi>{{end}}</p>
+<a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></details>
+{{end}}</section>
+{{end}}
+
+{{define "overview_check_head"}}
+<div class="oc-heading">
+<div><h2 dir="ltr">Check-Host</h2>
+<a data-admin-open href="#ov-check-help" aria-label="{{t .Lang "ov_check_help"}}" title="{{t .Lang "ov_check_help"}}" data-close="{{t .Lang "nx_close"}}">{{template "ov_info" .}}</a></div>
+{{if .Ops.Automatic}}<div class="nx-choice" hidden role="group" aria-label="{{t .Lang "auto_targets"}}">
+<button type="button" data-check-view="fleet">{{t .Lang "ov_check_nodes"}}</button>
+<button type="button" data-check-view="services">{{t .Lang "nx_services"}}</button>
+</div>{{end}}</div>
+<details id="ov-check-help"><summary>{{t .Lang "ov_check_help"}}</summary>
+<p>{{t .Lang "ov_check_scope"}}</p><p>{{t .Lang "external_scope"}}</p><a href="/monitoring?view=observers">{{t .Lang "nx_report_observers"}}</a></details>
+{{end}}
+
+{{define "ov_region_label"}}
+{{if eq .region "iran"}}<span class="oc-flag" aria-hidden="true">🇮🇷</span>{{t .lang "external_iran"}}{{else}}{{template "panel_icon" "globe"}}{{t .lang "ov_check_other"}}{{end}}
+{{end}}
+
+{{define "ov_check_cell"}}
+<span class="oc-cell" aria-hidden="true" data-signal="{{.}}">
+{{if eq . "observed"}}{{template "panel_icon" "check"}}{{else if eq . "mixed"}}<svg aria-hidden="true" class="panel-icon" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1"/><path fill="currentColor" d="M8 2a6 6 0 0 0 0 12Z"/></svg>{{else if eq . "issue"}}{{template "panel_icon" "alert"}}{{else if eq . "unconfirmed"}}?{{else if eq . "stale"}}{{template "panel_icon" "clock"}}{{else}}−{{end}}
+</span>
+{{end}}
+
+{{define "check_columns"}}
+{{$lang:=.Lang}}{{$auto:=.Ops.Automatic}}{{$groups:=.OverviewChecks}}{{$places:=.OverviewCheckPlaces}}
+<div class="oc-policy">
+{{range $groups}}<span data-check-meta="{{.Board}}" hidden>{{if .Method}}<bdi dir="ltr">{{.Method}}</bdi> ·{{end}}</span>{{end}}
+<a data-admin-open href="#ov-policy" title="{{t $lang "auto_schedule"}}" data-close="{{t $lang "nx_close"}}">
+{{template "panel_icon" "clock"}}{{if $auto.Policy.Enabled}}{{t $lang "ov_check_every"}} {{if $auto.Minutes}}{{$auto.Minutes}} {{t $lang "auto_min"}}{{else}}{{$auto.Policy.IntervalSeconds}} {{t $lang "auto_sec"}}{{end}}{{else}}{{t $lang "paused"}}{{end}}{{template "panel_icon" "chevron-down"}}</a>
+{{if $auto.Targets}}<a class="oc-latest" href="#ov-targets" data-admin-open title="{{t $lang "auto_results"}}" data-close="{{t $lang "nx_close"}}">
+<span>{{t $lang "ov_check_latest"}}</span>{{range $groups}}<bdi data-check-meta="{{.Board}}" hidden dir="ltr" title="{{date .Latest}}">{{if .Latest.IsZero}}—{{else}}{{.Latest.UTC.Format "15:04:05 UTC"}}{{end}}</bdi>{{end}}
+<noscript><bdi dir="ltr">{{date $auto.Last}}</bdi></noscript></a>{{end}}</div>
+{{if $auto.Targets}}
+<div class="oc-matrix" hidden>
+{{range $group:=$groups}}
+<div data-check-set="{{.Board}}">
+{{range monitorBands .Columns}}
+<div class="oc-band">
+<div class="oc-axis" aria-hidden="true">{{range $region:=connectionOptions "iran" "other"}}<span>{{template "ov_region_label" (dict "region" $region "lang" $lang)}}</span>{{end}}</div>
+{{range .}}
+{{$row:=index $auto.Targets .Index}}{{$place:=index $places $row.Node}}
+{{$method:="Ping"}}{{if eq $row.Method "tcp"}}{{$method = "TCP"}}{{end}}
+{{$info:=printf "%s · %s · %s" .Target $method (externalTarget $row.Address $row.Port)}}
+{{if and $row.Node (not $row.Service) $place.Location}}{{$info = printf "%s · %s" $info $place.Location}}{{end}}
+{{$info = printf "%s · %s %s · %s %s" $info (t $lang "external_iran") .Iran.Label (t $lang "external_other") .Other.Label}}
+<button type="button" data-target="{{.Index}}" title="{{$info}}" aria-label="{{$info}}">
+<b aria-hidden="true">{{if $row.Service}}{{template "panel_icon" "layers"}}{{else if $place.Flag}}<span class="oc-flag">{{$place.Flag}}</span>{{else}}{{template "panel_icon" "globe"}}{{end}}
+<bdi dir="ltr">{{if $row.Service}}{{if $row.Port}}{{$row.Port}}{{else}}Ping{{end}}{{else if le (len .Target) 5}}{{.Target}}{{else}}{{printf "%02d" (fleetOrdinal .Index)}}{{end}}</bdi></b>
+{{template "ov_check_cell" .Iran.Class}}{{template "ov_check_cell" .Other.Class}}
+</button>
+{{end}}</div>
+{{else}}<p class="sub">{{if eq .Board "fleet"}}{{t $lang "ov_check_no_nodes"}}{{else}}{{t $lang "ov_check_no_services"}}{{end}}</p>{{end}}
+</div>
+{{end}}
+</div>
+<div class="ov-step" hidden><button type="button" data-previous aria-label="{{t $lang "nx_previous_targets"}}">{{template "panel_icon" "chevron-right"}}</button>
+<output dir="ltr" aria-live="polite"></output><button type="button" data-next aria-label="{{t $lang "nx_next_targets"}}">{{template "panel_icon" "chevron-right"}}</button></div>
+<div class="oc-summary" hidden>
+<button type="button" data-check-region title="{{t $lang "ov_check_switch"}}">{{range $region:=connectionOptions "iran" "other"}}<span data-check-area="{{$region}}">{{template "ov_region_label" (dict "region" $region "lang" $lang)}}</span>{{end}}<span>{{template "panel_icon" "chevron-down"}}</span></button>
+{{range $group:=$groups}}{{range $area:=connectionOptions "iran" "other"}}
+{{$counts:=$group.Iran}}{{if eq $area "other"}}{{$counts = $group.Other}}{{end}}
+<div data-check-keys="{{$group.Board}}" data-check-area="{{$area}}">
+{{range $state:=$group.States}}{{with index $counts $state}}
+<button type="button" data-check-filter="{{$area}}-{{$state}}" aria-label="{{t $lang (printf "external_%s" $area)}} · {{t $lang (printf "path_result_%s" $state)}} {{.}}">
+{{template "ov_check_cell" $state}}<span>{{t $lang (printf "ov_check_%s" $state)}}</span><bdi>{{.}}</bdi></button>
+{{end}}{{end}}</div>
+{{end}}{{end}}</div>
+{{end}}
+{{end}}

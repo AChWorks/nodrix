@@ -870,7 +870,7 @@ html[lang=fa] :is(.mono,code,pre,kbd) { font-family: ui-monospace,Consolas,Vazir
 .ov-board .ov-controls output { margin-inline-start:auto; }
 .ov-board .table-wrap th:first-child { background:var(--sub); }
 @media(max-width:700px) {
-  main:has([data-network-overview]) { padding:var(--s3); }
+  main:has([data-network-overview]) { padding:16px 14px 42px; }
   [data-network-overview] .page-head.section-head { flex-wrap:nowrap; gap:var(--s1); }
   [data-network-overview] .page-head .context-actions { flex:none; flex-wrap:nowrap; }
   [data-network-overview] .page-head button { padding:var(--s1) 7px; }
@@ -2124,30 +2124,6 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
  .gu .gu-stats { gap:8px }
  .gu-scroll .gu-col-status { max-inline-size:100px }
 }
-/* Overview presents independent snapshot counts before the time series and resource board. */
-.nx-menu { position:relative }
-.nx-menu summary { display:flex; align-items:center; justify-content:center; gap:8px; padding:8px 11px; min-height:40px; background:var(--surface); border:1px solid var(--line); border-radius:10px; box-shadow:var(--control-shadow) }
-.nx-menu summary > .panel-icon { width:17px; height:17px; margin:0; color:inherit; transform:none!important }
-.nx-create summary { background:var(--primary-surface); color:var(--primary-text); border-color:var(--primary-surface); padding-inline:14px }
-.nx-menu > div { position:absolute; z-index:5; inset-inline-end:0; top:100%; display:grid; gap:4px; width:210px; max-width:72vw; background:var(--surface); border:1px solid var(--line); padding:8px; border-radius:12px; box-shadow:0 10px 24px #0a213322 }
-.nx-menu > div :is(a,button,label) { margin:0; color:var(--ink); padding:7px 10px; text-align:start; display:flex; justify-content:start; align-items:center; gap:9px; font-size:13px; border-radius:7px; width:100%; min-height:38px }
-.nx-menu > div :is(a,button,label):hover { background:var(--hover); text-decoration:none }
-.nx-menu > div input[type=checkbox] { min-height:18px }
-[data-network-overview] .overview-signal { display:flex; flex-wrap:wrap; gap:12px; align-items:center; background:var(--danger-surface); border:1px solid color-mix(in srgb,var(--danger) 23%,transparent); padding:14px 18px; border-radius:13px; color:var(--danger) }
-.overview-signal > div { display:grid; gap:2px; min-width:0; flex:1; color:var(--ink); overflow-wrap:anywhere }
-.overview-signal small { font-size:12px; color:var(--muted) }
-.overview-signal :is(.nx-count,.button) { color:var(--danger); font-weight:600 }
-.overview-signal .button { background:var(--surface); min-height:38px; font-size:13px }
-.nx-stats { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card); box-shadow:var(--shadow); display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:12px 0 }
-.nx-stats a { min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:0 9px; padding:0 18px; color:var(--muted); font-size:14px }
-.nx-stats a+a { border-inline-start:1px solid var(--line) }
-.nx-stats a:hover { text-decoration:none; color:var(--accent) }
-.nx-stats a span { display:flex; gap:7px; align-items:center; width:100%; font-weight:550; font-size:13px }
-.nx-stats a svg { height:17px; width:17px; flex:none }
-.nx-stats a svg:first-child { color:var(--accent) }
-.nx-stats a:nth-child(2) svg:first-child,.nx-stats a:nth-child(3) svg:first-child { color:var(--series-egress) }
-.nx-stats a svg:last-child { margin-inline-start:auto; width:14px }
-.nx-stats strong { color:var(--ink); font-size:26px; line-height:1.45 }
 .nx-widgets { display:grid; gap:16px; grid-template-columns:minmax(0,46fr) minmax(0,54fr); align-items:stretch }
 .nx-widgets > :is([data-overview-traffic],[data-automatic-checks]) { grid-column:auto; min-width:0; display:flex; flex-direction:column; padding:16px 18px; gap:10px; overflow-wrap:anywhere }
 .nx-widgets:has(> [hidden]) { grid-template-columns:minmax(0,1fr) }
@@ -2163,8 +2139,6 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 .nx-choice.nx-period { direction:ltr }
 [data-network-overview] .nx-choice button { background:none; border:0; min-height:30px; color:var(--muted); font-size:12px; border-radius:7px; padding:4px 10px }
 [data-network-overview] .nx-choice button[aria-pressed=true] { background:var(--surface); color:var(--ink); box-shadow:0 1px 3px #1b394221 }
-.nx-check-board { display:grid; gap:6px; grid-template-columns:auto minmax(0,1fr); min-width:0 }
-.nx-check-board .nx-choice { grid-column:1/-1 }
 .nx-matrix-labels { grid-column:1; grid-row:1; display:flex; flex-direction:column; gap:4px; align-self:end; font-size:11px; color:var(--muted) }
 .nx-matrix-labels span { line-height:32px }
 [data-check-set] { grid-column:2; grid-row:1; display:grid; grid-template-columns:repeat(auto-fit,minmax(0,1fr)); gap:4px; min-width:0 }
@@ -2212,19 +2186,10 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
   .nx-widgets [data-automatic-checks] { order:-1 }
 }
 @media(max-width:840px){
-  .nx-stats { grid-template-columns:repeat(2,minmax(0,1fr)); padding:0 }
-  .nx-stats a { padding:12px 14px }
-  .nx-stats a:nth-child(3) { border-inline-start:0 }
-  .nx-stats a:nth-child(n+3) { border-top:1px solid var(--line) }
 }
 @media(max-width:700px){
   .nx-widgets > :is([data-overview-traffic],[data-automatic-checks]) { padding:14px }
   [data-network-overview] .nx-summary .overview-grid { grid-template-columns:minmax(0,1fr) }
-  [data-network-overview] .overview-signal { gap:10px; padding:14px; justify-content:space-between }
-  .overview-signal > div { flex-basis:75% }
-  .nx-stats a span { font-size:12px; gap:4px }
-  .nx-stats a svg:last-child { display:none }
-  .nx-stats strong { font-size:22px }
   .nx-widgets .ov-rates bdi { font-size:16px }
   .ov-switch button svg { display:none }
   [data-network-overview] .ov-switch { gap:14px; flex-wrap:wrap }
@@ -2232,24 +2197,16 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
   [data-network-overview] .ov-switch button { gap:4px; font-size:12px }
   .ov-board .ov-controls { grid-template-columns:minmax(0,1fr) auto }
   .ov-board .ov-controls .select-control { max-width:100% }
-  .nx-menu:not(.nx-create)>div { inset-inline-end:-65px }
 }
 @media(max-width:370px){
   .ov-switch button bdi { display:none }
-  .nx-stats a { padding:10px }
 }
 
 [data-network-overview] .ov-switch button[aria-pressed=true] { border-top-color:transparent }
-.nx-check-board .nx-cell { width:100% }
 [data-network-overview] .nx-choice button:focus-visible,.ov-board [data-board] button:focus-visible { outline-offset:-3px }
 
 [data-board-step] { display:flex; padding:12px; align-items:center; justify-content:center; gap:16px; border-top:1px solid var(--line) }
 .ov-board [data-board] .table-wrap { overscroll-behavior:contain; scrollbar-gutter:stable }
-.nx-title { display:flex; flex:1; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:4px 16px }
-.nx-title small { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; margin:0; font-size:12px }
-.nx-title small bdi { direction:ltr; unicode-bidi:isolate }
-.nx-stats a { align-content:space-between }
-.nx-stats a span { min-height:24px }
 .nx-regions { white-space:normal; overflow-wrap:anywhere; max-width:212px }
 .nx-regions > span { display:flex; align-items:center; gap:4px; font-size:11px }
 .nx-regions :is(a,bdi) { min-width:0; flex:1; white-space:normal; overflow-wrap:anywhere }
@@ -2282,10 +2239,6 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
   .ov-board [data-board=fleet] td:before { font-size:12px }
 }
 @media(max-width:480px) {
-  .nx-title small bdi { font-size:11px }
-  .nx-stats a { gap:3px 6px }
-  .nx-stats a span { min-height:0 }
-  .nx-stats a small { font-size:11px }
 }
 @media(max-width:359px) {
   .ov-board [data-board=fleet].ov-labelled tbody tr:not([hidden]) { padding-inline:10px }

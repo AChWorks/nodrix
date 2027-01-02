@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/AChWorks/nodrix/internal/controller"
 )
@@ -12,6 +13,7 @@ import (
 // Never attribute a service's host ping to a node on the same address.
 type regionalReading struct {
 	regionCell
+	CompletedAt               time.Time
 	Address, Method, Endpoint string
 	Latencies                 []float64
 }
@@ -63,6 +65,9 @@ func (row regionalRow) Matches(filter string) bool {
 
 func reading(t controller.AutomaticTarget, signal regionCell, iran bool) regionalReading {
 	r := regionalReading{regionCell: signal, Address: externalTarget(t.Address, t.Port), Method: t.Method, Endpoint: t.Endpoint}
+	if t.Report != nil {
+		r.CompletedAt = t.Report.CompletedAt
+	}
 	if signal.Class == "observed" && t.Report != nil {
 		for _, o := range t.Report.Observations {
 			if (o.Location.Country == "ir") == iran && o.Outcome == "observed" && o.LatencyMS != nil {

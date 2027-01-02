@@ -99,24 +99,25 @@ func TestShellDirectoryMatchesSessionGrants(t *testing.T) {
 
 func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 	view := panelPresentationFixture("en", "overview")
-	nodes, services := view.OverviewColumns("ping"), view.OverviewColumns("tcp")
+	groups := view.OverviewChecks()
+	nodes, services := groups[0].Columns, groups[1].Columns
 	if len(nodes) != 3 || len(services) != 1 || nodes[0].Iran.Class != "mixed" || nodes[0].Other.Class != "unconfirmed" ||
-		nodes[1].Index != 2 || services[0].Index != 1 || view.OverviewPingCount() != 0 {
+		nodes[1].Index != 2 || services[0].Index != 1 || view.OverviewIranCounts().Observed != 0 {
 		t.Fatalf("misattribution: %+v %+v", nodes, services)
 	}
 	if services[0].Iran.Class != "stale" || services[0].Other.Class != "unmeasured" {
 		t.Fatalf("stale and absent evidence conflated: %+v", services[0])
 	}
 	view.Ops.Automatic.Targets[1].Report.Iran = "observed"
-	if view.OverviewColumns("tcp")[0].Iran.Class != "stale" {
+	if view.OverviewChecks()[1].Columns[0].Iran.Class != "stale" {
 		t.Fatal("stale result promoted")
 	}
 	view.Ops.Automatic.Targets[0].Report.Iran = "observed"
-	if view.OverviewPingCount() != 1 {
+	if view.OverviewIranCounts().Observed != 1 {
 		t.Fatal("current result lost")
 	}
 	view.Ops.Automatic.Targets[0].Report.Freshness = "stale"
-	if view.OverviewPingCount() != 0 || view.OverviewColumns("ping")[0].Iran.Class != "stale" {
+	if view.OverviewIranCounts().Observed != 0 || view.OverviewChecks()[0].Columns[0].Iran.Class != "stale" {
 		t.Fatal("old reply counted as current")
 	}
 	// Each address must stay with its reported target. Never fold a TCP
@@ -128,11 +129,11 @@ func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 	readings := pair.Iran.Items
 	if len(peers) != 2 || len(readings) != 2 || readings[0].Address != targets[0].Address ||
 		readings[0].Class != "stale" || readings[1].Address != targets[2].Address ||
-		pair.Other.Items[1].Class != view.OverviewColumns("ping")[1].Other.Class {
+		pair.Other.Items[1].Class != view.OverviewChecks()[0].Columns[1].Other.Class {
 		t.Fatalf("wrong destination or region: %+v", peers)
 	}
 	view.Human = true
-	if len(view.OverviewColumns("ping")) > 0 || len(view.NodePings()) != 0 {
+	if len(view.OverviewChecks()) > 0 || len(view.NodePings()) != 0 {
 		t.Fatal("owner-only columns rendered")
 	}
 }
@@ -152,11 +153,14 @@ func TestOverviewFreshCapacityAndOperationCreation(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := b.String()
-			if strings.Count(body, `href="/operations/new?node="`) != 2 {
-				t.Fatalf("%s: creation links must open the picker", lang)
+			create, _, _ := strings.Cut(body, `<p role="status" data-retry`)
+			if strings.Contains(create, `href="/operations/new?node="`) || !strings.Contains(create, `href="/connectivity/path-qualification/new"`) || !strings.Contains(body, `href="/operations/new?node="`) {
+				t.Fatalf("%s: Create should offer a new path test and keep the operation picker in details", lang)
 			}
 			for _, key := range []string{"data-memory", "data-disk"} {
-				if strings.Contains(body, "<td "+key+">") != (state == "recent") {
+				_, rest, found := strings.Cut(body, "<td "+key+">")
+				cell, _, _ := strings.Cut(rest, "</td>")
+				if found != (state == "recent") || (found && !strings.Contains(cell, "<meter ")) {
 					t.Fatalf("%s: %s has wrong %s state", lang, key, state)
 				}
 			}

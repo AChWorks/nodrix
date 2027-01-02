@@ -137,6 +137,7 @@ async function checkWideWorkspace(page,base,lang) {
 }
 
 export async function checkApprovedShell(browser, base) {
+    await checkOverviewInteractions(browser,base);
     const errors=[];
     let runs=0;
     for (const lang of ["en","fa"]) for (const theme of ["light","dark"]) {
@@ -186,10 +187,11 @@ export async function checkApprovedShell(browser, base) {
             await page.locator("#nav-toggle").click();
             assert.equal(await page.locator("#nav-toggle").getAttribute("aria-expanded"),"false");
             await page.locator("#nav-toggle").click();
-            await page.locator("[data-check-view=tcp]").click();
-            await page.locator("[data-check-set=tcp] button").first().click();
+            await page.locator("[data-check-view=services]").click();
+            await page.locator("[data-check-set=services] button[data-target]").first().click();
             assert.ok(await page.locator("[data-automatic-targets]").evaluate(el=>el.open));
             assert.ok(await page.locator("[data-automatic-targets] tbody tr").nth(1).evaluate(el=>document.activeElement===el));
+            await page.keyboard.press("Escape");
             await page.locator(".nx-period [value='15']").click();
             assert.equal(await page.locator("[data-period]").first().inputValue(),"15");
             await page.locator("[data-view=services]").tap();
@@ -265,5 +267,75 @@ export async function checkLargeOverview(page,base) {
             assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
             await page.setViewportSize({width:1440,height:910});
         }
+    }
+}
+
+// Check destinations, restoration and evidence, including the absence of
+// invented samples. A successful route load alone cannot establish parity.
+export async function checkOverviewInteractions(browser,base) {
+    for(const [lang,width] of [["fa",390],["en",1440]]) {
+        const page=await browser.newPage({viewport:{width,height:900}});
+        const errors=[];
+        page.on("pageerror",e=>errors.push(e.message));
+        page.setDefaultTimeout(5500);
+        try {
+            const url=base+"/?case=overview&lang="+lang;
+            await page.goto(url);
+            const root=page.locator("[data-network-overview]");
+            const original=page.url();
+            const click=sel=>root.locator(sel).first().click();
+            const selected=async kind=>assert.ok(await root.locator('[data-board="'+kind+'"]').isVisible());
+            for (const [stat,view] of [["tunnels","connections"],["nodes","fleet"]]) {
+                await click("[data-overview-stat="+stat+"]");
+                await selected(view);
+            }
+            await click("[data-overview-stat=delivery]");
+            assert.ok(await page.locator(".ov-ring:focus").count());
+            await click(".ov-meaning > summary");
+            await click("dialog[open] [data-state-jump=failed]");
+            await selected("connections");
+            const visible=root.locator("[data-board=connections] tbody tr:visible");
+            assert.equal(await visible.count(),1);
+            await click(".ov-ring");
+            assert.equal(await visible.count(),2);
+            await click("[data-overview-stat=ping]");
+            assert.ok(await page.locator("[data-check-set=fleet] [data-target]:focus").count());
+            assert.equal(page.url(),original);
+            await click(".nx-create > summary");
+            const dialog=page.locator("dialog[open]");
+            assert.deepEqual(await dialog.locator("a").evaluateAll(links=>links.map(a=>a.pathname)),
+                ["/node-onboarding","/connectivity/connections/new","/connectivity/services/edit","/connectivity/path-qualification/new"]);
+            await page.keyboard.press("Escape");
+            await click("#customize-overview > summary");
+            await dialog.locator("[data-move=up]:visible").last().click();
+            await dialog.locator("[data-widget=charts]").uncheck();
+            await dialog.locator("button.primary").click();
+            const verify=async()=>{
+                assert.ok(await root.locator(".nx-widgets").isHidden());
+                assert.ok(await root.locator(".ov-bottom + .ov-board").count());
+                assert.ok(await root.locator(".nx-stats").isVisible());
+            };
+            await verify();
+            await page.reload();
+            await verify();
+            await click("#customize-overview > summary");
+            await dialog.locator("[data-reset-layout]").click();
+            await dialog.locator("button.primary").click();
+            assert.ok(await root.locator(".nx-widgets + .ov-board + .ov-bottom").isVisible());
+            const read=page.waitForResponse(r=>r.url()===original);
+            await click("#customize-overview > summary");
+            await click("[data-refresh]");
+            await read;
+            await page.waitForFunction(()=>!document.querySelector("[data-refresh][aria-busy]"));
+            await page.keyboard.press("Escape");
+            assert.equal(await root.locator("[data-retry]:visible").count(),0);
+            await click("[data-overview-stat=tunnels]");
+            await selected("connections");
+            await page.goto(base+"/?case=overview_empty&lang="+lang);
+            assert.equal(await page.locator(".ov-ring [data-tone]").count(),0);
+            await click("[data-overview-stat=ping]");
+            assert.equal(new URL(page.url()).searchParams.get("case"),"overview_empty");
+            assert.deepEqual(errors,[]);
+        } finally {await page.close();}
     }
 }

@@ -531,6 +531,7 @@ var panelMessages = map[string][2]string{
 // on the same catalog list so newly added groups cannot shadow old text.
 var panelMessageCatalogs = []map[string][2]string{
 	panelShellMessages,
+	overviewMessages,
 	panelMessages,
 	panelDailyMessages,
 	panelUpdateMessages,
