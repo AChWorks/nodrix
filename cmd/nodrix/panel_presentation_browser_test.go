@@ -137,6 +137,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
 		}
 		v.Ops.MonitoringOverview.Fleet.Resources["fixture-node"].Source = &evidence.SourceFreshness{State: "recent"}
+		v.Ops.MonitoringOverview.Fleet.Resources["fixture-node"].Capacity.Filesystems[0] = "/"
 		v.Ops.MonitoringOverview.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: 6, Recent: 1, Unqualified: 5}, Preview: nodes}
 		v.Ops.Automatic = automaticFixture(at)
 	case "overview_empty":
@@ -947,6 +948,17 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		}
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
+			if r.URL.Query().Get("evidence") == "mixed" {
+				tiles := v.Ops.MonitoringOverview.ConnectionPreview
+				tiles[0].Engine, tiles[0].Name, tiles[0].Delivery = "frp", "edge-12", "observed"
+				tiles[0].NativeEvidence = []controller.ConnectionListMember{{State: "local_ready"}, {State: "local_ready"}}
+				tiles[0].Samples[0].Check.Node, tiles[0].Samples[0].Check.Target = "edge-a", "http://192.0.2.1"
+				tiles[0].Samples[0].Check.State = "delivery_observed"
+				second := tiles[0].Samples[0]
+				second.Check.Node, second.Check.Target = "edge-b", "http://192.0.2.2"
+				tiles[0].Samples = append(tiles[0].Samples, second)
+				tiles[1].Name = "west-03"
+			}
 			if r.URL.Query().Get("columns") == "minimal" {
 				v.Ops.Automatic.Targets = nil
 				for i := range v.Ops.MonitoringOverview.Fleet.Nodes.Items {
@@ -988,6 +1000,9 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 						targets[0].Node, targets[0].Report.Other = "example-002", "observed"
 						targets[2].Node, targets[2].Report.Iran, targets[2].Report.Other = "example-217", "observed", "mixed"
 						targets[1].Service = "svc-1"
+						// A second public address has no report. Private-only
+						// rows must not enter either Check-Host legend count.
+						targets[3].Node = "example-002"
 					}
 					// Include valid zero, missing samples, fractions, scientific
 					// notation and the largest reading outside the first page.

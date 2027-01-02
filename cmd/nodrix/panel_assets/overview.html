@@ -32,19 +32,19 @@
 </div></div>
 <p role="status" data-retry hidden>{{t .Lang "ov_retry"}}</p>
 {{with .Ops.MonitoringOverview}}{{$o:=.}}{{$d:=overviewDelivery .ConnectionPreview}}
-{{if or .RecordedFindings .DeliveryIssues}}
+{{if or .RecordedFindings $d.Failed}}
 <section class="overview-signal" data-overview-findings>
 <span class="ov-symbol">{{template "panel_icon" "alert"}}</span>
-<div>{{if .DeliveryIssues}}{{range .ConnectionPreview}}{{if eq .DeliveryCategory "failed"}}
+<div>{{with $d.FirstFailure}}
 <a href="{{connectionLink false .Kind .ID}}"><strong>{{t $.Lang "home_failure_on"}} <bdi>{{or .Name .ID}}</bdi></strong></a>
 <small>{{if .LocalReady}}{{t $.Lang "home_local"}}{{else}}{{t $.Lang "home_notready"}}{{end}}{{with .Issue}} · <bdi>{{.Kind}}</bdi> {{t $.Lang .State}}{{with .HTTPStatus}} · HTTP {{.}}{{end}}{{end}}</small>
-{{break}}{{end}}{{end}}{{else}}
+{{else}}
 <strong>{{t $.Lang "nx_active_issues"}} · {{.RecordedFindings}}</strong>
 {{with .Findings}}{{with index . 0}}<a href="{{incidentTimelineURL false .PolicyID .Revision .DomainKey}}"><bdi>{{.Definition.Node}} · {{.Definition.Resource}}</bdi></a>{{end}}{{end}}
 {{end}}</div>
 {{if .RecordedFindings}}<a class="nx-count" href="/monitoring?view=incidents&amp;state=active">{{t $.Lang "home_all_alerts"}} ({{.RecordedFindings}})</a>
-{{else}}<a class="nx-count" href="/monitoring?view=quality">{{t $.Lang "nx_issue_count"}} ({{.DeliveryIssues}})</a>{{end}}
-<a class="button" href="{{if .DeliveryIssues}}/monitoring?view=quality{{else}}/monitoring?view=incidents&amp;state=active{{end}}">{{t $.Lang "nx_investigate"}}{{template "panel_icon" "arrow-right"}}</a>
+{{else}}<a class="nx-count" data-state-jump="failed" href="/monitoring?view=quality">{{t $.Lang "nx_issue_count"}} ({{$d.Failed}})</a>{{end}}
+<a class="button" href="{{with $d.FirstFailure}}/monitoring?view=quality&amp;connection={{.Kind}}:{{.ID}}{{else}}/monitoring?view=incidents&amp;state=active{{end}}">{{t $.Lang "nx_investigate"}}{{template "panel_icon" "arrow-right"}}</a>
 </section>
 {{end}}
 {{$contacts:=countTotal .Contacts}}{{$ping:=$.OverviewIranCounts}}
@@ -85,7 +85,7 @@
 <div class="ov-legend-list">{{range $d.States}}
 <a href="/monitoring?view=quality" data-state-jump="{{.Key}}"><i class="ov-swatch" data-tone="{{.Key}}"></i>{{t $.Lang (printf "home_%s" .Key)}}<b>{{.Count}}</b></a>{{end}}</div>
 </div>
-<div class="ov-engines">{{range $d.Engines}}<a href="/connectivity/connections?engine={{.Key}}" data-engine-jump="{{.Key}}"><bdi>{{nativeEngineLabel .Key}}</bdi><b>{{.Count}}</b>{{template "panel_icon" "chevron-right"}}</a>{{end}}</div>
+<div class="ov-engines">{{range $d.Engines}}<a href="/connectivity/connections?state=active&amp;filter=engine-{{.Key}}" data-engine-jump="{{.Key}}"><bdi>{{nativeEngineLabel .Key}}</bdi><b>{{.Count}}</b>{{template "panel_icon" "chevron-right"}}</a>{{end}}</div>
 </section>
 {{template "ov_recent" $}}
 </div>

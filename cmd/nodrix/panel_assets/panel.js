@@ -2650,6 +2650,15 @@ function bindOverviewLayout(root,signal) {
   const widgets = new Map([...list.children].map(row => [row.querySelector("input").dataset.widget,row]));
   const key = "nodrix-overview-layout";
   const inputs = () => [...list.querySelectorAll("[data-widget]")];
+  const transient = new Set();
+  function reveal(id) {
+    const panel = root.querySelector(selectors[id]);
+    if (panel?.hidden) {
+      transient.add(id);
+      panel.hidden = false;
+    }
+  }
+  root.addEventListener("overview:filter",()=>reveal("board"),{signal});
   const apply = () => {
     const anchor = root.querySelector("#ov-evidence");
     if (!anchor) return;
@@ -2660,7 +2669,7 @@ function bindOverviewLayout(root,signal) {
       row.hidden = !panel;
       if (!panel) continue;
       enabled.push(row);
-      panel.hidden = !input.checked;
+      panel.hidden = !input.checked && !transient.has(input.dataset.widget);
       root.insertBefore(panel,anchor);
     }
     enabled.forEach((row,i) => {
@@ -2669,6 +2678,7 @@ function bindOverviewLayout(root,signal) {
     });
   };
   const save = () => {
+    transient.clear();
     apply();
     const rows = inputs().map(input => [input.dataset.widget,input.checked]);
     try { localStorage.setItem(key,JSON.stringify(rows)); } catch { /* Keep the current page usable. */ }
@@ -2709,7 +2719,7 @@ function bindOverviewLayout(root,signal) {
     }
     save();
   };
-  // Keep the href as a fallback for hidden sections, alternate clicks and no JS.
+  // Reveal hidden destinations for this visit without overwriting preferences.
   root.addEventListener("click",event => {
     const link = event.target.closest("a");
     if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -2720,6 +2730,7 @@ function bindOverviewLayout(root,signal) {
       return;
     }
     if (stat === "delivery" || stat === "ping") {
+      reveal(stat === "ping" ? "charts" : "recent");
       const to = root.querySelector(stat === "ping" ? "[data-automatic-checks]" : ".ov-ring");
       if (!to || to.closest("[hidden]")) return;
       event.preventDefault();
@@ -2730,7 +2741,7 @@ function bindOverviewLayout(root,signal) {
       }
     } else if (stat || link.hasAttribute("data-state-jump") || link.hasAttribute("data-engine-jump")) {
       const view = stat === "nodes" ? "fleet" : "connections";
-      if (!root.querySelector(".ov-board:not([hidden])")) return;
+      if (!root.querySelector(".ov-board")) return;
       const detail = {view,state:link.dataset.stateJump,engine:link.dataset.engineJump};
       if (!root.dispatchEvent(new CustomEvent("overview:filter",{detail,cancelable:true}))) event.preventDefault();
     }
@@ -2890,6 +2901,7 @@ function bindOverview(root, signal) {
     except.onclick = () => { if (exceptions.has(current)) exceptions.delete(current); else exceptions.add(current); filter(); };
     tools.querySelector("[data-clear]").onclick = () => {
       exceptions.delete(current);
+      filters.delete(current);
       search.value = states.value = "";
       if (order.value.includes(":")) sort(null);
       filter();
@@ -2904,7 +2916,8 @@ function bindOverview(root, signal) {
     const more=step.querySelector("[data-ov-more]");
     let rows=[], activeBoard, matches=[];
     const status = row => row.querySelector("[data-status]")?.textContent.trim() || "";
-    const normalize=text=>text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک");
+    const normalize=text=>text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک")
+      .replace(/[۰-۹٠-٩]/g,ch=>String(ch.charCodeAt(0) & 15)).replace(/[\s_.:\/-]+/g,"");
     function renderWindow(resetScroll=false) {
       const page=Math.min(pageBy.get(current)||0, Math.max(0,Math.ceil(matches.length/100)-1));
       pageBy.set(current,page);
@@ -3020,37 +3033,41 @@ function bindOverview(root, signal) {
       if (previousOrder) sort(columns.find(c=>c.key===previousOrder[0]),previousOrder[1]);
     }
     const engines=row=>row.dataset.engine?.split(" + ").filter(Boolean) || [];
-    function matchesStatus(row,value) {
+    function matchesStatus(row,value,targetsOnly=false) {
       if (!value) return true;
       if (value.startsWith("state:")) return row.dataset.state===value.slice(6);
       if (value.startsWith("delivery:")) return row.dataset.deliveryCategory===value.slice(9);
       if (value.startsWith("engine:")) return engines(row).some(e=>e.toLowerCase()===value.slice(7));
       if (value==="ready" || value==="incomplete") return (row.dataset.localReady==="true")===(value==="ready");
-      if (value==="load") return [...row.querySelectorAll(".ob-gauge meter")].some(m=>m.value>=0.8*m.max);
+      if (value==="load") return row.hasAttribute("data-high-disk") || [...row.querySelectorAll(".ob-gauge meter")].some(m=>m.value>=0.8*m.max);
       const [region,state]=value.split("-");
       return [...row.querySelectorAll("[data-region]")].some(cell=>
-        cell.dataset.region===region && cell.dataset.states.split(" ").includes(state));
+        cell.dataset.region===region && (!targetsOnly || cell.querySelector("[data-signal]")) &&
+        cell.dataset.states.split(" ").includes(state));
     }
     function filter(reset=true) {
       const text=normalize(search.value.trim());
-      filters.set(current,[search.value,states.value]);
+      // Only a legend click narrows a regional result to eligible targets.
+      // A private node with no target is still part of the normal inventory.
+      const targetsOnly=filters.get(current)?.[3]===true;
+      filters.set(current,[search.value,states.value,states.selectedOptions[0]?.text,targetsOnly]);
       if (reset) {
         pageBy.delete(current);
         shown.delete(current);
       }
       matches=rows.filter(row=>{
-        if (text && !terms.has(row)) terms.set(row,normalize(row.textContent+" "+(row.dataset.search || "")));
-        if ((text && !terms.get(row).includes(text)) || !matchesStatus(row,states.value)) return false;
+        if (text && !terms.has(row)) terms.set(row,normalize([row.cells[0].textContent,row.dataset.search,row.dataset.ipv4].join(" ")));
+        if ((text && !terms.get(row).includes(text)) || !matchesStatus(row,states.value,targetsOnly)) return false;
         if (!exceptions.has(current)) return true;
         if (current==="fleet") return row.dataset.state!=="recent";
         if (current==="services") return row.dataset.state!=="active";
-        return row.dataset.state!=="running" || row.dataset.delivery!=="observed" || row.dataset.localReady!=="true";
+        return row.dataset.state!=="running" || row.dataset.deliveryCategory!=="healthy" || row.dataset.localReady!=="true";
       });
       except.setAttribute("aria-pressed",String(exceptions.has(current)));
       const refine=tools.querySelector(".ob-refine");
       const secondary=order.value.includes(":");
       refine.hidden=!text && !states.value && !secondary && !exceptions.has(current);
-      refine.querySelector("output").textContent=[states.value && states.selectedOptions[0].text,
+      refine.querySelector("output").textContent=[targetsOnly && "Check-Host",states.value && states.selectedOptions[0].text,
         exceptions.has(current) && except.title,secondary && order.selectedOptions[0].text,matches.length+" / "+rows.length].filter(Boolean).join(" · ");
       root.querySelector("[data-empty]").hidden=!rows.length || !!matches.length;
       renderWindow(reset);
@@ -3079,13 +3096,20 @@ function bindOverview(root, signal) {
       };
       prepareSort(board);
       tools.querySelector(".ov-controls").hidden=!rows.length;
-      const [text,state]=filters.get(view) || ["",""];
+      const [text,state,label]=filters.get(view) || ["",""];
       search.value=text;
       states.replaceChildren(states.options[0]);
       states.options[0].text=board.dataset.all;
       const options=board.querySelector("template[data-status-options]")?.content;
       if (options) states.append(options.cloneNode(true));
-      for (const name of new Set(rows.flatMap(engines))) states.add(new Option(name,"engine:"+name.toLowerCase()));
+      if (view==="connections") {
+        const engineLabels=new Map();
+        for (const link of root.querySelectorAll("[data-engine-jump]"))
+          engineLabels.set(link.dataset.engineJump,link.querySelector("bdi").textContent);
+        for (const name of rows.flatMap(engines))
+          if (!engineLabels.has(name.toLowerCase())) engineLabels.set(name.toLowerCase(),name);
+        for (const [key,name] of engineLabels) states.add(new Option(name,"engine:"+key));
+      }
       const seen=new Set();
       for (const row of rows) {
         const value="state:"+row.dataset.state;
@@ -3101,6 +3125,10 @@ function bindOverview(root, signal) {
         if (!option.value || option.value.includes(":")) orders.append(new Option(option.text,"sort:"+option.value));
       }
       if (orders.childElementCount>1) states.append(orders);
+      // A refresh that removes the last matching row must not change a
+      // selected status into All. Preserve its label until the user clears it.
+      if (state && label && ![...states.options].some(option=>option.value===state))
+        states.add(new Option(label,state));
       states.value=state;
       if (!states.value) states.selectedIndex=0;
       filter(false);
@@ -3122,7 +3150,10 @@ function bindOverview(root, signal) {
         order.value=states.value.slice(5);
         states.value=filters.get(current)?.[1] || "";
         order.onchange();
-      } else filter();
+      } else {
+        filters.delete(current);
+        filter();
+      }
     };
     jumpToBoard=event=>{
       const {view,state,engine,region}=event.detail || {};
@@ -3130,10 +3161,10 @@ function bindOverview(root, signal) {
       if (!button || tools.closest("[hidden]")) return;
       const value=region || (engine?"engine:"+engine.toLowerCase():state?"delivery:"+state:"");
       const target=boards.find(b=>b.dataset.board===view);
-      if (region && ![...target.querySelectorAll("[data-region]")].some(c=>matchesStatus(c.parentElement,region))) return;
+      if (region && ![...target.querySelectorAll("[data-region]")].some(c=>matchesStatus(c.parentElement,region,true))) return;
       event.preventDefault();
       exceptions.delete(view);
-      filters.set(view,["",value]);
+      filters.set(view,["",value,"",!!region]);
       shown.delete(view);
       pageBy.delete(view);
       positions.delete(view);
@@ -3155,7 +3186,8 @@ function bindOverview(root, signal) {
   };
   // Do not take focus from a reader or interfere with a pending selection.
   const busy = () => paused || document.hidden ||
-    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,.path-evidence[open],[data-overview-recent-operations] details[open]") ||
+    root.querySelector(".ov-plot:focus,input:focus,select:focus,summary:focus,a:focus,[data-overview-recent-operations] details[open]") ||
+    [...root.querySelectorAll(".path-evidence[open]")].some(item=>item.getClientRects().length) ||
     document.querySelector("#nav-drawer[open],#nx-directory[open],.nx-menu[open],[data-network-overview] dialog[open],.nx-widgets :focus,.ov-board :focus,.ov-bottom :focus");
   async function update(manual) {
     if (loading || signal.aborted || (!manual && busy())) return;

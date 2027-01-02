@@ -224,6 +224,14 @@ export async function checkLargeOverview(page,base) {
         await page.locator("[data-view=fleet]").click();
         const selected=page.locator(".ov-controls select").first();
         const visible=page.locator("[data-board=fleet] tbody tr:visible");
+        for (const area of ["iran","other"]) {
+            if (area==="other") await page.locator("[data-check-region]").click();
+            const key=page.locator("[data-check-keys=fleet] [data-check-filter="+area+"-unmeasured]");
+            await key.click();
+            assert.equal(await visible.count(),1);
+            assert.match(await visible.innerText(),/example-002/);
+            await page.locator("[data-clear]").click();
+        }
         for (const [filter,name] of [["iran-mixed","example-002"],["other-mixed","example-217"]]) {
             await selected.selectOption(filter);
             assert.equal(await visible.count(),1);
@@ -255,6 +263,13 @@ export async function checkLargeOverview(page,base) {
             await page.locator("[data-ov-next]").click();
             assert.equal(await count(),100);
             assert.match(await board.locator("tbody tr:visible").first().innerText(),/example-101/);
+            for (const term of ["example-۳۰۰","example٣٠٠","example-300"]) {
+                await search.fill(term);
+                assert.equal(await count(),1);
+            }
+            await search.fill("012");
+            assert.equal(await count(),1);
+            assert.match(await board.locator("tbody tr:visible").first().innerText(),/example-012/);
             await search.fill("example-300");
             assert.equal(await count(),1);
             assert.equal(await page.locator("[data-board-step]").isVisible(),false);
@@ -298,6 +313,27 @@ export async function checkOverviewInteractions(browser,base) {
             assert.equal(await visible.count(),1);
             await click(".ov-ring");
             assert.equal(await visible.count(),2);
+            const strip=visible.first().locator("td > .ob-attempts");
+            assert.match(await strip.getAttribute("aria-label"),/1\/2/);
+            await visible.first().locator(".path-evidence summary").click();
+            assert.ok(await visible.first().locator(".ob-info .ob-attempts small").isVisible());
+            await visible.first().locator(".path-evidence summary").click();
+            assert.equal(await root.locator("[data-engine-jump=stl]").getAttribute("href"),
+                "/connectivity/connections?state=active&filter=engine-stl");
+            await click("[data-engine-jump=stl]");
+            assert.equal(await visible.count(),0);
+            assert.equal(await root.locator("[data-board-filter]").inputValue(),"engine:stl");
+            assert.ok(await root.locator("[data-empty]").isVisible());
+            const updated=page.waitForResponse(r=>r.url()===original);
+            await click("#customize-overview > summary");
+            await click("[data-refresh]");
+            await updated;
+            await page.waitForFunction(()=>!document.querySelector("[data-refresh][aria-busy]"));
+            await page.keyboard.press("Escape");
+            assert.equal(await visible.count(),0);
+            assert.equal(await root.locator("[data-board-filter]").inputValue(),"engine:stl");
+            await click("[data-clear]");
+            assert.equal(await visible.count(),2);
             await click("[data-overview-stat=ping]");
             assert.ok(await page.locator("[data-check-set=fleet] [data-target]:focus").count());
             assert.equal(page.url(),original);
@@ -331,6 +367,40 @@ export async function checkOverviewInteractions(browser,base) {
             assert.equal(await root.locator("[data-retry]:visible").count(),0);
             await click("[data-overview-stat=tunnels]");
             await selected("connections");
+            await click("#customize-overview > summary");
+            await dialog.locator("[data-widget=board]").uncheck();
+            await dialog.locator("button.primary").click();
+            await click(".ov-legend-list [data-state-jump=failed]");
+            assert.equal(await visible.count(),1);
+            await page.reload();
+            assert.ok(await root.locator(".ov-board").isHidden());
+            await click("#customize-overview > summary");
+            await dialog.locator("[data-reset-layout]").click();
+            await dialog.locator("button.primary").click();
+            await page.goto(url+"&evidence=mixed");
+            await click("[data-engine-jump=frp]");
+            assert.equal(await visible.count(),1);
+            await click("[data-exceptions]");
+            assert.equal(await visible.count(),1);
+            await click("[data-clear]");
+            for (const term of ["12","edge-۱۲","edge12"]) {
+                await root.locator(".ob-search input").fill(term);
+                assert.equal(await visible.count(),1);
+                assert.match(await visible.innerText(),/edge-12/);
+            }
+            await visible.locator(".path-evidence summary").click();
+            for (const [node,addr] of [["edge-a","192.0.2.1"],["edge-b","192.0.2.2"]]) {
+                const detail=await visible.locator(".ob-info").innerText();
+                assert.ok(detail.includes(node) && detail.includes(addr));
+            }
+            const timed=url+"&findings=2";
+            await page.goto(timed);
+            await click("[data-view=fleet]");
+            await click("[data-board=fleet] .path-evidence summary");
+            await click("[data-view=connections]");
+            await page.evaluate(()=>document.activeElement.blur());
+            const readback=await page.waitForResponse(r=>r.url()===timed);
+            assert.ok(readback.ok());
             await page.goto(base+"/?case=overview_empty&lang="+lang);
             assert.equal(await page.locator(".ov-ring [data-tone]").count(),0);
             await click("[data-overview-stat=ping]");

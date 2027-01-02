@@ -63,11 +63,18 @@ func (row regionalRow) Matches(filter string) bool {
 	return slices.ContainsFunc(c.Items, func(r regionalReading) bool { return r.Class == state })
 }
 
+// Use the Controller's clock assessment. An invalid or unfinished report
+// remains inspectable, but cannot displace the last known completion.
+func assessedCompletion(r *controller.ExternalReport) time.Time {
+	if r == nil || r.Freshness != "recent" && r.Freshness != "stale" {
+		return time.Time{}
+	}
+	return r.CompletedAt
+}
+
 func reading(t controller.AutomaticTarget, signal regionCell, iran bool) regionalReading {
 	r := regionalReading{regionCell: signal, Address: externalTarget(t.Address, t.Port), Method: t.Method, Endpoint: t.Endpoint}
-	if t.Report != nil {
-		r.CompletedAt = t.Report.CompletedAt
-	}
+	r.CompletedAt = assessedCompletion(t.Report)
 	if signal.Class == "observed" && t.Report != nil {
 		for _, o := range t.Report.Observations {
 			if (o.Location.Country == "ir") == iran && o.Outcome == "observed" && o.LatencyMS != nil {

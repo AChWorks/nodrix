@@ -190,6 +190,8 @@
 .ov-board .ob-attempts { gap:9px }
 .ov-board .ob-attempts .pulse-strip { min-width:0; max-width:138px; flex:1; margin:0; gap:3px }
 .ov-board .ob-attempts .pulse-strip i { height:20px; flex:0 1 9px }
+.ov-board .ob-attempts .pulse-strip [data-outcome=response_issue_observed] { height:14px }
+.ov-board .ob-attempts .pulse-strip [data-outcome=response_unconfirmed] { height:9px }
 .ov-board .ob-attempts small { flex:none }
 .ov-board [data-delivery-category=stale] .ob-attempts .pulse-strip { opacity:.52 }
 .ov-board .ob-key { color:var(--muted); font-size:12px; padding-inline:18px; border-block-start:1px solid var(--line) }
@@ -226,7 +228,7 @@
   .ov-board .ov-controls .ob-search input[type=search] { width:154px }
   .ov-board .ov-controls .ob-filter select { width:151px }
   .ov-board .ob-gauge { gap:5px }
-  .ov-board .ob-attempts small,.ov-board .ob-symbol { display:none }
+  .ov-board td > .ob-attempts small,.ov-board .ob-symbol { display:none }
   .ov-board .ob-route { gap:4px }
   .ov-board .ob-speed { gap:5px }
 }

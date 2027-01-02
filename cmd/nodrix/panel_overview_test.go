@@ -3,9 +3,10 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"github.com/AChWorks/nodrix/internal/controller"
 	"strings"
 	"testing"
+
+	"github.com/AChWorks/nodrix/internal/controller"
 )
 
 func TestOverviewApplicationEvidence(t *testing.T) {
@@ -63,4 +64,34 @@ func TestOverviewRecentOperationsAndLayout(t *testing.T) {
 			t.Fatal("unsafe template value rejected")
 		}
 	}
+}
+
+func TestOverviewInvestigationFollowsTheFailedPath(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := panelPresentationFixture("fa", "overview")
+	o := v.Ops.MonitoringOverview
+	o.ConnectionPreview = []controller.OverviewConnectionTile{
+		{Kind: "group", ID: "first", Delivery: "observed"},
+		{Kind: "workflow", ID: "second", Delivery: "issue"},
+	}
+	check := func(dest string) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := tpl.ExecuteTemplate(&out, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		_, rest, ok := strings.Cut(out.String(), "data-overview-findings>")
+		notice, _, _ := strings.Cut(rest, "</section>")
+		if !ok || !strings.Contains(notice, `class="button" href="`+dest+`"`) {
+			t.Fatalf("wrong investigation link: %s", notice)
+		}
+	}
+	check("/monitoring?view=quality&amp;connection=workflow:second")
+	o.RecordedFindings = 2
+	check("/monitoring?view=quality&amp;connection=workflow:second")
+	o.ConnectionPreview = o.ConnectionPreview[:1]
+	check("/monitoring?view=incidents&amp;state=active")
 }

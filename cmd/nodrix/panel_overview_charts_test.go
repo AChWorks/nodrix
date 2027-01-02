@@ -82,3 +82,28 @@ func TestOverviewChecksCountAllBandsAndMissingTargets(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestOverviewCheckCompletionClock(t *testing.T) {
+	v := panelPresentationFixture("en", "overview")
+	a := v.Ops.Automatic
+	latest := a.AsOf.Add(-time.Minute)
+	a.Targets = nil
+	for _, report := range []*controller.ExternalReport{
+		{Freshness: "recent", CompletedAt: latest},
+		{Freshness: "stale", CompletedAt: latest.Add(-time.Hour)},
+		nil, {Freshness: "unknown"},
+		{Freshness: "unknown", CompletedAt: a.AsOf.Add(time.Hour)},
+	} {
+		a.Targets = append(a.Targets, controller.AutomaticTarget{Service: "svc-1", Method: "tcp", Report: report})
+	}
+	if got := v.OverviewChecks()[1].Latest; !got.Equal(latest) {
+		t.Fatal("invalid completion replaced latest check", got)
+	}
+	if got := v.BoardServices()["svc-1"].Last; !got.Equal(latest) {
+		t.Fatal("invalid service check time", got)
+	}
+	items := v.ServiceSignals()["svc-1"].Iran.Items
+	if len(items) != 5 || items[1].CompletedAt.IsZero() || !items[2].CompletedAt.IsZero() || !items[3].CompletedAt.IsZero() || !items[4].CompletedAt.IsZero() {
+		t.Fatal("lost stale clock or included unknown clock")
+	}
+}

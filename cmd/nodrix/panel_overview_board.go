@@ -21,9 +21,9 @@ func init() {
 		"board_last_check":         {"Last check", "آخرین بررسی"},
 		"board_attempts":           {"Last 12 checks", "۱۲ بررسی اخیر"},
 		"board_speed":              {"Speed", "سرعت"},
-		"board_speed_missing":      {"No measurement", "بدون سنجش"},
+		"board_speed_missing":      {"No recent match", "بدون تطابق اخیر"},
 		"board_disk":               {"Disk", "دیسک"},
-		"board_disk_peak":          {"Highest filesystem usage", "بیشترین مصرف فایل‌سیستم"},
+		"board_disk_root":          {"Root filesystem usage (/)", "مصرف فایل‌سیستم ریشه (/)"},
 		"board_ready":              {"Ready", "آماده"},
 		"board_engines_ready":      {"Engines ready", "موتورهای آماده"},
 		"board_engines_incomplete": {"Readiness unconfirmed", "آمادگی تأییدنشده"},
@@ -57,7 +57,7 @@ func (v panelPage) BoardContactAge(at time.Time, last *time.Time) string {
 type boardNode struct {
 	Name, Flag, Place string
 	RAM, Disk         *float64
-	Stale             bool
+	Stale, HighDisk   bool
 }
 
 func (v panelPage) BoardNodes() map[string]boardNode {
@@ -74,11 +74,13 @@ func (v panelPage) BoardNodes() map[string]boardNode {
 			item.Stale = r.Source != nil && r.Source.State == "stale" || r.Receipt != nil && r.Receipt.State == "stale"
 			if r.Capacity != nil && r.Fresh() {
 				item.RAM = nodeMetric(&controller.NodeFleetEntry{Resources: r}, "ram")
-				// Preserve the load filter across every mount. The expanded row
-				// retains each individual filesystem and its own denominator.
+				item.Disk = r.Capacity.RootUsage()
+				// The load filter covers all qualified mounts. The comparable
+				// disk column only describes the root filesystem.
 				for _, fs := range r.Capacity.Capacity.Filesystems {
-					if f := fs.Used.UsedFraction; fs.Used.State == "observed" && f != nil && (item.Disk == nil || *f > *item.Disk) {
-						item.Disk = f
+					if f := fs.Used.UsedFraction; fs.Used.State == "observed" && f != nil && *f >= 0.8 {
+						item.HighDisk = true
+						break
 					}
 				}
 			}
@@ -124,8 +126,9 @@ func (v panelPage) BoardServices() map[string]boardService {
 	}
 	if a := v.Ops.Automatic; a != nil {
 		for _, t := range a.Targets {
-			if r, ok := rows[t.Service]; ok && t.Service != "" && t.Report != nil && t.Report.CompletedAt.After(r.Last) {
-				r.Last = t.Report.CompletedAt
+			done := assessedCompletion(t.Report)
+			if r, ok := rows[t.Service]; ok && t.Service != "" && done.After(r.Last) {
+				r.Last = done
 				rows[t.Service] = r
 			}
 		}
@@ -141,7 +144,7 @@ type boardSpeed struct {
 
 func (v panelPage) BoardSpeed(tile controller.OverviewConnectionTile) boardSpeed {
 	var pair boardSpeed
-	if len(tile.BoardNodes) < 2 {
+	if len(tile.BoardNodes) != 2 {
 		return pair
 	}
 	anchor := tile.BoardNodes[0]
@@ -159,6 +162,9 @@ func (v panelPage) BoardSpeed(tile controller.OverviewConnectionTile) boardSpeed
 				pair.Out = &tile.Latest[i]
 			}
 		}
+	}
+	if pair.In != nil && pair.Out != nil && pair.In.Protocol != pair.Out.Protocol {
+		return boardSpeed{}
 	}
 	return pair
 }

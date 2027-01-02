@@ -16,6 +16,7 @@ type overviewSlice struct {
 type overviewTotals struct {
 	Ready, NotReady, Healthy, Failed, Degraded, Total int
 	States, Engines                                   []overviewSlice
+	FirstFailure                                      *controller.OverviewConnectionTile
 }
 
 // Use the same per-path evidence as the table, never a lifecycle receipt.
@@ -23,11 +24,16 @@ type overviewTotals struct {
 func overviewDelivery(rows []controller.OverviewConnectionTile) overviewTotals {
 	out := overviewTotals{Total: len(rows)}
 	counts, engines := map[string]int{}, map[string]int{}
-	for _, row := range rows {
+	for idx := range rows {
+		row := &rows[idx]
 		if row.LocalReady() {
 			out.Ready++
 		}
-		counts[row.DeliveryCategory()]++
+		category := row.DeliveryCategory()
+		if category == "failed" && out.FirstFailure == nil {
+			out.FirstFailure = row
+		}
+		counts[category]++
 		names := strings.Split(row.Engine, " + ")
 		for i, engine := range names {
 			if engine != "" && !slices.Contains(names[:i], engine) {

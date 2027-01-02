@@ -77,8 +77,8 @@ func (v panelPage) OverviewChecks() []overviewCheckGroup {
 		group.Columns = append(group.Columns, col)
 		group.Iran[col.Iran.Class]++
 		group.Other[col.Other.Class]++
-		if t.Report != nil && t.Report.CompletedAt.After(group.Latest) {
-			group.Latest = t.Report.CompletedAt
+		if done := assessedCompletion(t.Report); done.After(group.Latest) {
+			group.Latest = done
 		}
 	}
 	return groups

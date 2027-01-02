@@ -23,14 +23,20 @@ func TestOverviewBoardReadings(t *testing.T) {
 		t.Fatal("assigned age to missing evidence")
 	}
 	r := v.Ops.MonitoringOverview.Fleet.Resources["fixture-node"]
+	r.Capacity.Filesystems = append(r.Capacity.Filesystems, "/data")
 	r.Capacity.Capacity.Filesystems = append(r.Capacity.Capacity.Filesystems, evidence.NodeFilesystemUsage{Used: evidence.CapacityUsage{State: "observed", UsedFraction: opsPtr(.93)}})
 	n := v.BoardNodes()["fixture-node"]
-	if n.Disk == nil || *n.Disk != .93 || n.RAM == nil || *n.RAM != .3 || n.Stale {
+	if n.Disk == nil || *n.Disk != .3 || !n.HighDisk || n.RAM == nil || *n.RAM != .3 || n.Stale {
 		t.Fatal("lost a qualified mount or memory observation")
 	}
+	r.Capacity.Filesystems[0] = "/not-root"
+	if n := v.BoardNodes()["fixture-node"]; n.Disk != nil || !n.HighDisk {
+		t.Fatal("non-root filesystem became the comparable disk")
+	}
+	r.Capacity.Filesystems[0] = "/"
 	r.Receipt.State = "stale"
 	n = v.BoardNodes()["fixture-node"]
-	if n.Disk != nil || n.RAM != nil || !n.Stale {
+	if n.Disk != nil || n.HighDisk || n.RAM != nil || !n.Stale {
 		t.Fatal("stale gauges displayed as current")
 	}
 	v.Human = true
@@ -97,6 +103,15 @@ func TestOverviewBoardSpeedAndAttempts(t *testing.T) {
 	pair := v.BoardSpeed(tile)
 	if pair.In == nil || *pair.In.GoodputBPS != 0 || pair.Out == nil || *pair.Out.GoodputBPS != 11 || pair.ReceivedAt() != nil {
 		t.Fatal("missing, zero and opposite directions got mixed")
+	}
+	tile.Latest[0].Protocol, tile.Latest[2].Protocol = "udp", "tcp"
+	if got := v.BoardSpeed(tile); got.Out != nil || got.In != nil {
+		t.Fatal("compared different protocols as one pair")
+	}
+	tile.BoardNodes = append(tile.BoardNodes, "c")
+	tile.Latest[0].Protocol, tile.Latest[2].Receiver = "tcp", "c"
+	if got := v.BoardSpeed(tile); got.Out != nil || got.In != nil {
+		t.Fatal("compared different peers as one pair")
 	}
 	samples := []controller.DeliverySamples{
 		{Check: controller.ConnectionCheck{ID: "a", ObservedAt: earlier}, Outcomes: []string{"response_observed"}},
