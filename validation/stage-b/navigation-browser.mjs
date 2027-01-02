@@ -74,7 +74,9 @@ export async function validateReadNavigationBrowser(page, base) {
         await page.mouse.click(lang==="fa"?2:width-2,100);
         assert(!await nav.isVisible(),"backdrop did not dismiss drawer");
         await toggle.click();
-        await page.setViewportSize({width:1024,height:800});
+        await page.setViewportSize({width:1080,height:800});
+        assert(await drawer.isVisible(),"drawer disappeared at its inclusive breakpoint");
+        await page.setViewportSize({width:1081,height:800});
         await drawer.waitFor({state:"hidden"});
         assert(await nav.isVisible(),"desktop sidebar missing after resize");
         await page.setViewportSize({width,height:844});
@@ -115,11 +117,15 @@ export async function validateReadNavigationBrowser(page, base) {
     await page.locator('#navigation a[href="/nodes"]').click();
     assert(requests.length===sameTabRequests,"active menu requested data again");
     await go("/monitoring");
-    const helper=await page.locator("#monitor-node").evaluate(el=>{
-        const h=document.getElementById(el.getAttribute("aria-describedby"));
-        return {gap:h.getBoundingClientRect().top-el.getBoundingClientRect().bottom,contained:h.closest(".field")===el.closest(".field")};
+    const history=page.locator("[data-monitor-history]");
+    const expand=history.locator("summary").first();
+    if(await expand.isVisible() && !await history.evaluate(h=>h.open)) await expand.click();
+    const searchNode=history.locator("[data-node-search]");
+    const helper=await searchNode.isVisible() && await searchNode.evaluate(el=>{
+        const help=document.getElementById(el.getAttribute("aria-describedby"));
+        return help && help.textContent.trim() && el.form===help.closest("form");
     });
-    assert(helper.contained&&helper.gap>=0&&helper.gap<=8,"monitoring field help is detached");
+    assert(helper,"monitoring exact-node help is detached");
     await page.goBack();
     await page.waitForURL(u=>u.pathname==="/nodes");
     await ready();
@@ -127,7 +133,7 @@ export async function validateReadNavigationBrowser(page, base) {
     await page.goForward();
     await page.waitForURL(u=>u.pathname==="/monitoring");
     await ready();
-    assert(await sameDocument() && await page.locator("#monitor-node").isVisible(),"Forward did not restore monitoring");
+    assert(await sameDocument() && await history.isVisible(),"Forward did not restore monitoring");
     await go("/nodes");
     const form=page.locator("main form.inline-form");
     await form.locator('input[name=q]').fill("fixture-search");
@@ -137,11 +143,11 @@ export async function validateReadNavigationBrowser(page, base) {
     assert(await sameDocument(),"GET filter reloaded document");
 
     await go("/connectivity/connections");
-    await page.locator('main .tabs a[href="/connectivity/services"]').click();
-    await page.waitForURL(u=>u.pathname==="/connectivity/services");
+    await page.locator('main .tabs a[href="/connectivity"]').click();
+    await page.waitForURL(u=>u.pathname==="/connectivity");
     await ready();
     assert(await sameDocument(),"routed tab reloaded document");
-    const selected=page.locator('main .tabs a[aria-current=page]');
+    const selected=page.locator('main .tabs a[href="/connectivity"][aria-current=page]');
     const count=requests.length;
     await selected.click();
     assert(requests.length===count,"selected tab requested data again");
@@ -198,14 +204,15 @@ export async function validateReadNavigationBrowser(page, base) {
     release();
     await finished;
     await page.unroute(failedRoute);
-    assert(new URL(page.url()).pathname==="/monitoring" && await page.locator("#monitor-node").isVisible(),"stale response replaced newer navigation");
+    assert(new URL(page.url()).pathname==="/monitoring" && await history.isVisible(),"stale response replaced newer navigation");
 
     // Rebinding must not multiply local handlers.
     await go("/settings");
     await page.locator('main a[href="/settings/access"]').first().click();
     await page.waitForURL(u=>u.pathname==="/settings/access");
     await ready();
-    const add=page.locator("[data-repeat-add]").first();
+    await page.locator('main a[href="#add-client"][data-admin-open]').click();
+    const add=page.locator("dialog[open] [data-repeat-add]").first();
     const rows=page.locator("[data-repeat-row]");
     const rowCount=await rows.count();
     await add.click();
@@ -215,6 +222,8 @@ export async function validateReadNavigationBrowser(page, base) {
     const allDescriptions=await page.locator("main [aria-describedby]").evaluateAll(es=>es.every(e=>
         e.getAttribute("aria-describedby").split(/\s+/).every(id=>!!document.getElementById(id))));
     assert(allDescriptions,"description reference broken");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog[open]").waitFor({state:"hidden"});
     await go("/monitoring");
 
     const desktopRequests=requests.slice(desktopRequestStart);
