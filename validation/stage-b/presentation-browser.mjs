@@ -247,6 +247,7 @@ export async function validatePanelPresentationBrowser(page, base, selection = {
             await checkInventoryRefresh(page, base);
             await checkShellRefresh(page.context().browser(), base);
             await checkOverviewRateOrder(page, base);
+            await checkOverviewColumnOrder(page,base);
             await checkOverviewDensity(page, base);
             await checkOverviewReturn(page.context().browser(),base);
         }
@@ -1539,6 +1540,73 @@ export async function checkShellRefresh(browser, base) {
             await input.press("Enter");
             await destination;
         } finally { await page.close(); }
+    }
+}
+
+// Check both refresh and history with the two optional columns inserted or
+// removed. A saved index would restore Sample on the Ping or IPv4 header.
+export async function checkOverviewColumnOrder(page,base) {
+    for (const [lang,width] of [["en",1440],["fa",390]]) {
+        await page.setViewportSize({width,height:900});
+        const url=new URL("/overview?lang="+lang,base).href;
+        const exact=u=>u.href===url;
+        const snapshots={};
+        for (const columns of ["minimal","full"]) {
+            const res=await page.request.get(url+"&columns="+columns);
+            if (!res.ok()) throw Error("column fixture unavailable");
+            snapshots[columns]=await res.text();
+        }
+        let current="minimal";
+        await page.route(exact,r=>r.fulfill({contentType:"text/html",body:snapshots[current]}));
+        try {
+            await page.goto(url);
+            const board=page.locator("[data-board=fleet]");
+            const sorted=board.locator('thead th[data-sort-key="sample"]');
+            const positions=()=>board.locator("tbody tr td:first-child a").evaluateAll(as=>as.map(a=>a.href).join("|"));
+            const drawer=page.locator(".ov-tools .pulse-search");
+            if (!await drawer.evaluate(el=>el.open)) await drawer.locator("summary").click();
+            const sort=drawer.locator("[data-board-sort]");
+            const index=()=>sorted.evaluate(h=>h.cellIndex+1);
+            if (width===390) await sort.selectOption(String(-await index()));
+            else { await sorted.locator("button").click(); await sorted.locator("button").click(); }
+            const initial=await positions();
+            const verify=async ()=>{
+                await page.waitForFunction(full=>{
+                    const table=document.querySelector("[data-board=fleet] table");
+                    return table && ["ping","ipv4"].every(key=>!!table.querySelector('[data-sort-key="'+key+'"]')===full)
+                        && !document.querySelector("[data-refresh][aria-busy=true]");
+                },current==="full");
+                if (await sorted.getAttribute("aria-sort")!=="descending" || await sort.inputValue()!==String(-await index()) ||
+                    await positions()!==initial || !initial.includes("|")) throw Error("Sample sort moved: "+[lang,current]);
+            };
+            await verify();
+            for (const how of ["refresh","refresh","back","back"]) {
+                current=current==="minimal"?"full":"minimal";
+                if (how==="refresh") await page.locator("[data-refresh]").evaluate(b=>b.click());
+                else {
+                    await board.locator("tbody tr:visible td:first-child a").first().click();
+                    await page.waitForURL(u=>u.pathname==="/monitoring");
+                    await page.goBack();
+                    await board.waitFor();
+                }
+                await verify();
+            }
+            // When the sorted column itself disappears, no other column inherits it.
+            current="full";
+            await page.locator("[data-refresh]").evaluate(b=>b.click());
+            await verify();
+            const ping=board.locator('th[data-sort-key="ping"]');
+            if (width===390) {
+                if (!await drawer.evaluate(el=>el.open)) await drawer.locator("summary").click();
+                await sort.selectOption(String(await ping.evaluate(h=>h.cellIndex+1)));
+            } else await ping.locator("button").click();
+            if (await ping.getAttribute("aria-sort")!=="ascending") throw Error("Ping sort unavailable");
+            current="minimal";
+            await page.locator("[data-refresh]").evaluate(b=>b.click());
+            await board.locator('th[data-sort-key="ping"]').waitFor({state:"detached"});
+            if (await board.locator("th[aria-sort]").count() || await sort.evaluate(s=>s.selectedIndex)!==0)
+                throw Error("disappearing Ping sort retargeted");
+        } finally { await page.unroute(exact); }
     }
 }
 

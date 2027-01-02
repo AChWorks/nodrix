@@ -380,8 +380,20 @@ func TestNodeFleetSupplementPresentation(t *testing.T) {
 				if !strings.Contains(raw, `data-node-count="connections">—`) {
 					t.Fatal("unavailable count became zero")
 				}
-				if !strings.Contains(raw, `data-node-capacity`) || !strings.Contains(raw, `<meter min="0" max="1" value="0.3"`) {
-					t.Fatal("observed inventory capacity missing")
+				if strings.Contains(raw, `data-node-capacity`) {
+					t.Fatalf("%s/%s retained observation shown as current capacity", lang, kind)
+				}
+				resources := v.NodeFleet.Nodes["fixture-node"].Resources
+				if !strings.Contains(raw, "/fixture-data") {
+					t.Fatalf("%s/%s retained disk sample lost from node evidence", lang, kind)
+				}
+				resources.Source = &evidence.SourceFreshness{State: "recent"}
+				b.Reset()
+				if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(b.String(), `data-node-capacity`) || !strings.Contains(b.String(), `<meter min="0" max="1" value="0.3"`) {
+					t.Fatalf("%s/%s fresh observed inventory capacity missing", lang, kind)
 				}
 			}
 		}

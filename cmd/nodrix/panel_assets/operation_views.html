@@ -9,7 +9,7 @@
 {{$follow := eq .query.State "follow_up"}}
 <nav class="tabs" aria-label="{{t .page.Lang "operations"}}">
 <a href="{{.page.JobListURL .query ""}}"{{if and (not .native) (not $follow)}} aria-current="page"{{end}}>{{t .page.Lang "admin_jobs"}}</a>
-{{if not .page.Human}}<a href="/operations/new{{if .query.Node}}?node={{.query.Node}}{{end}}"{{if .native}} aria-current="page"{{end}}>{{t .page.Lang "nx_native"}}</a>{{end}}
+{{if not .page.Human}}<a href="/operations/new{{if .query.Node}}?native_node={{.query.Node}}{{end}}"{{if .native}} aria-current="page"{{end}}>{{t .page.Lang "nx_native"}}</a>{{end}}
 <a href="{{.page.JobListURL .query "follow_up"}}"{{if $follow}} aria-current="page"{{end}}>{{t .page.Lang "nx_follow"}}</a>
 </nav>
 {{end}}
@@ -173,13 +173,14 @@
 <section class="card admin-catalog network-list" data-native-actions>
 <div class="section-head"><h2>{{t .Lang "admin_native"}} <span class="admin-count"><span class="admin-page-size">{{t .Lang "admin_on_page"}}</span> {{len .Ops.MonitoringInstances.Items}}</span></h2>
 <form class="inline-form network-filters" method="get" action="/operations/new">
+{{with .Ops.Query.Node}}<input type="hidden" name="native_node" value="{{.}}"><bdi>{{.}}</bdi>{{end}}
 <label><span class="net-label">{{t .Lang "op_find"}}</span><span class="catalog-search"><input type="search" dir="auto" name="q" value="{{.Ops.Query.Search}}" placeholder="{{t .Lang "op_find"}}">{{template "panel_icon" "search"}}</span></label>
 <label><span class="net-label">{{t .Lang "engine"}}</span><span class="select-control"><select name="native">
 <option value="">{{t .Lang "all_resources"}}</option>
 {{range $engine := connectionOptions "stl" "backhaul" "frp"}}<option value="{{$engine}}" {{if eq $p.Ops.Query.Engine $engine}}selected{{end}}>{{nativeEngineLabel $engine}}</option>{{end}}
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
 <button>{{t .Lang "ui_filter"}}</button>
-{{if or .Ops.Query.Search .Ops.Query.Engine .Ops.Query.Cursor}}<a href="/operations/new" class="clear-filters">{{t .Lang "mt_filters"}}</a>{{end}}
+{{if or .Ops.Query.Node .Ops.Query.Search .Ops.Query.Engine .Ops.Query.Cursor}}<a href="/operations/new" class="clear-filters">{{t .Lang "mt_filters"}}</a>{{end}}
 </form></div>
 {{with .Ops.MonitoringInstances}}{{if .Items}}
 <div class="table-wrap"><table class="admin-table" data-adaptive>

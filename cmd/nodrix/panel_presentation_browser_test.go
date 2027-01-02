@@ -136,6 +136,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 			Instances:           []controller.MonitoringInstanceCount{{Engine: "stl", Present: 2, Unqualified: 1}},
 			Fleet:               controller.MonitoringFleetPage{Nodes: controller.BrowsePage[protocol.NodeInventory]{Items: nodes, Epoch: "fixture-epoch", AsOf: at}, Resources: map[string]*controller.NodeFleetResources{"fixture-node": nodeFleetPresentationFixture(false, true).Nodes["fixture-node"].Resources}},
 		}
+		v.Ops.MonitoringOverview.Fleet.Resources["fixture-node"].Source = &evidence.SourceFreshness{State: "recent"}
 		v.Ops.MonitoringOverview.Fleet.Summary = controller.MonitoringFleetSummary{MonitoringFleetCoverage: controller.MonitoringFleetCoverage{Total: 6, Recent: 1, Unqualified: 5}, Preview: nodes}
 		v.Ops.Automatic = automaticFixture(at)
 	case "overview_empty":
@@ -945,6 +946,18 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 		}
 		// Exercise bounded previews separately from the totals. Synthetic only.
 		if page == "overview" {
+			if r.URL.Query().Get("columns") == "minimal" {
+				v.Ops.Automatic.Targets = nil
+				for i := range v.Ops.MonitoringOverview.Fleet.Nodes.Items {
+					n := &v.Ops.MonitoringOverview.Fleet.Nodes.Items[i]
+					if n.Metadata != nil {
+						delete(n.Metadata.Labels, "ipv4")
+					}
+				}
+			}
+			if r.URL.Query().Get("columns") == "full" {
+				v.Ops.MonitoringOverview.Fleet.Nodes.Items[0].Metadata = &protocol.NodeMetadata{Labels: map[string]string{"ipv4": "192.0.2.11"}}
+			}
 			if count, err := strconv.ParseInt(r.URL.Query().Get("findings"), 10, 64); err == nil {
 				v.Ops.MonitoringOverview.RecordedFindings = count
 				v.Timers.OverviewRefreshMS = 1000

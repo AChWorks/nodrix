@@ -650,6 +650,20 @@ func TestNativeOperationalWorkspace(t *testing.T) {
 
 	// Review is read-only. The ordinary inspection submission owns
 	// authority, epoch, record and operation identity checks.
+	for _, selected := range []string{"", node} {
+		jobs := p.get("/operations?lang=en&node="+selected, 200)
+		tab := "/operations/new"
+		if selected != "" {
+			tab += "?native_node=" + selected
+		}
+		requirePanelText(t, jobs, `href="`+tab+`"`)
+		catalog := p.get(tab, 200)
+		requirePanelText(t, catalog, "data-native-actions")
+		requirePanelText(t, catalog, `href="/operations/new?node=`+selected+`"`)
+		if selected != "" {
+			requirePanelText(t, catalog, `name="native_node" value="`+selected+`"`)
+		}
+	}
 	list := p.get("/operations/new?native=stl&q="+link.Instance+"&lang=en", 200)
 	requirePanelText(t, list, `data-native-actions`)
 	selector := regexp.MustCompile(`href="(/operations/new/inspect\?[^"]+)"`).FindSubmatch(list)

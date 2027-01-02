@@ -135,3 +135,30 @@ func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 		t.Fatal("owner-only columns rendered")
 	}
 }
+
+func TestOverviewFreshCapacityAndOperationCreation(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "overview")
+		r := v.Ops.MonitoringOverview.Fleet.Resources["fixture-node"]
+		for _, state := range []string{"recent", "stale"} {
+			r.Source.State = state
+			var b bytes.Buffer
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+				t.Fatal(err)
+			}
+			body := b.String()
+			if strings.Count(body, `href="/operations/new?node="`) != 2 {
+				t.Fatalf("%s: creation links must open the picker", lang)
+			}
+			for _, key := range []string{"data-memory", "data-disk"} {
+				if strings.Contains(body, "<td "+key+">") != (state == "recent") {
+					t.Fatalf("%s: %s has wrong %s state", lang, key, state)
+				}
+			}
+		}
+	}
+}

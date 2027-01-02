@@ -991,9 +991,11 @@ func (p *panel) operationalDraft(w http.ResponseWriter, r *http.Request, s panel
 // A failed supplemental read must leave the manual workflow usable.
 func (p *panel) nativeActionList(r *http.Request, s panelSession, v *panelPage) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
-	if kinds, ok := values["native"]; ok {
-		values["engine"] = kinds
-		values.Del("native")
+	for key, field := range map[string]string{"native": "engine", "native_node": "node"} {
+		if selected, ok := values[key]; ok {
+			values[field] = selected
+			values.Del(key)
+		}
 	}
 	q, err := parseOperationQuery(values, err, "resources")
 	if err != nil || (q.Engine != "" && q.Engine != "stl" && q.Engine != "backhaul" && q.Engine != "frp") {
@@ -1011,8 +1013,12 @@ func (p *panel) nativeActionList(r *http.Request, s panelSession, v *panelPage) 
 	if page.NextCursor != "" {
 		next := q.Values()
 		next.Del("engine")
+		next.Del("node")
 		if q.Engine != "" {
 			next.Set("native", q.Engine)
+		}
+		if q.Node != "" {
+			next.Set("native_node", q.Node)
 		}
 		next.Set("cursor", page.NextCursor)
 		v.Ops.Next = "?" + next.Encode()

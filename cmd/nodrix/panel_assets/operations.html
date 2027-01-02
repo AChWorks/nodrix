@@ -126,7 +126,7 @@ nodrix ops -help</pre></details></section>
 {{template "instance_lifecycle" (dict "page" $ "job" .)}}{{template "native_stl_tuning" (dict "page" $ "job" .)}}{{template "native_configuration_edit" (dict "page" $ "job" .)}}{{if eq .Command.Action "measure"}}<section class="card"><h2>{{t $.Lang "probe_run_now"}}</h2>{{template "probe_measurement_summary" (dict "job" . "page" $)}}{{if and (or (eq .State "queued") (eq .State "dispatched")) (not .CancelRequested)}}<form method="post" action="/operations/{{.Command.ID}}/cancel-measurement" class="busy-form" data-working="{{t $.Lang "working"}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button>{{t $.Lang "probe_cancel_measurement"}}</button></form>{{end}}</section>{{end}}{{end}}
 {{else if eq .Page "operation_new"}}
 {{if and (not .Human) .Ops.MonitoringInstances}}
-<div class="page-head section-head"><h1>{{t .Lang "operations"}}</h1><a class="button primary" href="/operations/new?node=">{{template "panel_icon" "add"}}{{t .Lang "operation_new"}}</a></div>
+<div class="page-head section-head"><h1>{{t .Lang "operations"}}</h1><a class="button primary" href="/operations/new?node={{.Ops.Query.Node}}">{{template "panel_icon" "add"}}{{t .Lang "operation_new"}}</a></div>
 {{template "operation_tabs" (dict "page" . "query" .Ops.Query "native" true)}}
 {{template "native_action_list" .}}
 {{else}}

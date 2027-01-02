@@ -2674,9 +2674,11 @@ function bindOverview(root, signal) {
       activeBoard.querySelector(".table-wrap")?.focus({preventScroll:true});
     }
     function sort(board,idx,asc) {
-      sortBy.set(current,[idx,asc]);
-      mobileSort.value=String(asc ? idx+1 : -idx-1);
       const headers=[...board.querySelectorAll("thead th")];
+      // Ping and IPv4 can appear or disappear between successive readings.
+      // Only the current select uses positional values, history stores stable keys.
+      sortBy.set(current,[headers[idx].dataset.sortKey,asc]);
+      mobileSort.value=String(asc ? idx+1 : -idx-1);
       headers.forEach(h=>h.removeAttribute("aria-sort"));
       headers[idx].setAttribute("aria-sort",asc?"ascending":"descending");
       const values = new Map(rows.map(row=>{
@@ -2771,7 +2773,11 @@ function bindOverview(root, signal) {
             h.replaceChildren(button);
           });
           const order=sortBy.get(view);
-          if (order && rows.length && order[0]<headers.length) sort(board,...order);
+          if (order && rows.length) {
+            const index=headers.findIndex(h=>h.dataset.sortKey===order[0]);
+            if (index>=0) sort(board,index,order[1]);
+            else sortBy.delete(view);
+          }
         }
       }
       drawer.hidden = !rows.length;
