@@ -17,7 +17,7 @@
 </div>
 {{template "board_fleet" (dict "page" $ "nodes" $nodes "terms" $terms)}}
 {{template "board_connections" (dict "page" $ "nodes" $nodes "terms" $terms)}}
-{{template "board_services" $}}
+{{template "board_services" (dict "page" $ "terms" $terms)}}
 <p hidden data-empty class="empty" role="status">{{t $l "ov_empty"}}</p>
 <div data-board-step hidden><output dir="ltr"></output><button type="button" data-ov-more>{{template "panel_icon" "chevron-down"}}{{t $l "nx_more"}}</button><button type="button" data-ov-prev>{{t $l "nx_prior"}}</button><button type="button" data-ov-next>{{t $l "nx_next"}}</button></div>
 </section>
@@ -159,10 +159,11 @@
 {{end}}
 
 {{define "board_services"}}
-{{$l:=.Lang}}{{$o:=.Ops.MonitoringOverview}}{{$services:=.BoardServices}}{{$ingress:=.ServiceSignals}}
+{{$terms:=.terms}}{{with .page}}
+{{$l:=.Lang}}{{$o:=.Ops.MonitoringOverview}}{{$services:=.BoardServices $terms}}{{$ingress:=.ServiceSignals}}
 <div data-board="services" data-all="{{t $l "board_all_services"}}">
 <h2>{{t $l "nx_services"}}</h2>
-{{if $ingress}}<template data-status-options>{{template "regional_options" $}}</template>{{end}}
+{{if $ingress}}<template data-status-options>{{template "regional_options" .}}</template>{{end}}
 <template data-extra-sort><option value="status">{{t $l "status"}}</option><option value="endpoints">{{t $l "nx_endpoints"}}</option><option value="bindings">{{t $l "nx_bindings"}}</option><option value="revision">{{t $l "record_revision"}}</option></template>
 {{if gt (countTotal $o.Services) (len $o.ServicePreview)}}<div class="ov-scope">{{printf (t $l "ov_scope") (len $o.ServicePreview) (countTotal $o.Services)}} <a href="/connectivity/services">{{t $l "nx_board_more"}}</a></div>{{end}}
 {{if $o.ServicePreview}}<div class="table-wrap" role="region" tabindex="0" aria-label="{{t $l "nx_services"}}"><table><thead><tr>
@@ -171,7 +172,7 @@
 <th data-sort-key="tunnel">{{t $l "board_tunnel"}}</th><th data-sort-key="checked">{{t $l "board_last_check"}}</th><th aria-label="{{t $l "details"}}"></th>
 </tr></thead><tbody>
 {{range $o.ServicePreview}}{{$row:=index $services .ID}}{{$signals:=index $ingress .ID}}
-<tr data-search="{{.ID}} {{.Name}} {{range $row.Endpoints}}{{.Address}} {{.Port}} {{end}}{{range $row.Tunnels}}{{.ID}} {{.Name}} {{end}}" data-state="{{if .Retired}}retired{{else}}active{{end}}" data-endpoints="{{.Endpoints}}" data-bindings="{{.Bindings}}" data-revision="{{.Revision}}">
+<tr data-search="{{.ID}} {{.Name}} {{range $row.PathTerms}}{{.}} {{end}}{{range $row.Endpoints}}{{.Address}} {{.Port}} {{end}}{{range $row.Tunnels}}{{.ID}} {{.Name}} {{end}}" data-state="{{if .Retired}}retired{{else}}active{{end}}" data-endpoints="{{.Endpoints}}" data-bindings="{{.Bindings}}" data-revision="{{.Revision}}">
 <td data-sort-text="{{.Name}}"><a class="nx-identity" href="{{serviceEditLink false .ID ""}}"><span class="ob-symbol" aria-hidden="true">{{template "panel_icon" "layers"}}</span>
 <span><strong title="{{.Name}}"><bdi>{{.Name}}</bdi></strong><small>{{if .Retired}}{{t $l "service_retired"}} · {{end}}{{if $row.Primary}}<bdi dir="ltr">{{$row.Primary.Address}}</bdi>{{else}}<bdi>{{.ID}}</bdi>{{end}}</small></span></a></td>
 <td{{if $row.Port}} data-sort-number="{{$row.Primary.Port}}"{{end}}><bdi dir="ltr">{{or $row.Port "—"}}</bdi></td>
@@ -189,4 +190,4 @@
 </tr>{{end}}</tbody></table></div>
 {{else}}<p class="empty">{{t $l "no_operational_records"}}</p>{{end}}
 </div>
-{{end}}
+{{end}}{{end}}

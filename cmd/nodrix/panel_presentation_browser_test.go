@@ -958,6 +958,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 				second.Check.Node, second.Check.Target = "edge-b", "http://192.0.2.2"
 				tiles[0].Samples = append(tiles[0].Samples, second)
 				tiles[1].Name = "west-03"
+				tiles[0].Path, tiles[1].Path = "10.1.2.34", "10.1.23.4"
 			}
 			if r.URL.Query().Get("columns") == "minimal" {
 				v.Ops.Automatic.Targets = nil

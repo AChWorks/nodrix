@@ -2917,7 +2917,7 @@ function bindOverview(root, signal) {
     let rows=[], activeBoard, matches=[];
     const status = row => row.querySelector("[data-status]")?.textContent.trim() || "";
     const normalize=text=>text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک")
-      .replace(/[۰-۹٠-٩]/g,ch=>String(ch.charCodeAt(0) & 15)).replace(/[\s_.:\/-]+/g,"");
+      .replace(/[۰-۹٠-٩]/g,ch=>String(ch.charCodeAt(0) & 15)).replace(/[\u200c\s-]+/g,"");
     function renderWindow(resetScroll=false) {
       const page=Math.min(pageBy.get(current)||0, Math.max(0,Math.ceil(matches.length/100)-1));
       pageBy.set(current,page);

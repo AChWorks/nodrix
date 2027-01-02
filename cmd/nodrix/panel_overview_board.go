@@ -92,21 +92,38 @@ func (v panelPage) BoardNodes() map[string]boardNode {
 
 type boardService struct {
 	controller.OverviewService
-	Primary *controller.ServiceEndpoint
-	Port    string
-	Last    time.Time
+	Primary   *controller.ServiceEndpoint
+	PathTerms []string
+	Port      string
+	Last      time.Time
 }
 
-func (v panelPage) BoardServices() map[string]boardService {
+func (v panelPage) BoardServices(terms map[string]string) map[string]boardService {
 	if v.Human || v.Offline || v.Ops == nil || v.Ops.MonitoringOverview == nil {
 		return nil
 	}
 	o := v.Ops.MonitoringOverview
+	// Only follow exact, visible bindings. Shared addresses alone never
+	// establish that a service uses a specific node or route.
+	type identity struct{ kind, id string }
+	peers := make(map[identity][]string, len(o.ConnectionPreview))
+	for _, tile := range o.ConnectionPreview {
+		peers[identity{tile.Kind, tile.ID}] = tile.BoardNodes
+	}
 	rows := make(map[string]boardService, len(o.ServicePreview))
 	for _, s := range o.ServicePreview {
 		row := boardService{}
 		if s.CanDetail {
 			row.OverviewService = o.BoardServices[s.ID]
+			seen := map[string]bool{}
+			for _, tunnel := range row.Tunnels {
+				for _, id := range peers[identity{tunnel.Kind, tunnel.ID}] {
+					if !seen[id] {
+						row.PathTerms = append(row.PathTerms, id, terms[id])
+						seen[id] = true
+					}
+				}
+			}
 			// A single declared endpoint is unambiguous. Where several exist,
 			// only an explicitly declared ingress can stand in the short row.
 			for i, e := range row.Endpoints {

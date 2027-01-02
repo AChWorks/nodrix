@@ -383,7 +383,7 @@ export async function checkOverviewInteractions(browser,base) {
             await click("[data-exceptions]");
             assert.equal(await visible.count(),1);
             await click("[data-clear]");
-            for (const term of ["12","edge-۱۲","edge12"]) {
+            for (const term of ["12","edge-۱۲","edge12","edge\u200c۱۲","10.1.2.34"]) {
                 await root.locator(".ob-search input").fill(term);
                 assert.equal(await visible.count(),1);
                 assert.match(await visible.innerText(),/edge-12/);

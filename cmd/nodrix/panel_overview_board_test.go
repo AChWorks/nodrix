@@ -40,7 +40,7 @@ func TestOverviewBoardReadings(t *testing.T) {
 		t.Fatal("stale gauges displayed as current")
 	}
 	v.Human = true
-	if len(v.BoardNodes()) != 0 || len(v.BoardServices()) != 0 {
+	if len(v.BoardNodes()) != 0 || len(v.BoardServices(v.OverviewNodeTerms())) != 0 {
 		t.Fatal("Owner lookup used in a scoped session")
 	}
 }
@@ -66,7 +66,14 @@ func TestOverviewBoardServiceEvidence(t *testing.T) {
 		other := target
 		other.Report = &earlier
 		v.Ops.Automatic.Targets = append(v.Ops.Automatic.Targets, target, other)
-		row := v.BoardServices()[s.ID]
+		o.ConnectionPreview = append(o.ConnectionPreview,
+			controller.OverviewConnectionTile{Kind: "group", ID: "linked", BoardNodes: []string{"fixture-node"}},
+			controller.OverviewConnectionTile{Kind: "workflow", ID: "linked", BoardNodes: []string{"other"}},
+		)
+		row := v.BoardServices(map[string]string{"fixture-node": "Berlin", "other": "Paris"})[s.ID]
+		if strings.Join(row.PathTerms, " ") != "fixture-node Berlin" {
+			t.Fatal("service search conflated paths", row.PathTerms)
+		}
 		if row.Primary == nil || row.Primary.ID != edge.ID || row.Port != "UDP 53" || row.Last != target.Report.CompletedAt {
 			t.Fatalf("wrong ingress/time: %#v", row)
 		}
@@ -84,7 +91,7 @@ func TestOverviewBoardServiceEvidence(t *testing.T) {
 			t.Fatal("a host ping became a port check")
 		}
 		detail.Endpoints[0].Role = "ingress"
-		if got := v.BoardServices()[s.ID]; got.Primary != nil || got.Port != "" {
+		if got := v.BoardServices(v.OverviewNodeTerms())[s.ID]; got.Primary != nil || got.Port != "" {
 			t.Fatal("guessed between two declared ingresses")
 		}
 	}

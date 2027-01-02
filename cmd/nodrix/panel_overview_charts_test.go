@@ -99,7 +99,7 @@ func TestOverviewCheckCompletionClock(t *testing.T) {
 	if got := v.OverviewChecks()[1].Latest; !got.Equal(latest) {
 		t.Fatal("invalid completion replaced latest check", got)
 	}
-	if got := v.BoardServices()["svc-1"].Last; !got.Equal(latest) {
+	if got := v.BoardServices(v.OverviewNodeTerms())["svc-1"].Last; !got.Equal(latest) {
 		t.Fatal("invalid service check time", got)
 	}
 	items := v.ServiceSignals()["svc-1"].Iran.Items
