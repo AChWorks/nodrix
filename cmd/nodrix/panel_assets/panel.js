@@ -2982,10 +2982,11 @@ function bindOverview(root, signal) {
     next.onclick=()=>move(pageBy.get(current)+1);
     jump.onchange=()=>move(Number(jump.value));
     function focusRow(index) {
-      const row=matches[index];
-      if (!row) return;
-      row.querySelector("td:first-child a")?.focus({preventScroll:true});
-      row.scrollIntoView({block:"nearest"});
+      // Expanded rows can exceed the window. Keep the focused link in view.
+      const link=matches[index]?.querySelector("td:first-child a");
+      if (!link) return;
+      link.focus({preventScroll:true});
+      link.scrollIntoView({block:"nearest"});
     }
     more.onclick=()=>{
       const first=pageBy.get(current)*pageSize()+windowSize();

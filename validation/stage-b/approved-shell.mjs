@@ -431,6 +431,17 @@ export async function checkOverviewInteractions(browser,base) {
             assert.deepEqual(await tunnels.allTextContents(),["edge-12","west-03"]);
             const [first,second]=await tunnels.evaluateAll(links=>links.map(a=>a.getBoundingClientRect()));
             assert.ok(second.top>=first.bottom,"service tunnel links must occupy separate lines");
+            await page.setViewportSize({width:568,height:320});
+            await click("[data-view=fleet]");
+            const fleet=root.locator("[data-board=fleet]");
+            await fleet.locator("tbody tr:visible").last().locator(".path-evidence > summary").first().click();
+            const scroll=fleet.locator(".table-wrap").first();
+            await scroll.press("End");
+            assert.ok(await scroll.evaluate(el=>{
+                const link=document.activeElement, box=el.getBoundingClientRect(), rect=link.getBoundingClientRect();
+                return link.matches("a.nx-identity") && rect.top>=box.top && rect.bottom<=box.bottom;
+            }),"expanded inventory hides focused identity");
+            await page.setViewportSize({width,height:900});
             const timed=url+"&findings=2";
             await page.goto(timed);
             await click("[data-view=fleet]");
