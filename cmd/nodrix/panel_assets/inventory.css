@@ -164,14 +164,15 @@ a:hover .nx-identity strong, a:focus-visible .nx-identity strong { color:var(--a
 .nx-management .card,.nx-enroll .card,.nx-register,.nx-advanced,.nx-history { min-inline-size:0; overflow-wrap:anywhere; }
 .nx-management :is(fieldset,details) { min-inline-size:0; }
 .nx-enroll.workspace-grid { grid-template-columns:minmax(0,1fr); gap:16px; }
-.nx-enroll .card.node-methods { grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); align-items:stretch; }
-.nx-enroll .node-methods h2 { grid-column:1/-1; }
+.nx-enroll .node-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:var(--row-gap); }
 .nx-enroll .method-choice { gap:10px; min-block-size:90px; }
 .nx-enroll .method-choice > svg:first-child { color:var(--accent); width:26px; height:26px; }
 .nx-enroll .method-choice > svg:last-child { color:var(--muted); width:16px; height:16px; }
 .nx-enroll .method-choice strong { font-size:.98rem; }
 .nx-enroll .method-choice small { font-size:.83rem; }
 .nx-enroll .card + .card p { color:var(--muted); line-height:1.7; }
+.nx-history .section-head form { min-width:0; gap:8px; }
+.nx-history .select-control { min-width:0; max-width:100%; }
 .nx-history .context-actions { margin-block-start:12px; }
 .nx-history td .button { white-space:normal; overflow-wrap:anywhere; font-size:.84rem; }
 .nx-advanced > summary { font-weight:590; color:var(--ink); }
@@ -288,7 +289,7 @@ a:hover .nx-identity strong, a:focus-visible .nx-identity strong { color:var(--a
   .nx-window [data-node-inventory] tr[data-inventory-row] td:nth-child(-n+2) { grid-column:span 3; }
   .nx-window [data-node-inventory] tr[data-inventory-row] td:nth-child(-n+2)::before { display:none; }
   .nx-window [data-node-inventory] tr[data-inventory-row] td:nth-child(2) { text-align:end; }
-  .nx-window [data-node-inventory] tr[data-inventory-row] td:is(:has(.sample-summary),:nth-child(9)) { grid-column:1/-1; }
+  .nx-window [data-node-inventory] tr[data-inventory-row] td:is(:has(.sample-summary),:nth-child(9),.nx-regions) { grid-column:1/-1; max-width:none; }
   .nx-window [data-node-inventory] tr[data-inventory-row] .status,
   .nx-window [data-node-inventory] tr[data-inventory-row] td::before { font-size:.77rem; white-space:normal; }
   .nx-window [data-node-inventory] .inventory-name { gap:4px; }

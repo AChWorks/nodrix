@@ -20,10 +20,10 @@ and script-free paths even when a sample omits them.
 | Reference hash and key | Native task and SSR cases | Check separately |
 | --- | --- | --- |
 | `#overview` · overview | /overview · `overview`, `overview_empty` | Verify urgent findings, traffic units, management, readiness, delivery, Check-Host, time coverage and the last valid result in each direction. Empty results must stay distinguishable from zero. |
-| `#nodes` · nodes | /nodes · `nodes` | Owner and scoped inventory share server filters, capacity, authorized interval estimates and expandable evidence. Verify live role/group combinations separately. |
+| `#nodes` · nodes | /nodes · `nodes` | Owner and scoped inventory share server filters, capacity, authorized interval estimates and expandable evidence. Check retained per-address Ping observations and observer links as Owner. Verify their absence in restricted views and check live role/group combinations separately. |
 | `#nodes/1` · nodePaths | /nodes?view=paths · `inventory_paths`, `node_management` | Verify preferred and observed routes per node, ordered alternatives and the age of authenticated contact. |
 | `#nodes/2` · add | /node-onboarding · `node_add` | Verify keyboard selection, preflight and the installed outcome for each supported method. |
-| `#nodes/3` · enrollmentHistory | /node-onboarding/bundles · `inventory_history` | Check pending, unclaimed, expired and revoked states against actual retained evidence. |
+| `#nodes/3` · enrollmentHistory | /node-onboarding/bundles · `inventory_history` | Filter by enrollment method and check pending, unclaimed, expired and revoked states against retained evidence. |
 | `#tunnels` · connections | /connectivity/connections · `connections_populated`, `connections` | Check per-member evidence, filters, scoped reads, lifecycle actions and the empty result without a table. |
 | `#tunnels/1` · engines | /connectivity · `connectivity` | Native rows combine authorized role, local evidence and exact associations. Discovery is separately paginated. Verify scope, freshness, per-node actions and actual engine versions independently. |
 | `#tunnels/2` · doctor | /monitoring?view=connections · `monitoring_connections`, `diagnosis_selected`, `diagnosis` | Selected revision, scoped findings and linked attempts, evidence age, declared impact and guarded review. Missing selection is distinct from a healthy result. Fleet observations link to the selected diagnosis. No automatic action. |
@@ -95,7 +95,9 @@ marks an unmapped control. Update the mapping and tests as real controls land.
 Do not infer authorization, task completion or measured results from a
 diagram or control. Check tablet widths, both themes, keyboard and touch,
 empty and error states, localization, stale data and installed outcomes
-separately. CLI and TUI need executable evidence. The browser report may
+separately. The approved shell checks also measure the available workspace
+on wide screens at 1920 and 2560 px with expanded and compact navigation.
+CLI and TUI need executable evidence. The browser report may
 contain a private file path. Keep raw output private.
 
 ## Running the comparison

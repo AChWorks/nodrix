@@ -277,7 +277,7 @@ func (p *panel) independentSelections(mode string) ([]independentSelectionLink, 
 }
 
 func (p *panel) fillEnrollmentHistory(ctx context.Context, view *panelOnboardingView) {
-	links, partial := p.independentSelections("")
+	links, partial := p.independentSelections(view.HistoryMode)
 	view.HistoryPartial = partial
 	for _, link := range links {
 		item := enrollmentHistoryItem{independentSelectionLink: link, State: "unknown", NodeLabel: protocol.NodeInventory{Node: link.Node}}

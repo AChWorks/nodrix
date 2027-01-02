@@ -248,3 +248,47 @@ func TestInventoryEnrollmentHistoryInvitation(t *testing.T) {
 		t.Fatal("unreadable selection presented as complete")
 	}
 }
+
+func TestNodeInventoryRegionalPingScope(t *testing.T) {
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	render := func(v panelPage) string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	for _, lang := range []string{"en", "fa"} {
+		v := panelPresentationFixture(lang, "nodes")
+		targets := v.Ops.Automatic.Targets
+		targets[2].Node = targets[0].Node
+		targets[2].Report.Freshness = "stale"
+		targets[2].Report.Iran = "observed"
+		raw := render(v)
+		for _, s := range []string{`data-signal="mixed"`, `data-signal="unconfirmed"`, `data-signal="stale"`,
+			`/monitoring?view=observers&amp;method=ping&amp;q=192.0.2.11`, `&amp;q=192.0.2.12`, panelText(lang, "nx_node_ping")} {
+			if !strings.Contains(raw, s) {
+				t.Errorf("%s missing %s", lang, s)
+			}
+		}
+		if strings.Contains(raw, `&amp;q=192.0.2.13`) || strings.Contains(raw, `&amp;q=2001`) || strings.Contains(raw, `data-signal="observed"`) {
+			t.Fatal("an unrelated, stale or service result was promoted to a node observation")
+		}
+		for _, scope := range []string{"human_nodes", "inventory_paths", "nodes"} {
+			other := panelPresentationFixture(lang, scope)
+			if scope == "human_nodes" && other.Ops != nil {
+				other.Ops.Automatic = v.Ops.Automatic
+			}
+			if scope == "nodes" {
+				other.Ops.Automatic = nil
+			}
+			if body := render(other); strings.Contains(body, `class="nx-regions"`) || strings.Contains(body, `&amp;method=ping`) {
+				t.Errorf("%s: unexpected owner ping column", scope)
+			}
+		}
+	}
+}

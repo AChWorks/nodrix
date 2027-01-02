@@ -43,7 +43,7 @@
 {{if eq .Page "overview"}}
 {{template "network_overview" .}}
 {{else if eq .Page "nodes"}}
-<div class="page-head section-head"><div><h1>{{t .Lang "fleet_nodes"}}</h1>{{with .NodeSummary}}<small class="sub">{{.Nodes}} {{t $.Lang "node_summary_nodes"}} · {{t $.Lang "node_resources_contact"}}</small>{{end}}</div><a class="button primary" href="/node-onboarding">{{template "panel_icon" "add"}}{{t .Lang "node_add"}}</a></div>
+{{template "node_section_heading" .}}
 {{template "node_inventory_scope" (dict "page" . "nodes" .Ops.Nodes "epoch" .Ops.Epoch "at" .Ops.AsOf "complete" .Ops.ReadComplete "query" .Ops.Query "next" .Ops.Next)}}
 {{else if eq .Page "node"}}
 {{with .Ops.Node}}<div class="page-head section-head"><div><a class="back-link" data-inventory-back="nodes" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t $.Lang "fleet_nodes"}}</a><h1>{{template "node_name" .}}</h1></div><a class="button primary" href="/operations/new?node={{.Node}}">{{t $.Lang "operation_new"}}</a></div>

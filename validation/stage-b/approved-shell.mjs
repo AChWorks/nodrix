@@ -87,6 +87,55 @@ export async function checkEngineFilters(page,base) {
     }
 }
 
+// Merely checking scrollWidth misses a capped workspace or a half-empty card.
+// Measure the rail, main region and page-level surfaces independently.
+async function checkWideWorkspace(page,base,lang) {
+    const cases=["login","overview","node_add","onboarding_command_form","register",
+        "native_actions","nodes","inventory_history","node_management","monitoring_collection","probe_definition_form",
+        "settings_updates","human_nodes"];
+    for (const name of cases) {
+        await page.goto(base+"/?case="+name+"&lang="+lang);
+        await page.evaluate(()=>document.fonts.ready);
+        for(const width of [1920,2560]) {
+            await page.setViewportSize({width,height:1080});
+            const compact=width===2560 && name!=="login";
+            if (compact) await page.locator("#nav-toggle").click();
+            const result=await page.evaluate(()=>{
+                const root=document.documentElement;
+                const main=document.querySelector("main");
+                const rail=document.querySelector("#navigation");
+                const bounds=main.getBoundingClientRect();
+                const padding=parseFloat(getComputedStyle(main).paddingInlineStart);
+                const full=root.clientWidth-(rail?.offsetWidth||0);
+                const panels=[...main.querySelectorAll(":scope > .card,:scope > .workspace-grid")];
+                const methods=[...main.querySelectorAll(".method-choice")].map(a=>a.getBoundingClientRect());
+                const header=document.querySelector(".node-methods h2")?.getBoundingClientRect();
+                return {
+                    overflow:root.scrollWidth>root.clientWidth+1,
+                    capped:Math.abs(full-bounds.width)>1 || (!!rail && padding>36),
+                    gutter:panels.some(el=>el.offsetWidth && Math.abs(el.offsetWidth-bounds.width+2*padding)>1),
+                    emptyTrack:!!header && (methods.length!==4 ||
+                        Math.abs(Math.min(...methods.map(a=>a.left))-header.left)>1 ||
+                        Math.abs(Math.max(...methods.map(a=>a.right))-header.right)>1)
+                };
+            });
+            assert.deepEqual(result,{overflow:false,capped:false,gutter:false,emptyTrack:false},[name,lang,width].join(" "));
+            if (compact) await page.locator("#nav-toggle").click();
+        }
+        if (name==="nodes") {
+            const ping=page.locator("td.nx-regions a");
+            assert.equal(await ping.count(),1);
+            const target=new URL(await ping.getAttribute("href"),base);
+            assert.equal(target.searchParams.get("method"),"ping");
+            assert.equal(target.searchParams.get("q"),"192.0.2.11");
+            assert.ok(await page.locator(".node-evidence td[colspan]").first().evaluate(cell=>{
+                const table=cell.closest("table");
+                return cell.colSpan===table.tHead.rows[0].cells.length && cell.colSpan===table.tBodies[0].rows[0].cells.length;
+            }));
+        }
+    }
+}
+
 export async function checkApprovedShell(browser, base) {
     const errors=[];
     let runs=0;
@@ -96,6 +145,7 @@ export async function checkApprovedShell(browser, base) {
         page.on("pageerror",e=>errors.push(e.message));
         try {
             const go = name => page.goto(base+"/?case="+name+"&lang="+lang);
+            if (theme==="light") await checkWideWorkspace(page,base,lang);
             await go("login");
             for(const width of [320,390,768,1080,1440,1920]) {
                 await page.setViewportSize({width,height:900});

@@ -51,7 +51,7 @@
   --control-end: calc(2 * var(--s3) + var(--control-icon));
   --check-size: 18px;
   --control-text: .93rem;
-  --page-title: clamp(20px, 2vw, 26px);
+  --page-title: clamp(20px, 2vw, 27px);
   --section-title: 1.13rem;
   --group-title: 1rem;
   --axis-size: 11px;
@@ -158,7 +158,7 @@ button:disabled { opacity: .6; cursor: not-allowed; }
 button .panel-icon,.button .panel-icon { width: var(--control-icon); height: var(--control-icon); }
 
 /* Application shell */
-:root { --rail:226px; --nav-bg:#101f31; --nav-text:#c9d4df; --nav-active:#163f3b; --nav-ink:#74edd0 }
+:root { --rail:218px; --nav-bg:#101f31; --nav-text:#c9d4df; --nav-active:#163f3b; --nav-ink:#74edd0 }
 .topbar {
   min-height:var(--header-height); background:var(--surface); border-block-end:1px solid var(--line);
   display:flex; align-items:center; gap:8px; padding:6px 26px; margin-inline-start:var(--rail);
@@ -188,12 +188,12 @@ button .panel-icon,.button .panel-icon { width: var(--control-icon); height: var
   display:flex; flex-direction:column; align-items:stretch; padding:0 13px; background:var(--nav-bg);
   color:var(--nav-text); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;
 }
-.nx-home { min-height:65px; padding-inline:14px; color:white }
+.nx-home { min-height:66px; padding-inline:14px; color:white }
 .nx-home:hover { text-decoration:none; color:var(--nav-ink) }
 #navigation nav { display:flex; flex-direction:column; gap:3px; margin-block-end:18px }
-.nav-caption { color:#a6b4c4; font-size:11.5px; margin:15px 13px 5px; font-weight:500 }
+.nav-caption { color:#a6b4c4; font-size:11.5px; margin:19px 13px 5px; font-weight:500 }
 html[lang=en] .nav-caption { text-transform:uppercase; font-size:10.5px; font-weight:650; letter-spacing:.09em }
-.nav-caption:first-child { margin-block-start:9px }
+.nav-caption:first-child { margin-block-start:15px }
 #navigation nav a { padding:8px 13px; display:flex; align-items:center; gap:12px; color:var(--nav-text); text-decoration:none; border-radius:9px; font-size:14px; font-weight:500; min-height:41px }
 #navigation nav .panel-icon { width:18px; height:18px }
 #navigation nav a:hover,.owner-label summary:hover,#nav-drawer [data-close-nav]:hover { color:#fff; background:#203549 }
@@ -222,10 +222,12 @@ body:has(:is(#nx-directory,#nav-drawer)[open]) { overflow:hidden }
 .nx-results a { background:var(--sub); margin-block-end:12px }
 .layout { margin-inline-start:var(--rail); min-height:calc(100dvh - var(--header-height)) }
 body:not(:has(#navigation)) { --rail:0px }
-main { width:100%; padding:20px max(30px,calc((100% - 1610px)/2)); min-width:0; display:flex; flex-direction:column; gap:16px }
-main.focused-page > .card,main.focused-page > .workspace-grid { width:100%; max-inline-size:76rem }
+main { width:100%; padding:21px clamp(18px,2.1vw,36px) 42px; min-width:0; display:flex; flex-direction:column; gap:16px }
 .skip { position:absolute; inset-inline-start:var(--s4); top:-100px; background:var(--surface); padding:var(--s2); z-index:99 }
 .skip:focus { top:var(--s2) }
+@media(min-width:1081px) and (max-width:1230px) {
+  :root { --rail:196px }
+}
 @media(min-width:1081px) {
   .nav-toggle .panel-icon:first-child { display:none }
   :root[data-compact=true] { --rail:72px }
@@ -324,7 +326,9 @@ nav.tabs.tabs-expanded { flex-wrap:wrap; row-gap:2px; overflow:visible }
 @media (min-width: 1024px) { .overview-grid { grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1.45fr); } }
 
  /* Forms: native semantics and consistent shared component anatomy. */
-.fields { display: flex; flex-direction: column; gap: var(--form-gap); max-inline-size: 72rem; }
+.fields { display: flex; flex-direction: column; gap: var(--form-gap); }
+/* Keep long forms readable without constraining the page-level cards. */
+.fields:not(.card) { max-inline-size:72rem; }
 .fields > button { align-self: start; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--form-gap); }
 .inline-form label { flex: 1 1 170px; max-width: 100%; }
@@ -531,7 +535,6 @@ html[dir=rtl] .mono,bdi { unicode-bidi: isolate; }
 .connection-steps li { display:flex; align-items:center; gap:var(--s1); min-inline-size:0; }
 .connection-steps li[aria-current=step] { color:var(--accent); font-weight:600; }
 .connection-steps li span { border:1px solid currentColor; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; min-inline-size:1.6rem; min-block-size:1.6rem; }
-main.focused-page > .connection-draft { max-inline-size:76rem; }
 .link-manage { white-space:nowrap; min-inline-size:max-content; }
 .link-node + .link-node { margin-block-start:var(--s2); border-block-start:1px solid var(--line); }
 [data-link-goal] { text-align:start; justify-content:flex-start; }
@@ -1059,7 +1062,6 @@ html[lang=fa] :is(.mono,code,pre,kbd) { font-family: ui-monospace,Consolas,Vazir
 /* Enrollment choices and the shared owner / scoped node editor. */
 .card.node-methods { display:grid; gap:var(--row-gap); grid-template-columns:minmax(0,1fr); }
 .card.node-methods h2 { margin:0 0 var(--s1); }
-main.focused-page > .card:has(form[action="/nodes/register"]) { max-inline-size:48rem; }
 .node-methods .method-choice {
   display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
   gap:var(--row-gap); padding:14px; border:1px solid var(--line); border-radius:10px;
@@ -1070,7 +1072,6 @@ main.focused-page > .card:has(form[action="/nodes/register"]) { max-inline-size:
 .method-choice small { display:block; margin-top:4px; color:var(--muted); line-height:1.5; }
 .method-choice:dir(rtl) > svg:last-child { transform:scaleX(-1); }
 .enrollment-layout { grid-template-columns:minmax(0,1fr); align-items:start; }
-main.focused-page > .enrollment-layout:has(> section:only-child) { max-inline-size:48rem; }
 /* Keep the relationship undirected. No link state is implied. */
 .node-links,.node-services { container-type:inline-size; }
 .node-links .context-actions { gap:var(--s4); }
@@ -1276,7 +1277,6 @@ fieldset.date-fields { min-width:0; margin:0; padding:0; border:0; }
 }
 
 /* Connectivity workspace */
-main.focused-page > .connection-draft { max-inline-size:none; }
 .intent-stack { display:grid; gap:var(--content-gap); min-width:0; }
 .intent-layout [data-link-goals].card { padding:var(--card-inset); border:1px solid var(--line); background:var(--surface); min-inline-size:0; margin:0; }
 .intent-layout [data-link-goals] legend { float:inline-start; width:100%; padding:0; margin:0 0 14px; font-size:1rem; font-weight:650; }
@@ -1322,7 +1322,6 @@ main.focused-page > .connection-draft { max-inline-size:none; }
 @media(min-width:1050px) {
  .network-columns { grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr); }
  .network-columns > section:only-child { grid-column:1/-1; }
- main.focused-page > .card.service-history { max-inline-size:none; }
  .service-editor .service-layout { grid-template-columns:minmax(0,1.65fr) minmax(310px,1fr); }
 }
 main aside.intent-stack { padding:0; background:transparent; border:0; }
@@ -1344,7 +1343,7 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 .delivery_reply { color: var(--accent); }
 .delivery_http_absent, .delivery_issue, .delivery_no_reply, [data-check-error] { color: var(--danger); }
 
-.monitor-setup { max-inline-size: 52rem; margin-inline: auto; overflow-wrap:anywhere }
+.monitor-setup { overflow-wrap:anywhere }
 .monitor-setup .context-actions { flex-wrap:wrap; margin-block: 1rem }
 .monitor-setup [aria-current=true] { border-color:var(--accent);color:var(--accent) }
 .monitor-setup .button { white-space:normal; max-inline-size:100% }
@@ -1421,7 +1420,6 @@ main aside.intent-stack { padding:0; background:transparent; border:0; }
 .connection-views .record p,.probe-report :is(p,dd,dt,bdi,a) { overflow-wrap:anywhere; min-inline-size:0 }
 .probe-report { display:grid; gap:var(--content-gap); grid-template-columns:minmax(0,1fr); min-inline-size:0 }
 .probe-report .context-actions :is(button,a) { white-space:normal; max-inline-size:100% }
-main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width:min(100%,56rem); max-inline-size:56rem; margin-inline:auto }
 .monitor-setup fieldset { min-inline-size:0; border-radius:0; border:0; border-block-start:1px solid var(--line); padding:var(--s3) 0 0 }
 .monitor-setup legend { padding-inline:0 var(--s3); font-weight:600 }
 .monitor-setup input[readonly] { background:var(--sub); color:var(--muted) }
@@ -1677,7 +1675,6 @@ main.focused-page > .card.monitor-setup,.page-head:has(+ .monitor-setup) { width
 .op-target { padding-block:var(--s3); border-top:1px solid var(--line); }
 .op-record .compact-form { display:flex; flex-wrap:wrap; gap:var(--s2); }
 .op-record .compact-form .sub { flex-basis:100%; }
-main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-inline-size:none; }
 #native-operation-editor[open] > summary { margin-block-end:var(--s4); }
 @media (min-width:1000px) {
  .op-history th:nth-child(2) { width:24%; }
@@ -2255,7 +2252,7 @@ main.focused-page:has(.op-picker) > .card:has(#native-operation-editor) { max-in
 .nx-stats a span { min-height:24px }
 .nx-regions { white-space:normal; overflow-wrap:anywhere; max-width:212px }
 .nx-regions > span { display:flex; align-items:center; gap:4px; font-size:11px }
-.nx-regions bdi { min-width:0; flex:1; white-space:normal; overflow-wrap:anywhere }
+.nx-regions :is(a,bdi) { min-width:0; flex:1; white-space:normal; overflow-wrap:anywhere }
 .nx-regions .nx-cell { min-height:24px; min-width:24px; font-size:13px; line-height:24px; text-align:center }
 .nx-attempts { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:13px }
 .nx-attempts .pulse-strip { flex:1; margin:0 }

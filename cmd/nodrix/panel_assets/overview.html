@@ -81,7 +81,7 @@
 <small class="pulse-meta">{{t $.Lang "ov_note"}} {{t $.Lang "qt_recent_scope"}}</small>{{else}}<p class="empty">{{t $.Lang "no_operational_records"}}</p>{{end}}</div>
 <div data-board="fleet" data-overview-capacity>
 {{if gt (countTotal .Contacts) (len .Fleet.Nodes.Items)}}<div class="ov-scope">{{printf (t $.Lang "ov_scope") (len .Fleet.Nodes.Items) (countTotal .Contacts)}} <a href="/monitoring">{{t $.Lang "monitoring_fleet"}}</a></div>{{end}}
-{{$fleet:=.Fleet}}{{$ipv4:=false}}{{$pings:=$.OverviewNodePings}}
+{{$fleet:=.Fleet}}{{$ipv4:=false}}{{$pings:=$.NodePings}}
 {{range .Fleet.Nodes.Items}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ipv4 = true}}{{end}}{{end}}{{end}}
 {{if .Fleet.Nodes.Items}}<div class="table-wrap"><table data-overview-node-capacity><thead><tr>
 <th data-sort-key="node">{{t $.Lang "node"}}</th><th data-sort-key="status">{{t $.Lang "status"}}</th><th data-sort-key="cpu">CPU</th><th data-sort-key="ram">RAM</th><th data-sort-key="disk">{{t $.Lang "ov_disk"}}</th><th data-sort-key="rx" dir="ltr">Rx · Mbps</th><th data-sort-key="tx" dir="ltr">Tx · Mbps</th>{{if $pings}}<th data-sort-key="ping">{{t $.Lang "nx_node_ping"}}</th>{{end}}<th data-sort-key="sample">{{t $.Lang "ov_sample"}}</th>{{if $ipv4}}<th data-sort-key="ipv4">IPv4</th>{{end}}</tr></thead><tbody>
@@ -93,9 +93,7 @@
 {{if and $res $res.Capacity $res.Fresh}}<td data-memory>{{template "ops_capacity" (dict "lang" $.Lang "title" "memory_unavailable" "value" $res.Capacity.Capacity.MemoryUnavailable)}}</td>
 <td data-disk>{{template "fleet_disks" (dict "lang" $.Lang "capacity" $res.Capacity)}}</td>{{else}}<td>—</td><td>—</td>{{end}}
 {{template "fleet_rates" $rate}}
-{{if $pings}}<td class="nx-regions">{{range index $pings .Node}}
-<span><bdi dir="ltr">{{.Address}}</bdi><span data-signal="{{.Iran.Class}}" title="{{t $.Lang "external_iran"}} · {{.Iran.Label}}" aria-label="{{t $.Lang "external_iran"}} · {{.Iran.Label}}" class="nx-cell" role="img">{{.Iran.Mark}}</span><span data-signal="{{.Other.Class}}" title="{{t $.Lang "external_other"}} · {{.Other.Label}}" aria-label="{{t $.Lang "external_other"}} · {{.Other.Label}}" class="nx-cell" role="img">{{.Other.Mark}}</span></span>
-{{else}}—{{end}}</td>{{end}}
+{{if $pings}}<td class="nx-regions">{{template "node_ping_signals" (dict "lang" $.Lang "readings" (index $pings .Node))}}</td>{{end}}
 <td class="ov-sample">{{with $res}}{{template "node_sample_summary" (dict "page" $ "ob" .)}}{{if not .ObservedAt.IsZero}}<bdi>{{date .ObservedAt}}</bdi>{{else}}—{{end}}{{else}}—{{end}}</td>
 {{if $ipv4}}<td>{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</td>{{end}}</tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $.Lang "monitoring_no_nodes"}}</p>{{end}}

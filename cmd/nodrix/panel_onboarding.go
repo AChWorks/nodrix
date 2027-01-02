@@ -27,6 +27,7 @@ type onboardingPreviewView struct {
 }
 type panelOnboardingView struct {
 	History                                                                                             []enrollmentHistoryItem
+	HistoryMode                                                                                         string
 	HistoryPartial                                                                                      bool
 	Independent                                                                                         *panelIndependentView
 	Entries                                                                                             []onboardingCatalogEntry
@@ -76,6 +77,9 @@ func (p *panel) onboardingCatalogPage(w http.ResponseWriter, r *http.Request, s 
 	}
 	ctx, cancel := p.operationContext(r)
 	defer cancel()
+	if mode := r.URL.Query().Get("mode"); onlineIndependentMode(mode) || mode == "offline" {
+		v.Onboarding.HistoryMode = mode
+	}
 	p.fillEnrollmentHistory(ctx, v.Onboarding)
 	if err := p.fillOnboardingCatalog(v.Onboarding); err != nil {
 		p.fail(w, r, v, "onboarding.catalog", err)

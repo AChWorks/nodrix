@@ -317,6 +317,7 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
 		v.NodeFleet = nodeFleetPresentationFixture(false, page != "nodes")
 		if page == "nodes" {
+			v.Ops.Automatic = automaticFixture(v.Ops.AsOf)
 			v.NodeSummary = &controller.NodeSummary{AsOf: v.Ops.AsOf, Nodes: 4, Recent: 1, Stale: 1, Unknown: 2}
 			v.Inventory = &panelInventory{Step: 10, Page: 1}
 			v.Ops.ReadComplete = true

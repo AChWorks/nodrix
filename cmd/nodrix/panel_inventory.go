@@ -358,6 +358,22 @@ func (v *panelPage) nodeInventoryWindow(rows []protocol.NodeInventory) []protoco
 	return rows[start:end]
 }
 
+// The detail row spans the identity, contact and last contact columns.
+// With telemetry, five resource/rate columns precede the sample time.
+func (v panelPage) NodeTableColumns(ipv4 bool, pings map[string][]checkColumn) int {
+	count := 3
+	if v.NodeFleet != nil {
+		count += 5
+	}
+	if ipv4 {
+		count++
+	}
+	if len(pings) > 0 {
+		count++
+	}
+	return count
+}
+
 func (p *panel) renderNodeInventory(w http.ResponseWriter, r *http.Request, s panelSession, v panelPage) {
 	q, err := inventoryQuery(r, &v, "nodes")
 	if v.Human {
@@ -396,6 +412,11 @@ func (p *panel) renderNodeInventory(w http.ResponseWriter, r *http.Request, s pa
 	}
 	v.summarizeNodes(page.Items)
 	items := v.nodeInventoryWindow(page.Items)
+	// Use the retained public observations. These do not run a probe or
+	// change the result of the inventory read if the source is unavailable.
+	if s.Human == nil && len(items) > 0 {
+		p.readAutomaticChecks(ctx, &v)
+	}
 	next := nextBrowse(q, page.NextCursor)
 	if s.Human != nil {
 		h := v.HumanView

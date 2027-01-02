@@ -76,7 +76,7 @@ func (p *panel) readAutomaticChecks(ctx context.Context, v *panelPage) {
 			return
 		}
 		o, err = p.backup.store.ReadConnectionAutomaticChecks(ctx, *d)
-	} else if v.Page == "overview" {
+	} else if v.Page == "overview" || v.Page == "nodes" && v.InventoryView() != "paths" {
 		o, err = p.backup.store.ReadAutomaticChecks(ctx)
 	} else {
 		return

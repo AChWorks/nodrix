@@ -123,7 +123,7 @@ func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 	// service observation into a node or infer a single blended response.
 	targets := view.Ops.Automatic.Targets
 	targets[2].Node = targets[0].Node
-	peers := view.OverviewNodePings()
+	peers := view.NodePings()
 	readings := peers[targets[0].Node]
 	if len(peers) != 2 || len(readings) != 2 || readings[0].Address != targets[0].Address ||
 		readings[0].Iran.Class != "stale" || readings[1].Address != targets[2].Address ||
@@ -131,7 +131,7 @@ func TestOverviewKeepsDestinationsAndObservationsDistinct(t *testing.T) {
 		t.Fatalf("wrong destination or region: %+v", peers)
 	}
 	view.Human = true
-	if len(view.OverviewColumns("ping")) > 0 || len(view.OverviewNodePings()) != 0 {
+	if len(view.OverviewColumns("ping")) > 0 || len(view.NodePings()) != 0 {
 		t.Fatal("owner-only columns rendered")
 	}
 }

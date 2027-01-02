@@ -9,6 +9,11 @@
 <small class="nx-location"><bdi dir="auto">{{$place.Location}}</bdi></small></span></span>
 {{end}}
 
+{{define "node_section_heading"}}
+<div class="page-head section-head"><div><h1>{{t .Lang "fleet_nodes"}}</h1>{{with .NodeSummary}}<small class="sub">{{.Nodes}} {{t $.Lang "node_summary_nodes"}} · {{t $.Lang "node_resources_contact"}}</small>{{end}}</div>
+{{if and (ne .Page "node_add") (not .Offline)}}<a class="button primary" href="/node-onboarding">{{template "panel_icon" "add"}}{{t .Lang "node_add"}}</a>{{end}}</div>
+{{end}}
+
 {{define "node_tabs"}}
 <nav class="tabs nx-tabs" aria-label="{{t .Lang "fleet_nodes"}}">
 {{if or (not .Human) .HumanView.CanNodes}}
@@ -16,7 +21,7 @@
 <a {{if eq .Page "node_management"}}data-inventory-back="nodes"{{end}} href="{{.NodeTab "paths"}}" {{if or (eq .InventoryView "paths") (eq .Page "node_management")}}aria-current="page"{{end}}>{{t .Lang "nx_paths"}}</a>
 {{end}}
 {{if not .Human}}
-<a href="/node-onboarding" {{if eq .Page "node_add" "onboarding_command" "onboarding_ssh" "onboarding_offline" "register"}}aria-current="page"{{end}}>{{t .Lang "node_add"}}</a>
+<a href="/node-onboarding" {{if eq .Page "node_add" "onboarding_command" "onboarding_ssh" "onboarding_offline" "register"}}aria-current="page"{{end}}>{{t .Lang "nx_enrollment"}}</a>
 <a href="/node-onboarding/bundles" {{if eq .Page "onboarding_catalog" "onboarding_detail"}}aria-current="page"{{end}}>{{t .Lang "nx_enrollment_history"}}</a>
 {{end}}
 </nav>
@@ -158,10 +163,15 @@
 </div></details>
 {{if or .query.Search .query.Node .query.Contact .query.Group .query.Role .page.InventoryControls.Sort .page.InventoryControls.Filter}}
 <a class="clear-filters" href="{{if .human}}/human{{end}}/nodes{{if eq .page.InventoryView "paths"}}?view=paths{{end}}">{{t .lang "ov_clear"}}</a>{{end}}{{end}}
+{{define "node_ping_signals"}}{{range .readings}}
+<span>{{if $.details}}<a href="/monitoring?view=observers&amp;method=ping&amp;q={{.Address}}" title="{{t $.lang "external_observer"}}"><bdi dir="ltr">{{.Address}}</bdi></a>{{else}}<bdi dir="ltr">{{.Address}}</bdi>{{end}}<span data-signal="{{.Iran.Class}}" title="{{t $.lang "external_iran"}} · {{.Iran.Label}}" aria-label="{{t $.lang "external_iran"}} · {{.Iran.Label}}" class="nx-cell" role="img">{{.Iran.Mark}}</span><span data-signal="{{.Other.Class}}" title="{{t $.lang "external_other"}} · {{.Other.Label}}" aria-label="{{t $.lang "external_other"}} · {{.Other.Label}}" class="nx-cell" role="img">{{.Other.Mark}}</span></span>
+{{else}}—{{end}}{{end}}
+
 {{define "node_inventory_table"}}
 {{$p := .page}}
 {{if .nodes}}{{if $p.NodeFleetFailed}}{{template "node_fleet_notice" $p}}{{end}}{{$ip:=false}}{{range .nodes}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ip = true}}{{end}}{{end}}{{end}}
 <div class="table-wrap nx-window" role="region" tabindex="0" data-inventory-window id="inventory-window" aria-label="{{t $p.Lang "fleet_nodes"}}"><table data-node-inventory>
+{{$pings:=$p.NodePings}}{{$columns:=$p.NodeTableColumns $ip $pings}}
 <thead><tr>
 {{template "inventory_th" (dict "page" $p "key" "name" "label" (t $p.Lang "node"))}}
 {{template "inventory_th" (dict "page" $p "key" "contact" "label" (t $p.Lang "nx_contact"))}}
@@ -171,7 +181,8 @@
 {{template "inventory_th" (dict "page" $p "key" "disk" "label" (t $p.Lang "ov_disk"))}}
 {{template "inventory_th" (dict "page" $p "key" "rx" "label" "Rx · Mbps")}}
 {{template "inventory_th" (dict "page" $p "key" "tx" "label" "Tx · Mbps")}}
-<th>{{t $p.Lang "ov_sample"}}</th>{{else}}<th>{{t $p.Lang "last_contact"}}</th>{{end}}{{if $ip}}<th>IPv4</th>{{end}}</tr></thead><tbody>
+<th>{{t $p.Lang "ov_sample"}}</th>{{else}}<th>{{t $p.Lang "last_contact"}}</th>{{end}}{{if $ip}}<th>IPv4</th>{{end}}
+{{if $pings}}<th scope="col">{{t $p.Lang "nx_node_ping"}}</th>{{end}}</tr></thead><tbody>
 {{range $i,$node:=.nodes}}{{$detail := or (not $p.Human) (and $p.HumanView.Selected ($p.HumanView.Selected.Allows "node" .Node "*" ""))}}<tr data-inventory-row>
 {{$entry:=nodeFleetEntry $p.NodeFleet .Node}}
 <td data-label="{{t $p.Lang "node"}}"><div class="inventory-name"><button type="button" hidden data-node-toggle aria-label="{{t $p.Lang "details"}} · {{nodeName .}}" aria-controls="inventory-evidence-{{$i}}" aria-expanded="false">{{template "panel_icon" "chevron-right"}}</button>{{if $detail}}<a data-inventory-open href="{{nodeURL $p.Human .Node}}">{{template "inventory_identity" (dict "page" $p "node" .)}}</a>{{else}}{{template "inventory_identity" (dict "page" $p "node" .)}}{{end}}</div></td>
@@ -186,7 +197,8 @@
 <td data-label="{{t $p.Lang "ov_sample"}}">{{if and $entry $entry.Resources}}{{template "inventory_sample" (dict "page" $p "ob" $entry.Resources)}}{{else if and $entry $entry.CPU}}{{template "inventory_sample" (dict "page" $p "ob" $entry.CPU)}}{{else}}—{{end}}</td>
 {{else}}<td data-label="{{t $p.Lang "last_contact"}}">{{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}{{t $p.Lang "unknown"}}{{end}}</td>{{end}}
 {{if $ip}}<td data-label="IPv4"><bdi dir="ltr">{{with .Metadata}}{{or (index .Labels "ipv4") "—"}}{{else}}—{{end}}</bdi></td>{{end}}
-</tr><tr class="node-evidence" id="inventory-evidence-{{$i}}"><td colspan="{{if $p.NodeFleet}}{{if $ip}}9{{else}}8{{end}}{{else}}{{if $ip}}4{{else}}3{{end}}{{end}}">
+{{if $pings}}<td class="nx-regions" data-label="{{t $p.Lang "nx_node_ping"}}">{{template "node_ping_signals" (dict "lang" $p.Lang "readings" (index $pings .Node) "details" true)}}</td>{{end}}
+</tr><tr class="node-evidence" id="inventory-evidence-{{$i}}"><td colspan="{{$columns}}">
 <details><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "details"}}<bdi> · {{nodeName .}}</bdi></summary>
 <div class="node-evidence-grid">
 <div class="inventory-admin">{{if and $detail (or (not $p.Human) ($p.HumanView.Selected.Allows "node_metadata_save" .Node "*" ""))}}<a class="node-edit" href="{{nodeURL $p.Human .Node}}#node-metadata">{{t $p.Lang "edit"}}</a>{{end}}<strong>{{t $p.Lang "state"}}</strong><p>{{t $p.Lang (nodeState .)}}</p><small>{{t $p.Lang "last_contact"}} · {{with .LastSeen}}<bdi>{{date .}}</bdi>{{else}}—{{end}}</small>{{if and .Metadata (or .Metadata.Groups .Metadata.Labels)}}<details class="node-tags"><summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "groups"}} · {{t $p.Lang "labels"}}</summary>{{template "node_labels" (dict "page" $p "node" .)}}</details>{{end}}</div>

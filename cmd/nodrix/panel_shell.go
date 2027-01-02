@@ -179,7 +179,7 @@ func (v panelPage) OverviewColumns(kind string) []checkColumn {
 
 // A node may advertise several public addresses. Keep each address and
 // its two observer regions together. A service check is not a node ping.
-func (v panelPage) OverviewNodePings() map[string][]checkColumn {
+func (v panelPage) NodePings() map[string][]checkColumn {
 	byNode := make(map[string][]checkColumn)
 	for _, c := range v.OverviewColumns("ping") {
 		t := v.Ops.Automatic.Targets[c.Index]

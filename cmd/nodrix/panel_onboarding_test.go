@@ -33,6 +33,11 @@ func TestOnboardingPanelNavigation(t *testing.T) {
 	requirePanelText(t, raw, "/nodes/register")
 	requirePanelText(t, client.get("/node-onboarding/bundles", 200), "SSH-assisted installation is not configured on this Controller")
 	requirePanelText(t, client.get("/node-onboarding?lang=fa", 200), "dir=\"rtl\"")
+	for _, mode := range []string{"command", "ssh", "offline"} {
+		filtered := client.get("/node-onboarding/bundles?lang=en&mode="+mode, http.StatusOK)
+		requirePanelText(t, filtered, `<option value="`+mode+`" selected>`)
+		requirePanelText(t, filtered, `<h1>Nodes</h1>`)
+	}
 	client.request("POST", "/node-onboarding/ssh", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 	client.request("POST", "/node-onboarding/bundles", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)
 	client.request("POST", "/node-onboarding/bundles/example", "application/x-www-form-urlencoded", strings.NewReader("csrf=invalid"), 403)

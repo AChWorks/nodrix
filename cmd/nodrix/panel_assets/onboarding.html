@@ -94,13 +94,16 @@
 {{end}}
 {{define "node_onboarding"}}
 {{if eq .Page "node_add"}}
-<div class="page-head"><a class="back-link" href="/nodes">{{template "panel_icon" "chevron-right"}}{{t .Lang "fleet_nodes"}}</a><h1>{{t .Lang "node_add"}}</h1><p>{{t .Lang "onboarding_choose_help"}}</p></div>
+{{template "node_section_heading" .}}
 {{template "node_tabs" .}}
 {{if not .Offline}}<div class="workspace-grid task-split nx-enroll"><section class="card node-methods"><h2>{{t .Lang "nx_node_methods"}}</h2>
+<small class="sub">{{t .Lang "onboarding_choose_help"}}</small>
+<div class="node-choices">
 <a class="method-choice" href="/node-onboarding/command">{{template "panel_icon" "operations"}}<span><strong>{{t .Lang "onboarding_command"}}</strong><small>{{t .Lang "node_method_operations"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
 <a class="method-choice" href="/node-onboarding/ssh">{{template "panel_icon" "connectivity"}}<span><strong>{{t .Lang "onboarding_ssh"}}</strong><small>{{t .Lang "node_method_connectivity"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
 <a class="method-choice" href="/nodes/register">{{template "panel_icon" "nodes"}}<span><strong>{{t .Lang "onboarding_existing"}}</strong><small>{{t .Lang "node_method_nodes"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
-<a class="method-choice" href="/node-onboarding/offline">{{template "panel_icon" "backup"}}<span><strong>{{t .Lang "onboarding_offline"}}</strong><small>{{t .Lang "node_method_backup"}}</small></span>{{template "panel_icon" "chevron-right"}}</a></section>
+<a class="method-choice" href="/node-onboarding/offline">{{template "panel_icon" "backup"}}<span><strong>{{t .Lang "onboarding_offline"}}</strong><small>{{t .Lang "node_method_backup"}}</small></span>{{template "panel_icon" "chevron-right"}}</a>
+</div></section>
 <section class="card"><div class="section-head"><h2>{{t .Lang "nx_method_history"}}</h2>
 <a href="/node-onboarding/bundles" class="nx-history-link">{{template "panel_icon" "refresh"}}{{t .Lang "nx_enrollment_history"}}{{template "panel_icon" "chevron-right"}}</a></div>
 <p>{{t .Lang "nx_enrollment_help"}}</p></section>
@@ -112,11 +115,18 @@
 {{else if or (eq .Page "onboarding_command") (eq .Page "onboarding_ssh") (eq .Page "onboarding_offline")}}
 {{template "onboarding_independent" .}}
 {{else if eq .Page "onboarding_catalog"}}
-<div class="page-head"><a class="back-link" href="/node-onboarding">{{template "panel_icon" "chevron-right"}}{{t .Lang "node_add"}}</a><h1>{{t .Lang "nx_enrollment_history"}}</h1><p>{{t .Lang "nx_enrollment_help"}}</p></div>
+{{template "node_section_heading" .}}
 {{template "node_tabs" .}}
 {{if not .Offline}}
 <section class="card nx-history">
-<div class="section-head"><h2>{{t .Lang "nx_method_history"}}</h2><a href="/node-onboarding">{{t .Lang "nx_node_methods"}}</a></div>
+<div class="section-head"><h2>{{t .Lang "nx_method_history"}}</h2>
+<form class="inline-form" method="get" action="/node-onboarding/bundles">
+<span class="select-control"><select name="mode" aria-label="{{t .Lang "nx_method"}}">
+<option value="">{{t .Lang "nx_all_methods"}}</option>
+{{range connectionOptions "command" "ssh" "offline"}}<option value="{{.}}" {{if eq $.Onboarding.HistoryMode .}}selected{{end}}>{{t $.Lang (printf "onboarding_%s" .)}}</option>{{end}}
+</select>{{template "panel_icon" "chevron-down"}}</span>
+{{template "inventory_apply" .Lang}}</form></div>
+<p class="sub">{{t .Lang "nx_enrollment_help"}}</p>
 {{if .Onboarding.HistoryPartial}}<p class="alert" role="status">{{t .Lang "nx_enrollment_partial"}}</p>{{end}}
 {{if .Onboarding.History}}
 <div class="table-wrap nx-window" role="region" tabindex="0" aria-label="{{t .Lang "nx_enrollment_history"}}">
