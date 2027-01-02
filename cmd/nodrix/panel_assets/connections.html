@@ -23,9 +23,12 @@
 {{end}}
 {{define "inventory_discovery"}}
 {{$node:=""}}{{if .Human}}{{$node = .HumanView.Query.Node}}{{else}}{{$node = .Ops.Query.Node}}{{end}}
-<section class="card nx-discovery">
-<form class="inline-form" method="get" action="{{if .Human}}/human/resources{{else}}/connectivity{{end}}">
-<input type="hidden" name="view" value="discovery"><label>{{t .Lang "node"}}<input dir="ltr" name="node" value="{{$node}}"></label><button>{{t .Lang "ui_filter"}}</button>
+<section class="card nx-discovery nx-inventory">
+<form class="inline-form nx-filters" method="get" action="{{if .Human}}/human/resources{{else}}/connectivity{{end}}">
+<input type="hidden" name="view" value="discovery">
+{{with .EngineDiscovery}}{{template "inventory_title" (dict "lang" $.Lang "key" "nx_discovery" "count" (len .Items))}}{{end}}
+<label><span class="inventory-label">{{t .Lang "node"}}</span><span class="catalog-search"><input type="search" dir="ltr" placeholder="{{t .Lang "node"}}" name="node" value="{{$node}}">{{template "panel_icon" "search"}}</span></label>
+{{template "inventory_apply" .Lang}}
 <a href="{{if .Human}}/human/resources{{else}}/connectivity{{end}}?view=discovery">{{t .Lang "ov_clear"}}</a>
 </form>
 {{if and .Human .HumanView.ResourcesUnavailable}}<p class="sub">{{t .Lang "engine_inventory_scope"}}</p>{{end}}
@@ -79,8 +82,18 @@
 {{define "connections"}}
 {{if eq .Page "connections"}}
 <div class="page-head section-head"><div><h1>{{t .Lang "nx_tunnels"}}</h1><p>{{if .Human}}{{t .Lang "human_connections_help"}}{{else}}{{t .Lang "connections_help"}}{{end}}</p></div>{{if or (not .Human) .HumanView.CanConnectionNew}}<a class="button primary" href="{{connectionBase .Human}}/new">{{template "panel_icon" "add"}}{{t .Lang "nx_tunnel_new"}}</a>{{end}}</div>{{template "connection_tabs" .}}
-<section class="card network-list nx-inventory" data-inventory="connections"><form method="get" action="{{connectionBase .Human}}" class="inline-form network-filters nx-filters">{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_connections")}}<label><span class="net-label">{{t .Lang "state"}}</span><span class="select-control"><select name="state">{{range $state := (connectionOptions "active" "retired" "all")}}<option value="{{$state}}" {{if eq $.Ops.Query.State $state}}selected{{end}}>{{t $.Lang (printf "connection_filter_%s" $state)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 {{$x:=.InventoryControls}}
+{{if and .Ops.ReadComplete $x.Engines}}
+<nav class="nx-inventory-cards" data-inventory-facets="connections" aria-label="{{t .Lang "nx_engines"}}">
+{{range $x.Engines}}{{$filter:=printf "engine-%s" .Name}}{{$active:=eq $x.Filter $filter}}
+<a class="card" data-engine-filter="{{.Name}}" href="{{if $active}}{{$x.Link "filter" ""}}{{else}}{{$x.Link "filter" $filter}}{{end}}" {{if $active}}aria-current="true"{{end}}>
+<span><bdi>{{nativeEngineLabel .Name}}</bdi>{{template "panel_icon" "settings"}}</span>
+<strong data-connection-live="engine-{{.Name}}"><bdi>{{.Count}}</bdi></strong>
+<small>{{if $active}}{{t $.Lang "nx_engine_clear"}}{{else}}{{t $.Lang "nx_engine_select"}}{{end}}</small>
+</a>{{end}}
+</nav>{{end}}
+<section class="card network-list nx-inventory" data-inventory="connections"><form method="get" action="{{connectionBase .Human}}" class="inline-form network-filters nx-filters">{{if .Ops.ReadComplete}}{{template "inventory_title" (dict "lang" .Lang "key" "nx_tunnels" "count" (or $x.Total (len .Ops.Connections)))}}{{end}}
+{{template "network_query" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_connections")}}
 <label><span class="net-label">{{t .Lang "net_evidence"}}</span><span class="select-control">
 <select name="filter">
 <option value="">{{t .Lang "nx_filter_all"}}</option>
@@ -91,8 +104,10 @@
 <option value="{{.}}" {{if eq $x.Filter .}}selected{{end}}>{{t $.Lang (printf "path_result_%s" .)}}</option>{{end}}</optgroup>
 </select>{{template "panel_icon" "chevron-down"}}</span></label>
 {{template "inventory_choices" (dict "page" .)}}
-<button>{{t .Lang "ui_filter"}}</button>
-<a class="clear-filters" href="{{connectionBase .Human}}">{{t .Lang "monitoring_clear_filters"}}</a></form>
+{{template "network_refine" .}}
+{{template "inventory_apply" .Lang}}
+{{if or $x.Filter $x.Sort .Ops.Query.Node .Ops.Query.Search (and .Ops.Query.State (ne .Ops.Query.State "active"))}}
+<a class="clear-filters" href="{{connectionBase .Human}}">{{t .Lang "monitoring_clear_filters"}}</a>{{end}}</form>
 {{if $x.LabelsUnavailable}}<p role="status">{{t .Lang "nx_place_unavailable"}}</p>{{end}}
 <p hidden data-check-error role="status">{{t .Lang "monitor_retry"}}</p><div data-connection-live="snapshot">{{template "ops_asof" .}}</div>
 {{if .Ops.Connections}}
@@ -111,7 +126,7 @@
 {{range .}}<tr data-inventory-row>
 <td data-label="{{t $.Lang "name"}}">{{if or (not $.Human) .ManageAllowed}}<a data-inventory-open href="{{connectionLink $.Human .Kind .ID}}"><bdi>{{.Name}}</bdi></a>{{else}}<bdi>{{.Name}}</bdi>{{end}}
 <small class="sub"><bdi>{{if eq .Kind "workflow"}}{{t $.Lang "monitoring_workflow"}}{{else}}{{t $.Lang "connection_group"}}{{end}} · {{t $.Lang "record_revision"}} {{.Revision}}</bdi></small></td>
-<td data-label="{{t $.Lang "nx_path"}}"><div class="nx-peers">{{range .Nodes}}{{$peer:=dict "page" $ "node" ($.InventoryNode .)}}
+<td data-label="{{t $.Lang "nx_path"}}"><div class="nx-peers">{{range $i,$id:=.Nodes}}{{if $i}}{{template "panel_icon" "path-link"}}{{end}}{{$peer:=dict "page" $ "node" ($.InventoryNode .)}}
 {{if or (not $.Human) (and $.HumanView.Selected ($.HumanView.Selected.Allows "node" . "*" ""))}}
 <a href="{{nodeURL $.Human .}}">{{template "inventory_identity" $peer}}</a>
 {{else}}{{template "inventory_identity" $peer}}{{end}}{{end}}</div></td>
@@ -353,7 +368,19 @@
 {{else if eq . "composed"}}<circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 5h10.5a3.5 3.5 0 0 1 0 7h-11a3.5 3.5 0 0 0 0 7H17"/>
 {{else if eq . "existing"}}<path d="M3 10a9 9 0 0 1 16-4l2 3m0-6v6h-6m6 5a9 9 0 0 1-16 4l-2-3m0 6v-6h6"/>
 {{else}}<circle cx="5" cy="12" r="3"/><circle cx="19" cy="12" r="3"/><path d="M8 12h1m2.5 0h1m2.5 0h1"/>{{end}}</svg>{{end}}
-{{define "network_search"}}<label><span class="net-label">{{t .Lang .key}}</span><span class="catalog-search"><input type="search" name="q" value="{{.query.Search}}" placeholder="{{t .Lang .key}}" dir="auto">{{template "panel_icon" "search"}}</span></label><label><span class="net-label">{{t .Lang "node"}}</span><input placeholder="{{t .Lang "node"}}" name="node" value="{{.query.Node}}" dir="ltr"></label>{{end}}
+{{define "network_query"}}<label><span class="net-label">{{t .Lang .key}}</span><span class="catalog-search"><input type="search" name="q" value="{{.query.Search}}" placeholder="{{t .Lang .key}}" dir="auto">{{template "panel_icon" "search"}}</span></label>{{end}}
+{{define "network_node"}}<label><span class="net-label">{{t .Lang "node"}}</span><input placeholder="{{t .Lang "node"}}" name="node" value="{{.query.Node}}" dir="ltr"></label>{{end}}
+{{define "network_search"}}{{template "network_query" .}}{{template "network_node" .}}{{end}}
+{{define "network_refine"}}
+<details class="nx-refine" {{if or .Ops.Query.Node .InventoryControls.Sort (and .Ops.Query.State (ne .Ops.Query.State "active"))}}open{{end}}>
+{{template "inventory_filter_toggle" .Lang}}
+<div class="nx-criteria">
+{{template "network_node" (dict "Lang" .Lang "query" .Ops.Query)}}
+{{if eq .Page "connections"}}<label><span class="net-label">{{t .Lang "state"}}</span><span class="select-control"><select name="state">{{range $state := (connectionOptions "active" "retired" "all")}}<option value="{{$state}}" {{if eq $.Ops.Query.State $state}}selected{{end}}>{{t $.Lang (printf "connection_filter_%s" $state)}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}
+{{template "inventory_sort" (dict "page" .)}}
+</div>
+</details>
+{{end}}
 
 {{define "connection_agent_contact"}}
 {{with .management}}{{t $.lang (printf "cap_state_%s" .State)}}{{with .LastContact}}<small class="sub"><bdi>{{date .}}</bdi></small>{{end}}{{else}}{{t .lang "unknown"}}{{end}}

@@ -80,7 +80,10 @@
       }
 
       const updateLinks = () => {
-        for (const a of root.querySelectorAll("thead a[href], .nx-pagination a[href]")) {
+        // Keep the row choice when changing a facet above this inventory.
+        const links = root.querySelectorAll("thead a[href], .nx-pagination a[href]");
+        const facets = scope.querySelectorAll('[data-inventory-facets="' + kind + '"] a[href]');
+        for (const a of [...links, ...facets]) {
           const url = new URL(a.href);
           url.searchParams.set("rows", String(step));
           a.href = url.href;

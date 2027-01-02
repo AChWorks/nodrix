@@ -27,12 +27,16 @@
 <th scope="col" {{if $state}}aria-sort="{{$state}}"{{end}}><a href="{{$x.SortLink .key}}">{{.label}}{{if eq $state "ascending"}}{{template "panel_icon" "up"}}{{else if eq $state "descending"}}{{template "panel_icon" "down"}}{{else}}{{template "panel_icon" "sort"}}{{end}}</a></th>
 {{end}}
 
-{{define "inventory_choices"}}
+{{define "inventory_sort"}}
 {{$p:=.page}}{{$x:=$p.InventoryControls}}
 <label class="nx-sort"><span class="inventory-label">{{t $p.Lang "nx_sort"}}</span>
 <span class="select-control"><select name="sort"><option value="">{{t $p.Lang "nx_order"}}</option>
 {{range $p.InventorySortOptions}}<option value="{{.Value}}" {{if eq $x.Sort .Value}}selected{{end}}>{{.Label}}</option>{{end}}</select>
 {{template "panel_icon" "chevron-down"}}</span></label>
+{{end}}
+
+{{define "inventory_choices"}}
+{{$p:=.page}}{{$x:=$p.InventoryControls}}
 {{if ne $p.Page "services"}}<label class="nx-step" hidden data-inventory-step><span class="inventory-label">{{t $p.Lang "nx_inventory_rows"}}</span>
 <span class="select-control"><select name="rows" aria-controls="inventory-window">
 {{range connectionOptions "10" "30" "50" "100"}}<option value="{{.}}" {{if eq (printf "%d" $x.Step) .}}selected{{end}}>{{.}} {{t $p.Lang "nx_row_unit"}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>{{end}}
@@ -50,15 +54,57 @@
 </div>
 {{end}}
 
+{{define "inventory_title"}}
+<h2 class="nx-list-name">{{t .lang .key}} <bdi>{{.count}}</bdi></h2>
+{{end}}
+{{define "inventory_apply"}}
+<button class="nx-apply" type="submit" title="{{t . "ui_filter"}}">{{template "panel_icon" "check"}}<span>{{t . "ui_filter"}}</span></button>
+{{end}}
+{{define "inventory_filter_toggle"}}
+<summary title="{{t . "node_filters"}}">{{template "panel_icon" "sliders"}}<span>{{t . "node_filters"}}</span><bdi data-filter-values></bdi></summary>
+{{end}}
+
+{{define "node_inventory_cards"}}
+{{$p:=.page}}{{$x:=$p.InventoryControls}}{{$base:="/nodes"}}{{if $p.Human}}{{$base = "/human/nodes"}}{{end}}
+{{with $p.NodeSummary}}
+<div class="nx-inventory-cards" data-inventory-facets="nodes">
+<a class="card" href="{{$base}}?contact=recent">
+<span>{{t $p.Lang "ov_recent"}} {{template "panel_icon" "nodes"}}</span>
+<strong data-node-summary-count="recent"><bdi>{{.Recent}}</bdi> <span>/</span> <small data-node-summary-count="nodes"><bdi>{{.Nodes}}</bdi></small></strong>
+<small>{{t $p.Lang "nx_auth_contact"}}</small></a>
+<a class="card" href="{{$base}}?contact=stale" {{if .Stale}}data-attention{{end}}>
+<span>{{t $p.Lang "nx_contact_late"}} {{template "panel_icon" "clock"}}</span>
+<strong data-node-summary-count="stale"><bdi>{{.Stale}}</bdi></strong>
+<small>{{t $p.Lang "monitoring_contact_stale"}}</small></a>
+<a class="card" href="{{if eq $x.Filter "load"}}{{$x.Link "filter" ""}}{{else}}{{$x.Link "filter" "load"}}{{end}}"
+{{if $x.Hot}}data-attention{{end}} {{if eq $x.Filter "load"}}aria-current="true"{{end}}>
+<span>{{t $p.Lang "nx_load_title"}} {{template "panel_icon" "gauge"}}</span>
+<strong>{{if $x.Measured}}<bdi>{{$x.Hot}}</bdi>{{else}}—{{end}}</strong>
+<small>{{t $p.Lang "nx_measured_nodes"}} · <bdi dir="ltr">{{$x.Measured}} / {{$x.Candidates}}</bdi></small></a>
+</div>
+{{end}}
+{{if $x.Groups}}
+<nav class="nx-group-filters" data-inventory-facets="nodes" aria-label="{{t $p.Lang "groups"}}">
+<a href="{{$x.Link "group" ""}}" {{if not .query.Group}}aria-current="true"{{end}}>{{t $p.Lang "nx_groups_all"}}</a>
+{{$group:=.query.Group}}{{range $x.Groups}}
+<a href="{{$x.Link "group" .}}" {{if eq $group .}}aria-current="true"{{end}}><bdi dir="ltr">{{.}}</bdi></a>
+{{end}}
+</nav>
+{{end}}
+{{end}}
+
 {{define "node_inventory_scope"}}
 {{$p:=.page}}{{$paths:=eq $p.InventoryView "paths"}}
 {{template "node_tabs" $p}}
+{{if not $paths}}{{template "node_inventory_cards" .}}{{end}}
 <section class="card nx-inventory" data-inventory="nodes">
 <form method="get" action="{{if $p.Human}}/human{{end}}/nodes" class="inline-form nx-filters">
 {{if $paths}}<input type="hidden" name="view" value="paths">{{end}}
 {{with .query.Node}}<input type="hidden" name="node" value="{{.}}">{{end}}
+{{$key:="fleet_nodes"}}{{if $paths}}{{$key = "nx_paths"}}{{end}}
+{{if .complete}}{{template "inventory_title" (dict "lang" $p.Lang "key" $key "count" (or $p.InventoryControls.Total (len .nodes)))}}{{end}}
 {{template "node_search" (dict "page" $p "lang" $p.Lang "query" .query "human" $p.Human "count" (len .nodes))}}
-{{template "inventory_choices" (dict "page" $p)}}<button>{{t $p.Lang "ui_filter"}}</button>
+{{template "inventory_choices" (dict "page" $p)}}{{template "inventory_apply" $p.Lang}}
 </form>
 {{if and $p.Ops (not $p.NodeSummary)}}{{template "ops_asof" $p}}{{else if $p.Human}}{{if not .at.IsZero}}<small class="sub">{{t $p.Lang "as_of"}} · <bdi>{{date .at}}</bdi></small>{{end}}{{end}}
 {{if and $p.NodeFleetFailed (eq $p.InventoryControls.Filter "load")}}<p class="alert">{{t $p.Lang "nx_load_unknown"}}</p>{{end}}
@@ -71,7 +117,7 @@
 {{$p:=.page}}
 {{if .nodes}}
 <div class="table-wrap nx-window" id="inventory-window" tabindex="0" role="region" aria-label="{{t $p.Lang "nx_paths"}}" data-inventory-window>
-<table data-adaptive><thead><tr>
+<table class="nx-paths" data-adaptive><thead><tr>
 {{template "inventory_th" (dict "page" $p "key" "name" "label" (t $p.Lang "node"))}}
 <th>{{t $p.Lang "management_primary"}}</th><th>{{t $p.Lang "management_reported"}}</th>
 <th>{{t $p.Lang "management_alternates"}}</th>
@@ -102,12 +148,16 @@
 {{define "node_search"}}
 <label class="inventory-search"><span class="inventory-label">{{t .lang "ui_search_nodes"}}</span><span class="catalog-search"><input type="search" name="q" value="{{.query.Search}}" placeholder="{{t .lang "nx_filter_place"}}" title="{{t .lang "ui_search_nodes"}}" dir="auto">{{template "panel_icon" "search"}}</span></label>
 {{template "monitoring_contact_filter" (dict "lang" .lang "value" .query.Contact "inventory" true)}}
-<button type="button" hidden data-contact-exceptions aria-pressed="{{if eq .query.Contact "exceptions"}}true{{else}}false{{end}}" title="{{t .lang "node_exceptions"}}">{{t .lang "ov_except"}}</button>
-<details class="node-filters" {{if or .query.Group .query.Role .page.InventoryControls.Filter}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .lang "node_filters"}}<bdi data-filter-values>{{with .query.Group}} · {{.}}{{end}}{{if .query.Role}} · {{t .lang "node_role_agent"}}{{end}}</bdi></summary>
+<details class="node-filters nx-refine" {{if or .query.Role .page.InventoryControls.Filter .page.InventoryControls.Sort}}open{{end}}>
+{{template "inventory_filter_toggle" .lang}}
+<div class="nx-criteria">
 <label>{{t .lang "group_id"}}<input name="group" value="{{.query.Group}}" dir="ltr"></label>{{template "node_role_filter" (dict "lang" .lang "value" .query.Role)}}
 {{if ne .page.InventoryView "paths"}}<label class="check"><input type="checkbox" name="filter" value="load" {{if eq .page.InventoryControls.Filter "load"}}checked{{end}}>{{t .lang "nx_load"}}</label>{{end}}
-</details>
-<a class="clear-filters" href="{{if .human}}/human{{end}}/nodes{{if eq .page.InventoryView "paths"}}?view=paths{{end}}">{{t .lang "ov_clear"}}</a>{{end}}
+{{template "inventory_sort" (dict "page" .page)}}
+<button type="button" hidden data-contact-exceptions aria-pressed="{{if eq .query.Contact "exceptions"}}true{{else}}false{{end}}" title="{{t .lang "node_exceptions"}}">{{t .lang "ov_except"}}</button>
+</div></details>
+{{if or .query.Search .query.Node .query.Contact .query.Group .query.Role .page.InventoryControls.Sort .page.InventoryControls.Filter}}
+<a class="clear-filters" href="{{if .human}}/human{{end}}/nodes{{if eq .page.InventoryView "paths"}}?view=paths{{end}}">{{t .lang "ov_clear"}}</a>{{end}}{{end}}
 {{define "node_inventory_table"}}
 {{$p := .page}}
 {{if .nodes}}{{if $p.NodeFleetFailed}}{{template "node_fleet_notice" $p}}{{end}}{{$ip:=false}}{{range .nodes}}{{with .Metadata}}{{if index .Labels "ipv4"}}{{$ip = true}}{{end}}{{end}}{{end}}
@@ -128,7 +178,7 @@
 <td data-label="{{t $p.Lang "overview_management_coverage"}}">{{with nodeContact . $.epoch $.at}}<span data-contact-state="{{.}}" class="status s-{{.}}">{{t $p.Lang (printf "monitoring_contact_%s" .)}}</span>{{else}}<span class="status s-{{nodeState .}}">{{t $p.Lang (nodeState .)}}</span>{{end}}{{if $p.NodeFleet}}{{with .LastSeen}}<small class="sub"><bdi dir="ltr">{{date .}}</bdi></small>{{end}}{{end}}</td>
 {{if $p.NodeFleet}}
 <td data-label="CPU" data-node-cpu>{{if and $entry $entry.CPU $entry.CPU.Fresh (ne $entry.CPU.Fraction nil)}}{{template "node_fraction_meter" (dict "label" (t $p.Lang "monitoring_rate_cpu") "value" $entry.CPU.Fraction)}}{{else}}—{{end}}</td>
-{{if and $entry $entry.Resources $entry.Resources.Capacity}}
+{{if and $entry $entry.Resources $entry.Resources.Capacity $entry.Resources.Fresh}}
 {{with $entry.Resources}}<td data-label="RAM" data-node-capacity>{{template "ops_capacity" (dict "lang" $p.Lang "title" "memory_unavailable" "value" .Capacity.Capacity.MemoryUnavailable)}}</td>
 <td data-label="{{t $p.Lang "ov_disk"}}">{{template "fleet_disks" (dict "lang" $p.Lang "capacity" .Capacity)}}</td>{{end}}
 {{else}}<td data-label="RAM">—</td><td data-label="{{t $p.Lang "ov_disk"}}">—</td>{{end}}
@@ -153,9 +203,6 @@
 {{$filtered := ne $p.InventoryControls.Filter ""}}{{if $p.Human}}{{with $p.HumanView}}{{if or .Query.Node .Query.Search .Query.Group .Query.Contact .Query.Role .Query.Cursor}}{{$filtered = true}}{{end}}{{end}}{{else}}{{with $p.Ops}}{{if or .Query.Node .Query.Search .Query.Group .Query.Contact .Query.Role .Query.Cursor}}{{$filtered = true}}{{end}}{{end}}{{end}}
 {{if and .complete (not $p.Human) (not $filtered)}}<div class="empty"><p>{{t $p.Lang "ui_nodes_empty"}}</p><a class="button" href="/node-onboarding">{{t $p.Lang "node_add"}}</a></div>{{else}}<p class="empty">{{if .complete}}{{t $p.Lang "no_operational_records"}}{{else}}{{t $p.Lang "read_unavailable"}}{{end}}</p>{{end}}{{end}}
 {{with $p.NodeSummary}}<div data-node-summary><p class="sub">{{t $p.Lang "node_summary_scope"}} · {{t $p.Lang "as_of"}}: <bdi>{{date .AsOf}}</bdi></p><div class="metrics">
-<div><strong data-node-summary-count="nodes"><bdi>{{.Nodes}}</bdi></strong><small class="sub">{{t $p.Lang "node_summary_nodes"}}</small></div>
-<div><strong data-node-summary-count="recent"><bdi>{{.Recent}}</bdi></strong><small class="sub"><a href="{{if $p.Human}}/human{{end}}/nodes?contact=recent">{{t $p.Lang "monitoring_contact_recent"}}</a></small></div>
-<div><strong data-node-summary-count="stale"><bdi>{{.Stale}}</bdi></strong><small class="sub"><a href="{{if $p.Human}}/human{{end}}/nodes?contact=stale">{{t $p.Lang "monitoring_contact_stale"}}</a></small></div>
 <div><strong data-node-summary-count="unknown"><bdi>{{.Unknown}}</bdi></strong><small class="sub"><a href="{{if $p.Human}}/human{{end}}/nodes?contact=unknown">{{t $p.Lang "monitoring_contact_unknown"}}</a></small></div>
 <div><strong data-node-summary-count="not_enrolled"><bdi>{{.NotEnrolled}}</bdi></strong><small class="sub"><a href="{{if $p.Human}}/human{{end}}/nodes?contact=not_enrolled">{{t $p.Lang "not_enrolled"}}</a></small></div>
 </div></div>{{end}}

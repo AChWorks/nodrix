@@ -20,13 +20,16 @@ const inventoryPageSize = 100
 // The panel's progressive row window is independent of both the API
 // cursor and the server-side 100-result grouping.
 type panelInventory struct {
-	View, Sort, Filter       string
-	Step, Page, Start, Total int
-	Previous, Next           string
-	LabelsUnavailable        bool
-	labels                   map[string]protocol.NodeInventory
-	values                   url.Values
-	nativePage               bool
+	View, Sort, Filter        string
+	Step, Page, Start, Total  int
+	Previous, Next            string
+	LabelsUnavailable         bool
+	Groups                    []string
+	Engines                   []inventoryEngine
+	Hot, Measured, Candidates int
+	labels                    map[string]protocol.NodeInventory
+	values                    url.Values
+	nativePage                bool
 }
 
 func (v panelPage) InventoryView() string {
@@ -283,6 +286,50 @@ func nodeMetric(n *controller.NodeFleetEntry, field string) *float64 {
 	return nil
 }
 
+// Count a node once when any independently permitted, current measurement
+// crosses the threshold. An absence of evidence is never a zero reading.
+func inventoryLoad(n *controller.NodeFleetEntry) (hot, measured bool) {
+	for _, key := range []string{"cpu", "ram", "disk"} {
+		if f := nodeMetric(n, key); f != nil {
+			measured = true
+			if *f >= 0.8 {
+				return true, true
+			}
+		}
+	}
+	return false, measured
+}
+
+// Derive facets from the authorized query before the 100-row display window.
+// Keep the active group available for clearing even on an empty result.
+func (v *panelPage) summarizeNodes(rows []protocol.NodeInventory) {
+	x := v.Inventory
+	x.Candidates = len(rows)
+	x.Groups, x.Hot, x.Measured = nil, 0, 0
+	groups := make(map[string]bool)
+	if group := x.values.Get("group"); group != "" {
+		groups[group] = true
+	}
+	for _, row := range rows {
+		if row.Metadata != nil {
+			for _, group := range row.Metadata.Groups {
+				groups[group] = true
+			}
+		}
+		hot, measured := inventoryLoad(panelNodeFleetEntry(v.NodeFleet, row.Node))
+		if hot {
+			x.Hot++
+		}
+		if measured {
+			x.Measured++
+		}
+	}
+	for group := range groups {
+		x.Groups = append(x.Groups, group)
+	}
+	slices.Sort(x.Groups)
+}
+
 func (v *panelPage) nodeInventoryWindow(rows []protocol.NodeInventory) []protocol.NodeInventory {
 	x := v.Inventory
 	metric := func(n protocol.NodeInventory, key string) *float64 {
@@ -294,12 +341,8 @@ func (v *panelPage) nodeInventoryWindow(rows []protocol.NodeInventory) []protoco
 	}
 	if x.Filter == "load" && !v.NodeFleetFailed {
 		rows = slices.DeleteFunc(rows, func(n protocol.NodeInventory) bool {
-			for _, key := range []string{"cpu", "ram", "disk"} {
-				if f := metric(n, key); f != nil && *f >= 0.8 {
-					return false
-				}
-			}
-			return true
+			hot, _ := inventoryLoad(panelNodeFleetEntry(v.NodeFleet, n.Node))
+			return !hot
 		})
 	}
 	orderInventory(rows, v.Lang, x.Sort, func(n protocol.NodeInventory, field string) string {
@@ -346,14 +389,13 @@ func (p *panel) renderNodeInventory(w http.ResponseWriter, r *http.Request, s pa
 	}
 	p.loadNodeSummary(ctx, w, &v, s)
 	field := strings.TrimPrefix(v.Inventory.Sort, "-")
-	needsFleet := v.Inventory.Filter == "load" || slices.Contains([]string{"cpu", "ram", "disk", "rx", "tx"}, field)
-	if needsFleet {
+	// Use the same scoped batch for the load card, sorting and rows. A card
+	// calculated from just the first hundred nodes would hide later matches.
+	if v.Inventory.View != "paths" || v.Inventory.Filter == "load" || slices.Contains([]string{"cpu", "ram", "disk", "rx", "tx"}, field) {
 		p.loadNodeFleet(ctx, w, r, &v, s, page.Items, false)
 	}
+	v.summarizeNodes(page.Items)
 	items := v.nodeInventoryWindow(page.Items)
-	if !needsFleet && v.Inventory.View != "paths" {
-		p.loadNodeFleet(ctx, w, r, &v, s, items, false)
-	}
 	next := nextBrowse(q, page.NextCursor)
 	if s.Human != nil {
 		h := v.HumanView
@@ -384,4 +426,16 @@ func (v panelPage) InventorySortOptions() []inventorySortOption {
 		out = append(out, inventorySortOption{field[0], label + " ↑"}, inventorySortOption{"-" + field[0], label + " ↓"})
 	}
 	return out
+}
+
+// A service summary only carries list-level counts. Reading individual endpoints
+// or inferring Check-Host reachability would require different permissions.
+type inventoryServices struct{ Endpoints, Bindings int }
+
+func (v panelPage) ServiceTotals() (total inventoryServices) {
+	for _, svc := range v.Ops.Services {
+		total.Endpoints += svc.Endpoints
+		total.Bindings += svc.Bindings
+	}
+	return total
 }

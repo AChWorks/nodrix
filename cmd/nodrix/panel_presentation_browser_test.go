@@ -77,6 +77,9 @@ func panelPresentationFixture(lang, page string) panelPage {
 	case "connections_populated":
 		v.Page = "connections"
 		v.Ops.Connections = []controller.ConnectionSummary{{ID: "fixture-connection", Kind: "group", Name: "Fixture connection", Nodes: []string{"fixture-node", "fixture-peer"}, Engines: []string{"stl", "backhaul"}, Members: 2}}
+		v.Inventory = &panelInventory{Step: 10, Page: 1}
+		v.Ops.ReadComplete = true
+		v.Ops.Connections = v.tunnelInventoryWindow(v.Ops.Connections, "")
 	case "path_runs_populated":
 		v.Page = "path_runs"
 		v.Ops.PathRuns = []controller.PathRunSummary{{ID: "fixture-path", PlanID: "fixture-plan", Revision: 1, CreatedAt: v.Ops.Overview.AsOf, Sender: "fixture-node", Receiver: "fixture-peer", Children: 2}}
@@ -306,6 +309,13 @@ func panelPresentationFixture(lang, page string) panelPage {
 		v.Ops.Node = &v.Ops.Nodes[0]
 		v.Ops.NodeMetadata = metadataDraft(*v.Ops.Node)
 		v.NodeFleet = nodeFleetPresentationFixture(false, page != "nodes")
+		if page == "nodes" {
+			v.NodeSummary = &controller.NodeSummary{AsOf: v.Ops.AsOf, Nodes: 4, Recent: 1, Stale: 1, Unknown: 2}
+			v.Inventory = &panelInventory{Step: 10, Page: 1}
+			v.Ops.ReadComplete = true
+			v.summarizeNodes(v.Ops.Nodes)
+			v.Ops.Nodes = v.nodeInventoryWindow(v.Ops.Nodes)
+		}
 		if page == "node_detail_error" {
 			v.Page = "node"
 			v.Error = "fixture metadata failure"

@@ -2,6 +2,15 @@ package main
 
 func init() {
 	panelMessageCatalogs = append(panelMessageCatalogs, map[string][2]string{
+		"nx_groups_all":           {"All groups", "همهٔ گروه‌ها"},
+		"nx_contact_late":         {"Stale contact", "ارتباط قدیمی"},
+		"nx_auth_contact":         {"Authenticated", "احرازشده"},
+		"nx_load_title":           {"Resource usage ≥ 80%", "مصرف منابع ≥ ۸۰٪"},
+		"nx_measured_nodes":       {"With readings", "دارای نمونه"},
+		"nx_engine_select":        {"View tunnels", "مشاهدهٔ تونل‌ها"},
+		"nx_engine_clear":         {"All engines", "همهٔ موتورها"},
+		"nx_node_methods":         {"Enrollment methods", "روش‌های عضویت"},
+		"nx_method_history":       {"Prepared identities", "هویت‌های آماده"},
 		"nx_place_unknown":        {"Location unknown", "موقعیت نامشخص"},
 		"nx_country":              {"Country or code (optional)", "نام یا کد کشور (اختیاری)"},
 		"nx_filter_place":         {"Search name, location, group or address", "جست‌وجوی نام، موقعیت، گروه یا نشانی"},

@@ -100,10 +100,38 @@ func (v panelPage) matchesTunnel(c controller.ConnectionSummary, search, filter 
 	return false
 }
 
+type inventoryEngine struct {
+	Name  string
+	Count int
+}
+
+// One connection can use several engines. Count it once per engine in the
+// selected state, node and search scope before applying the evidence filter.
+func (v *panelPage) summarizeEngines(rows []controller.ConnectionSummary) {
+	v.Inventory.Engines = nil
+	counts := make(map[string]int)
+	for _, c := range rows {
+		for i, e := range c.Engines {
+			if !slices.Contains(c.Engines[:i], e) {
+				counts[e]++
+			}
+		}
+	}
+	for _, e := range []string{"backhaul", "frp", "stl"} {
+		v.Inventory.Engines = append(v.Inventory.Engines, inventoryEngine{Name: e, Count: counts[e]})
+	}
+}
+
 func (v *panelPage) tunnelInventoryWindow(rows []controller.ConnectionSummary, search string) []controller.ConnectionSummary {
 	x := v.Inventory
 	search = strings.ToLower(search)
-	rows = slices.DeleteFunc(rows, func(c controller.ConnectionSummary) bool { return !v.matchesTunnel(c, search, x.Filter) })
+	if search != "" {
+		rows = slices.DeleteFunc(rows, func(c controller.ConnectionSummary) bool { return !v.matchesTunnel(c, search, "") })
+	}
+	v.summarizeEngines(rows)
+	if x.Filter != "" {
+		rows = slices.DeleteFunc(rows, func(c controller.ConnectionSummary) bool { return !v.matchesTunnel(c, "", x.Filter) })
+	}
 	label := func(c controller.ConnectionSummary, key string) string {
 		switch key {
 		case "name":

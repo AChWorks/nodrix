@@ -277,7 +277,7 @@ func TestNodeSummarySharedPresentation(t *testing.T) {
 			v := panelPresentationFixture(lang, kind)
 			v.NodeSummary = &controller.NodeSummary{AsOf: at, Nodes: 8, Recent: 2, Stale: 3, Unknown: 1, NotEnrolled: 2}
 			var b bytes.Buffer
-			if err := tpl.ExecuteTemplate(&b, "node_inventory_table", map[string]any{"page": v, "nodes": []protocol.NodeInventory{}, "complete": true}); err != nil {
+			if err := tpl.ExecuteTemplate(&b, "panel.html", v); err != nil {
 				t.Fatal(err)
 			}
 			raw := b.String()

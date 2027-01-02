@@ -40,9 +40,9 @@
 <nav class="tabs nx-tabs" aria-label="{{t .Lang "services"}}">
 {{if or (not .Human) .HumanView.CanServices}}
 <a href="{{.ServiceTab "" false}}" {{if and (eq .Page "services" "service_edit") (ne .InventoryView "endpoints")}}aria-current="page"{{end}}>{{t .Lang "nx_inventory_services"}}</a>
-<a href="{{.ServiceTab "endpoints" false}}" {{if eq .InventoryView "endpoints"}}aria-current="page"{{end}}>{{t .Lang "nx_endpoints"}}</a>
 {{else if .HumanView.CanServiceSave}}<a href="/human/services/edit" {{if eq .Page "service_edit"}}aria-current="page"{{end}}>{{t .Lang "service_new"}}</a>{{end}}
 {{if or (not .Human) .HumanView.CanMonitorServices}}<a href="{{monitoringBase .Human}}?view=services{{if and .Ops .Ops.Query.Node}}&amp;node={{.Ops.Query.Node}}{{end}}" {{if and .Ops .Ops.MonitoringCatalog (eq .Ops.MonitoringCatalog.View "services")}}aria-current="page"{{end}}>{{t .Lang "nx_inventory_bindings"}}</a>{{end}}
+{{if or (not .Human) .HumanView.CanServices}}<a href="{{.ServiceTab "endpoints" false}}" {{if eq .InventoryView "endpoints"}}aria-current="page"{{end}}>{{t .Lang "nx_endpoints"}}</a>{{end}}
 </nav>
 {{end}}
 {{define "service_endpoint_table"}}
@@ -69,7 +69,23 @@
 {{define "service_list"}}
 <div class="page-head section-head"><div><h1>{{t .Lang "services"}}</h1><p>{{t .Lang "service_help"}}</p></div>{{if or (not .Human) .HumanView.CanServiceSave}}<a class="button primary" href="{{serviceEditLink .Human "" .Ops.ServiceAttach}}">{{template "panel_icon" "add"}}{{t .Lang "service_new"}}</a>{{end}}</div>{{template "service_tabs" .}}
 {{with .Ops.ServiceAttachment}}<section class="card"><h2>{{t $.Lang "service_attach"}}</h2><p><bdi>{{.Node}} · {{.Resource}} · {{.OperationID}}</bdi></p><p>{{t $.Lang "service_choose_help"}}</p><a href="{{serviceBase $.Human}}">{{t $.Lang "cancel"}}</a></section>{{end}}
-<section class="card network-list nx-inventory" data-inventory="services"><form method="get" action="{{serviceBase .Human}}" class="inline-form network-filters nx-filters">{{if .InventoryView}}<input type="hidden" name="view" value="{{.InventoryView}}">{{end}}{{if .Ops.ServiceAttach}}<input type="hidden" name="attach" value="{{.Ops.ServiceAttach}}">{{end}}{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_services")}}{{template "inventory_choices" (dict "page" .)}}<button>{{t .Lang "ui_filter"}}</button>{{if .Ops.ReadComplete}}<small class="inventory-size">{{t .Lang "node_page_count"}} <bdi>{{len .Ops.Services}}</bdi></small>{{end}}<a class="clear-filters" href="{{.ServiceTab .InventoryView true}}">{{t .Lang "monitoring_clear_filters"}}</a></form>{{template "ops_asof" .}}
+{{if and (ne .InventoryView "endpoints") .Ops.ReadComplete}}
+<div class="nx-inventory-cards">
+{{$total:=.ServiceTotals}}
+<div class="card"><span>{{t .Lang "services"}} {{template "panel_icon" "layers"}}</span><strong>{{len .Ops.Services}}</strong><small>{{t .Lang "node_page_count"}}</small></div>
+<a class="card" href="{{.ServiceTab "endpoints" false}}"><span>{{t .Lang "nx_endpoints"}} {{template "panel_icon" "globe"}}</span><strong>{{$total.Endpoints}}</strong><small>{{t .Lang "node_page_count"}}</small></a>
+<div class="card"><span>{{t .Lang "service_bindings"}} {{template "panel_icon" "path-link"}}</span><strong>{{$total.Bindings}}</strong><small>{{t .Lang "node_page_count"}}</small></div>
+</div>
+{{end}}
+<section class="card network-list nx-inventory" data-inventory="services"><form method="get" action="{{serviceBase .Human}}" class="inline-form network-filters nx-filters">{{if .InventoryView}}<input type="hidden" name="view" value="{{.InventoryView}}">{{end}}{{if .Ops.ServiceAttach}}<input type="hidden" name="attach" value="{{.Ops.ServiceAttach}}">{{end}}
+{{$key:="services"}}{{if eq .InventoryView "endpoints"}}{{$key = "nx_endpoints"}}{{end}}
+{{if .Ops.ReadComplete}}<h2 class="nx-list-name">{{t .Lang $key}}{{if ne .InventoryView "endpoints"}} <bdi>{{len .Ops.Services}}</bdi>{{end}}</h2>{{end}}
+{{template "network_query" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_services")}}
+{{template "network_refine" .}}
+{{template "inventory_apply" .Lang}}
+{{if or .Ops.Query.Node .Ops.Query.Search .InventoryControls.Sort}}
+<a class="clear-filters" href="{{.ServiceTab .InventoryView true}}">{{t .Lang "monitoring_clear_filters"}}</a>
+{{end}}</form>{{template "ops_asof" .}}
 {{if .InventoryControls.LabelsUnavailable}}<p role="status">{{t .Lang "nx_place_unavailable"}}</p>{{end}}
 {{if .Ops.Services}}{{if eq .InventoryView "endpoints"}}{{template "service_endpoint_table" .}}{{else}}
 <div class="table-wrap nx-window" tabindex="0" role="region" aria-label="{{t .Lang "nx_inventory_services"}}"><table class="service-table" data-adaptive><thead><tr>
@@ -77,7 +93,7 @@
 <th>{{t .Lang "service_protocol"}}</th><th>{{t .Lang "service_role_destination"}}</th><th>{{t .Lang "state"}}</th><th></th>
 </tr></thead><tbody>
 {{range .Ops.Services}}
-<tr><td data-label="{{t $.Lang "service_title"}}"><strong><bdi>{{.Name}}</bdi></strong><small class="sub"><bdi>{{.ID}}</bdi></small>
+<tr><td data-label="{{t $.Lang "service_title"}}"><div class="nx-service-name">{{template "panel_icon" "layers"}}<div><strong><bdi>{{.Name}}</bdi></strong><small class="sub"><bdi>{{.ID}}</bdi></small></div></div>
 {{if and .CanDetail .Detail}}{{range .Detail.Endpoints}}
 {{if and (ne .Role "ingress") (ne .Role "destination")}}
 <small class="sub">{{t $.Lang (serviceRoleKey .Role)}} · <bdi>{{.ID}}</bdi> · <bdi dir="ltr">{{serviceSocket .Address .Port}}</bdi></small>

@@ -85,6 +85,11 @@ func TestInventoryEvidenceOrderAndUnknown(t *testing.T) {
 		"hot": fresh(.8, "recent"), "idle": fresh(0, "recent"), "old": fresh(.99, "stale"),
 	}}}
 	nodes := []protocol.NodeInventory{{Node: "missing"}, {Node: "idle"}, {Node: "old"}, {Node: "hot"}}
+	// An old sample must not count as either a measured node or a match.
+	v.summarizeNodes(nodes)
+	if x := v.Inventory; x.Measured != 2 || x.Hot != 1 || x.Candidates != len(nodes) {
+		t.Fatalf("unexpected load summary: %#v", x)
+	}
 	rows := v.nodeInventoryWindow(nodes)
 	if rows[0].Node != "hot" || rows[1].Node != "idle" {
 		t.Fatal("stale or missing CPU counted as a reading", rows)
@@ -92,6 +97,31 @@ func TestInventoryEvidenceOrderAndUnknown(t *testing.T) {
 	v.Inventory.Filter = "load"
 	if got := v.nodeInventoryWindow(nodes); len(got) != 1 || got[0].Node != "hot" {
 		t.Fatal("load filter included unavailable readings", got)
+	}
+}
+
+func TestInventoryFacetsBeforeFilterAndWindow(t *testing.T) {
+	v := panelPage{Lang: "en", Inventory: &panelInventory{Page: 1, Step: 10, values: url.Values{"group": {"current"}, "sort": {"name"}, "page": {"2"}}}}
+	nodes := make([]protocol.NodeInventory, inventoryPageSize+1)
+	nodes[0].Metadata = &protocol.NodeMetadata{Groups: []string{"current"}}
+	nodes[inventoryPageSize].Metadata = &protocol.NodeMetadata{Groups: []string{"z", "a", "current"}}
+	v.summarizeNodes(nodes)
+	if x := v.Inventory; !slices.Equal(x.Groups, []string{"a", "current", "z"}) || x.Link("group", "a") != "?group=a&sort=name" {
+		t.Fatalf("missing or unscoped group facet: %#v", x)
+	}
+	v.summarizeNodes(nil)
+	if !slices.Equal(v.Inventory.Groups, []string{"current"}) || v.Inventory.Candidates != 0 {
+		t.Fatal("cannot remove group filter from empty results")
+	}
+	v.Inventory = &panelInventory{Page: 1, Step: 10, Filter: "engine-stl"}
+	var links []controller.ConnectionSummary
+	for i := 0; i < inventoryPageSize; i++ {
+		links = append(links, controller.ConnectionSummary{ID: fmt.Sprintf("gateway-%d", i), Engines: []string{"frp"}})
+	}
+	links = append(links, controller.ConnectionSummary{ID: "gateway-dual", Engines: []string{"backhaul", "backhaul", "stl"}}, controller.ConnectionSummary{ID: "other", Engines: []string{"stl"}})
+	result := v.tunnelInventoryWindow(links, "gateway")
+	if len(result) != 1 || result[0].ID != "gateway-dual" || !slices.Equal(v.Inventory.Engines, []inventoryEngine{{"backhaul", 1}, {"frp", inventoryPageSize}, {"stl", 1}}) {
+		t.Fatalf("engine counts used window, duplicates or extra results: %+v", v.Inventory.Engines)
 	}
 }
 
@@ -155,6 +185,10 @@ func TestInventoryEndpointPermissionAndNoScript(t *testing.T) {
 		for _, allowed := range []bool{false, true} {
 			svc.CanDetail = allowed
 			v.Ops.Services = []controller.ServiceSummary{svc}
+			// Summary counts must never be derived from detail-only data.
+			if got := v.ServiceTotals(); got.Endpoints != 2 || got.Bindings != 0 {
+				t.Fatalf("unexpected service summary: %+v", got)
+			}
 			var b bytes.Buffer
 			if err := tpl.ExecuteTemplate(&b, "service_list", v); err != nil {
 				t.Fatal(err)
