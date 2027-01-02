@@ -222,7 +222,24 @@
 .ov-board [data-board-step] button { min-height:33px; font-size:12.5px; padding:4px 7px }
 .ov-board [data-board-step] output { color:var(--muted); font-size:12.5px }
 .ov-board :is([data-ov-more],[data-ov-top]) { color:var(--accent); background:transparent; border:none }
-.ov-board [data-ov-top] svg { transform:rotate(180deg) }
+.ov-board [data-ov-top] svg,.ov-board [data-ov-prev]:dir(ltr) svg,.ov-board [data-ov-next]:dir(rtl) svg { transform:rotate(180deg) }
+.ov-board .ob-pages,.ov-board [data-ov-pages] { display:flex; gap:2px; align-items:center }
+.ov-board .ob-pages { margin-inline-start:auto }
+.ov-board [data-board-step] .ob-pages button {
+  padding:0 4px; min-width:32px; min-height:35px; background:none; border:0; box-shadow:none;
+}
+.ov-board .ob-pages svg { margin:0; width:16px; height:16px }
+.ov-board .ob-pages select { display:none }
+.ov-board [data-board-step] .ob-pages :is(button[aria-current],button:hover,select) {
+  background:var(--hover); color:var(--accent);
+}
+@container (max-width:480px) {
+  .ov-board [data-ov-pages] { display:none }
+  .ov-board .ob-pages select { display:block; width:auto; min-width:46px; height:35px; padding-inline:5px; font-size:13px }
+  .ov-board [data-board-step]:has(.ob-pages:not([hidden])) :is([data-ov-more],[data-ov-top]) {
+    font-size:0; gap:0; width:35px; border:1px solid var(--line);
+  }
+}
 .ov-board .ov-tools:not([hidden]) ~ [data-board=services] .table-wrap { max-block-size:none }
 @media(min-width:1600px) {
   [data-network-overview] .ov-board { --ob-tab:66px; --ob-row:65px }

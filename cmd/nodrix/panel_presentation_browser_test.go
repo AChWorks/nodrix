@@ -1009,7 +1009,7 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 						targets[2].Node, targets[2].Report.Iran, targets[2].Report.Other = "example-217", "observed", "mixed"
 						targets[1].Service = "svc-1"
 						// The Overview services tab pages independently of node and tunnel windows.
-						for j := 4; j <= 7; j++ {
+						for j := 4; j <= 13; j++ {
 							id := fmt.Sprintf("svc-%d", j)
 							o.ServicePreview = append(o.ServicePreview, controller.ServiceSummary{ID: id, Name: id})
 							o.Services[0].Count++

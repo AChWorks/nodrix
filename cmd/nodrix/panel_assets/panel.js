@@ -2915,7 +2915,35 @@ function bindOverview(root, signal) {
     const next=step.querySelector("[data-ov-next]");
     const more=step.querySelector("[data-ov-more]");
     const toTop=step.querySelector("[data-ov-top]");
+    const pages=step.querySelector(".ob-pages");
+    const numbers=step.querySelector("[data-ov-pages]");
+    const jump=step.querySelector("[data-ov-jump]");
     const pageSize=()=>current==="services"?6:100;
+    const windowSize=()=>current==="services"?pageSize():Math.min(pageSize(),shown.get(current)||Number(size.value));
+
+    function renderPages(page,last) {
+      pages.hidden=last<=0;
+      if (pages.hidden) return;
+      previous.disabled=page===0;
+      next.disabled=page===last;
+      if (jump.length!==last+1) {
+        jump.replaceChildren(...Array.from({length:last+1},(_,i)=>new Option(i+1,i)));
+      }
+      jump.value=page;
+      numbers.replaceChildren();
+      let prior=-1;
+      for (const index of new Set([0,page-1,page,page+1,last])) {
+        if (index<0 || index>last) continue;
+        if (index>prior+1) numbers.append("…");
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=index+1;
+        if (index===page) button.setAttribute("aria-current","page");
+        button.onclick=()=>move(index);
+        numbers.append(button);
+        prior=index;
+      }
+    }
     function updateTop(viewport) {
       toTop.hidden=current==="services" || !more.hidden || !viewport || viewport.scrollHeight<=viewport.clientHeight+1;
     }
@@ -2925,17 +2953,15 @@ function bindOverview(root, signal) {
       .replace(/[۰-۹٠-٩]/g,ch=>String(ch.charCodeAt(0) & 15)).replace(/[\u200c\s-]+/g,"");
     function renderWindow(resetScroll=false) {
       const limit=pageSize();
-      const page=Math.min(pageBy.get(current)||0, Math.max(0,Math.ceil(matches.length/limit)-1));
+      const lastPage=Math.max(0,Math.ceil(matches.length/limit)-1);
+      const page=Math.max(0,Math.min(pageBy.get(current)||0,lastPage));
       pageBy.set(current,page);
       const start=page*limit, end=Math.min(matches.length,start+limit);
-      const count=current==="services"?limit:Math.min(limit,shown.get(current)||Number(size.value));
-      const visible=new Set(matches.slice(start,start+count));
+      const visible=new Set(matches.slice(start,start+windowSize()));
       for (const row of rows) row.hidden=!visible.has(row);
       const last=start+visible.size;
       step.hidden=!matches.length;
-      previous.hidden=next.hidden=matches.length<=limit;
-      previous.disabled=!page;
-      next.disabled=end===matches.length;
+      renderPages(page,lastPage);
       more.hidden=last===end;
       step.querySelector("[data-ov-range]").textContent=(start+1)+"–"+last;
       step.querySelector("[data-ov-total]").textContent=matches.length;
@@ -2952,17 +2978,21 @@ function bindOverview(root, signal) {
       shown.set(current,Math.min(100,(shown.get(current)||unit)+unit));
       renderWindow();
     }
-    previous.onclick=()=>move(-1);
-    next.onclick=()=>move(1);
+    previous.onclick=()=>move(pageBy.get(current)-1);
+    next.onclick=()=>move(pageBy.get(current)+1);
+    jump.onchange=()=>move(Number(jump.value));
     function focusRow(index) {
-      const link=matches[index]?.querySelector("td:first-child a");
-      if (!link) return;
-      link.focus({preventScroll:true});
-      link.scrollIntoView({block:"nearest"});
+      const row=matches[index];
+      if (!row) return;
+      row.querySelector("td:first-child a")?.focus({preventScroll:true});
+      row.scrollIntoView({block:"nearest"});
     }
     more.onclick=()=>{
-      const first=(pageBy.get(current)||0)*pageSize()+(shown.get(current)||Number(size.value));
+      const first=pageBy.get(current)*pageSize()+windowSize();
       reveal();
+      const wrap=activeBoard.querySelector(".table-wrap");
+      const top=wrap.getBoundingClientRect().top+wrap.querySelector("thead").getBoundingClientRect().height;
+      wrap.scrollTop+=matches[first].getBoundingClientRect().top-top;
       focusRow(first);
     };
     toTop.onclick=()=>{
@@ -2970,8 +3000,8 @@ function bindOverview(root, signal) {
       wrap.scrollTop=0;
       wrap.focus({preventScroll:true});
     };
-    function move(change) {
-      pageBy.set(current,(pageBy.get(current)||0)+change);
+    function move(page) {
+      pageBy.set(current,page);
       shown.delete(current);
       renderWindow(true);
       focusRow(pageBy.get(current)*pageSize());
@@ -3122,10 +3152,15 @@ function bindOverview(root, signal) {
           else updateTop(viewport);
         };
         viewport.onkeydown=event=>{
-          if (event.target!==viewport || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-              !matches.length || !["Home","End"].includes(event.key)) return;
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !matches.length ||
+              event.target.closest("input,textarea,select,[contenteditable]")) return;
+          const start=pageBy.get(current)*pageSize();
+          // Extend before the browser leaves the final visible row, preserving
+          // the normal tab order through its disclosure and expanded links.
+          if (event.key==="Tab" && !more.hidden && event.target.closest("tr")===matches[start+windowSize()-1]) reveal();
+          if (event.key!=="Home" && event.key!=="End") return;
           event.preventDefault();
-          const last=event.key==="End", start=pageBy.get(current)*pageSize();
+          const last=event.key==="End";
           if (last && !more.hidden) {
             shown.set(view,pageSize());
             renderWindow();

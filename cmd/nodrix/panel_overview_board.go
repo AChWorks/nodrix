@@ -11,6 +11,7 @@ import (
 
 func init() {
 	panelMessageCatalogs = append(panelMessageCatalogs, map[string][2]string{
+		"board_jump":               {"Go to page", "رفتن به صفحه"},
 		"board_inventory":          {"Inventory", "موجودی شبکه"},
 		"board_all_fleet":          {"All nodes", "همهٔ نودها"},
 		"board_all_connections":    {"All tunnels", "همهٔ تونل‌ها"},

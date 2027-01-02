@@ -250,12 +250,16 @@ export async function checkLargeOverview(page,base) {
         await selected.selectOption("");
         assert.equal(await page.locator("[data-window]").isVisible(),false);
         assert.equal(await service.count(),6);
-        await page.locator("[data-ov-next]").click();
+        await page.locator("[data-ov-pages] button").last().click();
         assert.equal(await service.count(),1);
-        assert.match(await service.innerText(),/svc-7/);
-        assert.equal(await page.locator("[data-ov-range]").innerText(),"7–7");
+        assert.match(await service.innerText(),/svc-13/);
+        assert.equal(await page.locator("[data-ov-range]").innerText(),"13–13");
         await page.locator("[data-ov-prev]").click();
         assert.equal(await service.count(),6);
+        await page.setViewportSize({width:320,height:790});
+        await page.locator("[data-ov-jump]").selectOption("0");
+        assert.match(await service.first().innerText(),/svc-1/);
+        await page.setViewportSize({width:1440,height:910});
         await page.goto(base+"?case=overview&lang="+lang+"&inventory=300");
         for(const tab of ["connections","fleet"]) {
             await page.locator("[data-view="+tab+"]").click();
@@ -269,16 +273,24 @@ export async function checkLargeOverview(page,base) {
             await page.locator("[data-ov-more]").click();
             assert.equal(await count(),20);
             assert.ok(await board.locator("tbody tr:visible").nth(10).locator("td:first-child a:focus").count());
-            await viewport.press("End");
+            await board.locator("tbody tr:visible").last().locator("summary").first().evaluate(el=>el.focus({preventScroll:true}));
+            await page.keyboard.press("Tab");
+            assert.equal(await count(),30);
+            assert.ok(await board.locator("tbody tr:visible").nth(20).locator("td:first-child a:focus").count());
+            await page.keyboard.press("End");
             assert.equal(await count(),100);
+            await page.keyboard.press("Home");
+            assert.ok(await board.locator("tbody tr:visible").first().locator("td:first-child a:focus").count());
+            await page.keyboard.press("End");
             await page.locator("[data-ov-top]").click();
             assert.equal(await viewport.evaluate(el=>el.scrollTop),0);
-            await viewport.press("Home");
-            assert.ok(await board.locator("tbody tr:visible").first().locator("td:first-child a:focus").count());
             for(const n of [30,50,100]) {
                 await size.selectOption(String(n));
                 assert.equal(await count(),n);
             }
+            await page.locator("[data-ov-pages] button").last().click();
+            assert.match(await board.locator("tbody tr:visible").first().innerText(),/example-201/);
+            await page.locator("[data-ov-pages] button").first().click();
             await page.locator("[data-ov-next]").click();
             assert.equal(await count(),100);
             assert.match(await board.locator("tbody tr:visible").first().innerText(),/example-101/);
