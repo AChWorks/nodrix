@@ -2,8 +2,7 @@
 {{template "monitoring_header" .}}
 {{template "monitoring_tabs" .}}
 {{if .Ops.MonitoringCatalog}}{{template "monitoring_catalog" .}}{{else}}
-{{template "monitor_history_search" .}}
-{{if .Ops.MonitoringFleet}}{{template "monitoring_fleet" .}}{{end}}
+{{if .Ops.MonitoringFleet}}{{template "monitoring_fleet" .}}{{else}}{{template "monitor_history_search" .}}{{end}}
 {{with .Ops.MonitoringNode}}{{template "monitoring_runtime_detail" (dict "lang" $.Lang "node" .Node "epoch" .Epoch "at" .AsOf "owner" (not $.Human) "page" $)}}{{else}}{{if and .Ops.Monitoring .Ops.Monitoring.Collection}}<section class="card"><h2>{{t .Lang "telemetry_runtime_title"}}</h2>{{template "human_monitoring_failure" (dict "page" . "failure" .Ops.Monitoring.Collection)}}</section>{{end}}{{end}}
 {{if and (not .Ops.MonitoringNode) .Ops.Node .Ops.ReadComplete}}<section class="card"><div class="section-head"><h2><a href="/nodes/{{.Ops.Node.Node}}"><bdi>{{.Ops.Node.Node}}</bdi></a></h2><a href="/connectivity?node={{.Ops.Node.Node}}">{{t .Lang "connectivity"}}</a></div>{{template "node_inventory" .}}</section>{{end}}
 {{if or (and .Ops.Node .Ops.ReadComplete) .Ops.Monitoring}}{{if and .Ops.Monitoring (not .Ops.ReadComplete)}}<p class="sub">{{t .Lang "partial"}}</p>{{end}}
@@ -43,13 +42,16 @@
 {{end}}
 
 {{define "monitor_history_search"}}
-<section class="card nx-report-history" data-monitor-history>
-<div class="section-head"><h2>{{template "panel_icon" "monitoring"}} {{t .Lang "nx_report_history"}}</h2>{{if .Ops.MonitoringFleet}}<small class="sub">{{t .Lang "monitoring_exact"}}</small>{{end}}</div>
+{{if .Ops.MonitoringFleet}}
+<details class="nx-exact-history" data-monitor-history {{if not .Ops.MonitoringFleet.Nodes.Items}}open{{end}}><summary>{{template "panel_icon" "chevron-right"}}{{t .Lang "monitoring_exact"}}</summary>
+{{else}}<section class="card nx-report-history" data-monitor-history>{{end}}
+{{if not .Ops.MonitoringFleet}}<div class="section-head"><h2>{{template "panel_icon" "monitoring"}} {{t .Lang "nx_report_history"}}</h2></div>{{end}}
 <form method="get" action="{{if .Human}}/human/monitoring{{else}}/monitoring{{end}}" class="fields sample-filters"><div class="two-col">{{if or (not .Human) .HumanView.CanNodes}}
 {{template "connection_node_picker" (dict "page" . "key" "node" "value" .Ops.Query.Node)}}
 <datalist id="connection-node-list">{{with .Ops.MonitoringFleet}}{{range .Nodes.Items}}<option value="{{.Node}}">{{nodeName .}}</option>{{end}}{{end}}</datalist><small class="sub" hidden id="connection-node-help">{{t .Lang "connection_node_suggestions"}}</small>
 {{else}}<label>{{t .Lang "node"}}<input name="node" required value="{{.Ops.Query.Node}}" dir="ltr"></label>{{end}}
-<label>{{t .Lang "resource"}}<input name="resource" value="{{.Ops.Resource}}" dir="ltr"></label></div><div class="two-col">{{template "history_dates" .}}</div><p class="sub">{{t .Lang "monitoring_time_notice"}}</p><div class="context-actions"><button>{{t .Lang "show"}}</button>{{if and .Ops.MonitoringRatesEnabled (monitoringRateResource .Ops.Resource)}}<button class="secondary" name="rates" value="1">{{t .Lang "monitoring_analyze_rates"}}</button>{{end}}{{if or (and .Human (not .Ops.Query.Node)) (and (not .Human) (not .Ops.Node))}}{{if .Human}}{{if .HumanView.CanNodes}}<a class="button" href="/human/nodes">{{t .Lang "fleet_nodes"}}</a>{{end}}{{else}}<a class="button" href="/nodes">{{t .Lang "ui_view_nodes"}}</a><a class="button" href="/node-onboarding">{{t .Lang "node_add"}}</a>{{end}}{{end}}</div></form></section>
+<label>{{t .Lang "resource"}}<input name="resource" value="{{.Ops.Resource}}" dir="ltr"></label></div><div class="two-col">{{template "history_dates" .}}</div><p class="sub">{{t .Lang "monitoring_time_notice"}}</p><div class="context-actions"><button>{{t .Lang "show"}}</button>{{if and .Ops.MonitoringRatesEnabled (monitoringRateResource .Ops.Resource)}}<button class="secondary" name="rates" value="1">{{t .Lang "monitoring_analyze_rates"}}</button>{{end}}{{if or (and .Human (not .Ops.Query.Node)) (and (not .Human) (not .Ops.Node))}}{{if .Human}}{{if .HumanView.CanNodes}}<a class="button" href="/human/nodes">{{t .Lang "fleet_nodes"}}</a>{{end}}{{else}}<a class="button" href="/nodes">{{t .Lang "ui_view_nodes"}}</a><a class="button" href="/node-onboarding">{{t .Lang "node_add"}}</a>{{end}}{{end}}</div></form>
+{{if .Ops.MonitoringFleet}}</details>{{else}}</section>{{end}}
 {{end}}
 
 {{define "runtime_components"}}
@@ -151,7 +153,7 @@
 {{with .Ops.PathRun}}{{if $c.Dependency}}<section class="card">{{template "monitoring_dependency_context" $p}}<p>{{if $c.PathMatches}}{{t $p.Lang "monitoring_dependency_match"}}: {{range $c.PathMatches}}{{t $p.Lang .}} {{end}}{{else}}{{t $p.Lang "monitoring_dependency_no_match"}}{{end}}</p></section>{{end}}{{template "path_named_directions" (dict "lang" $p.Lang "run" .Intent "names" $p.Ops.PathNodeNames)}}{{template "path_results" (dict "lang" $p.Lang "view" .)}}<section class="card"><h2>{{t $p.Lang "path_compare"}}</h2><p>{{t $p.Lang "path_compare_help"}}</p><form method="get" action="{{$base}}" class="inline-form"><input type="hidden" name="view" value="paths"><input type="hidden" name="id" value="{{$c.ID}}">{{range $key,$values:=$p.Ops.Query.Values}}{{range $values}}<input type="hidden" name="{{$key}}" value="{{.}}">{{end}}{{end}}<label>{{t $p.Lang "path_run_id"}}<input name="compare" required dir="ltr" value="{{$c.Compare}}"></label><button>{{t $p.Lang "show"}}</button></form></section>{{end}}
 {{with .Ops.PathCompare}}{{template "path_named_directions" (dict "lang" $p.Lang "run" .Intent "names" $p.Ops.PathNodeNames)}}{{template "path_comparison" (dict "lang" $p.Lang "first" $p.Ops.PathRun "second" .)}}{{template "path_results" (dict "lang" $p.Lang "view" .)}}{{end}}
 {{else}}
-<section class="card network-list mt-list"><div class="section-head"><h2>{{if eq $c.View "connections"}}{{t .Lang "connections"}}{{else if eq $c.View "services"}}{{t .Lang "nx_report_bindings"}}{{else}}{{t .Lang "path_history"}}{{end}}</h2>{{if eq $c.View "connections"}}<div data-connection-live="catalog-asof">{{template "ops_asof" .}}</div>{{else}}{{template "ops_asof" .}}{{end}}</div>
+<section class="card network-list mt-list"><div class="section-head"><h2>{{if eq $c.View "connections"}}{{t .Lang "nx_report_connections"}}{{else if eq $c.View "services"}}{{t .Lang "nx_report_bindings"}}{{else}}{{t .Lang "path_history"}}{{end}}</h2>{{if eq $c.View "connections"}}<div data-connection-live="catalog-asof">{{template "ops_asof" .}}</div>{{else}}{{template "ops_asof" .}}{{end}}</div>
 {{if $c.CanList}}
 {{template "monitoring_dependency_context" .}}
 <form method="get" action="{{$base}}" class="inline-form network-filters mt-filters"><input type="hidden" name="view" value="{{$c.View}}">{{if $c.Dependency}}<input type="hidden" name="dependency" value="{{.Ops.Query.Dependency}}">{{end}}
@@ -202,7 +204,7 @@
 {{define "monitoring_header"}}
 {{$view := monitorView .}}
 <div class="page-head section-head monitoring-head"><div>
-<h1>{{if eq $view "quality"}}{{t .Lang "nx_report_quality"}}{{else if or (eq $view "paths") (eq $view "schedules") (eq $view "targets") (eq $view "observers")}}{{t .Lang "nx_tests"}}{{else if eq $view "services"}}{{t .Lang "services"}}{{else if eq $view "connections"}}{{t .Lang "nx_report_connections"}}{{else}}{{t .Lang "monitoring"}}{{if .Ops.Query.Node}} · <bdi>{{.Ops.Query.Node}}</bdi>{{end}}{{end}}</h1>
+<h1>{{if eq $view "quality"}}{{t .Lang "nx_report_quality"}}{{else if or (eq $view "paths") (eq $view "schedules") (eq $view "targets") (eq $view "observers")}}{{t .Lang "nx_tests"}}{{else if eq $view "services"}}{{t .Lang "services"}}{{else if eq $view "connections"}}{{t .Lang "nx_tunnels"}}{{else}}{{t .Lang "monitoring"}}{{if .Ops.Query.Node}} · <bdi>{{.Ops.Query.Node}}</bdi>{{end}}{{end}}</h1>
 {{if or .Ops.MonitoringFleet .Ops.Automatic}}{{template "ops_asof" .}}{{end}}
 </div>
 <div class="context-actions">
@@ -216,6 +218,7 @@
 {{if or (not .Human) .HumanView.CanConnectionNew}}<a class="button primary" href="{{connectionBase .Human}}/new">{{template "panel_icon" "add"}}{{t .Lang "connection_new"}}</a>{{end}}
 {{else if eq $view "services"}}
 {{if or (not .Human) .HumanView.CanServiceSave}}<a class="button primary" href="{{if .Human}}/human/services/edit{{else}}/connectivity/services/edit{{end}}">{{template "panel_icon" "add"}}{{t .Lang "service_new"}}</a>{{end}}
+{{else if and (not .Human) (eq $view "engines")}}<a class="button" href="/connectivity?view=discovery">{{t .Lang "nx_discovery"}}{{template "panel_icon" "chevron-right"}}</a>
 {{else if and (not .Human) (eq $view "traffic")}}<a class="button" href="/overview">{{template "panel_icon" "overview"}}{{t .Lang "overview"}}</a>
 {{else if not .Human}}<a class="button" href="/monitoring?view=observers">{{template "panel_icon" "globe"}}<bdi>Check-Host</bdi></a>
 {{end}}

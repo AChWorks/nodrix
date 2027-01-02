@@ -172,26 +172,7 @@ func (v panelPage) OverviewColumns(kind string) []checkColumn {
 		if t.Method != kind {
 			continue
 		}
-		name := t.Node
-		if t.Service != "" {
-			name = t.Service + " · " + t.Endpoint
-		}
-		var ir, other string
-		if r := t.Report; r != nil && !r.CompletedAt.IsZero() {
-			switch r.Freshness {
-			case "recent":
-				ir, other = r.Iran, r.Other
-			case "stale":
-				// A region with no observation has no old reading either.
-				if r.Iran != "" && r.Iran != "unmeasured" {
-					ir = "stale"
-				}
-				if r.Other != "" && r.Other != "unmeasured" {
-					other = "stale"
-				}
-			}
-		}
-		out = append(out, checkColumn{i, name, t.Address, overviewSignal(v.Lang, ir), overviewSignal(v.Lang, other)})
+		out = append(out, targetColumn(v.Lang, i, t))
 	}
 	return out
 }

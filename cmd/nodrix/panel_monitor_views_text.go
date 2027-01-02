@@ -2,6 +2,17 @@ package main
 
 func init() {
 	panelMessageCatalogs = append(panelMessageCatalogs, map[string][2]string{
+		"fleet_swap_mean":                    {"Mean swap usage", "میانگین مصرف Swap"},
+		"nx_chart_node":                      {"Chart scope", "محدودهٔ نمودارها"},
+		"nx_chart_absent":                    {"The selected node is no longer on this page. Select a visible node or the page average.", "نود انتخابی دیگر در این صفحه نیست. یک نود از فهرست یا میانگین صفحه را انتخاب کنید."},
+		"nx_page_average":                    {"Page average", "میانگین صفحه"},
+		"nx_peak":                            {"Peak", "اوج"},
+		"nx_average":                         {"Average", "میانگین"},
+		"nx_chart_scope":                     {"Peak and average use available one-minute readings only. A change in coverage breaks the line.", "اوج و میانگین بر اساس نمونه‌های یک‌دقیقه‌ای موجود محاسبه می‌شوند. با تغییر تعداد نودهای گزارش‌دهنده، خط نمودار قطع می‌شود."},
+		"nx_report_difference":               {"Difference", "اختلاف"},
+		"nx_check_history":                   {"Recent attempts per path", "آخرین بررسی‌های هر مسیر"},
+		"nx_in_report":                       {"Search this report", "جست‌وجو در این گزارش"},
+		"nx_new_probe":                       {"New check", "بررسی جدید"},
 		"nx_previous_targets":                {"Previous targets", "مقصدهای قبلی"},
 		"nx_next_targets":                    {"Next targets", "مقصدهای بعدی"},
 		"nx_interface":                       {"Interface", "رابط"},

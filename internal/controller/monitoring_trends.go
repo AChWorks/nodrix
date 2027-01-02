@@ -7,9 +7,11 @@ import (
 )
 
 // Per-node values are fractions. A missing gauge must not dilute a mean.
+const fleetMetricCount = 4 // CPU, memory, root filesystem and swap
+
 type resourceMinute struct {
-	at     [3]time.Time
-	values [3]*float64
+	at     [fleetMetricCount]time.Time
+	values [fleetMetricCount]*float64
 }
 type FleetMetric struct {
 	Label  string
@@ -67,6 +69,7 @@ func (trend fleetTrend) add(now, at time.Time, metric int, value *float64) {
 func (trend fleetTrend) gauges(now time.Time, c CapacityObservation) {
 	trend.add(now, c.ReceivedAt, 1, gaugeFraction(c.Capacity.MemoryUnavailable))
 	trend.add(now, c.ReceivedAt, 2, c.RootUsage())
+	trend.add(now, c.ReceivedAt, 3, gaugeFraction(c.Capacity.SwapUsed))
 }
 
 func (r *NodeIntervalRates) collectTrend(src evidence.RetainedSnapshot[evidence.NodeResourceEvidence], a evidence.NodeResourceHistory) {
@@ -82,16 +85,23 @@ func (r *NodeIntervalRates) collectTrend(src evidence.RetainedSnapshot[evidence.
 	}
 }
 
-func (f MonitoringFleetPage) Metrics() [3]FleetMetric {
-	out := [3]FleetMetric{{Label: "fleet_cpu_mean"}, {Label: "fleet_ram_mean"}, {Label: "fleet_disk_mean"}}
-	var sums [3]float64
-	var minutes [60][3]FleetMetricPoint
+func (f MonitoringFleetPage) Metrics() []FleetMetric {
+	return f.MetricsFor("")
+}
+
+// MetricsFor selects from the same authorized page and retained minute
+// samples as the fleet overview. A vanished selection cannot silently
+// change the chart back to an aggregate over unrelated nodes.
+func (f MonitoringFleetPage) MetricsFor(selected string) []FleetMetric {
+	out := [fleetMetricCount]FleetMetric{{Label: "fleet_cpu_mean"}, {Label: "fleet_ram_mean"}, {Label: "fleet_disk_mean"}, {Label: "fleet_swap_mean"}}
+	var sums [fleetMetricCount]float64
+	var minutes [60][fleetMetricCount]FleetMetricPoint
 	start := f.Nodes.AsOf.Unix()/60 - 59
 	for _, node := range f.Nodes.Items {
-		if node.Revoked || !node.Enrolled {
+		if node.Revoked || !node.Enrolled || selected != "" && node.Node != selected {
 			continue
 		}
-		var current [3]*float64
+		var current [fleetMetricCount]*float64
 		if rate := f.NodeRates[node.Node]; rate != nil {
 			current[0] = rate.CPU
 		}
@@ -112,6 +122,7 @@ func (f MonitoringFleetPage) Metrics() [3]FleetMetric {
 		if r := f.Resources[node.Node]; r != nil && r.Capacity != nil && r.Fresh() && !r.ObservedAt.IsZero() {
 			current[1] = gaugeFraction(r.Capacity.Capacity.MemoryUnavailable)
 			current[2] = r.Capacity.RootUsage()
+			current[3] = gaugeFraction(r.Capacity.Capacity.SwapUsed)
 		}
 		for i, v := range current {
 			if v != nil {
@@ -134,5 +145,9 @@ func (f MonitoringFleetPage) Metrics() [3]FleetMetric {
 			}
 		}
 	}
-	return out
+	// Unlike absent swap, a measured zero is useful evidence.
+	if out[3].Mean == nil && len(out[3].Points) == 0 {
+		return out[:3]
+	}
+	return out[:]
 }

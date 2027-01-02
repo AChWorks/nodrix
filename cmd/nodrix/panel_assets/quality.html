@@ -1,6 +1,13 @@
 {{define "quality_check_alerts"}}
 {{range .alerts}}<small class="pulse-meta"><a href="{{incidentTimelineURL $.human .PolicyID .Revision .DomainKey}}">{{t $.lang "qt_check_alert"}} · <bdi dir="ltr">{{.PolicyID}}</bdi> · {{t $.lang (printf "monitoring_incident_state_%s" .State)}}</a> · {{t $.lang "qt_check_only"}}</small>{{end}}
 {{end}}
+{{define "monitor_report_search"}}
+<div class="nx-local-search" data-local-search hidden>
+<label class="catalog-search"><input type="search" dir="auto" placeholder="{{t . "nx_in_report"}}" aria-label="{{t . "nx_in_report"}}">{{template "panel_icon" "search"}}</label>
+<output dir="ltr" aria-live="polite"></output>
+</div>
+{{end}}
+
 {{define "quality"}}
 {{$l := .Lang}}{{$x := .Ops.Quality}}{{$base := monitoringBase .Human}}
 {{if and .Error (not $x.Report)}}
@@ -58,10 +65,10 @@
 <details class="record"><summary>{{t $l "mt_scope"}}</summary><p class="sub">{{t $l "qt_notice"}}</p></details>
 {{if and .CurrentNodes (not $x.Tab)}}<h3>{{t $l "qt_resources"}}</h3><div class="quality-grid">{{range .CurrentNodes}}<div><strong><bdi>{{.Node}}</bdi></strong><p dir="ltr">CPU {{qualityValue .CPU 100 "%"}} · RAM {{qualityValue .RAM 100 "%"}}</p>{{if not .ObservedAt.IsZero}}<small class="sub"><bdi>{{date .ObservedAt}}</bdi></small>{{end}}</div>{{end}}</div>{{end}}</section>
 {{if .Measurements}}
-<section class="card quality" data-quality-measurements><h2>{{t $l "qt_runs"}}</h2><p class="sub">{{t $l "qt_direction"}}</p>
+<section class="card quality" data-quality-measurements><div class="section-head"><h2>{{t $l "nx_measurements"}}</h2>{{template "monitor_report_search" $l}}</div><p class="sub">{{t $l "qt_direction"}}</p>
 <div class="table-wrap"><table><thead><tr><th>{{t $l "qt_run"}}</th><th>{{t $l "qt_speed"}}</th><th>{{t $l "qt_latency"}}</th><th>{{t $l "qt_udp"}}</th><th>{{t $l "qt_stability"}}</th><th>{{t $l "qt_score"}}</th><th>{{t $l "qt_group"}}</th></tr></thead><tbody>
 {{range .Measurements}}
-<tr><td data-label="{{t $l "qt_run"}}">{{with $x.PathName .}}<strong class="pulse-name"><bdi>{{.}}</bdi></strong>{{end}}<a href="{{$base}}?view=paths&amp;id={{.RunID}}"><bdi dir="ltr">{{if .Sender}}{{.Sender}} → {{.Receiver}}{{else}}{{.RunID}}{{end}}</bdi></a>
+<tr data-report-item><td data-label="{{t $l "qt_run"}}">{{with $x.PathName .}}<strong class="pulse-name"><bdi>{{.}}</bdi></strong>{{end}}<a href="{{$base}}?view=paths&amp;id={{.RunID}}"><bdi dir="ltr">{{if .Sender}}{{.Sender}} → {{.Receiver}}{{else}}{{.RunID}}{{end}}</bdi></a>
 {{with .ReceivedAt}}<small class="sub"><bdi dir="ltr">{{date .}}</bdi></small>{{end}}
 <details><summary><bdi>{{.Protocol}}</bdi> · {{t $l "details"}}</summary><small class="sub"><bdi>{{.RunID}}</bdi>{{with .Service}}<br><bdi dir="ltr">{{.Entry}}</bdi>{{end}}{{if .Sender}}<br><bdi dir="ltr">{{.Source}} → {{.Destination}} · {{.Port}}</bdi><br><bdi dir="ltr">{{.DurationSeconds}} s × {{.Streams}}</bdi>{{end}}{{if .Bitrate}}<br><bdi dir="ltr">{{.Bitrate}} bit/s</bdi>{{end}}{{if .PayloadBytes}} · <bdi dir="ltr">{{.PayloadBytes}} B</bdi>{{end}}{{if .ConnectionID}}<br><bdi>{{.ConnectionKind}}:{{.ConnectionID}}</bdi>{{end}}</small></details></td>
 <td data-label="{{t $l "qt_speed"}}"><bdi dir="ltr">{{qualityValue .GoodputBPS 0.000001 " Mbps"}}</bdi>{{if .BestSpeed}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
@@ -70,7 +77,7 @@
 <td data-label="{{t $l "qt_stability"}}"><bdi dir="ltr">{{qualityValue .Stability 100 "%"}}</bdi></td>
 <td data-label="{{t $l "qt_score"}}"><bdi>{{qualityValue .Score 1 ""}}</bdi>{{if and .Group (not .Score)}}<small class="sub">{{t $l (printf "qt_%s" .ScoreState)}}</small>{{end}}{{if .BestScore}}<small class="status">{{t $l "qt_best"}}</small>{{end}}</td>
 <td data-label="{{t $l "qt_group"}}">{{if .Group}}{{.Group}}{{if .LatencyGroup}}<small class="sub"><bdi>RTT · {{.LatencyGroup}}</bdi></small>{{end}}{{else}}{{t $l (printf "qt_%s" .State)}}{{end}}</td></tr>
-{{end}}</tbody></table></div></section>{{else if $x.Tab}}<p class="empty">{{t $l "qt_empty_speed"}}</p>{{end}}
+{{end}}</tbody></table></div></section>{{else if eq $x.Tab "comparison"}}<p class="empty">{{t $l "qt_empty_speed"}}</p>{{end}}
 {{if not $x.Tab}}
 {{range $c := $x.Stability.Connections}}
 <section class="card quality"><div class="section-head"><h2><a href="{{$base}}?view=connections&amp;kind={{.Kind}}&amp;id={{.ID}}"><bdi>{{if .Name}}{{.Name}}{{else}}{{.ID}}{{end}}</bdi></a></h2><small class="sub"><bdi>{{.Kind}} · {{.ID}} · r{{.Revision}}</bdi></small></div>
@@ -118,16 +125,19 @@
 {{with $x.Report}}{{$report:=.}}
 {{if .Connections}}
 <section class="card pulse-summary">
-<div class="section-head"><h2>{{t $l "qt_overview"}}</h2>
-{{if not $.Ops.MonitoringCatalog}}<a class="pulse-link" href="{{$base}}?view=quality&amp;history_window=past_hour">{{t $l "qt_detail"}} {{template "panel_icon" "chevron-right"}}</a>{{end}}</div>
+<div class="section-head"><h2>{{if $.Ops.MonitoringCatalog}}{{t $l "nx_check_history"}}{{else}}{{t $l "qt_overview"}}{{end}}</h2>
+{{if $.Ops.MonitoringCatalog}}{{template "monitor_report_search" $l}}{{else}}<a class="pulse-link" href="{{$base}}?view=quality&amp;history_window=past_hour">{{t $l "qt_detail"}} {{template "panel_icon" "chevron-right"}}</a>{{end}}</div>
 <div class="pulse-caption"><bdi dir="ltr">{{date .From}} → {{date .Until}}</bdi>{{if or $x.MoreConnections $x.MoreRuns}}<span>{{t $l "qt_more_scope"}}</span>{{end}}</div>
 {{if not $.Ops.MonitoringCatalog}}{{if .CurrentNodes}}<div class="pulse-capacity">
 {{range .CurrentNodes}}<span><bdi>{{.Node}}</bdi> <bdi dir="ltr">CPU {{qualityValue .CPU 100 "%"}} · RAM {{qualityValue .RAM 100 "%"}}</bdi></span>{{end}}
 </div>{{end}}{{end}}
-{{if .Connections}}<p class="pulse-meta">{{t $l "qt_sample_scope"}}</p>{{end}}
+{{if $.Ops.MonitoringCatalog}}
+<details class="nx-report-note"><summary>{{template "panel_icon" "chevron-right"}}{{t $l "mt_scope"}}</summary>
+<p class="pulse-meta">{{t $l "nx_attempt_note"}} {{t $l "qt_sample_scope"}}</p></details>
+{{else}}<p class="pulse-meta">{{t $l "qt_sample_scope"}}</p>{{end}}
 <div class="pulse-list">
 {{range $x.Stability.Connections}}{{$c:=.}}
-<article class="pulse-row">
+<article class="pulse-row" data-report-item>
 <div><h3><a href="{{$base}}?view=connections&amp;kind={{.Kind}}&amp;id={{.ID}}"><bdi>{{or .Name .ID}}</bdi></a></h3>
 {{range .Engines}}<span class="chip">{{nativeEngineLabel .}}</span>{{end}}
 {{range .Nodes}}<small class="pulse-meta"><bdi>{{.}}</bdi></small>{{end}}</div>
@@ -169,7 +179,7 @@
 <section class="card"><h2>{{template "panel_icon" "clock"}} {{t $l "nx_missing"}}</h2><strong><bdi>{{if $s.Visible}}{{$s.Missing}}{{else}}—{{end}}</bdi></strong><small class="sub">{{t $l "nx_report_current"}}</small></section>
 <section class="card"><h2>{{template "panel_icon" "alert"}} {{t $l "nx_problems"}}</h2><strong><bdi>{{if $s.Visible}}{{$s.CurrentIssues}}{{else}}—{{end}}</bdi></strong><small class="sub">{{t $l "nx_report_current"}}</small></section>
 </div>
-<p class="sub">{{t $l "nx_attempt_note"}}</p>
+
 {{end}}
 
 {{define "quality_matches"}}
@@ -186,23 +196,27 @@
 <div class="nx-bar"><div class="section-head"><a href="{{monitoringBase $.Human}}?view=paths&amp;id={{.RunID}}">{{with $x.PathName .}}<bdi>{{.}}</bdi> · {{end}}<bdi>{{.RunID}}</bdi></a><strong><bdi dir="ltr">{{qualityValue .GoodputBPS 0.000001 " Mbps"}}</bdi></strong></div>
 <meter min="0" max="{{or $group.Peak 1}}" value="{{.GoodputBPS}}" aria-label="{{.RunID}} · bit/s"></meter>
 <small class="sub">{{if and .Source .Destination}}<bdi dir="ltr">{{.Source}} → {{.Destination}}{{with .Port}} · {{.}}{{end}}</bdi>{{end}}{{with .ReceivedAt}} <bdi dir="ltr">{{date .}}</bdi>{{end}}</small></div>
-{{end}}</div></article>
+{{end}}</div>
+{{with $group.Difference}}<div class="summary-row"><span>{{t $l "nx_report_difference"}}</span><strong><bdi dir="ltr">{{qualityValue . 0.000001 " Mbps"}}</bdi></strong></div>{{end}}
+</article>
 {{else}}<p class="empty">{{t $l "nx_unmatched"}}</p>{{end}}
 </section>
 {{end}}
 
 {{define "quality_coverage"}}
 {{$l:=.Lang}}{{$x:=.Ops.Quality}}
+<nav class="nx-report-filters" aria-label="{{t $l "time_range_label"}}">
+{{range connectionOptions "past_hour" "past_day" "past_week"}}<a href="{{$x.WindowURL $.Human .}}" {{if eq $x.Window .}}aria-current="true"{{end}}>{{t $l .}}</a>{{end}}
+</nav>
 <div class="nx-pair">
-<section class="card" data-quality-coverage><h2>{{t $l "nx_coverage"}}</h2>
-{{with $x.Coverage}}{{$total:=.Total}}
+<section class="card" data-quality-coverage><h2>{{template "panel_icon" "chart"}} {{t $l "nx_coverage"}}</h2>
+{{$coverage:=$x.Coverage}}{{$total:=$coverage.Total}}
 <div class="nx-bars">
-{{range $engine,$n:=.Counts}}
-<div class="nx-bar"><div class="section-head"><bdi>{{nativeEngineLabel $engine}}</bdi><strong><bdi dir="ltr">{{$n}} / {{$total}}</bdi></strong></div>
+{{range $engine,$n:=$coverage.Counts}}
+<div class="nx-bar"><div class="section-head"><bdi>{{nativeEngineLabel $engine}}</bdi><strong><bdi dir="ltr">{{if $total}}{{$n}} / {{$total}}{{else}}—{{end}}</bdi></strong></div>
 {{if $total}}<meter min="0" max="{{$total}}" value="{{$n}}" aria-label="{{nativeEngineLabel $engine}}"></meter>{{end}}</div>
-{{else}}<p class="empty">{{t $l "qt_empty_speed"}}</p>{{end}}</div>
-{{end}}
-<p class="sub">{{t $l "nx_coverage_note"}}</p></section>
+{{end}}</div>
+<p class="sub">{{if not $total}}{{t $l "qt_empty_speed"}}{{else}}{{t $l "nx_coverage_note"}}{{end}}</p></section>
 <section class="card"><h2>{{t $l "nx_report_compare"}}</h2><p>{{t $l "nx_comparison_help"}}</p>
 <a href="{{$x.URL .Human "comparison" ""}}">{{t $l "nx_matched"}} {{template "panel_icon" "chevron-right"}}</a></section>
 </div>

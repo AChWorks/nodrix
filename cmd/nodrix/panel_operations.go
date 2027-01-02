@@ -96,6 +96,7 @@ type panelOperations struct {
 	JobWorkflowURL                              string
 	Monitoring                                  *humanMonitoringReads
 	MonitoringFleet                             *controller.MonitoringFleetPage
+	MonitoringChartNode                         string
 	MonitoringCatalog                           *panelMonitoringCatalog
 	MonitoringNode                              *controller.MonitoringNodeSnapshot
 	MonitoringRates                             *controller.MonitoringRates
@@ -540,6 +541,12 @@ func monitoringQuery(r *http.Request, ops *panelOperations) (url.Values, error) 
 		case "node", "resource":
 			if len(v) != 1 {
 				queryErr = controller.ErrBrowseQuery
+			}
+		case "chart_node":
+			if node != "" || len(v) != 1 || v[0] != "" && !protocol.ValidID(v[0]) {
+				queryErr = controller.ErrBrowseQuery
+			} else {
+				ops.MonitoringChartNode = v[0]
 			}
 		case "streams_cursor", "capacity_cursor", "history_cursor":
 			if len(v) != 1 || v[0] == "" {

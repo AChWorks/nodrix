@@ -15,9 +15,13 @@ import (
 func registerMonitorTemplates(funcs template.FuncMap) {
 	funcs["monitorTraffic"] = monitorTraffic
 	funcs["monitorTargets"] = monitorTargets
+	funcs["monitorBands"] = func(columns []checkColumn) [][]checkColumn {
+		return slices.Collect(slices.Chunk(columns, 6))
+	}
 	funcs["monitorView"] = monitorView
 	funcs["monitorNodeRatesURL"] = monitorNodeRatesURL
 	funcs["monitorQualityGroups"] = monitorQualityGroups
+	funcs["monitorHistory"] = monitorHistory
 }
 
 // The page IDs remain the route owners, including exact reads and forms.
@@ -47,6 +51,42 @@ func monitorNodeRatesURL(page panelPage, node string) string {
 		return ""
 	}
 	return monitoringResourceURL(page.Human, node, protocol.TelemetryNodeResource)
+}
+
+type monitorHistoryMetric struct {
+	controller.FleetMetric
+	Peak, Average *float64
+}
+
+type monitorHistoryChart struct {
+	Metrics []monitorHistoryMetric
+	Total   int
+}
+
+// Current readings and the mean of available minute samples have different
+// coverage. Neither a missing minute nor an unavailable node counts as zero.
+func monitorHistory(f *controller.MonitoringFleetPage, node string) monitorHistoryChart {
+	c := monitorHistoryChart{Total: len(f.Nodes.Items)}
+	if node != "" {
+		if !slices.ContainsFunc(f.Nodes.Items, func(n protocol.NodeInventory) bool { return n.Node == node }) {
+			return monitorHistoryChart{}
+		}
+		c.Total = 1
+	}
+	for _, m := range f.MetricsFor(node) {
+		metric := monitorHistoryMetric{FleetMetric: m}
+		if len(m.Points) > 0 {
+			peak, sum := m.Points[0].Mean, 0.0
+			for _, p := range m.Points {
+				peak = max(p.Mean, peak)
+				sum += p.Mean
+			}
+			avg := sum / float64(len(m.Points))
+			metric.Peak, metric.Average = &peak, &avg
+		}
+		c.Metrics = append(c.Metrics, metric)
+	}
+	return c
 }
 
 type monitorRate struct {
@@ -84,6 +124,39 @@ func monitorTraffic(f *controller.MonitoringFleetPage) monitorTrafficSummary {
 type monitorTargetSet struct {
 	Rows                       []controller.AutomaticTarget
 	Ping, TCP, Missing, Review int
+}
+
+// Keep overview and monitoring signals identical, including pending and
+// stale reports. The index is relative to each view's filtered table.
+func targetColumn(lang string, i int, t controller.AutomaticTarget) checkColumn {
+	name := t.Node
+	if t.Service != "" {
+		name = t.Service + " · " + t.Endpoint
+	}
+	var ir, other string
+	if r := t.Report; r != nil && !r.CompletedAt.IsZero() {
+		switch r.Freshness {
+		case "recent":
+			ir, other = r.Iran, r.Other
+		case "stale":
+			// A region with no observation has no old reading either.
+			if r.Iran != "" && r.Iran != "unmeasured" {
+				ir = "stale"
+			}
+			if r.Other != "" && r.Other != "unmeasured" {
+				other = "stale"
+			}
+		}
+	}
+	return checkColumn{i, name, t.Address, overviewSignal(lang, ir), overviewSignal(lang, other)}
+}
+
+func (set monitorTargetSet) Columns(lang string) []checkColumn {
+	columns := make([]checkColumn, len(set.Rows))
+	for i, t := range set.Rows {
+		columns[i] = targetColumn(lang, i, t)
+	}
+	return columns
 }
 
 func monitorTargets(ops *panelOperations) monitorTargetSet {
@@ -134,6 +207,22 @@ func (x *panelQuality) URL(human bool, tab, engine string) string {
 	if engine != "" {
 		v.Set("engine", engine)
 	}
+	return monitoringBase(human) + "?" + v.Encode()
+}
+
+// Only change the report interval. Do not turn a rolling window into the
+// absolute timestamps of a previous read or alter an explicit selection.
+func (x *panelQuality) WindowURL(human bool, window string) string {
+	v := maps.Clone(x.selection)
+	if v == nil {
+		v = make(url.Values)
+	}
+	v.Set("view", "quality")
+	v.Set("tab", "measurements")
+	v.Set("history_window", window)
+	v.Del("from")
+	v.Del("until")
+	v.Del("engine")
 	return monitoringBase(human) + "?" + v.Encode()
 }
 
@@ -191,6 +280,16 @@ func (x *panelQuality) Stability() monitorStability {
 		v.Ratio = &f
 	}
 	return v
+}
+
+// Report a difference only for an actual pair of comparable captures.
+func (g monitorQualityGroup) Difference() *float64 {
+	if len(g.Rows) != 2 {
+		return nil
+	}
+	a, b := *g.Rows[0].GoodputBPS, *g.Rows[1].GoodputBPS
+	diff := max(a, b) - min(a, b)
+	return &diff
 }
 
 type monitorQualityGroup struct {

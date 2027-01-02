@@ -126,6 +126,14 @@ func TestMonitorQualitySelection(t *testing.T) {
 	if g := monitorQualityGroups(r); len(g) != 1 || len(g[0].Rows) != 2 || g[0].Peak != 97000000 {
 		t.Fatal("lost zero or grouped unqualified run")
 	}
+	g := monitorQualityGroups(r)[0]
+	if diff := g.Difference(); diff == nil || *diff != 97000000 {
+		t.Fatal("pair did not preserve zero or bit/s")
+	}
+	g.Rows = append(g.Rows, g.Rows[0])
+	if g.Difference() != nil {
+		t.Fatal("displayed an ambiguous pair")
+	}
 	r.Comparable = false
 	if len(monitorQualityGroups(r)) > 0 {
 		t.Fatal("compared without attestation")
@@ -151,10 +159,20 @@ func TestMonitorTargets(t *testing.T) {
 	if set.Ping != 3 || set.TCP != 1 || set.Missing != 2 || set.Review != 2 || set.Rows[0].Pending == nil || set.Rows[0].Report.State != "partial" {
 		t.Fatal("lost pending, stale or partial evidence")
 	}
+	columns := set.Columns(v.Lang)
+	if len(columns) != 4 || columns[0].Iran.Class != "mixed" || columns[0].Other.Class != "unconfirmed" || columns[3].Iran.Class != "unmeasured" {
+		t.Fatal("pending or unavailable report replaced received evidence")
+	}
 	v.Ops.MonitoringCatalog.Method = "tcp"
 	v.Ops.Query.Search = "WEB-ENTRY"
 	if rows := monitorTargets(v.Ops).Rows; len(rows) != 1 || rows[0].Service != "example-web" {
 		t.Fatal("service selection")
+	}
+	// Even if the last receipt held a success, it cannot be shown as current.
+	set.Rows[1].Report.Iran = "observed"
+	columns = monitorTargets(v.Ops).Columns(v.Lang)
+	if len(columns) != 1 || columns[0].Index != 0 || columns[0].Iran.Class != "stale" || columns[0].Other.Class != "unmeasured" {
+		t.Fatal("regional state or filtered row link lost")
 	}
 	for _, raw := range []string{"observers&method=http", "targets&method=ping&method=tcp", "observers&request_id=id", "quality&tab=a", "quality&tab=comparison&tab=measurements", "traffic&node=test", "collection&resource=node:resources"} {
 		var o panelOperations
@@ -193,5 +211,58 @@ func TestMonitorTraffic(t *testing.T) {
 	}
 	if monitorNodeRatesURL(panelPresentationFixture("en", "human_monitoring_fleet"), "fixture-node") != "" {
 		t.Fatal("history link without permission")
+	}
+}
+
+func TestMonitorRollingWindowSelection(t *testing.T) {
+	v, _ := url.ParseQuery("lang=fa&view=quality&history_window=date&from=2026-01-12T00:00&until=2026-01-12T02:00&connection=group:first&run=one&run=two&comparable=1&speed=2&tab=measurements")
+	q, err := qualityQuery(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := q.selection.Encode()
+	u, err := url.Parse(q.WindowURL(true, "past_hour"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := u.Query()
+	if u.Path != "/human/monitoring" || p.Get("lang") != "fa" || p.Get("history_window") != "past_hour" || p.Has("from") || p.Has("until") || p.Get("tab") != "measurements" || p.Get("connection") != "group:first" || strings.Join(p["run"], ",") != "one,two" || p.Get("comparable") != "1" || p.Get("speed") != "2" || original != q.selection.Encode() {
+		t.Fatal(u)
+	}
+	if _, err := qualityQuery(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMonitorChartScope(t *testing.T) {
+	for _, raw := range []string{"chart_node=fixture-node&node=fixture-node", "chart_node=a&chart_node=b", "chart_node=a/b"} {
+		if _, err := monitoringQuery(httptest.NewRequest("GET", "/monitoring?"+raw, nil), &panelOperations{}); err == nil {
+			t.Fatal(raw)
+		}
+	}
+	v := panelPresentationFixture("fa", "human_monitoring_fleet")
+	if _, err := monitoringQuery(httptest.NewRequest("GET", "/human/monitoring?chart_node=fixture-node&q=fixture&limit=25", nil), v.Ops); err != nil || v.Ops.Query.Node != "" || v.Ops.Query.Search != "fixture" || v.Ops.MonitoringChartNode != "fixture-node" {
+		t.Fatal("chart must select within the authorized inventory, independently of history", err)
+	}
+	f := v.Ops.MonitoringFleet
+	if got := monitorHistory(f, "gone"); got.Total != 0 || len(got.Metrics) > 0 {
+		t.Fatal("missing node fell back to page aggregate")
+	}
+	c := monitorHistory(f, v.Ops.MonitoringChartNode)
+	if c.Total != 1 || len(c.Metrics) != 3 || c.Metrics[0].Average != nil || c.Metrics[0].Peak != nil {
+		t.Fatal("empty samples treated as readings")
+	}
+	tpl, err := newPanelTemplate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := tpl.ExecuteTemplate(&b, "monitoring_fleet", v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"nx-chart-picker", "value=\"fixture-node\" selected", "name=\"q\" value=\"fixture\"", "nx-exact-history", "value=\"exceptions\"", "/human/monitoring"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %s", want)
+		}
 	}
 }

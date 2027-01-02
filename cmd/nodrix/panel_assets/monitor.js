@@ -1,6 +1,29 @@
 // All rows, disclosures and anchors work without script. The compact matrix
 // is a local view of the same authorized SSR results, never a probe request.
 window.nxMonitor = (scope, signal) => {
+  // Search only the selected report. Keep totals, evidence and the signed
+  // report controls independent from this local visibility filter.
+  for (const filter of scope.querySelectorAll("[data-local-search]")) {
+    const field = filter.querySelector("input");
+    const output = filter.querySelector("output");
+    const rows = [...filter.closest("section").querySelectorAll("[data-report-item]")];
+    if (!rows.length) continue;
+    const normalize = s => s.normalize("NFKC").toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").trim();
+    const keys = rows.map(row => normalize((row.querySelector(":scope > summary") || row).textContent));
+    const apply = () => {
+      const query = normalize(field.value);
+      let count = 0;
+      rows.forEach((row, i) => {
+        row.hidden = !keys[i].includes(query);
+        if (!row.hidden) count++;
+      });
+      output.textContent = query ? count + " / " + rows.length : String(count);
+    };
+    filter.hidden = false;
+    field.addEventListener("input", apply, {signal});
+    apply();
+  }
+
   const matrix = scope.querySelector("[data-monitor-matrix]");
   const paging = scope.querySelector("[data-target-paging]");
   if (matrix && paging) {

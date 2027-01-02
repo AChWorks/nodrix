@@ -10,7 +10,7 @@
 {{if not .Ops.InstanceInventoryDenied}}{{template "network_search" (dict "Lang" .Lang "query" .Ops.Query "key" "ui_search_resources")}}
 <label><span class="net-label">{{t .Lang "engine"}}</span><span class="select-control"><select name="engine"><option value="">{{t .Lang "all_resources"}}</option>{{range $e:=connectionOptions "stl" "backhaul" "frp"}}<option value="{{$e}}" {{if eq $p.Ops.Query.Engine $e}}selected{{end}}>{{nativeEngineLabel $e}}</option>{{end}}</select>{{template "panel_icon" "chevron-down"}}</span></label>
 {{else}}<label>{{t .Lang "node"}}<input name="node" value="{{.Ops.Query.Node}}" dir="ltr"></label>{{end}}
-<button>{{t .Lang "ui_filter"}}</button><a class="clear-filters" href="{{monitoringBase .Human}}?view=engines">{{t .Lang "mt_filters"}}</a></form>
+<button>{{t .Lang "ui_filter"}}</button>{{if or .Error .Ops.Query.Engine .Ops.Query.Node .Ops.Query.Search .Ops.Query.Cursor}}<a class="clear-filters" href="{{monitoringBase .Human}}?view=engines">{{t .Lang "mt_filters"}}</a>{{end}}</form>
 {{template "monitoring_guide" (dict "lang" .Lang "key" "monitoring_instances_notice")}}
 {{with .Ops.MonitoringInstances}}
 
@@ -89,22 +89,21 @@
 {{if .Events}}<div class="table-wrap"><table data-monitoring-incident-timeline><thead><tr><th>{{t $p.Lang "monitoring_incident_sequence"}}</th><th>{{t $p.Lang "state"}}</th><th>{{t $p.Lang "capability_reason"}}</th><th>{{t $p.Lang "monitoring_incident_evaluated"}}</th></tr></thead><tbody>
 {{range .Events}}<tr><td data-label="{{t $p.Lang "monitoring_incident_sequence"}}"><bdi>{{.Sequence}}</bdi><small class="sub mono"><bdi>{{.Event.IncidentID}}</bdi></small></td><td data-label="{{t $p.Lang "state"}}">{{t $p.Lang (printf "monitoring_incident_state_%s" .Event.State)}}</td><td data-label="{{t $p.Lang "capability_reason"}}"><bdi title="{{.Event.Reason}}">{{t $p.Lang .Event.Reason}}</bdi>{{with .Event.Run}}<details><summary>{{t $p.Lang "monitoring_incident_evidence"}}</summary><bdi>{{.Intervals}}</bdi> · <bdi class="mono">{{.ChainSHA256}}</bdi></details>{{end}}{{with .Event.Path}}{{if .Samples}}<small class="sub"><bdi>{{.Method}} · {{.Outcome}}{{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}} · {{date .MeasuredAt}}</bdi></small>{{end}}{{end}}{{with .Event.Probe}}<details><summary>{{t $p.Lang "monitoring_incident_evidence"}}</summary><bdi>{{.Samples}}</bdi> · <bdi class="mono">{{.ChainSHA256}}</bdi></details>{{end}}</td><td data-label="{{t $p.Lang "monitoring_incident_evaluated"}}"><bdi>{{date .Event.SnapshotAt}}</bdi></td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "monitoring_incident_no_events"}}</p>{{end}}
-{{else}}{{if not $x.TimelineQuery}}<form method="get" action="{{monitoringBase $p.Human}}" class="inline-form network-filters mt-filters"><input type="hidden" name="view" value="incidents"><label><span class="net-label">{{t $p.Lang "node"}}</span><input placeholder="{{t $p.Lang "node"}}" name="node" value="{{$x.Query.Node}}" dir="ltr"></label><label><span class="net-label">{{t $p.Lang "resource"}}</span><input placeholder="{{t $p.Lang "resource"}}" name="resource" value="{{$x.Query.Resource}}" dir="ltr"></label><label><span class="net-label">{{t $p.Lang "monitoring_incident_policy"}}</span><input placeholder="{{t $p.Lang "monitoring_incident_policy"}}" name="policy" value="{{$x.Query.PolicyID}}" dir="ltr"></label><label><span class="net-label">{{t $p.Lang "record_revision"}}</span><input placeholder="{{t $p.Lang "record_revision"}}" name="revision" value="{{$x.Query.Revision}}" dir="ltr"></label><label><span class="net-label">{{t $p.Lang "state"}}</span><span class="select-control"><select name="state"><option value="">{{t $p.Lang "mt_all_incidents"}}</option><option value="active" {{if eq $x.Query.State "active"}}selected{{end}}>{{t $p.Lang "overview_recorded_findings"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><button>{{t $p.Lang "ui_filter"}}</button><a class="clear-filters" href="{{monitoringBase $p.Human}}?view=incidents">{{t $p.Lang "mt_filters"}}</a></form>
+{{else}}{{if not $x.TimelineQuery}}<form method="get" action="{{monitoringBase $p.Human}}" class="inline-form network-filters mt-filters"><input type="hidden" name="view" value="incidents"><label><span class="net-label">{{t $p.Lang "state"}}</span><span class="select-control"><select name="state"><option value="">{{t $p.Lang "mt_all_incidents"}}</option><option value="active" {{if eq $x.Query.State "active"}}selected{{end}}>{{t $p.Lang "overview_recorded_findings"}}</option></select>{{template "panel_icon" "chevron-down"}}</span></label><details class="mt-advanced" {{if or .Error $x.Query.Node $x.Query.Resource $x.Query.PolicyID $x.Query.Revision}}open{{end}}>
+<summary>{{template "panel_icon" "chevron-right"}}{{t $p.Lang "ops_more_filters"}}</summary><div class="two-col"><label><span class="net-label">{{t $p.Lang "node"}}</span><input placeholder="{{t $p.Lang "node"}}" name="node" value="{{$x.Query.Node}}" dir="ltr"></label><label><span class="net-label">{{t $p.Lang "resource"}}</span><input placeholder="{{t $p.Lang "resource"}}" name="resource" value="{{$x.Query.Resource}}" dir="ltr"></label><label><span class="net-label">{{t $p.Lang "monitoring_incident_policy"}}</span><input placeholder="{{t $p.Lang "monitoring_incident_policy"}}" name="policy" value="{{$x.Query.PolicyID}}" dir="ltr"></label><label><span class="net-label">{{t $p.Lang "record_revision"}}</span><input placeholder="{{t $p.Lang "record_revision"}}" name="revision" value="{{$x.Query.Revision}}" dir="ltr"></label></div></details><button>{{t $p.Lang "ui_filter"}}</button>{{if or .Error $x.Query.Node $x.Query.Resource $x.Query.PolicyID $x.Query.Revision $x.Query.State $x.Query.Cursor}}<a class="clear-filters" href="{{monitoringBase $p.Human}}?view=incidents">{{t $p.Lang "mt_filters"}}</a>{{end}}</form>
 {{with $x.Domains}}{{if .Items}}<div class="table-wrap"><table data-monitoring-incident-domains><thead><tr><th>{{t $p.Lang "resource"}}</th><th>{{t $p.Lang "monitoring_incident_checkpoint"}}</th><th>{{t $p.Lang "details"}}</th></tr></thead><tbody>{{range .Items}}<tr><td data-label="{{t $p.Lang "resource"}}">{{template "monitoring_incident_scope" .}}</td><td data-label="{{t $p.Lang "monitoring_incident_checkpoint"}}">{{template "monitoring_incident_checkpoint" (dict "domain" . "lang" $p.Lang)}}</td><td data-label="{{t $p.Lang "details"}}">{{if or (not $p.Human) $p.HumanView.CanIncidentTimeline}}<a class="button" href="{{incidentTimelineURL $p.Human .PolicyID .Revision .DomainKey}}">{{t $p.Lang "monitoring_incident_timeline"}}</a>{{else}}<span class="sub">{{t $p.Lang "monitoring_incident_owner_timeline"}}</span>{{end}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty">{{t $p.Lang "monitoring_incident_no_domains"}}</p>{{end}}{{end}}
 {{end}}{{end}}{{end}}
 {{template "ops_pagination" .}}</section>
 {{end}}
 
 {{define "monitor_public_state"}}
-<span class="nx-signal" data-signal="{{.signal}}">
-{{if eq .signal "observed"}}{{template "panel_icon" "check"}}{{else if or (eq .signal "issue") (eq .signal "mixed") (eq .signal "unconfirmed")}}{{template "panel_icon" "alert"}}{{else}}{{template "panel_icon" "clock"}}{{end}}
-{{t .lang (printf "path_result_%s" .signal)}}</span>
+<span class="nx-region"><span class="nx-signal" data-signal="{{.Class}}"><span aria-hidden="true">{{.Mark}}</span> {{.Label}}</span></span>
 {{end}}
 
 {{define "monitor_public"}}
 {{$p:=.}}{{$l:=.Lang}}{{$c:=.Ops.MonitoringCatalog}}{{$set:=monitorTargets .Ops}}
 {{if and (not .Human) .Ops.Automatic}}
-{{$auto:=.Ops.Automatic}}
+{{$auto:=.Ops.Automatic}}{{$columns:=$set.Columns $l}}
 <section class="card network-list nx-public">
 <div class="section-head">
 <h2>{{template "panel_icon" "globe"}} {{if eq $c.View "observers"}}{{t $l "nx_report_observers"}}{{else}}{{t $l "nx_targets"}}{{end}}</h2>
@@ -126,20 +125,24 @@
 <span>{{t $l "nx_public_review"}} <bdi>{{$set.Review}}</bdi></span>
 </div>
 {{if eq $c.View "observers"}}
+<div class="nx-matrix" data-monitor-matrix>
+{{range monitorBands $columns}}
+<div class="nx-band">
+<div class="nx-matrix-labels" aria-hidden="true"><span>{{t $l "external_iran"}}</span><span>{{t $l "external_other"}}</span></div>
+{{range .}}
+{{$row:=index $set.Rows .Index}}
+{{$name:=printf "%d · %s · %s · %s" (fleetOrdinal .Index) .Target $row.Method (externalTarget $row.Address $row.Port)}}
+<a class="nx-column" data-target-index="{{.Index}}" href="#{{if $row.Report}}observers{{else}}target{{end}}-{{.Index}}" title="{{$name}}" aria-label="{{$name}} · {{t $l "external_iran"}} {{.Iran.Label}} · {{t $l "external_other"}} {{.Other.Label}}">
+<small>{{printf "%02d" (fleetOrdinal .Index)}}</small><bdi>{{.Target}}</bdi>
+<span class="nx-cell" data-signal="{{.Iran.Class}}">{{.Iran.Mark}}</span>
+<span class="nx-cell" data-signal="{{.Other.Class}}">{{.Other.Mark}}</span>
+</a>
+{{end}}</div>
+{{end}}</div>
 <div class="nx-paging" hidden data-target-paging>
 <button type="button" data-previous>{{t $l "nx_previous_targets"}}</button>
 <output dir="ltr" aria-live="polite"></output>
 <button type="button" data-next>{{t $l "nx_next_targets"}}</button>
-</div>
-<div class="nx-matrix" data-monitor-matrix>
-{{range $i,$row:=$set.Rows}}
-<a class="nx-column" data-target-index="{{$i}}" href="#{{if .Report}}observers{{else}}target{{end}}-{{$i}}">
-<strong><bdi>{{or .Node .Service}}</bdi></strong>
-<small dir="ltr">{{if eq .Method "tcp"}}TCP · {{.Port}}{{else}}Ping{{end}}</small>
-{{template "monitor_region" (dict "lang" $l "region" "iran" "row" .)}}
-{{template "monitor_region" (dict "lang" $l "region" "other" "row" .)}}
-</a>
-{{end}}
 </div>
 {{end}}
 <p class="sub">{{t $l "nx_public_note"}}</p>
@@ -158,12 +161,14 @@
 <thead><tr>{{range connectionOptions "auto_target" "external_method" "external_iran" "external_other" "external_result" "auto_next"}}<th scope="col">{{t $l .}}</th>{{end}}</tr></thead>
 <tbody>{{range $i,$row:=$set.Rows}}
 <tr id="target-{{$i}}" tabindex="-1">
+{{$column:=index $columns $i}}
 <td data-label="{{t $l "auto_target"}}"><div>
+{{if eq $c.View "observers"}}<bdi class="chip">{{printf "%02d" (fleetOrdinal $i)}}</bdi>{{end}}
 {{if .Node}}<a href="/nodes/{{.Node}}"><bdi>{{.Node}}</bdi></a>{{else}}<a href="/monitoring?view=services&amp;id={{.Service}}"><bdi>{{.Service}}</bdi></a> · <bdi>{{.Endpoint}}</bdi>{{end}}
 <small class="sub"><bdi dir="ltr">{{externalTarget .Address .Port}}</bdi></small></div></td>
 <td data-label="{{t $l "external_method"}}"><div>{{if eq .Method "tcp"}}TCP<small class="sub">{{t $l "nx_public_service"}}</small>{{else}}Ping<small class="sub">{{t $l "nx_public_node"}}</small>{{end}}</div></td>
-<td data-label="{{t $l "external_iran"}}">{{template "monitor_region" (dict "lang" $l "row" . "region" "iran" "compact" true)}}</td>
-<td data-label="{{t $l "external_other"}}">{{template "monitor_region" (dict "lang" $l "row" . "region" "other" "compact" true)}}</td>
+<td data-label="{{t $l "external_iran"}}">{{template "monitor_public_state" $column.Iran}}</td>
+<td data-label="{{t $l "external_other"}}">{{template "monitor_public_state" $column.Other}}</td>
 <td data-label="{{t $l "external_result"}}"><div>
 {{with .Pending}}<small class="sub">{{t $l (printf "external_state_%s" .State)}} · <bdi dir="ltr">{{date .StartedAt}}</bdi></small>{{end}}
 {{with .Report}}<div>{{t $l (printf "external_state_%s" .State)}} · {{t $l (printf "cap_state_%s" .Freshness)}}</div>
@@ -183,11 +188,4 @@
 {{end}}</tbody></table></div></section>
 {{end}}
 {{else}}<p class="empty">{{t $l "read_unavailable"}}</p>{{end}}
-{{end}}
-
-{{define "monitor_region"}}
-{{$signal:="unmeasured"}}
-{{with .row.Report}}{{if eq $.region "iran"}}{{$signal = .Iran}}{{else}}{{$signal = .Other}}{{end}}{{end}}
-<span class="nx-region">{{if not .compact}}<small>{{t .lang (printf "external_%s" .region)}}</small>{{end}}
-{{template "monitor_public_state" (dict "lang" .lang "signal" $signal)}}</span>
 {{end}}
