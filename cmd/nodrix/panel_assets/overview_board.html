@@ -19,7 +19,12 @@
 {{template "board_connections" (dict "page" $ "nodes" $nodes "terms" $terms)}}
 {{template "board_services" (dict "page" $ "terms" $terms)}}
 <p hidden data-empty class="empty" role="status">{{t $l "ov_empty"}}</p>
-<div data-board-step hidden><output dir="ltr"></output><button type="button" data-ov-more>{{template "panel_icon" "chevron-down"}}{{t $l "nx_more"}}</button><button type="button" data-ov-prev>{{t $l "nx_prior"}}</button><button type="button" data-ov-next>{{t $l "nx_next"}}</button></div>
+<div data-board-step hidden>
+<output><bdi dir="ltr" data-ov-range></bdi> {{t $l "nx_of"}} <bdi data-ov-total></bdi></output>
+<button type="button" data-ov-more>{{template "panel_icon" "chevron-down"}}{{t $l "nx_more"}}</button>
+<button type="button" data-ov-top hidden>{{template "panel_icon" "chevron-down"}}{{t $l "nx_top"}}</button>
+<button type="button" data-ov-prev>{{t $l "nx_prior"}}</button><button type="button" data-ov-next>{{t $l "nx_next"}}</button>
+</div>
 </section>
 {{end}}
 

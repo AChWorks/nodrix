@@ -247,6 +247,15 @@ export async function checkLargeOverview(page,base) {
         const service=page.locator("[data-board=services] tbody tr:visible");
         assert.equal(await service.count(),1);
         assert.match(await service.innerText(),/svc-1/);
+        await selected.selectOption("");
+        assert.equal(await page.locator("[data-window]").isVisible(),false);
+        assert.equal(await service.count(),6);
+        await page.locator("[data-ov-next]").click();
+        assert.equal(await service.count(),1);
+        assert.match(await service.innerText(),/svc-7/);
+        assert.equal(await page.locator("[data-ov-range]").innerText(),"7–7");
+        await page.locator("[data-ov-prev]").click();
+        assert.equal(await service.count(),6);
         await page.goto(base+"?case=overview&lang="+lang+"&inventory=300");
         for(const tab of ["connections","fleet"]) {
             await page.locator("[data-view="+tab+"]").click();
@@ -256,6 +265,16 @@ export async function checkLargeOverview(page,base) {
             const size=page.locator(".ov-controls select[data-window]");
             assert.equal(await count(),10);
             assert.equal(await board.locator("tbody tr").count(),300);
+            const viewport=board.locator(".table-wrap").first();
+            await page.locator("[data-ov-more]").click();
+            assert.equal(await count(),20);
+            assert.ok(await board.locator("tbody tr:visible").nth(10).locator("td:first-child a:focus").count());
+            await viewport.press("End");
+            assert.equal(await count(),100);
+            await page.locator("[data-ov-top]").click();
+            assert.equal(await viewport.evaluate(el=>el.scrollTop),0);
+            await viewport.press("Home");
+            assert.ok(await board.locator("tbody tr:visible").first().locator("td:first-child a:focus").count());
             for(const n of [30,50,100]) {
                 await size.selectOption(String(n));
                 assert.equal(await count(),n);
@@ -272,7 +291,8 @@ export async function checkLargeOverview(page,base) {
             assert.match(await board.locator("tbody tr:visible").first().innerText(),/example-012/);
             await search.fill("example-300");
             assert.equal(await count(),1);
-            assert.equal(await page.locator("[data-board-step]").isVisible(),false);
+            assert.equal(await page.locator("[data-ov-total]").innerText(),"1");
+            assert.equal(await page.locator("[data-board-step] button:visible").count(),0);
             await search.fill("");
             const first=board.locator("thead button").first();
             await first.click();

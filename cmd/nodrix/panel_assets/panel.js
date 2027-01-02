@@ -2914,29 +2914,37 @@ function bindOverview(root, signal) {
     const previous=step.querySelector("[data-ov-prev]");
     const next=step.querySelector("[data-ov-next]");
     const more=step.querySelector("[data-ov-more]");
+    const toTop=step.querySelector("[data-ov-top]");
+    const pageSize=()=>current==="services"?6:100;
+    function updateTop(viewport) {
+      toTop.hidden=current==="services" || !more.hidden || !viewport || viewport.scrollHeight<=viewport.clientHeight+1;
+    }
     let rows=[], activeBoard, matches=[];
     const status = row => row.querySelector("[data-status]")?.textContent.trim() || "";
     const normalize=text=>text.normalize("NFKC").toLowerCase().replaceAll("ي","ی").replaceAll("ك","ک")
       .replace(/[۰-۹٠-٩]/g,ch=>String(ch.charCodeAt(0) & 15)).replace(/[\u200c\s-]+/g,"");
     function renderWindow(resetScroll=false) {
-      const page=Math.min(pageBy.get(current)||0, Math.max(0,Math.ceil(matches.length/100)-1));
+      const limit=pageSize();
+      const page=Math.min(pageBy.get(current)||0, Math.max(0,Math.ceil(matches.length/limit)-1));
       pageBy.set(current,page);
-      const start=page*100, end=Math.min(matches.length,start+100);
-      const count=Math.min(100,shown.get(current)||Number(size.value));
+      const start=page*limit, end=Math.min(matches.length,start+limit);
+      const count=current==="services"?limit:Math.min(limit,shown.get(current)||Number(size.value));
       const visible=new Set(matches.slice(start,start+count));
       for (const row of rows) row.hidden=!visible.has(row);
       const last=start+visible.size;
-      step.hidden=!matches.length || (last===end && matches.length<=100);
-      previous.hidden=next.hidden=matches.length<=100;
+      step.hidden=!matches.length;
+      previous.hidden=next.hidden=matches.length<=limit;
       previous.disabled=!page;
       next.disabled=end===matches.length;
       more.hidden=last===end;
-      step.querySelector("output").textContent=(start+1)+"–"+last+" / "+matches.length;
+      step.querySelector("[data-ov-range]").textContent=(start+1)+"–"+last;
+      step.querySelector("[data-ov-total]").textContent=matches.length;
+      const wrap=activeBoard.querySelector(".table-wrap");
       if(resetScroll) {
         positions.set(current,0);
-        const wrap=activeBoard.querySelector(".table-wrap");
         if (wrap) wrap.scrollTop=0;
       }
+      updateTop(wrap);
       remember();
     }
     function reveal() {
@@ -2946,12 +2954,27 @@ function bindOverview(root, signal) {
     }
     previous.onclick=()=>move(-1);
     next.onclick=()=>move(1);
-    more.onclick=reveal;
+    function focusRow(index) {
+      const link=matches[index]?.querySelector("td:first-child a");
+      if (!link) return;
+      link.focus({preventScroll:true});
+      link.scrollIntoView({block:"nearest"});
+    }
+    more.onclick=()=>{
+      const first=(pageBy.get(current)||0)*pageSize()+(shown.get(current)||Number(size.value));
+      reveal();
+      focusRow(first);
+    };
+    toTop.onclick=()=>{
+      const wrap=activeBoard.querySelector(".table-wrap");
+      wrap.scrollTop=0;
+      wrap.focus({preventScroll:true});
+    };
     function move(change) {
       pageBy.set(current,(pageBy.get(current)||0)+change);
       shown.delete(current);
       renderWindow(true);
-      activeBoard.querySelector(".table-wrap")?.focus({preventScroll:true});
+      focusRow(pageBy.get(current)*pageSize());
     }
     // History stores stable names, even when regional columns or metadata
     // appear or disappear between two snapshots. Secondary keys live in the
@@ -3082,6 +3105,7 @@ function bindOverview(root, signal) {
       const board=activeBoard;
       rows=[...board.querySelectorAll(":scope > .table-wrap > table > tbody > tr")];
       if (!original.has(board)) original.set(board,[...rows]);
+      size.closest(".ob-window").hidden=view==="services";
       size.value=sizes.get(view)||"10";
       size.onchange=()=>{
         sizes.set(view,size.value);
@@ -3089,11 +3113,27 @@ function bindOverview(root, signal) {
         renderWindow(true);
       };
       const viewport=board.querySelector(".table-wrap");
-      if (viewport) viewport.onscroll=()=>{
-        if (current!==view || signal.aborted) return;
-        positions.set(view,viewport.scrollTop);
-        if (!more.hidden && viewport.scrollTop>0 && viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-8) reveal();
-      };
+      if (viewport) {
+        viewport.onscroll=()=>{
+          if (current!==view || signal.aborted) return;
+          const down=viewport.scrollTop>(positions.get(view)||0);
+          positions.set(view,viewport.scrollTop);
+          if (!more.hidden && down && viewport.scrollTop+viewport.clientHeight>=viewport.scrollHeight-75) reveal();
+          else updateTop(viewport);
+        };
+        viewport.onkeydown=event=>{
+          if (event.target!==viewport || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+              !matches.length || !["Home","End"].includes(event.key)) return;
+          event.preventDefault();
+          const last=event.key==="End", start=pageBy.get(current)*pageSize();
+          if (last && !more.hidden) {
+            shown.set(view,pageSize());
+            renderWindow();
+          }
+          viewport.scrollTop=last?viewport.scrollHeight:0;
+          focusRow(last?Math.min(start+pageSize(),matches.length)-1:start);
+        };
+      }
       prepareSort(board);
       tools.querySelector(".ov-controls").hidden=!rows.length;
       const [text,state,label]=filters.get(view) || ["",""];

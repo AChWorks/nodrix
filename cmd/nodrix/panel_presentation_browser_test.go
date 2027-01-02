@@ -1008,6 +1008,12 @@ func TestPanelPresentationBrowserFixture(t *testing.T) {
 						targets[0].Node, targets[0].Report.Other = "example-002", "observed"
 						targets[2].Node, targets[2].Report.Iran, targets[2].Report.Other = "example-217", "observed", "mixed"
 						targets[1].Service = "svc-1"
+						// The Overview services tab pages independently of node and tunnel windows.
+						for j := 4; j <= 7; j++ {
+							id := fmt.Sprintf("svc-%d", j)
+							o.ServicePreview = append(o.ServicePreview, controller.ServiceSummary{ID: id, Name: id})
+							o.Services[0].Count++
+						}
 						// A second public address has no report. Private-only
 						// rows must not enter either Check-Host legend count.
 						targets[3].Node = "example-002"

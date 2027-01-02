@@ -21,7 +21,9 @@ body:has(.ov-modal[open]) { overflow:hidden; }
 .ov-sheet { background:var(--surface); color:var(--ink); text-align:start; }
 .ov-heading { display:flex; align-items:center; gap:8px; }
 [data-network-overview] .ov-heading h2 { text-align:start; font-size:17px; font-weight:660; line-height:1.4; }
-.ov-sheet > .ov-heading { position:sticky; top:0; z-index:1; background:var(--surface); padding:17px 21px; border-bottom:1px solid var(--line); min-height:71px; }
+.ov-modal > .ov-sheet { display:flex; flex-direction:column; max-height:100%; }
+.ov-modal .ov-body { overflow-y:auto; overscroll-behavior:contain; }
+.ov-sheet > .ov-heading { flex:none; padding:17px 21px; border-bottom:1px solid var(--line); min-height:71px; }
 [data-network-overview] .ov-sheet h2 { font-size:19px; margin-inline-end:auto; }
 [data-network-overview] .ov-sheet .ov-heading button, [data-network-overview] .ov-widget button { background:none; color:var(--muted); min-height:32px; width:32px; border:none; padding:0; display:grid; place-items:center; }
 .ov-sheet .sr-only { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); }

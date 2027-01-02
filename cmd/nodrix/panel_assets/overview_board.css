@@ -220,7 +220,10 @@
 .ov-board [data-board] tr:has(.ob-more details[open]) td { vertical-align:top }
 .ov-board [data-board-step] { justify-content:space-between; padding:9px 18px; min-height:53px; gap:10px }
 .ov-board [data-board-step] button { min-height:33px; font-size:12.5px; padding:4px 7px }
-.ov-board [data-ov-more] { color:var(--accent); background:transparent; border:none }
+.ov-board [data-board-step] output { color:var(--muted); font-size:12.5px }
+.ov-board :is([data-ov-more],[data-ov-top]) { color:var(--accent); background:transparent; border:none }
+.ov-board [data-ov-top] svg { transform:rotate(180deg) }
+.ov-board .ov-tools:not([hidden]) ~ [data-board=services] .table-wrap { max-block-size:none }
 @media(min-width:1600px) {
   [data-network-overview] .ov-board { --ob-tab:66px; --ob-row:65px }
 }
@@ -262,6 +265,7 @@
   }
   .ov-board .ov-tools .ov-controls { display:contents }
   .ov-board .ov-tools .ov-switch { grid-column:1/-1; grid-row:1; gap:14px; padding-inline-end:96px }
+  .ov-board .ov-tools:has([data-view=services][aria-pressed=true]) .ov-switch { padding-inline-end:0 }
   .ov-board .ov-tools .ov-switch button { height:51px; min-height:51px; font-size:13px; gap:4px }
   .ov-board .ov-controls .ob-window { grid-column:1/-1; grid-row:1; justify-self:end }
   .ov-board .ov-controls .ob-window select { width:90px; font-size:12px; padding-inline:8px 21px }
@@ -313,6 +317,11 @@
   .ov-board .ob-route .nx-flag { display:inline-grid }
   .ov-board .ob-more .ob-info { margin-inline:0; inline-size:100%; padding:10px }
   .ov-board [data-board-step] { font-size:11.5px; padding:8px 10px; gap:6px; flex-wrap:wrap }
+}
+@container (min-width:350px) and (max-width:694px) {
+  .ov-board .ov-tools:has([data-view=services][aria-pressed=true]) .ov-switch button bdi {
+    display:inline; max-width:5ch; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
 }
 @container (max-width:410px) {
   .ov-board .ov-tools { gap:9px 5px; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) 42px; padding-inline:10px }
