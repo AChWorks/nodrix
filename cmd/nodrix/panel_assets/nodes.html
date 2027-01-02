@@ -112,7 +112,7 @@
 {{template "inventory_choices" (dict "page" $p)}}{{template "inventory_apply" $p.Lang}}
 </form>
 {{if and $p.Ops (not $p.NodeSummary)}}{{template "ops_asof" $p}}{{else if $p.Human}}{{if not .at.IsZero}}<small class="sub">{{t $p.Lang "as_of"}} · <bdi>{{date .at}}</bdi></small>{{end}}{{end}}
-{{if and $p.InventoryControls.HasRegionCriteria (not $p.Ops.Automatic)}}<p class="alert">{{t $p.Lang "nx_ping_unknown"}}</p>{{end}}
+{{if and $p.InventoryControls.Candidates $p.InventoryControls.HasRegionCriteria (not $p.Ops.Automatic)}}<p class="alert">{{t $p.Lang "nx_ping_unknown"}}</p>{{end}}
 {{if and $p.NodeFleetFailed (eq $p.InventoryControls.Filter "load")}}<p class="alert">{{t $p.Lang "nx_load_unknown"}}</p>{{end}}
 {{if $paths}}{{template "node_path_inventory" .}}{{else}}{{template "node_inventory_table" .}}{{end}}
 {{with .next}}<nav class="pagination"><a class="button" href="{{.}}">{{t $p.Lang "next_page"}}</a></nav>{{end}}

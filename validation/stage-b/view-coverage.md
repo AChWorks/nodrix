@@ -19,8 +19,8 @@ and script-free paths even when a sample omits them.
 
 | Reference hash and key | Native task and SSR cases | Check separately |
 | --- | --- | --- |
-| `#overview` · overview | /overview · `overview`, `overview_empty` | Verify urgent findings, traffic units, management, readiness, delivery, Check-Host, time coverage and the last valid result in each direction. Empty results must stay distinguishable from zero. |
-| `#nodes` · nodes | /nodes · `nodes` | Owner and scoped inventory share server filters, capacity, authorized interval estimates and expandable evidence. Check retained per-address Ping observations and observer links as Owner. Verify their absence in restricted views and check live role/group combinations separately. |
+| `#overview` · overview | /overview · `overview`, `overview_empty` | Verify urgent findings, traffic units, management, readiness, delivery, Check-Host, time coverage and the last valid result in each direction. Distinguish node Ping from service ingress on the same address, including Ping for UDP ingress. Empty results must stay distinguishable from zero. |
+| `#nodes` · nodes | /nodes · `nodes` | Owner and scoped inventory share server filters, capacity, authorized interval estimates and expandable evidence. Check retained per-address Ping observations, region-specific sorting and filtering before paging, and observer links as Owner. Verify their absence in restricted views and check live role/group combinations separately. |
 | `#nodes/1` · nodePaths | /nodes?view=paths · `inventory_paths`, `node_management` | Verify preferred and observed routes per node, ordered alternatives and the age of authenticated contact. |
 | `#nodes/2` · add | /node-onboarding · `node_add` | Verify keyboard selection, preflight and the installed outcome for each supported method. |
 | `#nodes/3` · enrollmentHistory | /node-onboarding/bundles · `inventory_history` | Filter by enrollment method and check pending, unclaimed, expired and revoked states against retained evidence. |

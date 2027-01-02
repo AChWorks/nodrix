@@ -279,6 +279,19 @@ func TestNodeInventoryRegionalPingScope(t *testing.T) {
 		if strings.Contains(raw, `&amp;q=192.0.2.13`) || strings.Contains(raw, `&amp;q=2001`) || strings.Contains(raw, `data-signal="observed"`) {
 			t.Fatal("an unrelated, stale or service result was promoted to a node observation")
 		}
+		// Empty search results skip the optional read. Only a failed read
+		// with actual candidates warrants the warning.
+		v.Inventory.Region = "iran-mixed"
+		v.Ops.Automatic = nil
+		v.nodeInventoryWindow(v.Ops.Nodes)
+		if !strings.Contains(render(v), panelText(lang, "nx_ping_unknown")) {
+			t.Error("missing read warning")
+		}
+		v.Inventory.Candidates = 0
+		v.Ops.Nodes = nil
+		if strings.Contains(render(v), panelText(lang, "nx_ping_unknown")) {
+			t.Error("empty search reported as source failure")
+		}
 		for _, scope := range []string{"human_nodes", "inventory_paths", "nodes"} {
 			other := panelPresentationFixture(lang, scope)
 			if scope == "human_nodes" && other.Ops != nil {
